@@ -1,0 +1,4 @@
+opencv-python>=4.9
+numpy>=1.26
+customtkinter>=5.2
+keyboard>=0.13

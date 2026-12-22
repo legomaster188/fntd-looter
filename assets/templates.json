@@ -1,0 +1,92 @@
+{
+ "yes": {
+  "region": [
+   0.3,
+   0.7,
+   0.6,
+   0.95
+  ],
+  "threshold": 0.75
+ },
+ "play_again": {
+  "region": [
+   0.3,
+   0.6,
+   0.7,
+   0.82
+  ],
+  "threshold": 0.75
+ },
+ "you_lost": {
+  "region": [
+   0.2,
+   0.1,
+   0.8,
+   0.38
+  ],
+  "threshold": 0.6
+ },
+ "speed_1x": {
+  "region": [
+   0.0,
+   0.62,
+   0.14,
+   0.92
+  ],
+  "threshold": 0.7
+ },
+ "speed_15x": {
+  "region": [
+   0.0,
+   0.62,
+   0.14,
+   0.92
+  ],
+  "threshold": 0.7
+ },
+ "rewards": {
+  "region": [
+   0.7,
+   0.8,
+   1.0,
+   1.0
+  ],
+  "threshold": 0.7
+ },
+ "join_event": {
+  "region": [
+   0.25,
+   0.15,
+   0.75,
+   0.5
+  ],
+  "threshold": 0.75
+ },
+ "choose_game": {
+  "region": [
+   0.25,
+   0.15,
+   0.75,
+   0.4
+  ],
+  "threshold": 0.7
+ },
+ "votes": {
+  "region": [
+   0.2,
+   0.05,
+   0.8,
+   0.3
+  ],
+  "threshold": 0.7
+ },
+ "lobby_swords": {
+  "region": [
+   0.8,
+   0.45,
+   1.0,
+   0.85
+  ],
+  "threshold": 0.7
+ }
+}

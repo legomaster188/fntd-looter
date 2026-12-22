@@ -1,0 +1,19 @@
+# build output (tools/build_exe.py makes these again)
+build/
+dist/
+*.spec
+build.log
+
+# python
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# share folder: keep the notes and the picture, not the zips or copies of the code
+release/*.zip
+release/FNTD-Looter-2-code.txt
+release/code-screenshots/
+
+# each person's own settings and recorded spots
+settings.json
+selftest.txt

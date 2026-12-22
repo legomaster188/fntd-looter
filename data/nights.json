@@ -1,0 +1,986 @@
+{
+ "from": "logged wins",
+ "built": "2026-12-20",
+ "nights": [
+  {
+   "game": 1,
+   "night": 1,
+   "boss": "Mangled Bonnie",
+   "waves": 15,
+   "start_cash": 300,
+   "tokens": {
+    "Easy": 100,
+    "Medium": 120,
+    "Hard": 140,
+    "Impossible": 160,
+    "Nightmare": 180
+   },
+   "wins_logged": 3725,
+   "secs_fast": 239.0,
+   "secs_slow": 358.5,
+   "tokens_per_hour": {
+    "fast": 1300,
+    "slow": 908
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Endo",
+       "count": 2
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 138,
+     "secs_fast": 217.0
+    },
+    {
+     "units": [
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 1307,
+     "secs_fast": 221.0
+    },
+    {
+     "units": [
+      {
+       "name": "Toy Chica",
+       "count": 2
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 113,
+     "secs_fast": 238.0
+    },
+    {
+     "units": [
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Withered Chica",
+       "count": 2
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 128,
+     "secs_fast": 240.0
+    }
+   ]
+  },
+  {
+   "game": 1,
+   "night": 2,
+   "boss": "Inflated Cupcake",
+   "waves": 15,
+   "start_cash": 600,
+   "tokens": {
+    "Easy": 110,
+    "Medium": 130,
+    "Hard": 150,
+    "Impossible": 170,
+    "Nightmare": 190
+   },
+   "wins_logged": 557,
+   "secs_fast": 444.0,
+   "secs_slow": 665.5,
+   "tokens_per_hour": {
+    "fast": 822,
+    "slow": 563
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 34,
+     "secs_fast": 294.0
+    },
+    {
+     "units": [
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 523,
+     "secs_fast": 446.0
+    }
+   ]
+  },
+  {
+   "game": 1,
+   "night": 3,
+   "boss": "Endo Freddy",
+   "waves": 15,
+   "start_cash": 600,
+   "tokens": {
+    "Easy": 120,
+    "Medium": 140,
+    "Hard": 160,
+    "Impossible": 180,
+    "Nightmare": 200
+   },
+   "wins_logged": 398,
+   "secs_fast": 321.0,
+   "secs_slow": 481.5,
+   "tokens_per_hour": {
+    "fast": 1204,
+    "slow": 832
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 24,
+     "secs_fast": 319.0
+    },
+    {
+     "units": [
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 339,
+     "secs_fast": 321.0
+    },
+    {
+     "units": [
+      {
+       "name": "Withered Freddy",
+       "count": 1
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 2
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 26,
+     "secs_fast": 326.5
+    }
+   ]
+  },
+  {
+   "game": 1,
+   "night": 4,
+   "boss": "Boatswain Foxy",
+   "waves": 15,
+   "start_cash": 1000,
+   "tokens": {
+    "Easy": 130,
+    "Medium": 150,
+    "Hard": 170,
+    "Impossible": 190,
+    "Nightmare": 210
+   },
+   "wins_logged": 435,
+   "secs_fast": 371.0,
+   "secs_slow": 556.0,
+   "tokens_per_hour": {
+    "fast": 1144,
+    "slow": 788
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 431,
+     "secs_fast": 371.0
+    }
+   ]
+  },
+  {
+   "game": 1,
+   "night": 5,
+   "boss": "Abandoned Chica",
+   "waves": 15,
+   "start_cash": 1000,
+   "tokens": {
+    "Easy": 140,
+    "Medium": 160,
+    "Hard": 180,
+    "Impossible": 200,
+    "Nightmare": 220
+   },
+   "wins_logged": 4,
+   "secs_fast": 396.5,
+   "secs_slow": 594.2,
+   "tokens_per_hour": {
+    "fast": 1161,
+    "slow": 797
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Withered Freddy",
+       "count": 3
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 4,
+     "secs_fast": 396.5
+    }
+   ]
+  },
+  {
+   "game": 1,
+   "night": 6,
+   "boss": "Vengeful Gold Freddy",
+   "waves": 15,
+   "start_cash": 1000,
+   "tokens": {
+    "Easy": 150,
+    "Medium": 170,
+    "Hard": 190,
+    "Impossible": 210,
+    "Nightmare": 230
+   },
+   "wins_logged": 4,
+   "secs_fast": 542.0,
+   "secs_slow": 812.8,
+   "tokens_per_hour": {
+    "fast": 932,
+    "slow": 635
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Withered Freddy",
+       "count": 3
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 4,
+     "secs_fast": 542.0
+    }
+   ]
+  },
+  {
+   "game": 2,
+   "night": 1,
+   "boss": "Salvaged Balloon Boy",
+   "waves": 15,
+   "start_cash": 1500,
+   "tokens": {
+    "Easy": 160,
+    "Medium": 180,
+    "Hard": 200,
+    "Impossible": 220,
+    "Nightmare": 240
+   },
+   "wins_logged": 319,
+   "secs_fast": 315.0,
+   "secs_slow": 472.5,
+   "tokens_per_hour": {
+    "fast": 1632,
+    "slow": 1128
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Bonnie",
+       "count": 3
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 41,
+     "secs_fast": 306.0
+    },
+    {
+     "units": [
+      {
+       "name": "Withered Freddy",
+       "count": 3
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 213,
+     "secs_fast": 312.0
+    },
+    {
+     "units": [
+      {
+       "name": "Bonnie",
+       "count": 2
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Toy Freddy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 50,
+     "secs_fast": 332.0
+    },
+    {
+     "units": [
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Toy Freddy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 10,
+     "secs_fast": 337.0
+    }
+   ]
+  },
+  {
+   "game": 2,
+   "night": 2,
+   "boss": "Lobotomized Bonnie",
+   "waves": 15,
+   "start_cash": 2000,
+   "tokens": {
+    "Easy": 170,
+    "Medium": 190,
+    "Hard": 210,
+    "Impossible": 230,
+    "Nightmare": 250
+   },
+   "wins_logged": 213,
+   "secs_fast": 370.0,
+   "secs_slow": 555.0,
+   "tokens_per_hour": {
+    "fast": 1499,
+    "slow": 1032
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Withered Freddy",
+       "count": 3
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 202,
+     "secs_fast": 370.0
+    },
+    {
+     "units": [
+      {
+       "name": "Bonnie",
+       "count": 3
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 10,
+     "secs_fast": 371.0
+    }
+   ]
+  },
+  {
+   "game": 2,
+   "night": 3,
+   "boss": "Dreadful Chica",
+   "waves": 15,
+   "start_cash": 3000,
+   "tokens": {
+    "Easy": 170,
+    "Medium": 190,
+    "Hard": 210,
+    "Impossible": 230,
+    "Nightmare": 250
+   },
+   "wins_logged": 1,
+   "secs_fast": 359.0,
+   "secs_slow": 538.0,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 2,
+   "night": 4,
+   "boss": "Psycho Mangle",
+   "waves": 15,
+   "start_cash": 3000,
+   "tokens": {
+    "Easy": 180,
+    "Medium": 200,
+    "Hard": 220,
+    "Impossible": 240,
+    "Nightmare": 260
+   },
+   "wins_logged": 1,
+   "secs_fast": 433.0,
+   "secs_slow": 649.5,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 2,
+   "night": 5,
+   "boss": "Corrupted Soul Freddy",
+   "waves": 15,
+   "start_cash": 5000,
+   "tokens": {
+    "Easy": 190,
+    "Medium": 210,
+    "Hard": 230,
+    "Impossible": 250,
+    "Nightmare": 270
+   },
+   "wins_logged": 1,
+   "secs_fast": 510.0,
+   "secs_slow": 765.0,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 2,
+   "night": 6,
+   "boss": "Enraged Marionette",
+   "waves": 15,
+   "start_cash": 5000,
+   "tokens": {
+    "Easy": 200,
+    "Medium": 220,
+    "Hard": 240,
+    "Impossible": 260,
+    "Nightmare": 280
+   },
+   "wins_logged": 62,
+   "secs_fast": 462.0,
+   "secs_slow": 692.5,
+   "tokens_per_hour": {
+    "fast": 1440,
+    "slow": 986
+   },
+   "setups": [
+    {
+     "units": [
+      {
+       "name": "Endo",
+       "count": 2
+      },
+      {
+       "name": "Endo 02",
+       "count": 4
+      },
+      {
+       "name": "Plane Boy",
+       "count": 2
+      },
+      {
+       "name": "Withered Freddy",
+       "count": 3
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      }
+     ],
+     "wins": 5,
+     "secs_fast": 208.0
+    },
+    {
+     "units": [
+      {
+       "name": "Endo",
+       "count": 2
+      },
+      {
+       "name": "Bonnie",
+       "count": 3
+      },
+      {
+       "name": "Withered Foxy",
+       "count": 3
+      },
+      {
+       "name": "Freddy",
+       "count": 8
+      }
+     ],
+     "wins": 57,
+     "secs_fast": 464.0
+    }
+   ]
+  },
+  {
+   "game": 800,
+   "night": 1,
+   "boss": "Giant Present Boy",
+   "waves": 15,
+   "start_cash": 600,
+   "tokens": {
+    "Easy": 150,
+    "Medium": 175,
+    "Hard": 200,
+    "Impossible": 225,
+    "Nightmare": 250
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 800,
+   "night": 2,
+   "boss": "Dreadwood Bonnie",
+   "waves": 15,
+   "start_cash": 600,
+   "tokens": {
+    "Easy": 175,
+    "Medium": 200,
+    "Hard": 225,
+    "Impossible": 250,
+    "Nightmare": 275
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 800,
+   "night": 3,
+   "boss": "Fallen Ballora",
+   "waves": 15,
+   "start_cash": 600,
+   "tokens": {
+    "Easy": 200,
+    "Medium": 225,
+    "Hard": 250,
+    "Impossible": 275,
+    "Nightmare": 300
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 800,
+   "night": 4,
+   "boss": "Forgotten FrostTrap",
+   "waves": 15,
+   "start_cash": 600,
+   "tokens": {
+    "Easy": 225,
+    "Medium": 250,
+    "Hard": 275,
+    "Impossible": 300,
+    "Nightmare": 325
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 800,
+   "night": 5,
+   "boss": "Glacial Freddy",
+   "waves": 15,
+   "start_cash": 600,
+   "tokens": {
+    "Easy": 250,
+    "Medium": 275,
+    "Hard": 300,
+    "Impossible": 325,
+    "Nightmare": 350
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 801,
+   "night": 1,
+   "boss": "Giant Present Boy",
+   "waves": 15,
+   "start_cash": 3000,
+   "tokens": {
+    "Easy": 275,
+    "Medium": 300,
+    "Hard": 325,
+    "Impossible": 350,
+    "Nightmare": 375
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 801,
+   "night": 2,
+   "boss": "Dreadwood Bonnie",
+   "waves": 15,
+   "start_cash": 3000,
+   "tokens": {
+    "Easy": 300,
+    "Medium": 325,
+    "Hard": 350,
+    "Impossible": 375,
+    "Nightmare": 400
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 801,
+   "night": 3,
+   "boss": "Fallen Ballora",
+   "waves": 15,
+   "start_cash": 3000,
+   "tokens": {
+    "Easy": 325,
+    "Medium": 350,
+    "Hard": 375,
+    "Impossible": 400,
+    "Nightmare": 425
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 801,
+   "night": 4,
+   "boss": "Forgotten FrostTrap",
+   "waves": 15,
+   "start_cash": 3000,
+   "tokens": {
+    "Easy": 350,
+    "Medium": 375,
+    "Hard": 400,
+    "Impossible": 425,
+    "Nightmare": 450
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  },
+  {
+   "game": 801,
+   "night": 5,
+   "boss": "Glacial Freddy",
+   "waves": 15,
+   "start_cash": 3000,
+   "tokens": {
+    "Easy": 375,
+    "Medium": 400,
+    "Hard": 425,
+    "Impossible": 450,
+    "Nightmare": 475
+   },
+   "wins_logged": 0,
+   "secs_fast": null,
+   "secs_slow": null,
+   "tokens_per_hour": null,
+   "setups": []
+  }
+ ],
+ "endless": [
+  {
+   "game": 1,
+   "waves": 220,
+   "milestones": [
+    {
+     "wave": 10,
+     "rewards": [
+      "50 Tokens"
+     ],
+     "secs_fast": 167.0
+    },
+    {
+     "wave": 20,
+     "rewards": [
+      "50 Tokens"
+     ],
+     "secs_fast": 334.0
+    },
+    {
+     "wave": 30,
+     "rewards": [
+      "50 Tokens"
+     ],
+     "secs_fast": 491.0
+    },
+    {
+     "wave": 40,
+     "rewards": [
+      "2 Souls"
+     ],
+     "secs_fast": 684.0
+    },
+    {
+     "wave": 50,
+     "rewards": [
+      "3 Souls"
+     ],
+     "secs_fast": 882.0
+    },
+    {
+     "wave": 60,
+     "rewards": [
+      "Random Present"
+     ],
+     "secs_fast": 1015.0
+    },
+    {
+     "wave": 70,
+     "rewards": [
+      "75 Tokens"
+     ],
+     "secs_fast": 1130.5
+    },
+    {
+     "wave": 80,
+     "rewards": [
+      "Exclusive Present 1"
+     ],
+     "secs_fast": 1249.0
+    },
+    {
+     "wave": 90,
+     "rewards": [
+      "5 Souls"
+     ],
+     "secs_fast": 1364.0
+    },
+    {
+     "wave": 100,
+     "rewards": [
+      "Endo Present"
+     ],
+     "secs_fast": 1484.0
+    },
+    {
+     "wave": 125,
+     "rewards": [
+      "5 Souls"
+     ],
+     "secs_fast": 1797.0
+    },
+    {
+     "wave": 150,
+     "rewards": [
+      "Exclusive Present 1"
+     ],
+     "secs_fast": 2122.0
+    }
+   ]
+  },
+  {
+   "game": 2,
+   "waves": 160,
+   "milestones": [
+    {
+     "wave": 10,
+     "rewards": [
+      "50 Tokens"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 20,
+     "rewards": [
+      "50 Tokens"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 30,
+     "rewards": [
+      "50 Tokens"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 40,
+     "rewards": [
+      "2 Souls"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 50,
+     "rewards": [
+      "3 Souls"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 60,
+     "rewards": [
+      "Random Present"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 70,
+     "rewards": [
+      "75 Tokens"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 80,
+     "rewards": [
+      "Exclusive Present 1"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 90,
+     "rewards": [
+      "5 Souls"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 100,
+     "rewards": [
+      "Puppet Present"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 125,
+     "rewards": [
+      "5 Souls"
+     ],
+     "secs_fast": null
+    },
+    {
+     "wave": 150,
+     "rewards": [
+      "Exclusive Present 1"
+     ],
+     "secs_fast": null
+    }
+   ]
+  }
+ ]
+}
