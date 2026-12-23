@@ -448,7 +448,7 @@ def main(folder):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 77 and all(checks.values())
+    return len(checks) == 78 and all(checks.values())
 
 
 if __name__ == "__main__":

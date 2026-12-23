@@ -1291,6 +1291,97 @@ def test_somebody_else_votes_while_you_pick(desk):
     assert ("Account 1", NO_NIGHT + ", so it goes by those from before that") in runner.said
 
 
+class Unseen(Game):
+    """Nothing can be placed anywhere, and there is no preview that would tell."""
+    box = None                  # what is in front of the game
+
+    def picture(self):
+        holding, self.holding = self.holding, None
+        try:
+            img = super().picture()
+        finally:
+            self.holding = holding
+        if self.box and ("box", id(img)) not in self.cache:
+            self.cache["box", id(img)] = img, self.box(img)
+        return self.cache["box", id(img)][1] if self.box else img
+
+    def fits(self, x, y):
+        return False
+
+
+def _while_it_places(desk, act, windows=1):
+    """A slow computer, on which every look takes a while. act() happens right after it has taken a unit in the first window."""
+    for hwnd in range(1, windows + 1):
+        desk.open(hwnd, (Unseen if hwnd == 1 else Game)("night", NIGHT, seconds=60))
+    runner, look, key = _runner(vote_steps=_steps(), all_windows=True, upgrade=False), desk.grab, desk.key
+    runner.refresh()
+
+    def grab(win):
+        desk.clock.sleep(0.3)
+        return look(win)
+
+    def press(name, down):
+        key(name, down)
+        if down and name in "12" and desk.in_front == 1:
+            desk.key = key
+            act()
+    desk.grab, desk.key = grab, press
+    runner.toggle()
+    _until(desk, runner, lambda: desk.key == key)
+    return runner
+
+
+@pytest.mark.parametrize("which", [1, 2], ids=["its own", "another one"])
+def test_a_match_ends_while_it_places_a_unit(desk, which):
+    """The end screen is only there for ten seconds, and it has more buttons than one."""
+    runner = _while_it_places(desk, lambda: desk.games[which].go("end"), windows=3)
+    game, ended = desk.games[which], desk.clock.now
+    _until(desk, runner, lambda: game.yes)
+    assert game.missed == 0 and desk.clock.now - ended < 6
+
+
+def test_only_an_unanswered_end_screen_cannot_wait(desk):
+    """Once YES is pressed, that screen stays for the rest of its ten seconds, and the others go on meanwhile."""
+    first, second = desk.open(1, Game("night", NIGHT, seconds=60)), desk.open(2, Game("night", NIGHT, seconds=60))
+    runner = _runner(vote_steps=_steps(), all_windows=True, slots=[])
+    runner.refresh(), runner.toggle()
+    hurry = runner.bots[1].hurry
+    assert not hurry()
+    second.go("end")
+    assert hurry() and not runner.bots[2].hurry()
+    _until(desk, runner, lambda: second.yes)
+    assert second.screen == "end" and not hurry()
+
+
+def test_all_matches_end_at_the_same_time(desk):
+    """Accounts that play the same night do that. On a slow computer it takes five seconds until it has looked at all of them
+    again."""
+    games = [desk.open(hwnd, Game("night", NIGHT, seconds=60)) for hwnd in (1, 2, 3, 4)]
+    runner, look = _runner(vote_steps=_steps(), all_windows=True, slots=[]), desk.grab
+    runner.refresh(), runner.toggle()
+
+    def grab(win):
+        desk.clock.sleep(0.3)
+        return look(win)
+    desk.grab = grab
+    for game in games:
+        game.go("end")
+    ended = desk.clock.now
+    while desk.clock.now < ended + 9:
+        runner.turn()
+        desk.clock.sleep(runner.pause())
+    assert all(game.yes and not game.missed for game in games)
+
+
+@pytest.mark.parametrize("box", [shapes.popup, shapes.purchase], ids=["a pop-up", "a question"])
+def test_something_opens_while_it_places_a_unit(desk, box):
+    def opens():
+        desk.games[1].box, before[:] = box, _clicks(desk.games[1])
+    before = []
+    _while_it_places(desk, opens)
+    assert _clicks(desk.games[1]) == before                  # it doesn't click around in there
+
+
 def test_play_again_does_not_wait_for_the_clicks_in_another_window(desk):
     """You took your time with six clicks, so doing them again takes a quarter of a minute. An end screen stays for ten seconds."""
     slowly = [[*OLD[0][:2], 0], *[[0.9, 0.9, 3]] * 3, *([*step[:2], 3] for step in OLD[1:])]
@@ -1310,6 +1401,27 @@ def test_play_again_does_not_wait_for_the_clicks_in_another_window(desk):
     _until(desk, runner, lambda: picks.plays and ends.screen != "end")
     assert ends.screen != "lobby"
     assert picks.plays == [OLDER] and len(_clicks(picks)) == 6
+
+
+def test_begins_with_the_clicks_that_work(desk):
+    """Trying the others first takes two minutes. After two matches it knows better, until you pick a night yourself."""
+    game, runner, wrong = _watched(desk, Picked(), vote_steps=OLD[:1], steps_before=OLD)
+    game.go("choose")
+    waits = []
+    for n in range(1, 5):
+        _until(desk, runner, lambda: game.screen == "choose", 100)
+        began = desk.clock.now
+        _until(desk, runner, lambda: len(game.plays) == n, 200)
+        waits.append(desk.clock.now - began)
+    assert min(waits[:2]) > 60 and max(waits[2:]) < 15
+    _until(desk, runner, lambda: game.screen == "loading", 100)
+    runner.toggle()
+    _until(desk, runner, lambda: game.screen == "choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 2), ("night", 3), "vote")
+    runner.toggle()
+    _until(desk, runner, lambda: len(game.plays) == 7, 300)
+    assert game.plays == [OLDER] * 4 + [{"game": 2, "night": 3, "level": "Easy"}] * 3
 
 
 def _take_over(desk, runner, game, when):

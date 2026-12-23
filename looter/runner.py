@@ -52,7 +52,8 @@ class Runner(threading.Thread):
                 if hwnd not in self.bots:
                     taken = {b.number for b in self.bots.values()}
                     number = next(n for n in itertools.count(1) if n not in taken)
-                    self.bots[hwnd] = Bot(w, self.cfg, self.log, number)
+                    b = self.bots[hwnd] = Bot(w, self.cfg, self.log, number)
+                    b.hurry = lambda b=b: self._others_need(b)
                     if len(wins) == 1 or self.cfg.get("all_windows"):
                         self.chosen.add(hwnd)
             for b in self.bots.values():
@@ -136,8 +137,8 @@ class Runner(threading.Thread):
         return max(0.15 if self.running else 0.5, 3 * self.looking - self.working)
 
     def turn(self):
-        """A look at every window, then the mouse for the one that has waited longest for it. An end screen goes first: it
-        is only there for ten seconds."""
+        """A look at every window, then the mouse for the one that has waited longest for it. End screens go first, all of
+        them: they are only there for ten seconds."""
         if time.monotonic() - self.found_at > 5:
             self.refresh()
         with self.lock:
@@ -158,21 +159,25 @@ class Runner(threading.Thread):
         self.looking, self.working = time.monotonic() - began, 0.0
         if not self.running or self.hands.user_active():
             return
-        now = time.monotonic()
+        began = now = time.monotonic()
         ready = [b for b in playing if b.win.hwnd in self.chosen and b.wants_hands(now)]
-        if not ready:
-            return
-        b = min(ready, key=lambda b: (b.screen != "end", self.last_act.get(b.win.hwnd, 0)))
-        self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
-        try:
-            b.act(self.hands, now)
-        except HandsOff:                               # it goes on from there later
-            pass
-        except Exception as ex:
-            self.failed("step", ex, b)
-            b.next_at = time.monotonic() + 2
-        self.acting = None
-        self.working = time.monotonic() - now
+        ready.sort(key=lambda b: (b.screen != "end", self.last_act.get(b.win.hwnd, 0)))
+        for b in [b for b in ready if b.screen == "end"] or ready[:1]:
+            now = time.monotonic()
+            self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
+            try:
+                b.act(self.hands, now)
+            except HandsOff:                           # it goes on from there later
+                pass
+            except Exception as ex:
+                self.failed("step", ex, b)
+                b.next_at = time.monotonic() + 2
+            self.acting = None
+        self.working = time.monotonic() - began
+
+    def _others_need(self, b):
+        """Whether the mouse is needed in another window right now."""
+        return any(o is not b and o.win.hwnd in self.chosen and o.cannot_wait() for o in list(self.bots.values()))
 
     # ---- what goes wrong
     def _check(self, b):

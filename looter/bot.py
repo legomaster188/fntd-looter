@@ -40,6 +40,7 @@ SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alo
 SLOT_COOL_MAX_S = 300.0
 MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
 BLIND_TRIES = 3                         # clicks on spots whose preview tint could not be read
+HURRY_S = 2.0                           # how often it looks at the other windows while it searches a spot
 FULL_GREEN, FULL = 2, 5                 # times in a row a unit finds no place before it counts as being at its limit
 MAX_LEVEL = 4                           # every unit in the game has three upgrades
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
@@ -154,9 +155,11 @@ class Bot:
         self.who = None                            # whose that was: "you", "it", or nobody's yet since the page is there
         self.learned = None                        # how you have just picked a night
         self.in_vain = 0                           # how often all the clicks it knows by now didn't pick one on this page
+        self.others_did, self.turned = 0, None     # matches in a row that took the other clicks, and the ones it turned round
         self.row = 0                               # clicks since it began with those
         self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
+        self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
         self.speed_at = self.vote_at = self.open_at = 0.0
@@ -276,6 +279,10 @@ class Bot:
             self.learned, self.in_vain = self.clicks[:], 0
             if self.picker is not None and self.picker.failed:              # it goes by your clicks from now on
                 self.gave_up, self.again_at = self.picker.want, math.inf
+        elif self.who == "it" and self.screen == "votes" and self.picker is None:
+            self.others_did = self.others_did + 1 if self.in_vain // 2 % 2 else 0
+            if self.others_did == 2:
+                self.others_did, self.turned = 0, self._both() if self.turned != self._both() else None
         if self.picker is not None:
             self.asked = self.picker.want if self.picker.voted else None
             self.before, self.picker = self.picker, None
@@ -372,7 +379,7 @@ class Bot:
             elif not self.reconnects and waited >= RECONNECT_S:
                 self.say_once("later", "couldn't reconnect, so from now on it tries again every 5 minutes")
             return self._reconnect if not why and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
-        if s == "end" and now - self.yes_at >= YES_AGAIN_S[yes_state(self.frame)]:
+        if s == "end" and self._needs_yes(self.frame, now):
             todo = self._end
         elif s == "choose" and self.picks_itself():
             todo = self._pick(now) if now >= self.vote_at else None
@@ -477,6 +484,14 @@ class Bot:
             self.log(self.name, f"lost the connection (error {self.hits['number']}), pressed Reconnect")
         self.reconnects, self.reconnect_at = max(0, self.reconnects - 1), now
 
+    def _needs_yes(self, img, now):
+        return now - self.yes_at >= YES_AGAIN_S[yes_state(img)]
+
+    def cannot_wait(self):
+        """Whether an end screen has come up since the last look, or its YES is still to be pressed."""
+        img = system.grab(self.win)
+        return img is not None and classify(img, self.T)[0] == "end" and self._needs_yes(img, time.monotonic())
+
     def _end(self, hands, now):
         if self.uncounted:                             # once per match, also when Play Again needs a second click
             self.uncounted = False
@@ -523,9 +538,13 @@ class Bot:
             if not self.picker.voted:
                 self.clicks.append([round(at[0] / w, 4), round(at[1] / h, 4), 1.5])
 
-    def _ways(self):
-        """How you picked your last night, and the one before that."""
+    def _both(self):
         return [steps for steps in (self.cfg.get("vote_steps"), self.cfg.get("steps_before")) if steps]
+
+    def _ways(self):
+        """How you picked your last night, and the one before that. The other way round if that was needed twice in a row."""
+        ways = self._both()
+        return ways[::-1] if ways == self.turned else ways
 
     def _steps(self):
         """The clicks to go by. The last ones may not pick a night at all: somebody else could have voted while you were at it,
@@ -687,13 +706,20 @@ class Bot:
         before = system.grab(self.win)
         hands.key(slot.key)
         time.sleep(0.3)
-        red, blind, green = [], 0, False
+        red, blind, green, asked = [], 0, False, began
         for p in spots:
+            if time.monotonic() - asked >= HURRY_S:
+                if self.hurry():
+                    return hands.key("Q")
+                asked = time.monotonic()
             x, y = px(p)
             self._move(hands, x, y)
             time.sleep(0.18)
             after = system.grab(self.win)
             v = preview_verdict(before, after, x, y, int(45 * s)) if before is not None and after is not None else None
+            fresh = self.money.read(after) if after is not None else None
+            if after is not None and (fresh is None or v != "red") and self._is_over(after):
+                return hands.key("Q")
             if v is None and blind == BLIND_TRIES:
                 break
             slot.tried[p] += 1
@@ -707,7 +733,6 @@ class Bot:
                 if self.tints:
                     continue
             green = v == "green"
-            fresh = self.money.read(after) if after is not None else None
             money = money if fresh is None else fresh
             hands.click()
             cost = self._paid(money, 0.8)
@@ -733,6 +758,12 @@ class Bot:
             slot.capped = True
             self.log(self.name, f"slot {slot.key} is at its limit for this match")
         self.next_at = now + 0.4
+
+    def _is_over(self, img):
+        """Whether the match has ended meanwhile, or something is in front of it. There are other buttons to hit then. A match
+        it can't make out for a moment is "loading", and it goes on there."""
+        screen, hits = classify(img, self.T)
+        return screen not in ("match", "loading") or "popup" in hits
 
     def _upgrade(self, hands, u, money, now):
         self.match.turn = "place"
