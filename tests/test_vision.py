@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
-                           preview_verdict, sell_button)
+                           preview_verdict, sell_button, white_text)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
@@ -177,6 +177,62 @@ def test_preview_verdict_tints():
     assert preview_verdict(before, green, 640, 360, 50) == "green"
     assert preview_verdict(before, red, 640, 360, 50) == "red"
     assert preview_verdict(before, before, 640, 360, 50) is None
+
+
+def _snow(img, rng, flakes, size=4):
+    """White flakes in front of the picture, somewhere else each time."""
+    h, w = img.shape[:2]
+    for x, y, r, a in zip(rng.integers(0, w, flakes), rng.integers(0, h, flakes), rng.uniform(1, size, flakes), rng.uniform(0.5, 1, flakes)):
+        spot = img[max(0, y - round(r)):y + round(r) + 1, max(0, x - round(r)):x + round(r) + 1]
+        spot[:] = (spot * (1 - a) + 255 * a).astype(np.uint8)
+    return img
+
+
+def test_a_preview_on_snow():
+    """The floors of the Christmas maps are white, and flakes fall in front of them."""
+    rng = np.random.default_rng(1)
+    before = rng.integers(225, 256, (720, 1280, 3)).astype(np.uint8)
+    for name, colour in (("green", (0, 255, 0)), ("red", (0, 0, 255)), (None, None)):
+        after = before.copy()
+        if name:
+            after[300:420, 580:700] = (0.6 * after[300:420, 580:700] + 0.4 * np.array(colour)).astype(np.uint8)
+        assert preview_verdict(_snow(before.copy(), rng, 1500), _snow(after, rng, 1500), 640, 360, 50) == name
+
+
+@pytest.mark.parametrize("path", FRAMES, ids=lambda p: p.stem)
+def test_reads_the_wave_and_the_money_in_front_of_snow(path):
+    """Everything white but the bar between the two, and the letters with their black outline."""
+    frame = cv2.imread(str(path))
+    others = [(816, 638), (1000, 700), (1600, 900), (1920, 1080)] if frame.shape[1] == 1280 else []
+    for w, h in (frame.shape[1::-1], *others):
+        img = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA if w < 1280 else cv2.INTER_LINEAR)
+        wave, money = waves.read(img), reader.read(img)
+        text = cv2.bitwise_or(white_text(img), green_text(img))
+        dark = cv2.dilate(text, np.ones((3, 3), np.uint8), iterations=-(-h // 240)) == 0
+        dark[int(0.148 * h):int(0.205 * h), int(0.28 * w):int(0.72 * w)] = False
+        img[dark] = 250
+        assert (waves.read(img), reader.read(img)) == (wave, money), (w, h)
+
+
+@pytest.mark.parametrize("flakes", [0, 400, 800, 1500])
+def test_finds_the_path_in_falling_snow(flakes):
+    rng, heat = np.random.default_rng(1), PathHeat()
+    base = cv2.imread(str(SCREENS / "match_night_15x.jpg"))
+    for t in range(40):
+        f = base.copy()
+        for k in range(6):                                  # enemies walking along y = 0.7
+            x = 250 + (t * 17 + k * 125) % 750
+            f[476:532, x - 14:x + 14] = 40, 90, 160
+        heat.add(_snow(f, rng, flakes))
+    assert heat.score(0.5, 0.7) > 1.3 * heat.score(0.5, 0.15) > 0 or heat.score(0.5, 0.7) > 0 == heat.score(0.5, 0.15)
+
+
+@pytest.mark.parametrize("far", [40, 120])
+def test_a_moving_camera_is_no_path(far):
+    base, heat = cv2.imread(str(SCREENS / "match_night_15x.jpg")), PathHeat()
+    for t in range(6):
+        heat.add(np.roll(base, t * far, axis=1))
+    assert heat.heat is None
 
 
 def test_path_heat_prefers_motion():

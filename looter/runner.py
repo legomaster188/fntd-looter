@@ -12,6 +12,7 @@ from . import config, system
 from .accounts import Names
 from .bot import Bot, same_map, MAP_MATCH
 from .inputs import Hands, HandsOff
+from .picker import name_of
 
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 
@@ -114,6 +115,8 @@ class Runner(threading.Thread):
 
     def toggle(self):
         self.running = not self.running
+        for b in list(self.bots.values()):
+            b.gave_up = None                           # so that it tries the chosen night again
         self.log("", "stopped" if not self.running else "started" if self.chosen else
                  "started, but no account is switched on")
 
@@ -134,7 +137,8 @@ class Runner(threading.Thread):
         return max(0.15 if self.running else 0.5, 3 * self.looking - self.working)
 
     def turn(self):
-        """A look at every window, then the mouse for the one that has waited longest for it."""
+        """A look at every window, then the mouse for the one that has waited longest for it. An end screen goes first: it
+        is only there for ten seconds."""
         if time.monotonic() - self.found_at > 5:
             self.refresh()
         with self.lock:
@@ -159,7 +163,7 @@ class Runner(threading.Thread):
         ready = [b for b in playing if b.win.hwnd in self.chosen and b.wants_hands(now)]
         if not ready:
             return
-        b = min(ready, key=lambda b: self.last_act.get(b.win.hwnd, 0))
+        b = min(ready, key=lambda b: (b.screen != "end", self.last_act.get(b.win.hwnd, 0)))
         self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
         try:
             b.act(self.hands, now)
@@ -211,17 +215,18 @@ class Runner(threading.Thread):
             b.picked, b.picked_at = [], now
         if b.picked is not None:
             b.picked.append([*at, round(now - b.picked_at, 1)])
-            b.picked_at, b.vote_at = now, now + 60     # you are at it, so it leaves this window alone
+            b.picked_at, b.vote_at, b.by_hand = now, now + 60, True    # you are at it, so it leaves this window alone
 
     def _remember(self, b):
         """Once the votes show up, the clicks that led there are how a night is picked from now on."""
         if b.screen in ("votes", "match", "lobby", "end"):
             cfg = b.own if b.own.get("own") else self.cfg
-            if b.picked and b.screen in ("votes", "match") and b.picked != cfg["vote_steps"]:
+            if b.picked and b.by_hand and b.screen in ("votes", "match") and b.picked != cfg["vote_steps"]:
                 cfg["vote_steps"] = b.picked
-                self.log(b.name, "remembered the night you picked: after Play Again it picks the same")
+                self.log(b.name, f"after Play Again it picks {name_of(cfg['night'])}" if b.picks_itself() else
+                         "remembered the night you picked: after Play Again it picks the same")
                 config.save(self.cfg)
-            b.picked = None
+            b.picked, b.by_hand = None, False
 
     # ---- F6 / F7: marking
     def _fg_bot(self):

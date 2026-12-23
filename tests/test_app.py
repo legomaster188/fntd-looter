@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, reports, runner as runmod, updates  # noqa: E402
+from looter import bot as botmod, config, picker, reports, runner as runmod, updates  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -127,7 +127,10 @@ def test_every_setting_has_a_control_and_is_kept(desk):
     assert {k: json.loads(config.FILE.read_text())[k] for k in before} == {k: not v for k, v in before.items()}
     w.controls["slot 6"].press()
     w.controls["slot 1"].press()
-    assert w.cfg["slots"] == ["2", "3", "4", "5", "6"]
+    assert w.cfg["slots"] == ["2", "3", "4", "5", "6"] and w.cfg["endless_slots"] == ["1", "2", "3", "4", "5"]
+    w.controls["endless slot 2"].press()
+    assert w.cfg["endless_slots"] == ["1", "3", "4", "5"] and not w.controls["endless slot 2"].on
+    assert w.cfg["slots"] == ["2", "3", "4", "5", "6"] and w.controls["slot 2"].on
 
 
 def test_endless_wave_can_be_changed_and_switched_off(desk):
@@ -240,6 +243,10 @@ def test_a_row_shows_who_has_the_mouse_and_who_needs_you(desk, monkeypatch):
     w.runner.bots[7].screen = "hidden"
     w.refresh()
     assert [(r.alarm, r.busy) for r in w.accounts.values()] == [(True, False), (False, True)]
+    w.runner.bots[7].screen = "error"
+    monkeypatch.setattr(botmod.Bot, "state", lambda b: "Disconnected" if b.number == 1 else "In a match")
+    w.refresh()
+    assert w.accounts[7].alarm
     w.runner.chosen = {8}                                       # one that doesn't play needs nobody
     w.refresh()
     assert not w.accounts[7].alarm
@@ -325,12 +332,83 @@ def test_log_and_last_line(desk):
     assert "placed a unit" in w.line.cget("text")
 
 
-def test_says_who_picks_the_night(desk):
+def test_says_which_night_is_next(desk):
     w = desk.window
-    assert "pick one yourself" in w.options.marks.cget("text")
+    row = w.controls["night to play"]
+    assert row.below == "You pick one in the game"
     w.cfg["vote_steps"] = [[0.5, 0.5]] * 4
     w.refresh()
-    assert "you picked last" in w.options.marks.cget("text")
+    assert row.below == "The one you picked last"
+    w.cfg["night"] = {"game": 2, "night": 4, "level": "Nightmare"}
+    w.refresh()
+    assert row.below == "Game 2, Night 4, Nightmare"
+    assert row.itemcget(row.second, "text") == row.below, "all of it has room"
+
+
+def test_a_night_can_be_chosen(desk):
+    w = desk.window
+    kept = lambda: json.loads(config.FILE.read_text())["night"]  # noqa: E731
+    w.show("Settings")
+    w.controls["night to play"].press()
+    on = w.night.controls
+    assert w.page == "Night to play" and "Night to play" in w.back.text
+    assert not on["pick"].on and not w.night.choice.winfo_manager()
+    on["pick"].press()
+    assert on["pick"].on and w.night.choice.winfo_manager() and kept() == {"game": 1, "night": 1, "level": "Easy"}
+    for name in ("game 2", "night 4", "Nightmare"):
+        on[name].press()
+    assert w.cfg["night"] == kept() == {"game": 2, "night": 4, "level": "Nightmare"}
+    assert {name for name, control in on.items() if control.on} == {"pick", "game 2", "night 4", "Nightmare"}
+    on["pick"].press()
+    assert kept() is None and not w.night.choice.winfo_manager()
+    on["pick"].press()
+    assert kept() == {"game": 2, "night": 4, "level": "Nightmare"}, "it is still the one from before"
+    w.back.press()
+    assert w.page == "Settings"
+    w.back.press()
+    assert w.page == "Home"
+
+
+def test_every_night_of_the_game_can_be_chosen(desk):
+    w = desk.window
+    w.controls["night to play"].press()
+    w.night.controls["pick"].press()
+    for n in range(1, 7):
+        w.night.controls[f"night {n}"].press()
+        assert w.cfg["night"]["night"] == n
+    for level in picker.LEVELS:
+        w.night.controls[level].press()
+        assert w.cfg["night"]["level"] == level
+
+
+def test_an_account_can_have_its_own_night(desk):
+    desk.open = [7]
+    desk.sign_in(7, "Kiki_77")
+    desk.look()
+    w = desk.window
+    w.accounts[7].clicked(10)
+    w.own.press()
+    w.own_options.controls["night to play"].press()
+    w.night.controls["pick"].press(), w.night.controls["night 3"].press()
+    desk.look()
+    assert w.page == "Night to play" and w.cfg["night"] is None
+    assert w.runner.bots[7].cfg["night"] == {"game": 1, "night": 3, "level": "Easy"}
+    w.back.press()
+    assert w.page == "Account" and "Kiki_77" in w.back.text
+    assert w.own_options.controls["night to play"].below == "Game 1, Night 3, Easy"
+    w.own_options.controls["night to play"].press()
+    desk.open = []                                                  # its window closes meanwhile
+    desk.look()
+    assert w.page == "Home"
+
+
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])
+def test_six_buttons_fit_next_to_each_other(desk, monkeypatch, scale):
+    monkeypatch.setattr(app.ui, "S", scale)
+    for page in (app.Options(desk.window, None, None, None), app.Night(desk.window, None, None)):
+        page.update_idletasks()
+        assert 0.97 * 200 * scale < page.winfo_reqwidth() <= round(200 * scale)
+        page.destroy()
 
 
 def test_every_page_opens(desk):

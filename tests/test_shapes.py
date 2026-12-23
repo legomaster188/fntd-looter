@@ -4,13 +4,14 @@ import sys
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import bot as B  # noqa: E402
-from looter.vision import Templates  # noqa: E402
+from looter.vision import Templates, yes_state  # noqa: E402
 
 T = Templates()
 SHAPES = pytest.mark.parametrize("size", shapes.WINDOWS, ids=lambda s: "%dx%d" % s)
@@ -29,6 +30,16 @@ def test_the_end_screen(size, won):
         screen, hits = B.classify(shapes.end(*size, how, won=won), T)
         assert screen == "end" and _at_yes(hits["yes"], size), how
         assert ("you_lost" in hits) is not won, how
+
+
+@SHAPES
+def test_whether_yes_was_pressed(size):
+    """It is lit up then, and Back To Lobby is dim. Before that it is the other way round, and on Endless both stay dim."""
+    for pressed, state in ((True, "pressed"), (False, "waiting"), (None, "dim")):
+        img = shapes.end(*size, pressed=pressed)
+        assert yes_state(img) == state
+        assert B.classify(img, T)[0] == "end", pressed
+    assert yes_state(shapes.match(cv2.imread(str(ROOT / "tests/screens/match_night_15x.jpg")), *size, None)) == "dim"
 
 
 @pytest.mark.parametrize("missing", ["title", "again", "yes"])
@@ -55,18 +66,69 @@ def test_nothing_else_is_taken_for_them(path):
         assert B.classify(cv2.resize(img, size, interpolation=cv2.INTER_AREA), T)[0] not in ("end", "choose", "votes"), size
 
 
+def _x_of(size, height, scale):
+    """Where the X of a pop-up is: 42 from its left edge and 24 from its top."""
+    return size[0] / 2 - (200 - 42) * scale, height + 24 * scale
+
+
+NIGHT = cv2.imread(str(ROOT / "tests" / "screens" / "match_night_15x.jpg"))
+
+
 @SHAPES
-def test_the_popup_has_the_same_size_in_every_window(size):
-    match = cv2.resize(cv2.imread(str(ROOT / "tests" / "screens" / "match_night_15x.jpg")), size)
-    assert "join_event" not in B.classify(match, T)[1]
-    for scale in (1, 1.25, 1.5):                                    # Windows can show everything bigger
+def test_robloxs_popups_have_the_same_size_in_every_window(size):
+    match = cv2.resize(NIGHT, size)
+    assert "popup" not in B.classify(match, T)[1]
+    for scale in (1, 1.25, 1.5, 2):                                 # Windows can show everything bigger
         if 426 * scale < size[1]:
-            hit = B.classify(shapes.popup(match, size=scale), T)[1].get("join_event")
+            hit = B.classify(shapes.popup(match, size=scale), T)[1].get("popup")
             assert hit, scale
-            assert abs(hit.center[0] - size[0] / 2) < 8 and abs(hit.scale - scale) < 0.1, scale
+            x, y = _x_of(size, max((size[1] + 58) / 2, 213 * scale) - 211 * scale, scale)
+            assert abs(hit.center[0] - x) < 5 * scale and abs(hit.center[1] - y) < 6 * scale, scale
+        for height in (220, 300, 520):                              # not only the one about an event
+            if height * scale < size[1] and 400 * scale < size[0]:
+                hit = B.classify(shapes.prompt(match, height=height, size=scale), T)[1].get("popup")
+                x, y = _x_of(size, size[1] / 2 - height * scale / 2, scale)
+                assert hit and abs(hit.center[0] - x) < 5 * scale and abs(hit.center[1] - y) < 6 * scale, (scale, height)
 
 
-def test_the_popup_in_a_real_small_window():
-    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_2dd06fa.png"))
-    hit = B.classify(img, T)[1]["join_event"]
-    assert abs(hit.center[0] - 400) < 5 and abs(hit.scale - 1) < 0.05
+@pytest.mark.parametrize("path", sorted((ROOT / "tests" / "frames").glob("*.png")), ids=lambda p: p.stem)
+def test_the_popup_in_real_windows(path):
+    """Most of them had Roblox's Join Event in front, one of them in a window of 800 x 599."""
+    img = cv2.imread(str(path))
+    hit = B.classify(img, T)[1].get("popup")
+    if path.stem in ("match_21d051a", "match_5f0708", "match_e10b9e"):
+        assert hit is None
+    else:
+        assert abs(hit.center[0] - (img.shape[1] / 2 - 158)) < 3 and abs(hit.center[1] - (215 if img.shape[0] == 599 else 202)) < 3
+
+
+@SHAPES
+@pytest.mark.parametrize("number", [278, 529, 267, 273, 268, 277, 279, 264, 103])
+def test_robloxs_error_box(size, number):
+    for scale in (1, 1.25, 1.5, 2):
+        if 400 * scale < size[0] and 250 * scale < size[1]:
+            for behind in (NIGHT, np.zeros_like(NIGHT)):
+                screen, hits = B.classify(shapes.error(cv2.resize(behind, size), number, scale), T)
+                assert screen == "error" and hits["number"] == number, scale
+                if number == 267:                                  # it has only an OK
+                    assert hits["button"] is None
+                    continue
+                x, y = hits["button"].center
+                assert abs(x - size[0] / 2 - 93 * scale) < 6 * scale and abs(y - size[1] / 2 - 87 * scale) < 6 * scale, scale
+
+
+@SHAPES
+def test_never_presses_the_button_that_buys_something(size):
+    for scale in (1, 1.25, 1.5, 2):
+        if 400 * scale < size[0] and 250 * scale < size[1]:
+            screen, hits = B.classify(shapes.purchase(cv2.resize(NIGHT, size), scale), T)
+            assert screen != "error" and "popup" not in hits and "button" not in hits
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / "tests" / "screens").glob("*.jpg")), ids=lambda p: p.stem)
+def test_nothing_else_is_taken_for_robloxs_boxes(path):
+    img = cv2.imread(str(path))
+    for size in shapes.WINDOWS[::4] + [(1280, 720)]:
+        screen, hits = B.classify(cv2.resize(img, size, interpolation=cv2.INTER_AREA), T)
+        assert screen != "error", size
+        assert "popup" not in hits or path.stem == "match_popup_over_end", size

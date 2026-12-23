@@ -3,7 +3,7 @@
 A screen-reading macro for **Five Nights TD Legacy** (Roblox). It only looks at the Roblox window
 and uses the mouse and keyboard like a player: no memory reading, no injected scripts.
 
-<img src="docs/sidebar.png" alt="The sidebar with three accounts, and the settings of one of them" width="516">
+<img src="docs/sidebar.png" alt="The sidebar with three accounts, the settings of one of them, and the page where a night is chosen" width="800">
 
 ## Download
 
@@ -25,14 +25,16 @@ It isn't signed, so your computer asks once before it runs:
 2. Switch on the accounts that should play. If there is only one, it is on already.
 3. Walk into an elevator, pick a night and its difficulty, or Endless, and press **F1** (hold **fn** on a Mac).
    It remembers what you clicked and picks the same after Play Again. To change it, stop it and pick another.
+   Or choose game, night and difficulty under Settings, **Night to play**: then it picks that one by itself.
 
 It then, every match:
-- closes Roblox's "Join Event" pop-up and turns on 1.5x speed
+- closes Roblox's pop-ups and turns on 1.5x speed
 - watches where enemies walk, then places units on the free spots nearest that path, only clicking where the unit's
   range preview turns green
 - reads what each unit costs, so you can leave all of them switched on
 - after 6 units, takes turns placing and upgrading, until every unit is at level 4
 - presses **Play Again? YES** at the end, wins or losses
+- presses **Reconnect** when the connection was lost, unless you opened the account somewhere else
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (you can change it) it sells
 every unit, the run ends and the next one starts. It never sells at any other time, and never presses Back To Lobby or
@@ -45,8 +47,8 @@ Your mouse wins: move it and the macro waits 5 seconds.
 - Roblox allows one window at a time. The app lifts that (the switch **Several Roblox windows** in Settings), so you
   can open one for each account. If a second window still won't open, close every Roblox window and its icon near the
   clock, then open them again. Roblox doesn't support this, so it is at your own risk.
-- Click an account's name to give it settings of its own: which slots, upgrades, speed, the Endless wave and the
-  night to pick. It remembers them, and whether the account plays.
+- Click an account's name to give it settings of its own: the night to play, which slots for nights and for Endless,
+  upgrades, speed and the Endless wave. It remembers them, and whether the account plays.
 - The names come from the log file Roblox keeps for each window. They stay on your computer. A window without such a file
   is called Account 1, 2 and so on.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
@@ -66,6 +68,8 @@ On a Mac, hold fn with these.
 
 - The screen reading is tested on real pictures of the game, and both apps play whole nights on clean Windows and Mac
   computers, but there only against a stand-in for Roblox. In the real game **one tester** has used it so far.
+- Choosing a night in the app is new. It has only been tried on a page put together from what is known about the real one. If
+  it can't find its way there, it says so, and you pick the night yourself as before.
 - In the lobby it does nothing: walking to an elevator is up to you.
 - Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
 - On Windows it updates itself: a newer version is downloaded from this page, tried out, and goes in the next time you open

@@ -232,6 +232,25 @@ class Switch(Control):
         self.itemconfigure(self.second, fill=amber or DIM)
 
 
+class Link(Control):
+    """A line that opens a page: what it is about, and dimmer below it what is chosen there."""
+
+    def __init__(self, parent, text, command, w, h=44, **more):
+        super().__init__(parent, w, h, command, **more)
+        self.text, self.below, self.room = text, "", px(w) - px(20)
+        self.label = self.create_text(0, px(h) // 2 - px(9), anchor="w", font=font(13))
+        self.second = self.create_text(0, px(h) // 2 + px(9), anchor="w", font=font(12), fill=DIM)
+        self.arrow = self.create_text(px(w), px(h) // 2, anchor="e", font=font(15), text="›")
+        self.draw()
+
+    def draw(self):
+        light = self.over or self.focused
+        fit(self, self.label, self.text, self.room)
+        fit(self, self.second, self.below, self.room)
+        self.itemconfigure(self.label, fill=TINT_TEXT if light else TEXT)
+        self.itemconfigure(self.arrow, fill=TINT_TEXT if light else DIM)
+
+
 class Column(tk.Canvas):
     """Controls under each other, in `inside`. If they don't all fit, the wheel scrolls them."""
 

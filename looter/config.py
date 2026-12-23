@@ -22,7 +22,7 @@ def home():
 
 HOME = home()
 FILE = HOME / "settings.json"
-DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "upgrade": True, "speed": True,
+DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3", "4", "5"], "upgrade": True, "speed": True,
             "endless_end": 150,              # the Endless wave to sell everything at and start over, 0 for never
             "several": True,                 # keep Roblox's one-window lock open
             "all_windows": False,            # windows opened later play too
@@ -31,17 +31,23 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "upgrade": True, "speed": True,
             "copy": "",                      # a random number, so that reports from this copy can be told from others
             "update_got": "",                # the version that was downloaded last
             "update_tried": "",              # the version that was put in last. If another one runs, that went wrong
+            "night": None,                   # the one to pick: {"game": 1, "night": 1, "level": "Easy"}. None: as you did last
             "vote_steps": [], "maps": [],
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those}
-PER_ACCOUNT = ("slots", "upgrade", "speed", "endless_end", "vote_steps")     # what those can be
+PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps")     # what those can be
 
 
 def load():
     cfg = copy.deepcopy(DEFAULTS)
     if FILE.exists():
         try:
-            cfg.update(json.loads(FILE.read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError):
+            kept = json.loads(FILE.read_text(encoding="utf-8"))
+            for one in (kept, *kept.get("accounts", {}).values()):
+                if "slots" in one:                       # before 2.0.4 there was one choice for nights and Endless
+                    one.setdefault("endless_slots", one["slots"][:])
+                    one.setdefault("night", None)
+            cfg.update(kept)
+        except (OSError, ValueError, TypeError, AttributeError):
             pass
     return cfg
 

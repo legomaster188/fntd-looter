@@ -41,7 +41,7 @@ def test_speed_reads_1x():
 
 def test_popup_found_over_end_screen():
     _, hits = B.classify(cv2.imread(str(ROOT / "tests" / "screens" / "match_popup_over_end.jpg")), T)
-    assert "join_event" in hits
+    assert "popup" in hits
 
 
 def test_map_signature_tells_maps_apart():
@@ -283,6 +283,37 @@ def test_a_unit_that_never_opens_is_tried_less_and_less(monkeypatch):
     assert 6 <= hands.focused <= 40
 
 
+class Carded(Placed):
+    """The same, and you see the card of the unit that is open."""
+
+    def frame(self):
+        img = self.base.copy()
+        if self.open is not None:
+            x, y = self.bodies[self.open]
+            img[y - 70:y - 28, x - 40:x + 40] = EndlessWorld.CARD
+        return img
+
+
+@pytest.mark.parametrize("seen", [True, False], ids=["cards can be seen", "cards can't be seen"])
+def test_a_click_beside_a_unit_is_not_taken_for_too_little_money(monkeypatch, seen):
+    """There is enough for the upgrade, but not so much that this is certain. No card opened, so the click missed."""
+    world = (Carded if seen else Placed)(1300, [(768, 288), (960, 288 - 30)])
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    bot = B.Bot(FakeWin(), {"slots": [], "upgrade": True, "maps": []}, lambda *a: None)
+    bot.money.read = lambda img: world.money
+    first, second = B.Unit(0.6, 0.4, "1", last_cost=600), B.Unit(0.75, 0.4, "1", last_cost=600)
+    bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)), units=[first, second])
+    bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
+    hands = FakeHands(world)
+    bot._upgrade(hands, first, 1300, 0.0)
+    for t in range(2):
+        world.money = 1300
+        bot._upgrade(hands, second, 1300, 1.0 + t)
+    assert world.levels == ([2, 2] if seen else [2, 1])
+    assert second.short_at == (0 if seen else 1300)
+
+
 # ---------------------------------------------------------------- only taking the mouse when there is something to do
 
 def _nothing_to_do(bot, world):
@@ -426,11 +457,12 @@ def test_aims_higher_by_the_height_of_the_window(sim):
 def test_an_endless_run_is_counted_with_its_wave(watch):
     bot = watch("match_2770a74", "match_35208b0", "end_lost_1")
     hands = FakeHands(World(0))
-    assert turn(bot, hands, 0.0) and turn(bot, hands, 10.0)
+    assert turn(bot, hands, 0.0) and not turn(bot, hands, 10.0)         # YES is lit up on that picture
+    assert turn(bot, hands, 40.0)                                       # but if that goes on for too long, it tries again
     assert (bot.stats["runs"], bot.stats["best_wave"]) == (1, 150)
     assert (bot.stats["wins"], bot.stats["losses"]) == (0, 0)           # every Endless run ends in a loss
     watch("match_21d051a", "end_lost_2")
-    assert turn(bot, hands, 20.0)
+    assert turn(bot, hands, 80.0)
     assert (bot.stats["runs"], bot.stats["best_wave"]) == (2, 150)
 
 

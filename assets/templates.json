@@ -53,22 +53,12 @@
   ],
   "threshold": 0.7
  },
- "join_event": {
-  "region": [
-   0.0,
-   0.02,
-   1.0,
-   0.5
-  ],
-  "threshold": 0.75,
-  "popup": true
- },
  "choose_game": {
   "region": [
-   0.22,
    0.2,
-   0.78,
-   0.35
+   0.1,
+   0.8,
+   0.52
   ],
   "threshold": 0.7
  },

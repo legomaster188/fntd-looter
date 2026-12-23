@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 SCREENS = Path(__file__).parent / "screens"
+BOXES = Path(__file__).parent / "boxes"                 # Roblox's own error messages, as they were on a screen
 W, H = 1280, 720
 YES = (470, 585, 618, 625)                      # its outline: x0, y0, x1, y1
 LOBBY = (662, 585, 810, 625)
@@ -56,7 +57,18 @@ def _sizes(w, h, how):
     return {"width": min(sx, 1.6 * sy), "height": min(sy, 1.6 * sx)}[how]
 
 
-def end(w, h, how="height", won=False, shown=("title", "again", "yes")):
+def buttons(img, pressed):
+    """YES and Back To Lobby on an end screen, both as bright as they are. The pictures show them after YES was pressed: it
+    is lit up and the other one is half as bright. pressed: False before that, None on Endless, where both stay dim."""
+    h, w = img.shape[:2]
+    out, light = img.copy(), {True: (1, 1), False: (0.5, 2), None: (0.5, 1)}[pressed]
+    for (x0, y0, x1, y1), much in zip((YES, LOBBY), light):
+        box = out[round((y0 - 6) / H * h):round((y1 + 6) / H * h), round((x0 - 6) / W * w):round((x1 + 6) / W * w)]
+        box[:] = np.clip(box * float(much), 0, 255)
+    return out
+
+
+def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=True):
     """The end screen in a w x h window. `how`: what holds the size of its texts back."""
     src = cv2.imread(str(SCREENS / "end_lost_1.jpg"))
     s, sx, sy = _sizes(w, h, how), w / W, h / H
@@ -79,29 +91,34 @@ def end(w, h, how="height", won=False, shown=("title", "again", "yes")):
         _outlined(out, LOBBY, (20, 20, 120))
         _text(out, src, (677, 598, 794, 613), min(sx, sy * 25 / 15))
     _text(out, src, (550, 652, 730, 670), s)
-    return out
+    return buttons(out, pressed) if "yes" in shown else out
 
 
-def choose(w, h, how="height"):
+def page(w, h):
+    """The page of the night picker keeps its shape. Where its middle is in a w x h window, and how big it is compared with
+    the one in a 1280x720 window: that is known from there and from a window as wide as those of 21:9 screens."""
+    size = min(w / 1280, h * 0.755 / 462)
+    return 0.5 * w, 0.638 * h - 0.213 * 462 * size, size
+
+
+def choose(w, h, how=None):
     """The first page of the night picker."""
-    src = cv2.imread(str(SCREENS / "choose_1.jpg"))
-    bare = src.copy()
-    bare[170:320, 415:860] = 0
-    out = cv2.resize(bare, (w, h), interpolation=cv2.INTER_AREA if w < W else cv2.INTER_LINEAR)
-    _text(out, src, (500, 182, 780, 214), _sizes(w, h, how))
-    _text(out, src, (558, 240, 706, 313), _sizes(w, h, how))
+    x, y, size = page(w, h)
+    out, src = np.zeros((h, w, 3), np.uint8), _bigger(cv2.imread(str(SCREENS / "choose_1.jpg"))[125:597, 150:1130], size)
+    _put(out, src, x / w, y / h)
     return out
 
 
-def votes(w, h, how="height"):
+def votes(w, h, how="height", src=None):
     """What everyone picked, before the night starts."""
-    src = cv2.imread(str(SCREENS / "votes_1.jpg"))
+    src = cv2.imread(str(SCREENS / "votes_1.jpg")) if src is None else src
+    texts = [(412, 96, 866, 134), (404, 658, 876, 682), (540, 256, 732, 292), (620, 334, 662, 388), (560, 428, 720, 458), (584, 476, 694, 510)]
     bare = src.copy()
-    bare[95:135, 410:865] = 0
-    bare[655:685, 400:880] = 0
+    for x0, y0, x1, y1 in texts:
+        bare[y0:y1, x0:x1] = src[y0, x0]
     out = cv2.resize(bare, (w, h), interpolation=cv2.INTER_AREA if w < W else cv2.INTER_LINEAR)
-    _text(out, src, (412, 96, 866, 134), _sizes(w, h, how))
-    _text(out, src, (404, 658, 876, 682), _sizes(w, h, how))
+    for text in texts:
+        _text(out, src, text, _sizes(w, h, how))
     return out
 
 
@@ -116,6 +133,46 @@ def match(img, w, h, counter, money=None):
         if place:
             ys, xs = place
             _text(out, img, (xs.start, ys.start, xs.stop, ys.stop), size)
+    return out
+
+
+def error(img, number=278, size=1.0):
+    """Roblox's own box when something went wrong: 400 x 250 pixels in the middle of a window of any size, over a darker
+    game. Three of them are real: 278 and 529 have a white button to go on with, 267 has only an OK."""
+    known = BOXES / f"error_{number}.png"
+    box = cv2.imread(str(known)) if known.exists() else None
+    if box is None:                                                 # another number, written over a real one
+        box, digits = cv2.imread(str(BOXES / "error_529.png")), cv2.imread(str(BOXES.parent.parent / "assets" / "error_digits.png"))
+        box[136:149, 229:254] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
+        for k, d in enumerate(map(int, str(number))):
+            place = box[136:149, 229 + round(8.26 * k):239 + round(8.26 * k)]
+            place[:] = np.maximum(place, digits[:13, 10 * d:10 * d + 10])
+    out = (img * 0.5).astype(np.uint8)
+    _put(out, _bigger(box, size), 0.5, 0.5)
+    return out
+
+
+def purchase(img, size=1.0):
+    """Roblox's question whether you want to buy something has the same look, and its white button buys it."""
+    box = cv2.imread(str(BOXES / "error_529.png"))
+    for y0, y1, text in ((12, 40, "Buy Item"), (90, 156, "Would you like to buy this for 199 Robux?")):
+        box[y0:y1, 25:375] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
+        cv2.putText(box, text, (45, y1 - 12), 0, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+    out = (img * 0.5).astype(np.uint8)
+    _put(out, _bigger(box, size), 0.5, 0.5)
+    return out
+
+
+def prompt(img, title="Join Community", height=300, size=1.0):
+    """Another one of Roblox's pop-ups: made like Join Event, but with something else in it."""
+    box = np.full((height, 400, 3), (48, 41, 39), np.uint8)
+    box[:50] = cv2.imread(str(SCREENS / "match_popup_over_end.jpg"))[178:228, 440:840]
+    box[8:42, 140:260] = (48, 41, 39)
+    cv2.putText(box, title, (130, 32), 0, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.rectangle(box, (24, 70), (120, 160), (200, 160, 40), -1)
+    cv2.rectangle(box, (24, height - 56), (376, height - 20), (255, 95, 51), -1)
+    out = img.copy()
+    _put(out, _bigger(box, size), 0.5, 0.5)
     return out
 
 

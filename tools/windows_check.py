@@ -5,7 +5,8 @@
 In that folder, last/ has the same two of the last public version.
 
 Opens a Roblox in a window of its usual size, then the exe, then a second Roblox in full screen. Picks a night there by
-hand, presses F1 and lets it play both accounts: a night, Play Again, and an Endless run that ends by selling everything.
+hand, while for the first one the night is chosen in the app. Then it presses F1 and lets it play both accounts: a night,
+Play Again, an Endless run that ends by selling everything, a lost connection, and the next night.
 Then this version comes out for somebody who has the last one: that has to get it by itself, and to be this one the next time it
 is opened. After it comes a version that doesn't run, which this one has to leave alone and report, and one that does. Then the
 same with the installed app, which is removed again in the end. What happened goes to windows-check/.
@@ -31,10 +32,12 @@ from PIL import ImageGrab
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import night_page  # noqa: E402
 import shapes  # noqa: E402
 from looter import __version__  # noqa: E402
 from looter.reports import ADDRESS  # noqa: E402
 from looter.updates import OLD, REPO, SETUP, SINGLE  # noqa: E402
+from looter.vision import roblox_box  # noqa: E402
 from mac_check import MONEY  # noqa: E402
 
 OUT = ROOT / "windows-check"
@@ -46,14 +49,15 @@ SMALL = (816, 638)                                       # Roblox's window when 
 NEWER, BROKEN = "9.9.9", "9.9.8"
 TAKES_REPORTS = ADDRESS.split("/")[2]
 HOSTS = Path(os.environ.get("windir", "")) / "System32" / "drivers" / "etc" / "hosts"
+CHOSEN = {"game": 2, "night": 4, "level": "Nightmare"}   # the night that one account has chosen in the app
 NIGHT = ((0.44, 0.35), (0.50, 0.45), (0.62, 0.50), (0.50, 0.62))      # the game, a night, its difficulty, Play
 u32 = ctypes.windll.user32
 checks = {}
 
 
-def pictures(folder, w, h, won):
+def pictures(folder, w, h, won, chosen):
     """The game's screens as they are in a window of that size, from saved pictures. The amounts of money are cut from other
-    real ones."""
+    real ones. chosen: the night that will be picked, None for the one that the person here picks by hand."""
     screens, frames = ROOT / "tests" / "screens", ROOT / "tests" / "frames"
     folder.mkdir(parents=True)
 
@@ -65,11 +69,30 @@ def pictures(folder, w, h, won):
         if amount is not None:
             shot[140:140 + amount.shape[0], 510:510 + amount.shape[1]] = amount
         save(name, shapes.match(shot, w, h, (slice(72, 100), slice(500, 780)), (slice(140, 190), slice(510, 770))))
-    end, page = shapes.end(w, h, won=won), cv2.imread(str(screens / "choose_1.jpg"))
-    save("choose", shapes.choose(w, h)), save("votes", shapes.votes(w, h)), save("end", end), save("popup", shapes.popup(end))
-    save("card", cv2.imread(str(frames / "match_17609d4.png"))[174:216, 850:930])
-    page[165:320, 400:880] = 0                       # the pages after the first one, without its title
-    save("page", cv2.resize(page, (w, h)))
+    end, places = shapes.end(w, h, won=won), {}
+    save("end", end), save("popup", shapes.popup(end)), save("card", cv2.imread(str(frames / "match_17609d4.png"))[174:216, 850:930])
+    if chosen:
+        page = night_page.Night(size=(w, h))
+        for i, name in enumerate((("game", chosen["game"]), "back", ("night", chosen["night"]), "vote")):
+            save(f"choose{i}", page.image())         # back from Easy is Nightmare
+            left, top, right, bottom = page.places[name]
+            places[f"pick{i}"] = left / w, top / h, right / w, bottom / h
+            page.click((left + right) / 2, (top + bottom) / 2)
+            page.now += 5
+        assert page.voted == chosen
+        save("votes", shapes.votes(w, h, src=night_page.votes(**chosen)))
+    else:
+        page = cv2.imread(str(screens / "choose_1.jpg"))
+        page[165:320, 400:880] = 0                   # the pages after the first one, without its title
+        for i, (x, y) in enumerate(NIGHT):
+            save(f"choose{i}", cv2.resize(page, (w, h)) if i else shapes.choose(w, h))
+            places[f"pick{i}"] = x - 0.03, y - 0.03, x + 0.03, y + 0.03
+        save("votes", shapes.votes(w, h))
+    error = shapes.error(cv2.resize(cv2.imread(str(screens / "lobby_1.jpg")), (w, h)), 277)
+    save("error", error)
+    button = roblox_box(error)[1]
+    places["reconnect"] = button.x / w, button.y / h, (button.x + button.w) / w, (button.y + button.h) / h
+    (folder / "clicks.txt").write_text("\n".join(f"{name} {' '.join(f'{v:.4f}' for v in at)}" for name, at in places.items()))
     match("slow", screens / "match_night_1x.jpg"), match("late", frames / "match_e10b9e.png")
     for name, path, times in (("match", screens / "match_night_15x.jpg", 9), ("early", frames / "match_21d051a.png", 3)):
         for i, money in enumerate(MONEY[:times]):
@@ -77,12 +100,12 @@ def pictures(folder, w, h, won):
 
 
 class Roblox:
-    def __init__(self, account, x=0, y=0, size=None, won=False):
+    def __init__(self, account, x=0, y=0, size=None, won=False, chosen=None):
         """Without a size it takes the whole screen."""
         w, h = size or (u32.GetSystemMetrics(0), u32.GetSystemMetrics(1))
         folder, self.journal = OUT / "pictures" / f"{w}x{h}", OUT / f"{account}.txt"
         if not folder.exists():
-            pictures(folder, w, h, won)
+            pictures(folder, w, h, won, chosen)
         self.process = subprocess.Popen([str(OUT / "RobloxPlayerBeta.exe"), str(folder), str(self.journal), account,
                                          *map(str, (x, y, *(size or (0, 0))))])
 
@@ -142,14 +165,15 @@ def close():
 
 
 def play(exe):
-    one = Roblox("Kiki_77", 20, 10, SMALL, won=True)
+    one = Roblox("Kiki_77", 20, 10, SMALL, won=True, chosen=CHOSEN)
     checks["the stand-in opens"] = wait(lambda: one.count("screen choose"), 30)
     clash = Roblox("Mo_12", 60, 60, SMALL)
     checks["without the app, a second Roblox closes"] = wait(lambda: not clash.runs(), 20) and one.runs()
     clash.journal.unlink()
 
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text('{"all_windows": true, "endless_end": 95}')              # two things you can click in the sidebar
+    SETTINGS.write_text(json.dumps({"all_windows": True, "endless_end": 95,      # things you can click in the sidebar
+                                    "accounts": {"Kiki_77": {"plays": True, "own": True, "night": CHOSEN}}}))
     began = time.monotonic()
     app = subprocess.Popen([str(exe)])
     checks["the exe opens"] = wait(window, 60)
@@ -171,7 +195,8 @@ def play(exe):
     press(F1)
     for name, until, seconds in (("2 night", lambda: any(r.count("upgraded") >= 3 for r in both), 90),
                                  ("3 endless", lambda: any(r.count("sold") for r in both), 150),
-                                 ("4 again", lambda: all(r.count("screen slow") >= 2 for r in both), 90)):
+                                 ("4 connection lost", lambda: any(r.count("screen error") for r in both), 90),
+                                 ("5 again", lambda: all(r.count("screen slow") >= 2 for r in both), 90)):
         there = wait(until, seconds)
         shot(name)
         if not there:                                 # it is stuck, so nothing after that will happen either
@@ -195,7 +220,11 @@ def play(exe):
         keys = {line for line in got if line.startswith("key")}
         until = lambda screen: got[:got.index(screen)] if screen in got else got
         night, endless = until("screen early"), got[len(until("screen early")):]
-        checks[f"{who}: picks the same night and difficulty by itself"] = got.count("screen votes") >= 2
+        picked = [line for line in got if line.startswith("click") and line.split()[-1] in ("choose", "page")]
+        checks[f"{who}: picks the night by itself, with no click too many"] = (
+            got.count("screen votes") >= 3 and len(picked) == 4 * got.count("screen votes"))
+        checks[f"{who}: reconnects with one click"] = got.count("screen error") == 1 == sum(
+            line.startswith("click") and line.endswith(" error") for line in got)
         checks[f"{who}: sets 1.5x speed"] = "screen match" in got
         checks[f"{who}: places two units"] = night.count("placed") == 2
         checks[f"{who}: upgrades both to level 4"] = night.count("upgraded") == 6
@@ -414,7 +443,7 @@ def main(folder):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 75 and all(checks.values())
+    return len(checks) == 77 and all(checks.values())
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
+import night_page  # noqa: E402
 from looter import bot as B  # noqa: E402
 from looter import config, inputs  # noqa: E402
 from looter import runner as R  # noqa: E402
@@ -153,13 +154,15 @@ class Game(Idle):
     PAGE_S = 0                  # how long the second page takes to come up
     WON = False                 # how its nights end
     END = {}                    # what else is special about its end screen
+    END_S = 10                  # a night's end screen goes away after this long: to the lobby, unless YES was pressed
+    DEAF = 0                    # so many clicks on YES get lost
 
     def __init__(self, mode, waves, seconds):
         super().__init__({"endless": "match_e10b9e", "night": "match_night_15x"}[mode])
         self.mode, self.seconds, self.cache = mode, seconds, {}
         self.waves = [(w, _shot(w)[self.COUNTER]) for w in waves]
         self.runs, self.units, self.sold, self.best, self.missed = 0, [], 0, 0, 0
-        self.screen, self.since = "match", None
+        self.screen, self.since, self.yes = "match", None, False
         self.new_match()
 
     def new_match(self):
@@ -169,7 +172,7 @@ class Game(Idle):
 
     # ---- time
     def go(self, screen):
-        self.screen, self.since = screen, self.clock.now
+        self.screen, self.since, self.yes, self.deaf = screen, self.clock.now, False, self.DEAF
         if screen == "match":
             self.new_match()
 
@@ -189,6 +192,9 @@ class Game(Idle):
                     self.go("end")
             elif gone > self.seconds * len(self.waves):
                 self.go("end")
+        elif self.screen == "end":
+            if gone > (self.END_S if self.mode == "night" else 2 if self.yes else 1e9):
+                self.go("teleport" if self.yes else "lobby")
         else:
             after = {"teleport": (4, "loading"), "loading": (6, "choose"), "votes": (8, "match")}.get(self.screen)
             if after and gone > after[0]:
@@ -203,7 +209,12 @@ class Game(Idle):
                     self.cache["page 2"] = _shot("choose_1").copy()
                     self.cache["page 2"][165:320, 400:880] = 0
                 return self.cache["page 2"]
-            return self.shot({"end": "end_lost_1", "teleport": "match_teleport_hud", "loading": "loading_waiting",
+            if self.screen == "end":
+                pressed = None if self.mode == "endless" else self.yes
+                if ("end", pressed) not in self.cache:
+                    self.cache["end", pressed] = shapes.buttons(self.shot("end_lost_1"), pressed)
+                return self.cache["end", pressed]
+            return self.shot({"teleport": "match_teleport_hud", "loading": "loading_waiting", "lobby": "lobby_1",
                               "choose": "choose_1", "votes": "votes_endless"}[self.screen])
         ok = self.holding and self.fits(*self.cursor) and "red" not in (
             self.full(self.holding) and self.AT_LIMIT, self.dear(self.holding) and self.TOO_DEAR)
@@ -237,7 +248,8 @@ class Game(Idle):
         if self.SIZE == (1280, 720) and not (self.screen == "end" and (self.WON or self.END)):
             return img
         if self.screen == "end":
-            own = lambda w, h: shapes.end(w, h, won=self.WON, **self.END)  # noqa: E731
+            pressed = None if self.mode == "endless" else self.yes
+            own = lambda w, h: shapes.end(w, h, won=self.WON, pressed=pressed, **self.END)  # noqa: E731
         elif self.screen == "choose" and self.voted or not own:
             own = lambda w, h: shapes.match(img, w, h, self.COUNTER)  # noqa: E731
         if ("fitted", id(img)) not in self.cache:
@@ -262,10 +274,12 @@ class Game(Idle):
     def on_click(self, x, y):
         super().on_click(x, y)
         if self.screen == "end":
-            if abs(x - 544) < 70 and abs(y - 605) < 18:
-                self.go("teleport")
-            else:
+            if not (abs(x - 544) < 70 and abs(y - 605) < 18):
                 self.missed += 1
+            elif self.deaf:
+                self.deaf -= 1
+            else:
+                self.yes = True
         elif self.screen == "choose":
             at = self.VOTES[self.voted]
             if abs(x - at[0]) < 20 and abs(y - at[1]) < 12 and self.clock.now >= self.page_at:
@@ -322,7 +336,8 @@ def desk(monkeypatch, once, tmp_path):
 
 def _runner(**settings):
     said = []
-    runner = R.Runner({**config.DEFAULTS, "vote_steps": [], "maps": [], "accounts": {}, "slots": ["1", "2"], **settings},
+    runner = R.Runner({**config.DEFAULTS, "vote_steps": [], "maps": [], "accounts": {}, "slots": ["1", "2"],
+                       "endless_slots": ["1", "2"], **settings},
                       lambda who, text: said.append((who, text)))
     runner.said = said
     return runner
@@ -527,7 +542,7 @@ def test_takes_as_long_as_you_did(desk):
         desk.you_click(runner, 1, x, y)
         desk.clock.sleep(2.2)
     runner.toggle()
-    _play(desk, runner, 75)
+    _play(desk, runner, 85)
     assert game.runs == 3                               # the night you picked, and the same once more
     runner.cfg["vote_steps"][1][2] = 600                # you had a coffee in between
     began = desk.clock.now
@@ -633,6 +648,15 @@ def test_each_account_plays_with_its_own_settings(desk):
     assert "1" in pressed[1] and "E" in pressed[1] and "2" not in pressed[1]
 
 
+def test_endless_has_slots_of_its_own(desk):
+    """A tester uses every unit on Endless, but not on a night."""
+    endless, night = desk.open(1, Game("endless", ENDLESS[:2], 200)), desk.open(2, Game("night", NIGHT, 200))
+    runner = _runner(all_windows=True, slots=["1"], endless_slots=["1", "2"])
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 60)
+    assert {u[2] for u in endless.units} == {"1", "2"} and {u[2] for u in night.units} == {"1"}
+
+
 @pytest.mark.parametrize("on", [True, False])
 def test_keeps_the_one_window_lock_open(desk, on):
     runner = _runner(several=on)
@@ -676,6 +700,32 @@ def test_plays_the_night_again_in_a_window_of_any_shape(desk, monkeypatch, size,
     over = game.runs - 2                                # the first one was there before anything was picked
     assert (stats["wins"], stats["losses"]) == ((over, 0) if won else (0, over))
     assert any("match started" in text and "%d x %d" % size in text for _, text in runner.said)
+
+
+@pytest.mark.parametrize("mode, waves, lost", [("night", NIGHT, 0), ("night", NIGHT, 3), ("endless", ENDLESS[:2], 0)],
+                         ids=["night", "clicks get lost", "endless"])
+def test_presses_yes_until_it_took_and_no_longer(desk, monkeypatch, mode, waves, lost):
+    """After a night there are ten seconds for it, and the game shows which of the two was pressed."""
+    monkeypatch.setattr(Game, "DEAF", lost)
+    game = desk.open(1, Game(mode, waves, seconds=5))
+    game.go("end")
+    runner = _runner(vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 12)
+    assert game.screen in ("teleport", "loading") and game.missed == 0
+    assert sum(e[0] == "click" for e in game.events) == lost + 1
+
+
+def test_the_end_of_a_night_comes_before_what_the_others_need(desk):
+    """Whoever isn't there within ten seconds is sent back to the lobby. Placing a unit can take a few of them."""
+    busy = [desk.open(hwnd, Game("night", NIGHT, seconds=4000)) for hwnd in (1, 2, 3, 4, 5)]
+    for game in busy:
+        game.CAP, game.PAYS, game.fits = 99, 3000, lambda x, y: False          # rich, and no spot is ever good enough
+    ends = desk.open(6, Game("night", NIGHT, seconds=8))
+    runner = _runner(all_windows=True, vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 240)
+    assert ends.runs >= 4 and ends.screen != "lobby"
 
 
 def test_an_end_screen_it_cannot_read(desk, monkeypatch):
@@ -729,6 +779,42 @@ def test_three_accounts_on_endless_and_a_night(desk):
     assert first["upgrades"] >= 18 and second["upgrades"] >= 18                   # six units, three upgrades each
     assert lobby.events == [] and yours.events == []
     assert not [text for _, text in runner.said if "failed" in text]
+
+
+def _speed_clicks(game):
+    return sum(what == "click" and abs(at[0] - 46) < 25 and abs(at[1] - 577) < 20 for what, *at in game.events)
+
+
+def test_gives_up_on_a_speed_that_is_not_unlocked(desk):
+    """That takes a won night and being in the game's group. Until then every click only brings up a message."""
+    game = desk.open(1, Idle("match_night_1x"))
+    runner = _runner(slots=[])
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 60)
+    assert _speed_clicks(game) == B.SPEED_TRIES
+    assert [text for _, text in runner.said if "1.5x" in text] == [B.NO_SPEED]
+    game.image = _shot("end_lost_1")
+    _play(desk, runner, 5)
+    before, game.image = _speed_clicks(game), _shot("match_night_1x")
+    _play(desk, runner, 60)                             # the next match: maybe it is unlocked by now
+    assert _speed_clicks(game) == before + 1
+
+
+def test_does_not_press_the_speed_before_the_night_has_started(desk):
+    """It is grey until then."""
+    game = desk.open(1, Idle("match_night_1x"))
+    lit, game.image = game.image, game.image.copy()
+    game.image[545:610, 12:80] = (game.image[545:610, 12:80] * (140 / 255)).astype(np.uint8)
+    runner = _runner(slots=[])
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 20)
+    assert _speed_clicks(game) == 0
+    game.image = lit
+    _play(desk, runner, 2)
+    assert _speed_clicks(game) == 1
+    game.image = _shot("match_night_15x")
+    _play(desk, runner, 2)
+    assert ("Account 1", "speed set to 1.5x") in runner.said
 
 
 def test_a_window_with_nothing_to_do_stays_in_the_background(desk):
@@ -848,6 +934,154 @@ def test_start_says_when_nobody_plays(monkeypatch, tmp_path):
     assert said[-1] == "started"
 
 
+# ---------------------------------------------------------------- a night chosen in the app
+
+class Picked(Game):
+    """Its nights are picked on the whole page. plays: which ones it played."""
+    def __init__(self, mode="night", waves=NIGHT, seconds=10, **page):
+        super().__init__(mode, waves, seconds)
+        self.how, self.plays, self.others = {"endless": mode == "endless", **page}, [], None
+
+    def go(self, screen):
+        super().go(screen)
+        if screen == "choose":
+            self.page = night_page.Night(**self.how)
+
+    def tick(self):
+        super().tick()
+        if self.screen == "choose":
+            self.page.now = self.clock.now
+            if self.page.voted:
+                self.plays.append(self.others or self.page.voted)       # others: what somebody else voted for
+                self.go("votes")
+
+    def picture(self):
+        self.tick()
+        if self.screen == "votes" and self.mode == "night":
+            return night_page.votes(**self.plays[-1])
+        return self.page.image() if self.screen == "choose" else super().picture()
+
+    def on_click(self, x, y):
+        self.tick()
+        if self.screen == "choose":
+            Idle.on_click(self, x, y)
+            self.page.click(x, y)
+        else:
+            super().on_click(x, y)
+
+
+HARD = {"game": 2, "night": 4, "level": "Nightmare"}
+
+
+def test_plays_the_night_you_chose(desk):
+    game, runner, wrong = _watched(desk, Picked(), night=HARD)
+    _play(desk, runner, 130)
+    assert game.runs >= 3 and game.plays[:2] == [HARD, HARD] and wrong == []
+    assert ("Account 1", "playing Game 2, Night 4, Nightmare") in runner.said and runner.bots[1].state() != "Pick a night"
+
+
+def test_each_account_has_its_own_night(desk):
+    games = desk.open(1, Picked()), desk.open(2, Picked())
+    runner = _runner(all_windows=True, night=HARD)
+    runner.refresh(), runner.own(2, True), runner.toggle()
+    easy = runner.bots[2].cfg["night"] = {"game": 1, "night": 1, "level": "Easy"}
+    _play(desk, runner, 90)
+    assert [set(map(str, g.plays)) for g in games] == [{str(HARD)}, {str(easy)}]
+
+
+def test_an_account_on_endless_only_needs_the_game(desk):
+    game, runner, wrong = _watched(desk, Picked("endless", ENDLESS[:1], 5), night=HARD, slots=[], endless_slots=[])
+    _play(desk, runner, 100)
+    assert game.runs >= 2 and wrong == [] and {play["game"] for play in game.plays} == {2}
+
+
+LOCKED = "Night 4 can't be picked. Is it unlocked on this account?"
+
+
+def _pick_by_hand(desk, runner, game, *names):
+    """You click on these yourself."""
+    for name in names:
+        x0, y0, x1, y1 = game.page.places[name]
+        desk.you_click(runner, 1, (x0 + x1) // 2, (y0 + y1) // 2)
+        _play(desk, runner, 2)
+
+
+@pytest.mark.parametrize("steps", [[], _steps()], ids=["for the first time", "you picked one before"])
+def test_a_night_it_cannot_pick_is_left_to_you(desk, steps):
+    game, runner, wrong = _watched(desk, Picked(locked=(4, 5, 6)), night=HARD, vote_steps=steps)
+    _play(desk, runner, 90)
+    assert game.screen == "choose" and runner.bots[1].state() == "Pick a night" and game.plays == []
+    assert [text for _, text in runner.said if LOCKED in text] == [
+        LOCKED + " Pick a night yourself: it remembers that one, difficulty too"]
+    assert wrong == [("couldn't pick the night: " + LOCKED, "Account 1", "")]
+    clicks = len(_clicks(game))
+    _play(desk, runner, 60)
+    assert len(_clicks(game)) == clicks                      # it leaves the page alone
+    _pick_by_hand(desk, runner, game, ("night", 2), "vote")  # you pick another one, with its game and difficulty as they are
+    assert max(pause for *_, pause in runner.cfg["vote_steps"][:-2]) < 5
+    _play(desk, runner, 100)
+    assert len(game.plays) >= 2 and all(play == {**HARD, "night": 2} for play in game.plays)
+
+
+def test_nobody_is_there_so_it_tries_again(desk):
+    """The server didn't answer for a while."""
+    game, runner, wrong = _watched(desk, Picked(deaf=5), night=HARD)
+    _play(desk, runner, 100)
+    assert game.plays == [] and runner.bots[1].state() == "Pick a night"
+    _play(desk, runner, 330)
+    assert game.plays[:1] == [HARD] and len(wrong) == 1
+
+
+@pytest.mark.parametrize("how", ["start", "settings"])
+def test_tries_again_when_you_say_so(desk, how):
+    game, runner, wrong = _watched(desk, Picked(locked=(4,)), night=HARD)
+    game.go("choose")
+    _play(desk, runner, 30)
+    assert runner.bots[1].state() == "Pick a night"
+    _pick_by_hand(desk, runner, game, ("night", 3), "vote")          # that one unlocks the next
+    game.how["locked"] = ()
+    _play(desk, runner, 75)
+    assert len(game.plays) >= 2 and all(play["night"] == 3 for play in game.plays)
+    if how == "start":
+        runner.toggle(), runner.toggle()
+    else:
+        runner.cfg["night"] = None
+        _play(desk, runner, 2)
+        runner.cfg["night"] = HARD
+    _play(desk, runner, 75)
+    assert game.plays[-1] == HARD
+
+
+def test_you_pick_another_one_just_once(desk):
+    game, runner, wrong = _watched(desk, Picked(), night=HARD)
+    game.go("choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 1))
+    while game.page.night != 2:                                      # its own clicks may have come first
+        _pick_by_hand(desk, runner, game, ("night", 2))
+    _pick_by_hand(desk, runner, game, "vote")
+    assert game.plays == [{**game.plays[0], "night": 2}]
+    assert ("Account 1", "after Play Again it picks Game 2, Night 4, Nightmare") in runner.said
+    _play(desk, runner, 90)
+    assert game.plays[1] == HARD
+
+
+def test_then_the_one_you_picked_last_is_played(desk):
+    """It can't read the page, but it knows the clicks from before."""
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=10), night=HARD, vote_steps=_steps())
+    _play(desk, runner, 150)
+    assert game.runs >= 3 and len(wrong) == 1 and wrong[0][0].startswith("couldn't pick the night: ")
+    assert sum("so it plays the one you picked last" in text for _, text in runner.said) == 1
+
+
+def test_says_when_another_night_gets_played(desk):
+    game, runner, wrong = _watched(desk, Picked(), night=HARD)
+    game.others = {"game": 1, "night": 2, "level": "Easy"}
+    _play(desk, runner, 60)
+    assert ("Account 1", "Game 1, Night 2, Easy gets played, not Game 2, Night 4, Nightmare") in runner.said
+    assert wrong[0][0] == "another night gets played than the chosen one"
+
+
 # ---------------------------------------------------------------- what goes wrong
 
 def _watched(desk, game, **settings):
@@ -879,6 +1113,43 @@ def test_keeps_how_the_match_looked_last(desk):
     _play(desk, runner, 5)
     b = runner.bots[1]
     assert np.array_equal(b.played, _shot("match_night_15x")) and np.array_equal(b.frame, _shot("lobby_1"))
+
+
+def _clicks(game):
+    return [at for what, *at in game.events if what == "click"]
+
+
+def test_goes_on_after_the_connection_was_lost(desk):
+    match = _shot("match_night_15x")
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    assert _clicks(game) == []
+    game.image = shapes.error(match, 277)
+    _play(desk, runner, 5)
+    (x, y), = _clicks(game)
+    assert abs(x - 640 - 93) < 6 and abs(y - 360 - 87) < 6                  # Reconnect
+    assert ("Account 1", "lost the connection (error 277), pressed Reconnect") in runner.said
+    assert wrong == [("lost the connection, error 277", "Account 1", "")]
+    game.image = match
+    _play(desk, runner, 5)
+    game.image = shapes.error(match, 277)                                   # and once more, later on
+    _play(desk, runner, 120)
+    assert len(_clicks(game)) == 1 + B.RECONNECTS and runner.bots[1].state() == "Disconnected"
+    assert runner.said[-1] == ("Account 1", "couldn't reconnect, have a look at its window")
+
+
+@pytest.mark.parametrize("number, says, reported", [
+    (264, "this account was opened somewhere else", False), (273, "this account was opened somewhere else", False),
+    (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True)])
+def test_does_not_fight_its_way_back_in(desk, number, says, reported):
+    """You play this account on your phone, or the game doesn't want it any more."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 2)
+    game.image = shapes.error(_shot("match_night_15x"), number)
+    _play(desk, runner, 60)
+    assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
+    assert [text for _, text in runner.said if says in text] == [runner.said[-1][1]]
+    assert [what for what, *_ in wrong] == ([f"lost the connection, error {number}"] if reported else [])
 
 
 def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):

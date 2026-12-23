@@ -14,6 +14,7 @@ import cv2
 
 from looter import __version__, config, reports, system, ui, updates
 from looter.bot import Bot, classify
+from looter.picker import LEVELS, NIGHTS, name_of
 from looter.runner import LOCKED, Runner
 from looter.ui import px
 from looter.vision import ASSETS
@@ -25,8 +26,10 @@ UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac yo
 SEND = "Send this log"
 REPORTS = "When something goes wrong, the log and pictures of the game go to the maker of this, without your account names."
 MENU = ("Settings", "Nights", "Log", "Help")
+NIGHT = "Night to play"
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
+SQUARE, GAP = 29, 4.6                                    # buttons with a digit: six of them fit into WIDE at any scaling
 OPENING_S = 20                                           # an update goes in by itself only this soon after the app opened
 HELP = (
     ("Getting started",
@@ -34,7 +37,8 @@ HELP = (
      "2. Switch on the accounts that should play. If there is only one, it is on already. "
      "A click on a name opens that account's own settings.",
      f"3. Walk into an elevator, pick a night and its difficulty, or Endless, and press Start or {F1}. "
-     "It remembers what you clicked and picks the same after Play Again. To change it, stop it and pick another.",
+     "It remembers what you clicked and picks the same after Play Again. To change it, stop it and pick another. "
+     "Or choose one under Settings, Night to play, and it picks that one by itself.",
      "It places units near the path the enemies take, upgrades them to level 4, sets 1.5x speed and presses Play Again. "
      "Move the mouse yourself and it waits 5 seconds."),
     ("Keys that work in the game" + (" (hold fn)" if ui.MAC else ""),
@@ -111,17 +115,14 @@ def guide(data):
 class Options(tk.Frame):
     """The settings that an account can have for itself."""
 
-    def __init__(self, parent, tell, changed):
+    def __init__(self, parent, tell, changed, pick):
         super().__init__(parent, bg=ui.BG)
         self.cfg, self.tell, self.changed, self.controls = None, tell, changed, {}
-        ui.label(self, "Slots to place").pack(anchor="w", pady=(px(4), px(8)))
-        row = tk.Frame(self, bg=ui.BG)
-        row.pack(anchor="w", pady=(0, px(8)))
-        for k in "123456":
-            slot = ui.Button(row, k, lambda k=k: self._set("slots", sorted(set(self.cfg["slots"]) ^ {k})), 29, 30,
-                             tell=tell, note=f"Slot {k} of the hotbar: blue if it may place this unit.")
-            slot.pack(side="left", padx=(0, px(5) if k != "6" else 0))
-            self.controls[f"slot {k}"] = slot
+        self.controls["night to play"] = ui.Link(self, NIGHT, lambda: pick(self.cfg), WIDE, tell=tell,
+                                                 note="Which night it picks: one you choose here, or the one you picked last.")
+        self.controls["night to play"].pack(anchor="w", pady=(0, px(4)))
+        self._slots("Slots for nights", "slot", "slots", "on a night")
+        self._slots("Slots for Endless", "endless slot", "endless_slots", "on Endless")
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
                                  ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
@@ -134,8 +135,16 @@ class Options(tk.Frame):
                          validatecommand=(self.register(lambda t: t == "" or t.isdigit() and len(t) <= 3), "%P"))
         field.place(in_=self.controls["endless"], relx=1, x=-px(48), rely=0.5, anchor="e")
         self.wave.trace_add("write", lambda *_: self._wave_typed())
-        self.marks = ui.label(self, colour=ui.DIM, wraplength=px(WIDE), justify="left")
-        self.marks.pack(anchor="w", pady=px(10))
+
+    def _slots(self, title, name, key, where):
+        ui.label(self, title).pack(anchor="w", pady=(px(4), px(6)))
+        row = tk.Frame(self, bg=ui.BG)
+        row.pack(anchor="w", pady=(0, px(8)))
+        for k in "123456":
+            slot = ui.Button(row, k, lambda k=k: self._set(key, sorted(set(self.cfg[key]) ^ {k})), SQUARE, 30, tell=self.tell,
+                             note=f"Slot {k} of the hotbar: blue if it may place this unit {where}.")
+            slot.pack(side="left", padx=(0, px(GAP) if k != "6" else 0))
+            self.controls[f"{name} {k}"] = slot
 
     def _switch(self, name, text, command, note):
         self.controls[name] = ui.Switch(self, text, command, WIDE, h=36, note=note, tell=self.tell)
@@ -156,12 +165,56 @@ class Options(tk.Frame):
             self.cfg = None
             self.wave.set(str(cfg["endless_end"] or config.DEFAULTS["endless_end"]))
             self.cfg = cfg
-        for k in "123456":
-            self.controls[f"slot {k}"].set(look="picked" if k in cfg["slots"] else "plain")
+        for name, key in (("slot", "slots"), ("endless slot", "endless_slots")):
+            for k in "123456":
+                self.controls[f"{name} {k}"].set(look="picked" if k in cfg[key] else "plain")
         for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("endless", "endless_end")):
             self.controls[name].set(on=bool(cfg[key]))
-        self.marks.configure(text="Next night: the one you picked last." if cfg["vote_steps"] else
-                             "Next night: pick one yourself, with its difficulty. It remembers that.")
+        self.controls["night to play"].set(below=name_of(cfg["night"]) if cfg["night"] else "The one you picked last"
+                                           if cfg["vote_steps"] else "You pick one in the game")
+
+
+class Night(tk.Frame):
+    """The page where the night to play is chosen."""
+
+    def __init__(self, parent, tell, changed):
+        super().__init__(parent, bg=ui.BG)
+        self.cfg, self.changed, self.controls = None, changed, {}
+        self.last = {"game": 1, "night": 1, "level": LEVELS[0]}
+        pick = ui.Switch(self, "Pick it for me", lambda: self._set(None if self.cfg["night"] else self.last), WIDE, h=36, tell=tell,
+                         note="Off: it repeats what you clicked the last time you picked a night.")
+        pick.pack(anchor="w")
+        self.controls["pick"] = pick
+        self.choice = tk.Frame(self, bg=ui.BG)
+        for title, key, rows in (("Game", "game", [(1, 2)]), ("Night", "night", [range(1, NIGHTS + 1)]),
+                                 ("Difficulty", "level", [LEVELS[:3], LEVELS[3:]])):
+            ui.label(self.choice, title).pack(anchor="w", pady=(px(8), px(6)))
+            for values in rows:
+                row = tk.Frame(self.choice, bg=ui.BG)
+                row.pack(anchor="w", pady=(0, px(6)))
+                for value in values:
+                    button = ui.Button(row, str(value), lambda key=key, value=value: self._set({**self.last, key: value}),
+                                       SQUARE if key != "level" else None, 30, tell=tell)
+                    button.pack(side="left", padx=(0, px(GAP) if value != values[-1] else 0))
+                    self.controls[value if key == "level" else f"{key} {value}"] = button
+        ui.label(self.choice, "On Endless only the game counts.", 12, ui.DIM, wraplength=px(WIDE), justify="left"
+                 ).pack(anchor="w", pady=px(10))
+
+    def _set(self, night):
+        self.cfg["night"] = night
+        self.changed()
+
+    def show(self, cfg):
+        """Shows the night in `cfg`, and changes that one from now on."""
+        self.cfg, night = cfg, cfg["night"]
+        self.last = night or self.last
+        self.controls["pick"].set(on=bool(night))
+        for name, control in self.controls.items():
+            if name != "pick":
+                key, _, n = name.partition(" ")
+                control.set(look="picked" if (self.last["level"] == name if not n else str(self.last[key]) == n) else "plain")
+        if bool(night) != bool(self.choice.winfo_manager()):
+            self.choice.pack(anchor="w") if night else self.choice.pack_forget()
 
 
 class App(tk.Tk):
@@ -214,10 +267,10 @@ class App(tk.Tk):
         self.line.pack(side="bottom", fill="x", padx=px(EDGE), pady=px(10))
         self.get = ui.Button(self, "", self._newer, WIDE, 34, tell=self.tell)
         self.ask = self._question()
-        self.back = ui.Button(self, "", lambda: self.show("Home"), WIDE + 16, 34, "quiet", 15, left=8)
+        self.back = ui.Button(self, "", lambda: self.show(self.before) or self.refresh(), WIDE + 16, 34, "quiet", 15, left=8)
         self.body = tk.Frame(self, bg=ui.BG)
         self.body.pack(fill="both", expand=True)
-        self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(),
+        self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(), NIGHT: self._night(),
                       "Nights": self._nights(), "Log": self._log(), "Help": self._help()}
 
     def log(self, who, text):
@@ -253,8 +306,9 @@ class App(tk.Tk):
             self.geometry(self.place_for(system.work_area(),
                                          (self.winfo_rootx() - self.winfo_x(), self.winfo_rooty() - self.winfo_y())))
 
-    def show(self, name):
-        self.page, self.mail = name, ""
+    def show(self, name, before="Home"):
+        """before: the page that the way back leads to."""
+        self.page, self.before, self.mail = name, before, ""
         for page in self.pages.values():
             page.pack_forget()
         self.pages[name].pack(fill="both", expand=True)
@@ -297,7 +351,7 @@ class App(tk.Tk):
         for hwnd, b in bots.items():
             plays, line = hwnd in r.chosen, doing(b)
             self.accounts[hwnd].set(text=b.name, below=line, on=plays, dim=not plays, busy=hwnd == r.acting,
-                                    alarm=plays and (b.screen == "hidden" or line.startswith(("Stuck", "Pick"))))
+                                    alarm=plays and (b.screen == "hidden" or line.startswith(("Stuck", "Pick", "Disconnected"))))
 
     def _plays(self, hwnd):
         self.runner.play(hwnd, hwnd not in self.runner.chosen)
@@ -313,7 +367,7 @@ class App(tk.Tk):
         self.own = ui.Switch(side, "Own settings", self._own, WIDE, h=36, tell=self.tell,
                              note="Off: this account goes by the ones under Settings, like the others.")
         self.own.pack(anchor="w")
-        self.own_options = Options(side, self.tell, self._changed)
+        self.own_options = Options(side, self.tell, self._changed, self._choose)
         return page
 
     def _open(self, hwnd):
@@ -340,7 +394,7 @@ class App(tk.Tk):
         page = tk.Frame(self.body, bg=ui.BG)
         side = tk.Frame(page, bg=ui.BG)
         side.pack(anchor="nw", padx=px(EDGE))
-        self.options = Options(side, self.tell, self._changed)
+        self.options = Options(side, self.tell, self._changed, self._choose)
         self.options.pack(anchor="w")
         self.controls.update(self.options.controls)
         self.wave = self.options.wave
@@ -356,6 +410,17 @@ class App(tk.Tk):
             self.controls[name].pack(anchor="w")
         ui.label(side, f"Version {__version__}", colour=ui.DIM).pack(anchor="w", pady=px(10))
         return page
+
+    def _night(self):
+        page = tk.Frame(self.body, bg=ui.BG)
+        self.night = Night(page, self.tell, self._changed)
+        self.night.pack(anchor="nw", padx=px(EDGE))
+        return page
+
+    def _choose(self, cfg):
+        """The night that these settings are about."""
+        self.night.show(cfg)
+        self.show(NIGHT, before=self.page)
 
     def _changed(self):
         config.save(self.cfg)
@@ -468,8 +533,12 @@ class App(tk.Tk):
         with r.lock:
             bots = dict(r.bots)
         self._show_accounts(bots)
-        if self.page == "Account":
-            self._show_account(bots[self.account]) if self.account in bots else self.show("Home")
+        if self.page == NIGHT:
+            self.night.show(self.night.cfg)
+        if "Account" in (self.page, self.before) and self.account not in bots:
+            self.show("Home")
+        elif self.page == "Account":
+            self._show_account(bots[self.account])
 
     # ---- a newer version
     def say_updated(self):

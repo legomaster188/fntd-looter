@@ -237,8 +237,13 @@ class WaveReader(MoneyReader):
         h, w = img.shape[:2]
         mask = white_text(img[:int(0.25 * h), int(0.3 * w):int(0.7 * w)])
         for line in self.lines(mask, ui_scale(img)):
-            glyphs = [self.classify(mask, box) for box in line]
-            text = "".join(c if d <= 0.35 else "?" for c, d in glyphs)
+            text = ""
+            for box in line:
+                c, d = self.classify(mask, box)
+                if d <= (0.42 if c == "/" else 0.35):
+                    text += c
+                elif box[3] > 0.6 * line[0][3]:          # lower ones are bits of a white floor between two letters
+                    text += "?"
             got = re.match(r"Wave(\d{1,3})/(\d{1,2}|∞)(?!\d)", text)
             if got:
                 return int(got[1]), None if got[2] == "∞" else int(got[2])
@@ -249,7 +254,6 @@ class WaveReader(MoneyReader):
 
 YES = (0.425, 0.84, 0.1156, 0.0556)              # the outline of the end screen's YES as fractions: middle, width, height
 SIZES = (1.0, 0.92, 1.08, 0.85, 1.16, 0.78, 1.25)
-POPUP_SIZES = (1.0, 1.25, 1.5, 0.92, 1.08, 1.16, 1.35, 1.62, 1.75, 1.88, 2.0)       # Windows can show it bigger
 
 
 @dataclass
@@ -286,21 +290,88 @@ def yes_button(img):
     return None
 
 
-def popup_there(img) -> bool:
-    """Whether one of Roblox's own pop-ups may be open: a quick look for its plain dark background on both sides of its
-    title, before anything searches for the title itself."""
+def yes_state(img):
+    """What was answered to "Play Again?": "pressed" once YES is lit up. After a night it is Back To Lobby that is lit up at
+    first: "waiting". On Endless neither ever is: "dim"."""
+    yes, w = yes_place(img), img.shape[1]
+    for name, x, one in (("pressed", yes.x, 1), ("waiting", w - yes.x - yes.w, 2)):
+        box = cv2.split(img[max(0, yes.y - 3):yes.y + yes.h + 3, max(0, x - 3):x + yes.w + 3])
+        if cv2.countNonZero(_mostly(box[one], [c for i, c in enumerate(box) if i != one], 180, 255)) > 0.04 * box[0].size:
+            return name
+    return "dim"
+
+
+BOXES = {"popup": (48, 41, 39), "error": (61, 59, 58)}      # the plain background of Roblox's own boxes, BGR
+
+
+def roblox_box(img):
+    """A box of Roblox's own in front of the game, or None. ("popup", its X, None), or ("error", its white button, the
+    error's number) when the connection is gone. The button is None where there is only an OK. These boxes are in the
+    middle, and 400 pixels wide in a window of any size, or more where Windows shows all things bigger."""
     h, w = img.shape[:2]
-    mid = w // 2
-    top = img[int(0.02 * h):int(0.5 * h)]
-    sides = np.concatenate([top[:, mid - 130:mid - 112], top[:, mid + 112:mid + 130]], axis=1).astype(np.int16)
-    plain = (np.abs(sides - (48, 41, 39)) < 12).all(axis=(1, 2)) & (np.ptp(sides, axis=1) < 6).all(axis=1)
-    return int(plain.sum()) >= 20
+    mid, half = h // 2, min(w // 2, 540)
+    if h < 240:
+        return None
+    for kind, colour in BOXES.items():
+        def plain(part, axis):
+            """Where a whole line of it has the box's colour."""
+            return cv2.inRange(part, tuple(c - 7 for c in colour), tuple(c + 7 for c in colour)).min(axis=axis) > 0
+        band = plain(img[mid - 50:mid + 50, w // 2 - half:w // 2 + half], 0)
+        both = band[:half][::-1] & band[half:]           # by how far they are from the middle, on both sides
+        edges = [end for start, end in _runs(both) if end - start >= 12 and 0.97 < end / 200 < 2.6]
+        if not edges:                                    # its left and its right margin
+            continue
+        size = edges[-1] / 200
+        x, x1, a, b = w // 2 - edges[-1], w // 2 + edges[-1], int(8 * size), int(14 * size)
+        rows = plain(img[:, x + a:x + b], 1) & plain(img[:, x1 - b:x1 - a], 1)
+        y, y1 = next(run for run in _runs(rows) if run[1] > mid)
+        if y > mid or y1 - y < 180 * size:
+            continue
+        if kind == "popup":
+            for side in (30, 346):                       # its X is on the left, but others may have it on the right
+                at = Hit(int(x + side * size), int(y + 12 * size), int(24 * size), int(24 * size), 1.0, size)
+                if img[at.y:at.y + at.h, at.x:at.x + at.w].min(axis=2).max(initial=0) > 170:
+                    return kind, at, None
+            continue
+        box = cv2.resize(img[y:y1, x:x1], (400, int((y1 - y) / size)), interpolation=cv2.INTER_AREA)
+        number = error_number(box)
+        if number is not None:
+            white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
+            for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
+                if 120 < wide < 240 and 28 < high < 46:
+                    return kind, Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
+            return kind, None, number
+    return None
+
+
+def _runs(flags):
+    """Where the flags are set, as (start, end) from the first to the last."""
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], flags.astype(np.int8), [0]))))
+    return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
+
+
+def error_number(box):
+    """The number in the line "(Error Code: 277)" on a box of Roblox's at its normal size, 400 pixels wide. None without
+    that line: a box that asks whether you want to buy something looks the same."""
+    gray = cv2.cvtColor(box, cv2.COLOR_BGR2GRAY)
+    words, digits = (cv2.imread(str(ASSETS / f"error_{name}.png"), cv2.IMREAD_GRAYSCALE) for name in ("code", "digits"))
+    _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, words, cv2.TM_CCOEFF_NORMED))
+    if score < 0.58:
+        return None
+    number = 0
+    for k in range(3):
+        left = x + round(88 + 8.26 * k)
+        place = gray[max(0, y - 1):y + 16, left - 3:left + 11]
+        # each digit is there four times, a quarter of a pixel further to the right every time
+        likely = [max(cv2.matchTemplate(place, digits[13 * i:13 * i + 13, 10 * d:10 * d + 10], cv2.TM_CCOEFF_NORMED).max()
+                      for i in range(4)) for d in range(10)]
+        number = 10 * number + int(np.argmax(likely))
+    return number
 
 
 class Templates:
     """assets/templates/<name>.png cut from 1280x720 frames, plus where on screen each one lives
-    (assets/templates.json: region as fractions of the window, threshold, and popup for what Roblox itself shows:
-    that has the same size in every window)."""
+    (assets/templates.json: region as fractions of the window, and threshold)."""
 
     def __init__(self, folder=ASSETS / "templates"):
         self.folder = Path(folder)
@@ -325,13 +396,9 @@ class Templates:
         h, w = img.shape[:2]
         x0, y0 = int(region[0] * w), int(region[1] * h)
         x1, y1 = int(region[2] * w), int(region[3] * h)
-        if m.get("popup"):                           # in the middle, and as wide as ever
-            x0, x1 = max(x0, w // 2 - int(1.2 * tpl.shape[1])), min(x1, w // 2 + int(1.2 * tpl.shape[1]))
         gray = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
         base, shrunk, sizes = ui_scale(img), 1.0, list(SIZES)
-        if m.get("popup"):
-            base, sizes = 1.0, POPUP_SIZES
-        while not m.get("popup") and sizes[-1] < 1.08 * stretch(img):      # as big as the longer side allows
+        while sizes[-1] < 1.08 * stretch(img):       # as big as the longer side allows
             sizes.append(sizes[-1] * 1.08)
         if base > 1.05:                              # a big window: nothing is lost by looking at it smaller
             gray, shrunk, base = cv2.resize(gray, None, fx=1 / base, fy=1 / base, interpolation=cv2.INTER_AREA), base, 1.0
@@ -457,13 +524,16 @@ class PathHeat:
     def add(self, img):
         small = cv2.cvtColor(cv2.resize(img, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         small = small.astype(np.float32)
-        if self.prev is not None:
-            moved = (np.abs(small - self.prev) > 18).astype(np.float32)
-            if moved.mean() > 0.12:        # the camera moved: this pair says nothing
-                self.prev = small
+        before, self.prev = self.prev, small
+        if before is None:
+            return
+        moved = np.abs(small - before) > 18
+        if moved.mean() > 0.12:            # the camera moved, or it snows: a median leaves nothing of the flakes
+            moved = np.abs(cv2.medianBlur(small, 5) - cv2.medianBlur(before, 5)) > 18
+            if moved.mean() > 0.07:        # the camera: this pair says nothing
                 return
-            self.heat = moved if self.heat is None else self.heat + moved
-        self.prev = small
+        moved = moved.astype(np.float32)
+        self.heat = moved if self.heat is None else self.heat + moved
 
     def score(self, fx, fy, radius=0.12):
         """Heat within `radius` (fraction of the width) of a spot given as fractions."""
