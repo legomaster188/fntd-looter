@@ -3,8 +3,8 @@ the rest of the app gets the ones for this computer from here."""
 import sys
 
 if sys.platform == "darwin":
-    from .mac import (already_running, button, cursor, focus, front, grab, hotkeys, key, log_of, move,  # noqa: F401
-                      roblox_windows, several_windows, to_allow, work_area)
+    from .mac import (already_running, button, clicked, cursor, focus, front, grab, hotkeys, key,  # noqa: F401
+                      let_the_game_go_first, log_of, move, roblox_windows, several_windows, to_allow, work_area)
 else:
-    from .windows import (already_running, button, cursor, focus, front, grab, hotkeys, key, log_of, move,  # noqa: F401
-                          roblox_windows, several_windows, to_allow, work_area)
+    from .windows import (already_running, button, clicked, cursor, focus, front, grab, hotkeys, key,  # noqa: F401
+                          let_the_game_go_first, log_of, move, roblox_windows, several_windows, to_allow, work_area)

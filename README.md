@@ -23,12 +23,14 @@ It isn't signed, so your computer asks once before it runs:
 
 1. Open the game. Each Roblox window shows up in the sidebar with the name of its account.
 2. Switch on the accounts that should play. If there is only one, it is on already.
-3. Walk into an elevator, pick a night or Endless, and press **F1** (hold **fn** on a Mac).
+3. Walk into an elevator, pick a night and its difficulty, or Endless, and press **F1** (hold **fn** on a Mac).
+   It remembers what you clicked and picks the same after Play Again. To change it, stop it and pick another.
 
 It then, every match:
 - closes Roblox's "Join Event" pop-up and turns on 1.5x speed
 - watches where enemies walk, then places units on the free spots nearest that path, only clicking where the unit's
   range preview turns green
+- reads what each unit costs, so you can leave all of them switched on
 - after 6 units, takes turns placing and upgrading, until every unit is at level 4
 - presses **Play Again? YES** at the end, wins or losses
 
@@ -44,7 +46,7 @@ Your mouse wins: move it and the macro waits 5 seconds.
   can open one for each account. If a second window still won't open, close every Roblox window and its icon near the
   clock, then open them again. Roblox doesn't support this, so it is at your own risk.
 - Click an account's name to give it settings of its own: which slots, upgrades, speed, the Endless wave and the
-  recorded clicks. It remembers them, and whether the account plays.
+  night to pick. It remembers them, and whether the account plays.
 - The names come from the log file Roblox keeps for each window. They stay on your computer. A window without such a file
   is called Account 1, 2 and so on.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
@@ -58,13 +60,12 @@ On a Mac, hold fn with these.
 |---|---|
 | F1 | start / stop |
 | F6 | in a match: mark the spot under the cursor for this map (used before the automatic ones) |
-| F6 | while picking a night: record this click (game tile, night, difficulty, play). After Play Again it repeats your clicks; without them it waits for you |
-| F7 | forget what F6 recorded on that screen |
+| F7 | forget the marked spots of this map, or while picking a night, the one you picked last |
 
 ## Good to know
 
-- The screen reading is tested on real pictures of the game, but it has **not played a full live match yet**. The Mac
-  app was tried on real Macs (macOS 15, 26 and 27), but only with a stand-in for Roblox.
+- The screen reading is tested on real pictures of the game, and both apps play whole nights on clean Windows and Mac
+  computers, but there only against a stand-in for Roblox. In the real game it has **only been tried briefly**.
 - In the lobby it does nothing: walking to an elevator is up to you.
 - Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.

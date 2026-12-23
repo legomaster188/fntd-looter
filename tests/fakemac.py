@@ -115,6 +115,8 @@ class FakeMac:
             kCGWindowImageNominalResolution=16, kCGNullWindowID=0, CGRectNull=_rect(0, 0, 0, 0),
             kCGWindowNumber="kCGWindowNumber", kCGWindowOwnerPID="kCGWindowOwnerPID",
             kCGWindowLayer="kCGWindowLayer", kCGWindowBounds="kCGWindowBounds",
+            kCGEventSourceStateCombinedSessionState=0,
+            CGEventSourceCounterForEventType=lambda state, kind: sum(e.get("kind") == kind for e in self.posted),
             kCGHIDEventTap=0, kCGEventLeftMouseDown=1, kCGEventLeftMouseUp=2, kCGEventMouseMoved=5,
             kCGMouseButtonLeft=0, kCGImageAlphaNoneSkipFirst=6, kCGBitmapByteOrder32Little=8192,
             kCGColorSpaceSRGB="kCGColorSpaceSRGB",

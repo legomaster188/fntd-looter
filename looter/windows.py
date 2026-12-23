@@ -47,6 +47,7 @@ for fn, res, args in (
     (k32.CreateMutexW, _vp, [_vp, wt.BOOL, wt.LPCWSTR]),
     (k32.OpenEventW, _vp, [wt.DWORD, wt.BOOL, wt.LPCWSTR]),
     (k32.GetCurrentProcess, _vp, []),
+    (k32.SetPriorityClass, wt.BOOL, [_vp, wt.DWORD]),
     (k32.DuplicateHandle, wt.BOOL, [_vp, _vp, _vp, _vp, wt.DWORD, wt.BOOL, wt.DWORD]),
     (kbase.CompareObjectHandles, wt.BOOL, [_vp, _vp]),
     (nt.NtQuerySystemInformation, ctypes.c_ulong, [ctypes.c_int, _vp, wt.ULONG, _vp]),
@@ -296,6 +297,24 @@ def cursor():
     p = wt.POINT()
     u32.GetCursorPos(ctypes.byref(p))
     return p.x, p.y
+
+
+_was_down = False
+u32.GetAsyncKeyState.restype = ctypes.c_short
+
+
+def clicked() -> bool:
+    """Whether the left mouse button went down since the last time this was asked."""
+    global _was_down
+    state = u32.GetAsyncKeyState(2 if u32.GetSystemMetrics(23) else 1)       # 23: the buttons are swapped
+    down, since = bool(state & 0x8000), bool(state & 1)
+    went_down, _was_down = since or down and not _was_down, down
+    return went_down
+
+
+def let_the_game_go_first():
+    """When the processor is busy, Roblox gets it before this does."""
+    k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)                    # BELOW_NORMAL_PRIORITY_CLASS
 
 
 def focus(hwnd) -> bool:

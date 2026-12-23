@@ -5,6 +5,7 @@ Positions are in points, the Mac's own screen unit, and pictures are made at one
 Retina screen needs no extra maths: a spot in the picture is a spot on the screen."""
 import calendar
 import functools
+import os
 import threading
 import time
 from _multiprocessing import sem_unlink
@@ -293,6 +294,22 @@ def _mouse(kind, x, y):
 def cursor():
     p = Q.CGEventGetLocation(Q.CGEventCreate(None))
     return p.x, p.y
+
+
+_clicks = None
+
+
+def clicked() -> bool:
+    """Whether the left mouse button went down since the last time this was asked."""
+    global _clicks
+    count = Q.CGEventSourceCounterForEventType(Q.kCGEventSourceStateCombinedSessionState, Q.kCGEventLeftMouseDown)
+    before, _clicks = _clicks, count
+    return before is not None and count != before
+
+
+def let_the_game_go_first():
+    """When the processor is busy, Roblox gets it before this does."""
+    os.nice(5)
 
 
 def move(x, y):

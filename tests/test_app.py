@@ -1,5 +1,6 @@
 """The window and the app's own helpers. The window is made for real but never shown."""
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -324,10 +325,10 @@ def test_log_and_last_line(desk):
 
 def test_says_who_picks_the_night(desk):
     w = desk.window
-    assert "you pick" in w.options.marks.cget("text")
+    assert "pick one yourself" in w.options.marks.cget("text")
     w.cfg["vote_steps"] = [[0.5, 0.5]] * 4
     w.refresh()
-    assert "4 clicks" in w.options.marks.cget("text") and "F7" in w.options.marks.cget("text")
+    assert "you picked last" in w.options.marks.cget("text")
 
 
 def test_every_page_opens(desk):
@@ -335,3 +336,12 @@ def test_every_page_opens(desk):
     for name in ("Settings", "Nights", "Log", "Help", "Home"):
         w.show(name)
         assert w.page == name
+
+
+def test_starts():
+    """The lines that only run when somebody opens the app, up to where its window comes."""
+    start = ("import runpy, sys, tkinter\nsys.path.insert(0, '.')\nfrom looter import system\n"
+             "system.already_running = lambda name: False\ntkinter.Tk.__init__ = lambda *a, **k: sys.exit(7)\n"
+             "runpy.run_path('app.py', run_name='__main__')")
+    done = subprocess.run([sys.executable, "-c", start], cwd=ROOT, text=True, capture_output=True)
+    assert done.returncode == 7, done.stderr

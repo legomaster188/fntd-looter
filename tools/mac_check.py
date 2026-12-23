@@ -204,6 +204,10 @@ def main(full):
     def finish():
         said, got = window.log_box.get("1.0", "end").strip(), played(game_log, checks)
         checks["F6 marks a spot"] = "marked spot 1" in said
+        mac.clicked()
+        mac.button(True), mac.button(False)
+        time.sleep(0.3)
+        checks["notices a click, once"] = mac.clicked() and not mac.clicked()
         if not full:
             checks["takes the game out of the Dock"] = "opened the minimized window again" in said
         report(out, checks, *notes, "", "--- the app", said, "", "--- the game", *got)
@@ -212,7 +216,7 @@ def main(full):
     window.after(4000, lambda: threading.Thread(target=look).start())
     window.after(12000, cover)
     window.mainloop()
-    return len(checks) == (12 if full else 13) and all(checks.values())
+    return len(checks) == (13 if full else 14) and all(checks.values())
 
 
 if __name__ == "__main__":

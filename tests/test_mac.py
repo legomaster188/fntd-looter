@@ -220,6 +220,15 @@ def test_moves_then_clicks_at_that_point(mac, monkeypatch):
     assert [e["at"] for e in mac.posted[1:]] == [(300, 400)] * 3
 
 
+def test_notices_a_click_once(mac, monkeypatch):
+    m = mac.load(monkeypatch)
+    assert not m.clicked() and not m.clicked()
+    m.button(True)
+    assert m.clicked() and not m.clicked()
+    m.button(False)
+    assert not m.clicked()
+
+
 def test_a_late_cursor_is_not_taken_for_yours(mac, monkeypatch):
     monkeypatch.setattr(inputs, "system", mac.load(monkeypatch))
     hands = inputs.Hands()

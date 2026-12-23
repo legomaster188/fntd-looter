@@ -1,5 +1,5 @@
-"""FNTD Looter 2: a screen-reading macro for Five Nights TD Legacy. F1 start/stop, F6 mark a spot or record a
-click, F7 forget those. This file is the window, a sidebar at the edge of the screen; what plays is looter/runner.py
+"""FNTD Looter 2: a screen-reading macro for Five Nights TD Legacy. F1 start/stop, F6 mark a spot, F7 forget the
+spots or the night. This file is the window, a sidebar at the edge of the screen; what plays is looter/runner.py
 and looter/bot.py."""
 import json
 import queue
@@ -24,17 +24,16 @@ HELP = (
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
      "2. Switch on the accounts that should play. If there is only one, it is on already. "
      "A click on a name opens that account's own settings.",
-     f"3. Walk into an elevator, pick a night or Endless, and press Start or {F1}.",
+     f"3. Walk into an elevator, pick a night and its difficulty, or Endless, and press Start or {F1}. "
+     "It remembers what you clicked and picks the same after Play Again. To change it, stop it and pick another.",
      "It places units near the path the enemies take, upgrades them to level 4, sets 1.5x speed and presses Play Again. "
      "Move the mouse yourself and it waits 5 seconds."),
     ("Keys that work in the game" + (" (hold fn)" if ui.MAC else ""),
      ("F1", "Start or stop."),
      ("F6 in a match", "Mark the spot under the cursor for this map. Marked spots are used first."),
-     ("F6 while picking a night", "Record this click. After Play Again it repeats your clicks, for every account."),
-     ("F7", "Forget what F6 recorded on that screen.")),
+     ("F7", "Forget the marked spots of this map. While you pick a night: forget the last one you picked.")),
     ("Endless",
      "At the wave you set, it sells every unit so the run ends, then plays again. The last present comes at wave 150.",
-     "Record your clicks for picking Endless with F6 once, so it can start the next run by itself. "
      "In a match with other players, the run goes on until their units are gone too."),
     ("Several accounts",
      "Roblox allows one window at a time. Several Roblox windows, under Settings, lifts that, so each account can have its own. "
@@ -152,9 +151,8 @@ class Options(tk.Frame):
             self.controls[f"slot {k}"].set(look="picked" if k in cfg["slots"] else "plain")
         for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("endless", "endless_end")):
             self.controls[name].set(on=bool(cfg[key]))
-        steps = len(cfg["vote_steps"])
-        self.marks.configure(text=f"Next night: your {count(steps, 'click')}. F7 forgets them." if steps else
-                             "Next night: you pick it, or record your clicks with F6.")
+        self.marks.configure(text="Next night: the one you picked last." if cfg["vote_steps"] else
+                             "Next night: pick one yourself, with its difficulty. It remembers that.")
 
 
 class App(tk.Tk):
@@ -442,4 +440,5 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         selftest()
     if not system.already_running(NAME):
+        system.let_the_game_go_first()
         App().mainloop()

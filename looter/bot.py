@@ -4,31 +4,40 @@ it is on and what a player would do next. Only when there is something to do doe
 Match policy (this is how 3,700+ logged nights were won):
   - the first 6 units go down as soon as they can, the dearest affordable one first;
     after that a placement and an upgrade take turns
+  - what a unit costs is read off its card. Where that can't be read, trying it shows whether the money is enough
+  - a unit that finds no place is tried less and less, and after a few times it is taken to be at its limit
   - spots: the ones you marked for this map first, then the free spots nearest the enemy path,
     which is learned by watching what moves while the camera stands still
   - a spot is only clicked when the unit's range preview there turns green; a placement or an
     upgrade only counts when the money on the HUD drops
+  - the top left corner comes last: Roblox's chat window is there, and a click on it opens the chat
   - every unit is upgraded until it is maxed
   - 1.5x speed on, "Play Again? YES" at the end, Roblox's Join Event pop-up closed
   - Endless pays nothing special after wave 150 and only ends by losing: at that wave (you can change it)
     every unit is sold, so the run ends and the next one starts
 Never: a sale at any other time, the X key, Back To Lobby, Notify Me, anything in a shop."""
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
 
 from . import system
-from .vision import MoneyReader, PathHeat, Templates, WaveReader, preview_verdict, sell_button, ui_scale
+from .vision import (MoneyReader, PathHeat, PriceReader, Templates, WaveReader, preview_verdict, sell_button,
+                     ui_scale)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.60)   # where spots may go (clear of the HUD, hotbar and unit card)
 GRID = (14, 6)                          # candidate spots across x, y
 MIN_GAP = 0.055                         # fraction of the width kept between units
 FIRST_UNITS = 6
 HEAT_WAIT_S = 10.0                      # look at the path this long before the first unit (unless a spot is marked)
-SLOT_COOL_S = 6.0
+CHAT = (500, 350)                       # pixels from the top left that Roblox's chat window may cover, at any window size
+SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alone this long, then twice as long each time
+SLOT_COOL_MAX_S = 300.0
+MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
 BLIND_TRIES = 3                         # clicks on spots whose preview tint could not be read
+FULL_GREEN, FULL = 2, 5                 # times in a row a unit finds no place before it counts as being at its limit
 MAX_LEVEL = 4                           # every unit in the game has three upgrades
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
 AIMS = (0, -28, -48)                    # where to click a unit: its spot, then higher up its body (pixels at 1280x720)
@@ -84,11 +93,13 @@ class Unit:
 @dataclass
 class Slot:
     key: str
-    price: int = 0             # learned from the money drop when it was placed
+    price: int = 0             # read off its card, or learned from the money drop when it was placed
     floor: int = 0             # money it was too little at
     cool_until: float = 0.0
-    refused: int = 0           # green clicks that didn't take money: the unit's cap
-    capped: bool = False
+    tried_at: float = -100.0
+    refused: int = 0           # times in a row it found no place
+    capped: bool = False       # at its limit, for this match
+    tried: Counter = field(default_factory=Counter)        # how often it was held over a spot in vain
 
 
 @dataclass
@@ -98,7 +109,8 @@ class Match:
     heat: PathHeat = field(default_factory=PathHeat)
     units: list = field(default_factory=list)
     slots: dict = field(default_factory=dict)
-    bad: set = field(default_factory=set)
+    bad: set = field(default_factory=set)                  # spots where nothing can stand
+    cards: int = 0             # units in the hotbar; 0 while that isn't known
     turn: str = "place"
     wave: int = None           # None until it could be read
     total: int = None          # waves this night has; None on Endless
@@ -115,13 +127,16 @@ class Bot:
         self.win, self.cfg, self.log, self.number = win, cfg, log, number
         self.name, self.own = f"Account {number}", {}      # its real name once that is known, and what you chose for it
         self.T = Templates()
-        self.money, self.waves = MoneyReader(), WaveReader()
+        self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader()
+        self.tints = False                         # a unit was placed where its preview was green, so it can be seen here
+        self.cut_short = False                     # the last step didn't get to its end
         self.screen, self.since, self.frame, self.hits = "none", time.monotonic(), None, {}
         self.match = self.last = None              # the match being played, and the one before
         self.counter, self.same = None, 0          # what the wave counter said, and for how many looks
         self.uncounted = True                      # this match isn't in the stats yet
         self.stats = {"wins": 0, "losses": 0, "runs": 0, "best_wave": 0, "placed": 0, "upgrades": 0, "sold": 0}
         self.todo = None
+        self.picked, self.picked_at = None, 0.0    # the clicks that picked a night, while it is being picked; the last one
         self.next_at = 0.0
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
@@ -165,7 +180,12 @@ class Bot:
         if self.screen == "lobby":
             self.say_once("lobby", "in the lobby: walk into an elevator and pick a night, it takes over from there")
         if self.screen == "choose" and not self.cfg.get("vote_steps"):
-            self.say_once("novote", "pick the night yourself, or record your clicks once with F6 (see Help)")
+            self.say_once("novote", "pick a night yourself: it remembers it, difficulty too, and picks the same next time")
+
+    def sees(self):
+        """The screen at this very moment: the last look can be a while ago."""
+        img = system.grab(self.win)
+        return img is not None and classify(img, self.T)[0]
 
     def _now_on(self, screen, hits):
         self.hits = hits
@@ -208,8 +228,8 @@ class Bot:
             return self._close_popup
         if s == "end" and now >= self.end_at:
             todo = self._end
-        elif s == "choose" and self.cfg.get("vote_steps") and now >= self.vote_at:
-            todo = self._vote
+        elif (s == "choose" or s == "loading" and self.picked) and self.cfg.get("vote_steps") and now >= self.vote_at:
+            todo = self._vote                          # a later page of the picker looks like nothing it knows
         elif s == "match" and self.match is not None:
             todo = self._next_in_match(now)
         if todo is None and now - self.touched >= KEEP_AWAKE_S:
@@ -228,13 +248,15 @@ class Bot:
         marked = self._marked_spots()
         if not marked and not m.units and now - m.started < HEAT_WAIT_S:
             return None                                # watching where the enemies walk
+        self._read_prices()
         slot = self._pick_slot(money, now)
-        spots = self._spots(marked)[:10] if slot else []
+        spots = self._spots(marked, slot)[:10] if slot else []
         if slot and not spots:
             self.say_once("nospot", "no free spot left on screen")
             slot.cool_until, slot = now + 20, None
         up = self._pick_upgrade(money, now) if self.cfg.get("upgrade", True) else None
-        if slot and (not up or len(m.units) < FIRST_UNITS or m.turn == "place"):
+        first = slot and len(m.units) < FIRST_UNITS and not slot.refused
+        if slot and (not up or first or m.turn == "place"):
             return lambda hands, now: self._place(hands, slot, spots, money, now)
         if up:
             return lambda hands, now: self._upgrade(hands, up, money, now)
@@ -259,7 +281,11 @@ class Bot:
             self.open_at = now + OPEN_COOL_S
             return
         self.touched = now
+        if self.cut_short:
+            hands.key("Q")                             # a unit may still be in hand, or a card open
+        self.cut_short = True
         self.todo(hands, now)
+        self.cut_short = False
 
     def _click(self, hands, x, y):
         cx, cy, _, _ = self.win.client_rect()
@@ -301,11 +327,17 @@ class Bot:
             self.log(self.name, f"{'lost' if how == 'losses' else 'won'}, playing again ({s['wins']} won, {s['losses']} lost)")
 
     def _vote(self, hands, now):
+        """The same clicks you picked your last night with, and as slowly: that is how long the pages take to come up."""
         h, w = self.frame.shape[:2]
-        for fx, fy in self.cfg["vote_steps"]:
+        self.picked = []                               # should they not be enough, what you click next is added to them
+        for step in self.cfg["vote_steps"]:
+            fx, fy, *pause = step
+            if self.picked:
+                time.sleep(min(3, max([0.9, *pause])))
             self._click(hands, int(fx * w), int(fy * h))
-            time.sleep(0.9)
-        self.log(self.name, f"picked the night with your {len(self.cfg['vote_steps'])} recorded clicks")
+            self.picked.append(step)
+        time.sleep(0.9)
+        self.log(self.name, "picked the same night as you did last")
         self.vote_at = now + 20
 
     # ---- the end of an Endless run
@@ -314,9 +346,8 @@ class Bot:
         those put down by hand."""
         up = ui_scale(self.frame) / self.frame.shape[0]
         points = [(u.fx, u.fy + AIMS[(u.aim + i) % len(AIMS)] * up) for i in range(len(AIMS)) for u in self.match.units]
-        for di, dj in ((0.5, 0.5), (0.0, 0.0), (0.5, 0.0), (0.0, 0.5)):
-            points += _grid(di, dj)
-        return points
+        floor = [p for di, dj in ((0.5, 0.5), (0.0, 0.0), (0.5, 0.0), (0.0, 0.5)) for p in _grid(di, dj)]
+        return points + sorted(floor, key=self._by_the_chat)
 
     def _sell(self, hands, now):
         """Clicks the next place and, if a unit's card opens, the Sell button on it."""
@@ -363,18 +394,31 @@ class Bot:
             m.slots[key] = Slot(key)
         return m.slots[key]
 
+    def _read_prices(self):
+        """What the units cost stands on their cards. Looks until it knows all of them."""
+        m, slots = self.match, [self._slot(key) for key in self.cfg.get("slots", [])]
+        if m.cards and all(s.price or int(s.key) > m.cards for s in slots):
+            return
+        cards = self.prices.read(self.frame)
+        for s in slots:
+            s.price = s.price or cards.get(s.key) or 0
+        if cards and not m.cards:
+            m.cards = len(cards)
+            self.log(self.name, "the units cost " + ", ".join(f"${p:,}" if p else "?" for p in cards.values()))
+
     def _pick_slot(self, money, now):
         """A slot whose price isn't known yet and might be covered (to learn it), else the dearest
         slot the money covers."""
         known, unknown = [], []
         for key in self.cfg.get("slots", ["1", "2", "3", "4", "5"]):
             s = self._slot(key)
-            if s.capped or now < s.cool_until:
+            if s.capped or self.match.cards and int(key) > self.match.cards:
                 continue
+            rested = now >= s.cool_until
             if s.price:
-                if s.price <= money:
+                if rested and s.price <= money:
                     known.append(s)
-            elif money > s.floor:
+            elif rested or money > s.floor * MORE_MONEY and now >= s.tried_at + SLOT_COOL_S:
                 unknown.append(s)
         if unknown:
             return unknown[0]
@@ -392,18 +436,24 @@ class Bot:
                 best = (guess, u)
         return best[1] if best else None
 
-    def _spots(self, marked):
-        """Candidate spots as fractions, best first."""
+    def _by_the_chat(self, p):
+        """Whether a spot may be under the chat window, or so close below it that a click higher up on a unit there is."""
+        h, w = self.frame.shape[:2]
+        return p[0] * w < CHAT[0] and p[1] * h < CHAT[1] - AIMS[-1] * ui_scale(self.frame)
+
+    def _spots(self, marked, slot):
+        """Candidate spots as fractions, best first. Those this slot already tried in vain come after the others."""
         m = self.match
         taken = [(u.fx, u.fy) for u in m.units]
         free = lambda p: all(abs(p[0] - a) > MIN_GAP or abs(p[1] - b) > MIN_GAP * 1.6 for a, b in taken)
         out = [p for p in marked if free(p) and p not in m.bad]
         grid = [p for p in _grid(0.5, 0.5) if free(p) and p not in m.bad]
         grid.sort(key=lambda p: (-m.heat.score(*p), abs(p[0] - 0.5) + abs(p[1] - 0.4)))   # no heat yet: centre out
-        return out + grid
+        return sorted(out + grid, key=lambda p: (p not in marked and self._by_the_chat(p), slot.tried[p]))
 
     def _place(self, hands, slot, spots, money, now):
-        m, img = self.match, self.frame
+        """Takes a unit from the hotbar and holds it over one spot after the other until it finds a place."""
+        m, img, began = self.match, self.frame, time.monotonic()
         m.turn = "upgrade"
         h, w = img.shape[:2]
         s = ui_scale(img)
@@ -413,25 +463,26 @@ class Bot:
         before = system.grab(self.win)
         hands.key(slot.key)
         time.sleep(0.3)
-        tint_seen, blind = False, 0
+        red, blind, green = [], 0, False
         for p in spots:
             x, y = px(p)
             self._move(hands, x, y)
             time.sleep(0.18)
             after = system.grab(self.win)
             v = preview_verdict(before, after, x, y, int(45 * s)) if before is not None and after is not None else None
+            if v is None and blind == BLIND_TRIES:
+                break
+            slot.tried[p] += 1
             if v == "red":
-                tint_seen = True
-                m.bad.add(p)
+                red.append(p)
                 continue
             if v is None:
-                # no tint read here (no preview, or one too faint to see): a click costs nothing,
-                # and only a money drop counts as a placement
-                if blind >= BLIND_TRIES:
-                    break
+                # no preview, or one too faint to see: a click costs nothing, and only a money drop counts as a
+                # placement. Once previews are known to show, there simply is none
                 blind += 1
-            else:
-                tint_seen = True
+                if self.tints:
+                    continue
+            green = v == "green"
             fresh = self.money.read(after) if after is not None else None
             money = money if fresh is None else fresh
             hands.click()
@@ -439,22 +490,24 @@ class Bot:
             if cost:
                 slot.price = max(slot.price, cost)
                 slot.refused = 0
+                self.tints = self.tints or green
+                m.bad.update(red)                        # it could be placed, only not there
                 m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price))
                 self.stats["placed"] += 1
                 self.log(self.name, f"placed a unit from slot {slot.key} for ${slot.price:,}, {len(m.units)} down now")
                 self.next_at = now + 0.4
                 return
-            if v is None:
-                continue                                 # a blind click that didn't take: next spot
-            slot.refused += 1                            # green, clicked, no money taken: the unit's cap
-            if slot.refused >= 2 and slot.price and money >= slot.price:
-                slot.capped = True
-                self.log(self.name, f"slot {slot.key} is at its limit for this match")
-            break
+            if green:
+                break
         hands.key("Q")                                   # let go of the preview
-        if not tint_seen:
-            slot.floor = max(slot.floor, money)
-        slot.cool_until = now + SLOT_COOL_S
+        if green:
+            m.bad.update(red)
+        now += time.monotonic() - began
+        slot.refused, slot.floor, slot.tried_at = slot.refused + 1, max(slot.floor, money), now
+        slot.cool_until = now + min(SLOT_COOL_MAX_S, SLOT_COOL_S * 2 ** (slot.refused - 1))
+        if slot.price and money >= slot.price and slot.refused >= (FULL_GREEN if green else FULL):
+            slot.capped = True
+            self.log(self.name, f"slot {slot.key} is at its limit for this match")
         self.next_at = now + 0.4
 
     def _upgrade(self, hands, u, money, now):

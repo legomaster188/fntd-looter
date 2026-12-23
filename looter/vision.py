@@ -1,5 +1,5 @@
-"""What the macro sees: the money and the wave on the HUD, the game's buttons and screens, and whether a
-placement preview is green or red. Everything works on a BGR frame of the window's client
+"""What the macro sees: the money and the wave on the HUD, what the units cost, the game's buttons and screens, and
+whether a placement preview is green or red. Everything works on a BGR frame of the window's client
 area at any size; positions come back in that frame's pixels.
 
 The game's UI scales with the window: at 1280x720 it is 1.0, at 800x600 about 0.62, so
@@ -114,8 +114,10 @@ class MoneyReader:
         """The money on screen, or None when it can't be read. Every letter of the font is equally wide, so a digit that
         got lost leaves a hole. That is None as well: a part of the number must not pass for all of it."""
         mask, line, _ = self.find_line(img)
-        if not line:
-            return None
+        return self.number(mask, line) if line else None
+
+    def number(self, mask, line, comma=True):
+        """The number on a line that starts with $, with a comma in front of every three digits or without any."""
         x, _, w, _ = line[0]
         step, end, place, digits, commas = w * 13 / 12, x + w, 0, {}, set()
         for box in self._after(mask, line[0], step):
@@ -129,7 +131,7 @@ class MoneyReader:
                 return None
             digits[place] = c
         last = max(digits, default=0)
-        due = {p for p in range(1, last + 1) if (last - p) % 4 == 3}          # $1,234,567
+        due = {p for p in range(1, last + 1) if comma and (last - p) % 4 == 3}          # $1,234,567
         if not last or 1 in due or digits.keys() | due != set(range(1, last + 1)) or digits.keys() & due or commas - due:
             return None
         return int("".join(digits[p] for p in sorted(digits)))
@@ -153,11 +155,51 @@ class MoneyReader:
                 end = x + w
 
 
+# ---------------------------------------------------------------- what a unit costs ($600 on its card)
+
+class PriceReader(MoneyReader):
+    """Reads the price at the bottom of every unit card, in the same font as the money but smaller."""
+
+    def read(self, img):
+        """{"1": 600, "2": 1000, ...}, one for every card in the hotbar, with None where the number can't be read.
+        Empty when the hotbar isn't there, or something covers a part of it."""
+        h, w = img.shape[:2]
+        top = int(0.65 * h)
+        low = img[top:]
+        row = self._row(_outlines(green_text(low), 3), w, ui_scale(img))
+        return {str(i): self._price(low[y:y + bh, x:x + bw]) for i, (x, y, bw, bh) in enumerate(row, 1)}
+
+    @staticmethod
+    def _row(boxes, wide, s):
+        """The price boxes out of everything that is outlined in green: as large as each other, side by side with the
+        same gap, in the middle of the window."""
+        for x, y, w, h in boxes:
+            row = sorted(b for b in boxes if abs(b[1] - y) <= 2 * s and abs(b[2] - w) <= 0.1 * w and abs(b[3] - h) <= 3 * s)
+            at = [b[0] + b[2] / 2 for b in row]
+            gaps = [b - a for a, b in zip(at, at[1:])]
+            if gaps and max(gaps) <= 1.1 * min(gaps) and max(gaps) < 2 * w and abs(at[0] + at[-1] - wide) < 0.2 * w:
+                return row
+        return []
+
+    def _price(self, box):
+        """The number in a price box, looked at four times as large. Every price in the game is a multiple of 50."""
+        edge = max(2, round(box.shape[0] / 7))
+        text = box[edge:-edge, edge:-edge]
+        if min(text.shape[:2]) < 4:
+            return None
+        mask = green_text(cv2.resize(text, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC))
+        first = _glyph_boxes(mask, 4 * text.shape[0] / 34)[:1]
+        if not first or self.classify(mask, first[0])[0] != "$":
+            return None
+        n = self.number(mask, first, comma=False)
+        return n if n and n >= 50 and n % 50 == 0 else None
+
+
 # ---------------------------------------------------------------- wave (Wave 4/15, or Wave 133/∞ on Endless)
 
 def white_text(img):
     """Mask of the HUD's white pixel font. Its black edge keeps the letters apart from what is behind them."""
-    return (img.min(axis=2) > 200).astype(np.uint8)
+    return cv2.inRange(img, (201, 201, 201), (255, 255, 255)) // 255
 
 
 class WaveReader(MoneyReader):

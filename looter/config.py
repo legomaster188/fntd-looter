@@ -1,5 +1,5 @@
-"""settings.json: which hotbar slots to use, upgrades, speed, your recorded night-pick clicks, the spots you marked per
-map, and what differs between accounts."""
+"""settings.json: which hotbar slots to use, upgrades, speed, the clicks you picked your last night with, the spots you
+marked per map, and what differs between accounts."""
 import copy
 import json
 import os

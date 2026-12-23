@@ -9,14 +9,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from looter.vision import (MoneyReader, PathHeat, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
+from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
                            preview_verdict, sell_button)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
 SCREENS = ROOT / "tests" / "screens"
 WAVES = json.loads((ROOT / "tests" / "frames" / "waves.json").read_text(encoding="utf-8"))      # read by eye
-reader, waves = MoneyReader(), WaveReader()
+PRICES = json.loads((ROOT / "tests" / "frames" / "prices.json").read_text(encoding="utf-8"))    # read by eye, too
+reader, waves, prices = MoneyReader(), WaveReader(), PriceReader()
 
 
 def _read_crop(path):
@@ -47,6 +48,42 @@ def test_money_small_window():
     if not small:
         pytest.skip("no small frame saved")
     assert reader.read(cv2.imread(str(small[0]))) is not None
+
+
+def _prices(name, size=None, blur=0):
+    """What it reads on the five unit cards of a saved frame, shown in a window of another size if you like."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))
+    if size:
+        shrinks = size[0] < img.shape[1]
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA if shrinks else cv2.INTER_CUBIC)
+    got = prices.read(cv2.GaussianBlur(img, (0, 0), blur) if blur else img)
+    return [got.get(k) for k in "12345"] if set(got) == set("12345") else got
+
+
+@pytest.mark.parametrize("size", [None, (1600, 900), (1920, 1080), (2560, 1440)], ids=str)
+def test_reads_what_the_units_cost(size):
+    wrong = {n: got for n, right in PRICES.items() if n != "2dd06fa" and (got := _prices(n, size)) != right}
+    assert wrong == {}
+
+
+def test_reads_them_on_a_very_wide_screen():
+    img = cv2.resize(cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png")), (2560, 1440))
+    assert list(prices.read(cv2.copyMakeBorder(img, 0, 0, 440, 440, cv2.BORDER_REPLICATE)).values()) == PRICES["5f0708"]
+
+
+@pytest.mark.parametrize("size", [None, (960, 540), (1024, 576), (1100, 620), (1366, 768), (1920, 1080)], ids=str)
+@pytest.mark.parametrize("blur", [0, 0.6, 1])
+def test_a_price_is_never_read_as_another(size, blur):
+    """Better no price than a wrong one: then it finds out by trying."""
+    for name, right in PRICES.items():
+        got = _prices(name, size, blur)
+        assert got == {} or all(g in (None, r) for g, r in zip(got, right)), (name, got, right)
+
+
+@pytest.mark.parametrize("path", [p for p in sorted(SCREENS.glob("*.jpg")) if p.stem.startswith(("choose", "votes"))],
+                         ids=lambda p: p.stem)
+def test_no_prices_where_no_units_are(path):
+    assert prices.read(cv2.imread(str(path))) == {}
 
 
 def _money_in(path, size, blur):

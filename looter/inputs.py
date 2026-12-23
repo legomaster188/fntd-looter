@@ -5,44 +5,57 @@ import time
 from . import system
 
 
+class HandsOff(Exception):
+    """It was stopped, or the person took the mouse, in the middle of a step."""
+
+
 class Hands:
     """Input for one window at a time. `user_active()` is True for a few seconds after the
-    cursor moved somewhere the macro didn't put it."""
+    cursor moved somewhere the macro didn't put it. From then on, and once `go()` says no, every
+    move, click and key is refused with HandsOff."""
 
     PAUSE_S = 5.0
 
-    def __init__(self):
-        self.left_at = None          # where the macro last left the cursor
-        self.user_at = 0.0
+    def __init__(self, go=lambda: True):
+        self.go = go
+        self.left_at = ()            # where the macro last sent the cursor, and where it was right after
+        self.user_at = -self.PAUSE_S
 
     def user_active(self) -> bool:
         now = time.monotonic()
-        if self.left_at is not None:
+        if self.left_at:
             x, y = system.cursor()
-            if abs(x - self.left_at[0]) > 3 or abs(y - self.left_at[1]) > 3:
+            if all(abs(x - a) > 3 or abs(y - b) > 3 for a, b in self.left_at):
                 self.user_at = now
-                self.left_at = None
+                self.left_at = ()
         return now - self.user_at < self.PAUSE_S
+
+    def _may(self):
+        if not self.go() or self.user_active():
+            raise HandsOff
 
     def focus(self, hwnd) -> bool:
         """Bring the window in front."""
+        self._may()
         return system.focus(hwnd)
 
     def move(self, x, y):
+        self._may()
         system.move(x, y)
-        self.left_at = system.cursor()
+        self.left_at = (x, y), system.cursor()
 
     def click(self, x=None, y=None, hold=0.06):
         if x is not None:
             self.move(x, y)
             time.sleep(0.06)
+        self._may()
         system.button(True)
         time.sleep(hold)
         system.button(False)
-        self.left_at = system.cursor()
 
     def key(self, name, hold=0.05):
         """Only the keys the system files list: X (sell) isn't one of them."""
+        self._may()
         system.key(name, True)
         time.sleep(hold)
         system.key(name, False)

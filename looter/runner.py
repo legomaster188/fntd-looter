@@ -1,5 +1,6 @@
 """The loop: watches every chosen Roblox window in the background and hands the mouse to one
-window at a time when it has something to do. Hotkeys: F1 start/stop, F6 mark, F7 clear."""
+window at a time when it has something to do. Remembers which night you pick. Hotkeys: F1 start/stop,
+F6 mark a spot, F7 forget the spots or the night."""
 import copy
 import itertools
 import threading
@@ -9,7 +10,7 @@ from collections import ChainMap
 from . import config, system
 from .accounts import Names
 from .bot import Bot, same_map, MAP_MATCH
-from .inputs import Hands
+from .inputs import Hands, HandsOff
 
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 
@@ -22,14 +23,16 @@ class Runner(threading.Thread):
         self.chosen = set()            # the windows that play
         self.running = False
         self.stop_flag = False
-        self.hands = Hands()
+        self.hands = Hands(lambda: self.running)
         self.lock = threading.Lock()
         self.names = Names(lambda win: system.log_of(win))
         self.last_act = {}
         self.acting = None             # the window that has the mouse right now
+        self.clicks = threading.Lock()         # while somebody asks who clicked
         self.several = None            # may several Roblox windows run? None: that is switched off
         self.found_at = -100.0
         self.glances = itertools.count()
+        self.looking = self.working = 0.0      # seconds the last turn took for its looks, and for a step
 
     # ---- windows
     def refresh(self):
@@ -113,9 +116,15 @@ class Runner(threading.Thread):
 
     # ---- the loop
     def run(self):
+        threading.Thread(target=self._watch, daemon=True).start()
         while not self.stop_flag:
             self.turn()
-            time.sleep(0.15 if self.running else 0.5)
+            time.sleep(self.pause())
+
+    def pause(self):
+        """The break until the next turn. Looking may take up a quarter of a processor core at most, so on a slow
+        computer the breaks are longer. A step is mostly waiting and counts as a break."""
+        return max(0.15 if self.running else 0.5, 3 * self.looking - self.working)
 
     def turn(self):
         """A look at every window, then the mouse for the one that has waited longest for it."""
@@ -127,11 +136,15 @@ class Runner(threading.Thread):
         others = [b for b in bots if b.win.hwnd not in self.chosen]
         if others:                                     # the rest only get a new picture, one window each round
             playing.append(others[next(self.glances) % len(others)])
+        began = time.monotonic()
         for b in playing:
             try:
                 b.observe()
             except Exception as ex:                    # a window closing mid-grab
                 self.log(b.name, f"look failed: {type(ex).__name__}: {ex}")
+            if b.win.hwnd in self.chosen:
+                self._remember(b)
+        self.looking, self.working = time.monotonic() - began, 0.0
         if not self.running or self.hands.user_active():
             return
         now = time.monotonic()
@@ -142,10 +155,50 @@ class Runner(threading.Thread):
         self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
         try:
             b.act(self.hands, now)
+        except HandsOff:                               # it goes on from there later
+            pass
         except Exception as ex:
             self.log(b.name, f"step failed: {type(ex).__name__}: {ex}")
             b.next_at = time.monotonic() + 2
-        self.acting = None
+        with self.clicks:
+            system.clicked()                           # those were its own
+            self.acting = None
+        self.working = time.monotonic() - now
+
+    # ---- the night you pick
+    def _watch(self):
+        while not self.stop_flag:
+            try:
+                self.watch()
+            except Exception as ex:                    # a window closing at that moment
+                self.log("", f"look failed: {type(ex).__name__}: {ex}")
+            time.sleep(0.02)
+
+    def watch(self):
+        """Notices where you click. All of it from the first page of the night picker until the votes show up is how a
+        night gets picked, each with the seconds since the one before."""
+        with self.clicks:
+            if not system.clicked() or self.acting is not None:
+                return
+        b, now = self._fg_bot(), time.monotonic()
+        at = b and b.win.hwnd in self.chosen and self._cursor_in(b)
+        if not at:
+            return
+        if b.picked is None and (b.screen == "choose" or b.sees() == "choose"):
+            b.picked, b.picked_at = [], now
+        if b.picked is not None:
+            b.picked.append([*at, round(now - b.picked_at, 1)])
+            b.picked_at, b.vote_at = now, now + 60     # you are at it, so it leaves this window alone
+
+    def _remember(self, b):
+        """Once the votes show up, the clicks that led there are how a night is picked from now on."""
+        if b.screen in ("votes", "match", "lobby", "end"):
+            cfg = b.own if b.own.get("own") else self.cfg
+            if b.picked and b.screen in ("votes", "match") and b.picked != cfg["vote_steps"]:
+                cfg["vote_steps"] = b.picked
+                self.log(b.name, "remembered the night you picked: after Play Again it picks the same")
+                config.save(self.cfg)
+            b.picked = None
 
     # ---- F6 / F7: marking
     def _fg_bot(self):
@@ -153,24 +206,26 @@ class Runner(threading.Thread):
         with self.lock:
             return self.bots.get(fg)
 
-    def mark(self):
-        b = self._fg_bot()
-        if b is None or b.frame is None:
-            self.log("", "F6 marks a place in a Roblox window: click into one first")
-            return
+    def _cursor_in(self, b):
+        """Where the cursor is in that window, as fractions. None when it is outside."""
         x, y, w, h = b.win.client_rect()
         cx, cy = system.cursor()
         fx, fy = round((cx - x) / max(1, w), 4), round((cy - y) / max(1, h), 4)
-        if not (0 <= fx <= 1 and 0 <= fy <= 1):
+        return [fx, fy] if 0 <= fx <= 1 and 0 <= fy <= 1 else None
+
+    def mark(self):
+        b = self._fg_bot()
+        if b is None or b.screen != "match" or b.match is None:
+            self.log(b.name if b else "", "F6 marks a spot for a unit during a match. For the night you need no key: "
+                     "just pick it, it remembers your clicks")
+            return
+        at = self._cursor_in(b)
+        if at is None:
             self.log(b.name, "F6 marks where the cursor is, and it is outside this window")
             return
-        if b.screen == "match" and b.match is not None:
-            entry = self._map_entry(b, create=True)
-            entry["spots"].append([fx, fy])
-            self.log(b.name, f"marked spot {len(entry['spots'])} for this map")
-        else:
-            b.cfg["vote_steps"].append([fx, fy])
-            self.log(b.name, f"recorded click {len(b.cfg['vote_steps'])} for picking the night")
+        entry = self._map_entry(b, create=True)
+        entry["spots"].append(at)
+        self.log(b.name, f"marked spot {len(entry['spots'])} for this map")
         config.save(self.cfg)
 
     def clear(self):
@@ -183,7 +238,7 @@ class Runner(threading.Thread):
         else:
             own = b is not None and b.own.get("own")
             (b.own if own else self.cfg)["vote_steps"] = []
-            self.log(b.name if own else "", "cleared the recorded clicks for picking the night")
+            self.log(b.name if own else "", "forgot which night to pick")
         config.save(self.cfg)
 
     def _map_entry(self, b, create):

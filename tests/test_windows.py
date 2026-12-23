@@ -4,6 +4,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -110,6 +111,28 @@ def test_asking_again_and_again_keeps_only_one_handle(lock):
     windows.several_windows(True)
     held = windows._held
     assert windows.several_windows(True) and windows._held == held
+
+
+def test_the_game_gets_the_processor_first():
+    ask = ("import ctypes, sys; sys.path.insert(0, '.')\nfrom looter import windows\nwindows.let_the_game_go_first()\n"
+           "print(hex(ctypes.WinDLL('kernel32').GetPriorityClass(ctypes.c_void_p(-1))))")
+    done = subprocess.run([sys.executable, "-c", ask], cwd=ROOT, text=True, capture_output=True)
+    assert done.stdout.strip() == "0x4000", done.stderr
+
+
+def test_notices_a_click_once(monkeypatch):
+    """0x8000: the button is down. 1: it went down since the last look, also when it is up again already."""
+    states = iter([0, 0x8001, 0x8000, 0x8000, 0, 1, 0, 0x8000, 0])
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(GetAsyncKeyState=lambda k: next(states), GetSystemMetrics=lambda n: 0))
+    assert [windows.clicked() for _ in range(9)] == [False, True, False, False, False, True, False, True, False]
+
+
+def test_the_left_button_can_be_the_right_one(monkeypatch):
+    asked = []
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(GetAsyncKeyState=lambda k: asked.append(k) or 0,
+                                                        GetSystemMetrics=lambda n: int(n == 23)))
+    windows.clicked()
+    assert asked == [2]
 
 
 def test_the_work_area_ends_above_the_taskbar():
