@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import __version__  # noqa: E402
-from looter.updates import FOLDER, OLD, REPO, SETUP, SINGLE  # noqa: E402
+from looter.updates import OLD, REPO, SETUP, SINGLE  # noqa: E402
 from mac_check import MONEY  # noqa: E402
 
 OUT = ROOT / "windows-check"
@@ -285,7 +285,7 @@ def owner():
 def update(who, exe, name, is_new):
     """Opens the app twice while a newer version is out. The first time it gets it, the second time that goes in."""
     SETTINGS.write_text("{}")
-    GitHub.newer, waiting = 2, FOLDER / f"{NEWER} {name}"
+    GitHub.newer, waiting = 2, SETTINGS.parent / "update" / f"{NEWER} {name}"
     first = subprocess.Popen([str(exe)])
     checks[f"{who}: gets a newer version"] = wait(waiting.exists, 120) and same(waiting, GitHub.files[name])
     time.sleep(3)
