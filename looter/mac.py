@@ -16,8 +16,9 @@ import objc
 import Quartz as Q
 from AppKit import (NSApplicationActivateAllWindows, NSApplicationActivateIgnoringOtherApps, NSRunningApplication,
                     NSScreen)
-from ApplicationServices import (AXIsProcessTrustedWithOptions, AXUIElementCreateApplication,
-                                 AXUIElementSetAttributeValue, kAXFrontmostAttribute, kAXTrustedCheckOptionPrompt)
+from ApplicationServices import (AXIsProcessTrustedWithOptions, AXUIElementCopyAttributeValue,
+                                 AXUIElementCreateApplication, AXUIElementSetAttributeValue, kAXFrontmostAttribute,
+                                 kAXMinimizedAttribute, kAXTrustedCheckOptionPrompt, kAXWindowsAttribute)
 
 try:                                    # macOS 14 and newer
     from ScreenCaptureKit import SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration
@@ -55,7 +56,7 @@ class Window:
     source: object = None               # what ScreenCaptureKit takes pictures of
 
     def frame(self):
-        """(x, y, w, h) of the whole window, or None when it is closed."""
+        """(x, y, w, h) of the whole window, or None when it is closed, in the Dock or hidden."""
         info = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionIncludingWindow, self.hwnd)
         if not info:
             return None
@@ -106,9 +107,20 @@ def roblox_windows():
         if number not in _known and size["Width"] >= 300 and size["Height"] >= 200 and _is_roblox(pid):
             _known[number] = Window(number, pid)
     for win in list(_known.values()):
-        if win.frame() is None:
+        if win.frame() is None and not _put_away(win.pid):
             del _known[win.hwnd]
     return list(_known.values())
+
+
+def _put_away(pid):
+    """Is this Roblox hidden with Cmd+H, or its window in the Dock? Otherwise a window without a frame is closed."""
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    return app is not None and (app.isHidden() or any(
+        AXUIElementCopyAttributeValue(one, kAXMinimizedAttribute, None)[1] for one in _its_windows(pid)))
+
+
+def _its_windows(pid):
+    return AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute, None)[1] or ()
 
 
 @_pool
@@ -158,6 +170,9 @@ def focus(hwnd) -> bool:
         return True
     app.activateWithOptions_(NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps)
     AXUIElementSetAttributeValue(AXUIElementCreateApplication(win.pid), kAXFrontmostAttribute, True)
+    if win.frame() is None:
+        for one in _its_windows(win.pid):
+            AXUIElementSetAttributeValue(one, kAXMinimizedAttribute, False)         # out of the Dock
     for _ in range(50):
         if front() == hwnd:
             time.sleep(0.15)            # let Roblox take the focus before input
@@ -210,9 +225,14 @@ def grab(win):
 
 def _picture(win, w, h):
     """The whole window, title bar included, as Apple hands it out."""
-    if SCScreenshotManager is None:
-        return Q.CGWindowListCreateImage(Q.CGRectNull, Q.kCGWindowListOptionIncludingWindow, win.hwnd,
-                                         Q.kCGWindowImageBoundsIgnoreFraming | Q.kCGWindowImageNominalResolution)
+    image = _new_picture(win, w, h) if SCScreenshotManager is not None else None
+    if image is None:                   # macOS 13, or since macOS 26 a full screen game on another desktop
+        image = Q.CGWindowListCreateImage(Q.CGRectNull, Q.kCGWindowListOptionIncludingWindow, win.hwnd,
+                                          Q.kCGWindowImageBoundsIgnoreFraming | Q.kCGWindowImageNominalResolution)
+    return image
+
+
+def _new_picture(win, w, h):
     if win.source is None:
         content = _answer(SCShareableContent.
                           getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_, True, False)

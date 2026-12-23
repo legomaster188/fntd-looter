@@ -26,6 +26,8 @@ class Win:
     def __init__(self, number, pid, frame, picture=None, layer=0, onscreen=True):
         self.number, self.pid, self.frame, self.picture = number, pid, frame, picture
         self.layer, self.onscreen = layer, onscreen
+        self.docked = False                     # minimized to the Dock
+        self.closed = False                     # but kept by its app
 
     def info(self):
         x, y, w, h = self.frame
@@ -48,30 +50,36 @@ class FakeMac:
         self.posted = []                        # every event the macro sent
         self.on_event = lambda event: None
         self.screen_ok = self.access_ok = True
+        self.this_desktop_only = False          # macOS 26+: ScreenCaptureKit refuses windows on another desktop
         self.asked = []
         self.keeps_focus = False                # macOS 14+: the app in front doesn't give way
         self.hot = {}
         self.semaphores = set()                 # names that exist
         self.started = {}                       # pid -> when, in seconds since 1970
+        self.hidden = set()                     # apps hidden with Cmd+H
 
     # ---- helpers for the tests
     def window(self, number):
         return next((w for w in self.windows if w.number == number), None)
 
+    def put_away(self, w):
+        return w.docked or w.closed or w.pid in self.hidden
+
     def to_front(self, pid):
         self.active = pid
+        self.hidden.discard(pid)
         self.windows.sort(key=lambda w: w.pid != pid)
 
     # ---- Quartz
     def _copy_info(self, option, number):
-        if option & 8:
-            return [w.info() for w in self.windows if w.number == number]
-        return [w.info() for w in self.windows if w.onscreen or not option & 1]
+        if option & 8:                          # leaves out what is put away, but not what is on another desktop
+            return [w.info() for w in self.windows if w.number == number and not self.put_away(w)]
+        return [w.info() for w in self.windows if not option & 1 or w.onscreen and not self.put_away(w)]
 
     def _create_image(self, _rect_, option, number, flags):
         w = self.window(number)
         assert option == 8, "only the one window"
-        return w.pixels(shadow=not flags & 1) if w and self.screen_ok else None
+        return w.pixels(shadow=not flags & 1) if w and self.screen_ok and not self.put_away(w) else None
 
     def _draw(self, ctx, rect, image):
         w, h = int(rect.size.width), int(rect.size.height)
@@ -139,6 +147,9 @@ class FakeMac:
             def isActive(self):
                 return mac.active == self.pid
 
+            def isHidden(self):
+                return self.pid in mac.hidden
+
             def activateWithOptions_(self, options):
                 if not mac.keeps_focus:
                     mac.to_front(self.pid)
@@ -152,12 +163,26 @@ class FakeMac:
                     NSApplicationActivateAllWindows=1, NSApplicationActivateIgnoringOtherApps=2)
 
     def accessibility(self):
-        def set_value(pid, name, value):
+        def set_value(what, name, value):
             if not self.access_ok:
                 return -25211                   # kAXErrorAPIDisabled
+            if isinstance(what, Win):
+                assert (name, value) == ("AXMinimized", False)
+                what.docked = False
+                return 0
             assert (name, value) == ("AXFrontmost", True)
-            self.to_front(pid)
+            self.to_front(what)
             return 0
+
+        def get_value(what, name, nothing):
+            assert nothing is None
+            if not self.access_ok:
+                return -25211, None
+            if isinstance(what, Win):
+                assert name == "AXMinimized"
+                return 0, what.docked
+            assert name == "AXWindows"
+            return 0, [w for w in self.windows if w.pid == what and not w.closed]
 
         def trusted(options):
             if options.get("AXTrustedCheckOptionPrompt") and not self.access_ok:
@@ -165,6 +190,8 @@ class FakeMac:
             return self.access_ok
 
         return dict(AXUIElementCreateApplication=lambda pid: pid, AXUIElementSetAttributeValue=set_value,
+                    AXUIElementCopyAttributeValue=get_value, kAXWindowsAttribute="AXWindows",
+                    kAXMinimizedAttribute="AXMinimized",
                     kAXFrontmostAttribute="AXFrontmost", AXIsProcessTrustedWithOptions=trusted,
                     kAXTrustedCheckOptionPrompt="AXTrustedCheckOptionPrompt")
 
@@ -215,8 +242,10 @@ class FakeMac:
 
         def shoot(flt, settings, answer):
             w = mac.window(flt.number)
-            if w is None or not mac.screen_ok:
+            if w is None or not mac.screen_ok or mac.this_desktop_only and not w.onscreen:
                 return later(answer, None, "no such window")
+            if mac.put_away(w):
+                return None                     # the real one never answers then
             later(answer, cv2.resize(w.pixels(settings.shadow), (settings.w, settings.h), interpolation=cv2.INTER_AREA), None)
 
         return dict(

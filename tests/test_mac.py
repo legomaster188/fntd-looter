@@ -43,8 +43,9 @@ def mac(monkeypatch):
     return m
 
 
-@pytest.fixture(params=["macOS 14 and newer", "macOS 13"])
+@pytest.fixture(params=["macOS 26 and newer", "macOS 14", "macOS 13"])
 def any_mac(request, mac, monkeypatch):
+    mac.this_desktop_only = request.param == "macOS 26 and newer"
     return mac, mac.load(monkeypatch, old=request.param == "macOS 13")
 
 
@@ -88,12 +89,43 @@ def test_no_picture_when_the_window_closed_or_is_black_or_not_allowed(any_mac):
     assert looter.grab(win) is None
 
 
-def test_a_hidden_window_is_kept_and_a_closed_one_is_not(mac, monkeypatch):
-    looter = mac.load(monkeypatch)
+def test_sees_the_game_on_another_desktop(any_mac):
+    """Where a full screen game is while you look at the sidebar."""
+    mac, looter = any_mac
     win, = looter.roblox_windows()
-    mac.window(10).onscreen = False                     # minimized, or on another desktop
+    mac.window(10).onscreen = False
     assert looter.roblox_windows() == [win]
+    assert MoneyReader().read(looter.grab(win)) == 2347
+
+
+def test_forgets_a_window_that_is_gone(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    assert len(looter.roblox_windows()) == 1
     mac.windows = [w for w in mac.windows if w.number != 10]
+    assert looter.roblox_windows() == []
+
+
+def put_away(mac, how):
+    if how == "in the Dock":
+        mac.window(10).docked = True
+    else:
+        mac.hidden.add(GAME)                            # with Cmd+H
+
+
+@pytest.mark.parametrize("how", ["in the Dock", "hidden"])
+def test_a_window_you_put_away_is_not_closed(any_mac, how):
+    mac, looter = any_mac
+    win, = looter.roblox_windows()
+    put_away(mac, how)
+    assert looter.roblox_windows() == [win]
+    assert win.minimized() and looter.grab(win) is None         # so the macro opens it again
+
+
+def test_a_closed_window_is_not_minimized(mac, monkeypatch):
+    """Roblox can stay open without a window, and then it may keep the closed one."""
+    looter = mac.load(monkeypatch)
+    looter.roblox_windows()
+    mac.window(10).closed = True
     assert looter.roblox_windows() == []
 
 
@@ -149,6 +181,15 @@ def test_brings_the_game_to_the_front(mac, monkeypatch, keeps_focus):
     looter.roblox_windows()
     assert looter.focus(10)
     assert mac.active == GAME and mac.windows[0].pid == GAME
+
+
+@pytest.mark.parametrize("how", ["in the Dock", "hidden"])
+def test_opens_a_window_you_put_away(mac, monkeypatch, how):
+    looter = mac.load(monkeypatch)
+    win, = looter.roblox_windows()
+    put_away(mac, how)
+    assert looter.focus(10)
+    assert not win.minimized() and mac.active == GAME
 
 
 def test_takes_the_keys_back_when_only_the_desktop_was_clicked(mac, monkeypatch):

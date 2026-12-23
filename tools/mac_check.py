@@ -4,8 +4,9 @@
   python tools/mac_check.py full        the same with the game in full screen
   python tools/mac_check.py <an .app>   the app that tools/build.py made
 
-Builds a small app that says it is Roblox (mac_standin.swift), puts another app in front, opens the real FNTD Looter 2
-window, presses F1 and waits for two units to be placed and upgraded to level 4. Writes what happened to mac-check/.
+Builds a small app that says it is Roblox (mac_standin.swift), opens the real FNTD Looter 2 window, puts another app in
+front (from source it also minimizes the game), presses F1 and waits for two units to be placed and upgraded to level 4.
+Writes what happened to mac-check/.
 Needs Xcode's command line tools, and the same permissions as the app."""
 import json
 import os
@@ -70,6 +71,12 @@ def press(code):
     import Quartz as Q
     for down in (True, False):
         Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateKeyboardEvent(None, code, down))
+
+
+def minimize(mac, pid):
+    """Puts the game in the Dock, like its yellow button does."""
+    for one in mac.AXUIElementCopyAttributeValue(mac.AXUIElementCreateApplication(pid), mac.kAXWindowsAttribute, None)[1]:
+        mac.AXUIElementSetAttributeValue(one, mac.kAXMinimizedAttribute, True)
 
 
 def played(journal, checks):
@@ -161,9 +168,6 @@ def main(full):
         newer = mac.SCScreenshotManager
         for name, way in (("macOS 14 and newer", newer), ("older macOS", None)):
             mac.SCScreenshotManager = way
-            until = time.monotonic() + 10                   # opening the sidebar can switch away from a full screen game
-            while mac.grab(win) is None and time.monotonic() < until:
-                time.sleep(0.5)
             began = time.monotonic()
             shots = [mac.grab(win) for _ in range(10)]
             notes.append(f"{name}: {(time.monotonic() - began) * 100:.0f} ms a picture")
@@ -174,6 +178,8 @@ def main(full):
 
     def cover():
         subprocess.run(["open", "-a", "Calculator"])        # something else in front, like in real life
+        if not full and bot():
+            minimize(mac, bot().win.pid)
         window.after(4000, begin)
 
     def begin():
@@ -198,13 +204,15 @@ def main(full):
     def finish():
         said, got = window.log_box.get("1.0", "end").strip(), played(game_log, checks)
         checks["F6 marks a spot"] = "marked spot 1" in said
+        if not full:
+            checks["takes the game out of the Dock"] = "opened the minimized window again" in said
         report(out, checks, *notes, "", "--- the app", said, "", "--- the game", *got)
         window._close()
 
     window.after(4000, lambda: threading.Thread(target=look).start())
-    window.after(16000, cover)
+    window.after(12000, cover)
     window.mainloop()
-    return len(checks) == 12 and all(checks.values())
+    return len(checks) == (12 if full else 13) and all(checks.values())
 
 
 if __name__ == "__main__":
