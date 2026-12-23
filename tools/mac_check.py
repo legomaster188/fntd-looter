@@ -161,6 +161,9 @@ def main(full):
         newer = mac.SCScreenshotManager
         for name, way in (("macOS 14 and newer", newer), ("older macOS", None)):
             mac.SCScreenshotManager = way
+            until = time.monotonic() + 10                   # opening the sidebar can switch away from a full screen game
+            while mac.grab(win) is None and time.monotonic() < until:
+                time.sleep(0.5)
             began = time.monotonic()
             shots = [mac.grab(win) for _ in range(10)]
             notes.append(f"{name}: {(time.monotonic() - began) * 100:.0f} ms a picture")
@@ -199,7 +202,7 @@ def main(full):
         window._close()
 
     window.after(4000, lambda: threading.Thread(target=look).start())
-    window.after(12000, cover)
+    window.after(16000, cover)
     window.mainloop()
     return len(checks) == 12 and all(checks.values())
 
