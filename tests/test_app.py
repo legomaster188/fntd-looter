@@ -102,6 +102,13 @@ def desk(monkeypatch, tmp_path):
                            ("hotkeys", d.hotkeys.update), ("log_of", lambda win: d.logs.get(win.hwnd)), ("several_windows", lambda on: d.free if on else None),
                            ("to_allow", lambda: []), ("front", lambda: 0)):
         monkeypatch.setattr(app.system, name, stand_in)
+    make = app.tk.Tk.__init__
+
+    def unseen(self, *args, **more):
+        """Hidden from the first moment on: a window that shows up only for a blink takes the keyboard away from you."""
+        make(self, *args, **more)
+        self.withdraw()
+    monkeypatch.setattr(app.tk.Tk, "__init__", unseen)
     monkeypatch.setattr(runmod.Runner, "start", lambda self: None)          # the test turns the loop by hand
     monkeypatch.setattr(updates.Updates, "start", lambda self: None)
     for left in range(4, -1, -1):                       # under pytest, and only there, Tk now and then can't read its files

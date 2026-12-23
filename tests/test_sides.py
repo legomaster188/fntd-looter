@@ -94,6 +94,16 @@ def test_upgrades_the_units_on_every_side(monkeypatch, slip):
     assert world.covered(1)
 
 
+@pytest.mark.parametrize("other", [BACK, RIGHT], ids=["behind you", "on your right"])
+def test_does_not_go_back_and_forth_when_the_first_unit_there_is_dear(monkeypatch, other):
+    """The cheap ones are at their limit, and it takes more than a minute to save up for the other one."""
+    world = Practice([FRONT, other], money=900, income=15, caps=(3, 9))
+    world.PRICES = {"1": 200, "2": 1400}
+    play(monkeypatch, world, 200)
+    assert len(turned(world)) <= 14, (turned(world), world.said)
+    assert world.covered(1), world.said
+
+
 def test_goes_on_where_it_was_when_you_take_the_mouse_on_the_way_back(monkeypatch):
     """It has turned by then, but doesn't know yet how far it is off, and so where its units are now."""
     world = Practice([FRONT, BACK], money=900, income=40)

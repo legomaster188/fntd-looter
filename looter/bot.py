@@ -56,7 +56,8 @@ STAY_S = 6.0                            # so long it stays on a side before it g
 OFF = 2.0                               # degrees it may be off when it comes back to a side
 ASTRAY = (0, 24, -48, 72, -96, 48)      # and when it can't tell how far it is off, it looks around for the way back. In the end
 #                                         it is where it was
-SAVE_S = 40.0                           # it saves so long for the first unit on another side, before upgrades elsewhere go on
+SAVE_S, HOPE_S = 120.0, 10.0            # it saves up to so long for the first unit on another side: upgrades elsewhere don't help
+#                                         there. After the second time it can tell whether that will be enough
 CELL, REACH = 3.0, (10.0, 18.0)         # studs: the path is kept in pieces of this size. A unit reaches all that is this close,
 #                                         and maybe nothing further away than that. Most reach 20 and more, some less at first
 BESIDE = 4.0                            # and it has to stand so far from the middle of the path
@@ -166,7 +167,6 @@ class Side:
     bars: list = None          # the enemies at the last look
     trail: set = field(default_factory=set)                # pieces of the floor they have walked on
     new: set = field(default_factory=set)                  # those of them that can't be seen from another side they walk on
-    purse: tuple = None        # when it began to save for the first unit here, and the money it had then
     full: int = 0              # times in a row a unit found nothing but red
     heat: PathHeat = field(default_factory=PathHeat)
     bad: set = field(default_factory=set)                  # spots where nothing can stand
@@ -194,6 +194,7 @@ class Match:
     rounds: int = 0            # how often that was in vain
     look_at: float = 0.0       # when it may do so again
     known: list = field(default_factory=list)              # directions in which enemies walked in the match before, in degrees
+    purse: tuple = None        # when it began to save for the first unit on another side, and the money it had then
     units: list = field(default_factory=list)
     slots: dict = field(default_factory=dict)
     cards: int = 0             # units in the hotbar; 0 while that isn't known
@@ -618,7 +619,7 @@ class Bot:
             img = self._turn_by(hands, angle)
             if has_turned(self.frame, img):
                 m.turns += 1
-                m.sides[m.at] = Side(side.walked, time.monotonic(), purse=side.purse)      # all of it is somewhere else now
+                m.sides[m.at] = Side(side.walked, time.monotonic())                        # all of it is somewhere else now
                 self._moved(camera.Change(camera.small(self.frame), camera.small(img)), m.at)
                 if not m.aside:
                     self.log(self.name, why)
@@ -654,12 +655,10 @@ class Bot:
                 m.round, m.losses, m.look_at = None if m.all_round else m.round, 0, now + PAST_S
         down, left = Counter(u.side for u in m.units), self._left()
         with_room = [s for s, it in m.sides.items() if it.walked and it.full < NO_PLACE]
-        new = [s for s in with_room if not down[s]]
-        if new and left:                               # the first unit there comes before anything else
-            if new[0] != m.at and m.at not in new:
-                return new[0]
-            if self._saves(side, min(s.price for s in left), money, now):
-                return m.at
+        new = [s for s in with_room if not down[s]] if left else []
+        new = [s for s in new if self._pick_slot(money, now, s)] or new
+        if new and (self._pick_slot(money, now, new[0]) or self._saves(min(s.price for s in left), money, now)):
+            return m.at if m.at in new else new[0]     # the first unit there comes before anything else
         if left and m.round is None:
             m.round = self._to_look_at(now)
         if m.round:
@@ -677,10 +676,14 @@ class Bot:
                                                 now - side.since >= STAY_S and self._pick_upgrade(money, now, everywhere=True))
         return up.side if up else m.at if down[m.at] else max(down, key=down.get)
 
-    def _saves(self, side, price, money, now):
-        """Whether it goes on waiting here for the money for the first unit. Not if that takes too long."""
-        began, had = side.purse = side.purse or (now, money)
-        return now - began < 5 or now - began < SAVE_S and price - money <= (money - had) / (now - began) * SAVE_S
+    def _saves(self, price, money, now):
+        """Whether it does nothing else until there is enough for the first unit on another side. Not if that takes too long."""
+        m = self.match
+        if m.purse and now - m.purse[0] >= SAVE_S + AGAIN_S:
+            m.purse = None                             # there may be more coming in by now
+        began, had = m.purse = m.purse or (now, money)
+        gone = now - began
+        return gone < HOPE_S or gone < SAVE_S and price - money <= (money - had) / gone * (SAVE_S - gone)
 
     def _to_look_at(self, now):
         """The other sides if it is time to look there, one after the other to the right, or None."""
@@ -1082,6 +1085,8 @@ class Bot:
                 slot.refused = tries.refused = side.full = 0
                 self.tints = self.tints or green
                 side.bad.update(red)                     # it could be placed, only not there
+                if not any(u.side == m.at for u in m.units):
+                    m.purse = None                       # that was the one it has saved for
                 m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at))
                 self.stats["placed"] += 1
                 self.log(self.name, f"placed a unit from slot {slot.key} for ${slot.price:,}, {len(m.units)} down now")
