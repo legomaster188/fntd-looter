@@ -20,7 +20,8 @@ jobs:
       - run: |
           $version = python -c "import looter; print(looter.__version__)"
           gh release download "v$version" --pattern "*.exe" --dir files
-          Get-FileHash files/*.exe | Format-List Hash, Path
+          gh release download --pattern "*Setup.exe" --dir files/last
+          Get-FileHash files/*.exe, files/last/*.exe | Format-List Hash, Path
           pip install -q opencv-python-headless pillow psutil certifi
         env:
           GH_TOKEN: ${{ github.token }}
