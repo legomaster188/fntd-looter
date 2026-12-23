@@ -1,8 +1,20 @@
 """Shared by the tests."""
+import sys
+from pathlib import Path
+
 import cv2
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from looter import reports  # noqa: E402
+
 cv2.setNumThreads(2)            # several test files may run at the same time
+
+
+@pytest.fixture(autouse=True)
+def nobody_to_report_to(monkeypatch):
+    """No test ever reaches the real receiver."""
+    monkeypatch.setattr(reports, "ADDRESS", "")
 
 
 @pytest.fixture
