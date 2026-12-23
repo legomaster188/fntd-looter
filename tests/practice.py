@@ -8,10 +8,8 @@ import numpy as np
 
 from looter.vision import Card
 
-W, H = 1280, 720
-LENS = H / 2 / math.tan(math.radians(35))
 EYES = 4.5                                              # the camera turns round your head
-WALL, REACH = 75.0, 16.0                                # how far away the wall is, and how far a unit shoots
+WALL = 75.0                                             # how far away the wall is
 KEY_LATE, KEY_SPEED = 0.026, 120.0
 
 
@@ -33,8 +31,13 @@ class Practice:
     last_ones = None                                    # the background is the same for all of them
 
     def __init__(self, paths, money=600, income=25.0, slip=0.0, turns=True, strong=True, caps=(4, 9), down=24, back=16.0,
-                 hidden=None):
+                 hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=()):
         self.hidden = hidden                            # between these two angles the money can't be read
+        (self.w, self.h), self.k = size, size[1] / 720
+        self.lens = self.h / 2 / math.tan(math.radians(35))
+        self.reach, self.blocked = reach, blocked       # how far a unit shoots, and the circles (x, z, how large) nothing can stand in
+        self.chat, self.typed, self.writing = chat, "", False               # it is open from the top left corner to here. What
+        #                                                 was typed into it, and whether that is where the keys go now
         self.down, self.back = math.radians(down), back                     # how far the camera looks down, and is behind you
         self.paths, self.money, self.income = [np.array(p, float) for p in paths], money, income
         self.slip = iter(slip) if isinstance(slip, (list, tuple)) else iter(lambda: slip, None)       # how wrong each turn is
@@ -68,7 +71,7 @@ class Practice:
         for path, far, hit in self.enemies:
             far += 6 * dt
             x, z = self.along(path, far)
-            if self.strong and any(math.hypot(x - u["x"], z - u["z"]) < REACH for u in self.units):
+            if self.strong and any(math.hypot(x - u["x"], z - u["z"]) < self.reach for u in self.units):
                 hit += dt
             if far >= self.length(path):
                 self.lives = max(0.0, self.lives - 1.5)
@@ -93,7 +96,12 @@ class Practice:
     def covered(self, i):
         """Whether a unit stands where it reaches the enemies on that path."""
         points = [self.along(self.paths[i], s) for s in np.arange(0, self.length(self.paths[i]), 1.0)]
-        return any(math.hypot(x - u["x"], z - u["z"]) < REACH for x, z in points for u in self.units)
+        return any(math.hypot(x - u["x"], z - u["z"]) < self.reach for x, z in points for u in self.units)
+
+    def away(self, u):
+        """How far that unit is from the nearest path."""
+        return min(math.hypot(*(np.array(self.along(p, s)) - (u["x"], u["z"]))) for p in self.paths
+                   for s in np.arange(0, self.length(p), 0.5))
 
     # ---- the camera
     def _camera(self):
@@ -108,23 +116,24 @@ class Practice:
         eye, ahead, right, up = self._camera()
         v = np.array([x, y, z]) - eye
         deep = float(v @ ahead)
-        return (W / 2 + LENS * float(v @ right) / deep, H / 2 - LENS * float(v @ up) / deep, deep) if deep > 1 else None
+        return ((self.w / 2 + self.lens * float(v @ right) / deep, self.h / 2 - self.lens * float(v @ up) / deep, deep)
+                if deep > 1 else None)
 
     def to_floor(self, sx, sy):
         """The place on the floor under a point of the picture, or None on the wall and the sky."""
         eye, ahead, right, up = self._camera()
-        ray = ahead + (sx - W / 2) / LENS * right - (sy - H / 2) / LENS * up
+        ray = ahead + (sx - self.w / 2) / self.lens * right - (sy - self.h / 2) / self.lens * up
         if ray[1] >= 0:
             return None
         x, _, z = eye - ray * eye[1] / ray[1]
         return (float(x), float(z)) if math.hypot(x, z) < WALL else None
 
     def _background(self):
-        key = round(self.yaw % 360, 1), self.down, self.back
+        key = round(self.yaw % 360, 1), self.down, self.back, self.w, self.h
         if key not in self.seen:
             eye, ahead, right, up = self._camera()
-            px, py = np.meshgrid(np.arange(1, W, 2, np.float32), np.arange(1, H, 2, np.float32))
-            ray = [ahead[i] + (px - W / 2) / LENS * right[i] - (py - H / 2) / LENS * up[i] for i in range(3)]
+            px, py = np.meshgrid(np.arange(1, self.w, 2, np.float32), np.arange(1, self.h, 2, np.float32))
+            ray = [ahead[i] + (px - self.w / 2) / self.lens * right[i] - (py - self.h / 2) / self.lens * up[i] for i in range(3)]
             with np.errstate(divide="ignore"):
                 down = np.where(ray[1] < 0, -eye[1] / ray[1], np.inf)
             a, b = ray[0] ** 2 + ray[2] ** 2, eye[0] * ray[0] + eye[2] * ray[2]
@@ -136,7 +145,7 @@ class Practice:
             wall = cv2.remap(self.wall, ((np.arctan2(x, z) / np.pi + 1) * 1023).astype(np.float32),
                              np.clip(y * 6, 0, 255).astype(np.float32), cv2.INTER_LINEAR)
             grey = np.where(down < out, grey, wall)
-            grey = cv2.resize(np.clip(grey, 25, 215).astype(np.uint8), (W, H), interpolation=cv2.INTER_LINEAR)
+            grey = cv2.resize(np.clip(grey, 25, 215).astype(np.uint8), (self.w, self.h), interpolation=cv2.INTER_LINEAR)
             self.seen[key] = np.dstack([grey, (grey * 0.9).astype(np.uint8), (grey * 0.8).astype(np.uint8)])
         return self.seen[key].copy()
 
@@ -145,15 +154,19 @@ class Practice:
         foot, head = self.to_screen(x, 0, z), self.to_screen(x, tall, z)
         if foot is None or head is None:
             return None
-        stud = LENS / foot[2]
+        stud = self.lens / foot[2]
         return [round(foot[0] - wide / 2 * stud), round(head[1]), round(foot[0] + wide / 2 * stud), round(foot[1])], stud, foot[2]
+
+    def _hud(self, x, y):
+        """The place of something in the middle of the picture that is there in a window of 1280 x 720."""
+        return round(self.w / 2 + (x - 640) * self.k), round(y * self.k)
 
     def frame(self):
         img, things = self._background(), []
         for u in self.units:
             things.append((self._box(u["x"], u["z"], 5, 2.2), (150, 60, 170) if u["slot"] == "1" else (40, 120, 230), False))
         for path, far, hit in self.enemies:
-            things.append((self._box(*self.along(path, far), 5, 2.6), (25, 215, 235), True))
+            things.append((self._box(*self.along(path, far), 6.2, 2.6), (25, 215, 235), True))
         for (box, stud, deep), colour, enemy in sorted([t for t in things if t[0]], key=lambda t: -t[0][2]):
             cv2.rectangle(img, tuple(box[:2]), tuple(box[2:]), colour, -1)
             cv2.rectangle(img, tuple(box[:2]), tuple(box[2:]), (20, 20, 20), max(1, round(stud / 12)))
@@ -163,19 +176,24 @@ class Practice:
                 cv2.rectangle(img, (x - wide // 2 - 2, y - 2), (x + wide // 2 + 1, y + high + 1), (15, 15, 15), -1)
                 cv2.rectangle(img, (x - wide // 2, y), (x + wide // 2 - 1, y + high - 1), (60, 205, 45), -1)
                 cv2.rectangle(img, (x - wide // 6, y), (x + wide // 6, y + high - 1), (235, 235, 235), -1)
-        cv2.rectangle(img, (612, 340), (668, 480), (60, 190, 230), -1)                          # you
+        cv2.rectangle(img, self._hud(612, 340), self._hud(668, 480), (60, 190, 230), -1)        # you
         if self.holding:
             x, y = self.cursor
             channel = 1 if self.free(self.to_floor(x, y)) else 2
-            patch = img[max(0, y - 60):y + 60, max(0, x - 60):x + 60]
+            far = round(60 * self.k)
+            patch = img[max(0, y - far):y + far, max(0, x - far):x + far]
             patch[..., channel] = np.minimum(255, patch[..., channel].astype(int) + 60)
-        cv2.rectangle(img, (396, 108), (883, 144), (10, 10, 10), -1)                            # what the base has left
-        cv2.rectangle(img, (400, 112), (400 + round(4.8 * self.lives) - 1, 140), (70, 235, 90), -1)
+        cv2.rectangle(img, self._hud(396, 108), self._hud(883, 144), (10, 10, 10), -1)          # what the base has left
+        (x, y), (right, bottom) = self._hud(400, 112), self._hud(399 + 4.8 * self.lives, 140)
+        cv2.rectangle(img, (x, y), (right, bottom), (70, 235, 90), -1)
         return img
 
     # ---- what the keys and the mouse do
+    def in_chat(self):
+        return bool(self.chat) and self.cursor[0] < self.chat[0] and self.cursor[1] < self.chat[1]
+
     def free(self, spot):
-        if spot is None or math.hypot(*spot) < 2:
+        if spot is None or math.hypot(*spot) < 2 or any(math.dist(spot, (x, z)) < large for x, z, large in self.blocked):
             return False
         for path in self.paths:
             for a, b in zip(path, path[1:]):
@@ -185,7 +203,9 @@ class Practice:
         return all(math.hypot(spot[0] - u["x"], spot[1] - u["z"]) > 2.4 for u in self.units)
 
     def on_key(self, k):
-        if k in ("LEFT", "RIGHT"):
+        if self.writing:
+            self.typed += k
+        elif k in ("LEFT", "RIGHT"):
             angle = max(0.0, self.held - KEY_LATE) * KEY_SPEED
             self.advance(self.held)
             if self.turns:
@@ -212,6 +232,9 @@ class Practice:
 
     def on_click(self):
         k, (x, y) = self.holding, self.cursor
+        self.writing = self.in_chat()
+        if self.writing:
+            return
         if self.selected and self.button() == (x, y):
             self.units.remove(self.selected)
             self.selected = None

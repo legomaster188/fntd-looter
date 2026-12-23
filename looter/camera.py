@@ -30,6 +30,20 @@ def ground(x, y, shape):
     return away * right, away * (np.cos(DOWN) - below * np.sin(DOWN))
 
 
+def on_floor(area, shape, apart, least):
+    """Places in that part of the picture (x0, y0, x1, y1) that are as far apart on the floor as `apart` says, in studs. Far away
+    that is next to nothing in the picture: there they are `least` of its height apart."""
+    (x0, y, x1, top), out = (area[0], area[3], area[2], area[1]), []
+    while y > top:
+        right, ahead = ground(1.0, y, shape)
+        step = max(least, apart / (2 * float(right)))  # to its right edge it is half of what can be seen there
+        out += [(0.5 + i * step, y) for i in range(-int((0.5 - x0) / step), int((x1 - 0.5) / step) + 1)]
+        ahead = float(ahead) + apart
+        below = (HIGH * np.cos(DOWN) - ahead * np.sin(DOWN)) / (ahead * np.cos(DOWN) + HIGH * np.sin(DOWN))
+        y = min(y - least, float((below / HALF_HIGH + 1) / 2))
+    return out
+
+
 def from_side(x, y, shape, steps):
     """How far to the right that place is on the picture after turning so many sides to the right, as a fraction. None if it is
     behind the camera then."""

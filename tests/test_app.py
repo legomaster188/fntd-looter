@@ -100,7 +100,7 @@ def desk(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     for name, stand_in in (("roblox_windows", lambda: [Win(h) for h in d.open]), ("grab", lambda win: FRAME),
                            ("hotkeys", d.hotkeys.update), ("log_of", lambda win: d.logs.get(win.hwnd)), ("several_windows", lambda on: d.free if on else None),
-                           ("to_allow", lambda: []), ("front", lambda: 0)):
+                           ("to_allow", lambda: []), ("front", lambda: 0), ("undisturbed", lambda: True)):
         monkeypatch.setattr(app.system, name, stand_in)
     make = app.tk.Tk.__init__
 
@@ -583,6 +583,20 @@ def test_the_small_window_stays_away_while_it_plays(newer):
     assert popup(w) is None and newer.gone == []
     w.runner.toggle(), w.refresh()
     assert popup(w) and newer.gone == []
+
+
+def test_the_small_window_takes_the_keyboard_from_nobody(newer, monkeypatch):
+    """On a Mac the whole app would come to the front with it, over the game or whatever you do there."""
+    w = newer.window
+    monkeypatch.setattr(app.system, "undisturbed", lambda: False)
+    w.refresh()
+    assert popup(w) is None and w.get.text == "Update to 9.9.9"
+    monkeypatch.setattr(app.system, "undisturbed", lambda: True)
+    w.refresh()
+    assert popup(w)
+    monkeypatch.setattr(app.system, "undisturbed", lambda: False)
+    w.refresh()
+    assert popup(w), "it is there now, and stays until you say something"
 
 
 def test_you_can_say_so_while_it_is_still_coming(newer):

@@ -320,5 +320,12 @@ def test_finds_the_log_of_a_window_by_when_it_was_started(mac, monkeypatch, tmp_
     assert looter.log_of(win) is None
 
 
+def test_a_new_window_waits_until_the_app_is_in_front(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    assert not looter.undisturbed()
+    mac.looter_in_front = True
+    assert looter.undisturbed()
+
+
 def test_the_work_area_leaves_out_the_menu_bar_and_the_dock(mac, monkeypatch):
     assert mac.load(monkeypatch).work_area() == (0, 25, 2560, 1370)

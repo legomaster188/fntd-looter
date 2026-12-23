@@ -61,6 +61,41 @@ def test_does_so_however_the_camera_stands(monkeypatch, down, back):
     assert world.covered(0) and world.covered(1) and world.lives > 75, (world.lives, world.lost_at, world.said)
 
 
+# ---- where the units stand
+NIGHT_1 = [(-3, 53), (19, 34), (-11, 16), (-30, 37)]     # Game 1, Night 1 from above, as far as one can see it
+SMALL = (801, 599)                                       # Roblox's window when nobody has changed it
+WINDOWS = pytest.mark.parametrize("size", [SMALL, (1280, 720), (1920, 1009)], ids=["small", "medium", "large"])
+
+
+@WINDOWS
+@pytest.mark.parametrize("reach", [10, 15])
+def test_every_unit_reaches_the_path(monkeypatch, size, reach):
+    """At level 1 most units reach 9 to 15 studs."""
+    world = play(monkeypatch, Practice([NIGHT_1], money=1000, income=40, reach=reach, size=size), 60)
+    away = [round(world.away(u), 1) for u in world.units]
+    assert len(away) >= 4 and max(away) < reach and world.lives > 90, (away, world.lives, world.said)
+
+
+@pytest.mark.parametrize("size", [SMALL, (1280, 720)], ids=["small", "medium"])
+@pytest.mark.parametrize("houses", [[(6, 47, 13)], [(-3, 40, 6), (10, 52, 7), (22, 44, 6), (8, 30, 5)]], ids=["one big one", "four"])
+def test_finds_room_between_houses(monkeypatch, size, houses):
+    """They stand where units would reach the most of the path."""
+    world = play(monkeypatch, Practice([NIGHT_1], money=1000, income=40, reach=15, size=size, blocked=houses), 60)
+    away = [round(world.away(u), 1) for u in world.units]
+    assert len(away) >= 4 and max(away) < 15 and world.lives > 90, (away, world.lives, world.said)
+
+
+@WINDOWS
+def test_an_open_chat_only_costs_the_first_click(monkeypatch, size):
+    """It swallows what is clicked on it, and then the keys as well until something else is clicked."""
+    chat = 475 if size[0] > 1000 else 320, 333 if size[0] > 1000 else 240
+    world = play(monkeypatch, Practice([NIGHT_1], money=1000, income=40, reach=15, size=size, chat=chat), 60)
+    into = [c for what, c in world.hands.events if what == "click" and c[0] < chat[0] and c[1] < chat[1]]
+    away = [round(world.away(u), 1) for u in world.units]
+    assert len(into) <= 1 and not world.typed, (into, world.typed, world.said)
+    assert len(away) >= 4 and max(away) < 15 and world.lives > 90, (away, world.lives, world.said)
+
+
 def test_looks_only_ahead_while_the_base_loses_nothing(monkeypatch):
     world = play(monkeypatch, Practice([FRONT], money=900, income=40), 90)
     assert world.lives == 100 and turned(world) == []

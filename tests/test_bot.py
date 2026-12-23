@@ -156,6 +156,30 @@ def test_places_only_on_green_and_learns_prices(sim):
     assert ("key", "X") not in hands.events
 
 
+def test_leaves_an_empty_slot_alone(sim):
+    """What the others cost is on their cards, so it takes no unit that it can't afford either."""
+    bot, world, hands = sim
+    bot.cfg["slots"], world.PRICES, world.money = ["1", "2", "3", "4"], {"1": 200, "3": 700, "4": 25000}, 1000
+    world.cap, world.down = {"1": 3, "3": 1, "4": 2}, {"1": 0, "3": 0, "4": 0}
+    bot.prices.read = lambda img: dict(world.PRICES)
+    for i in range(12):
+        turn(bot, hands, float(i))
+        bot.frame = world.frame()
+    assert world.down == {"1": 1, "3": 1, "4": 0} and {k for what, k in hands.events if what == "key"} <= {"1", "3", "Q", "E"}
+
+
+def test_cards_can_come_up_one_after_the_other(sim):
+    """The first look finds slot 3 still black. That doesn't make it an empty one."""
+    bot, world, hands = sim
+    bot.cfg["slots"], world.PRICES, world.money = ["1", "2", "3"], {"1": 200, "3": 700}, 5000
+    world.cap, world.down, looks = {"1": 1, "3": 1}, {"1": 0, "3": 0}, []
+    bot.prices.read = lambda img: looks.append(1) or ({"1": 200} if len(looks) < 2 else {"1": 200, "3": None} if len(looks) < 4 else dict(world.PRICES))
+    for i in range(20):
+        turn(bot, hands, i / 2)
+        bot.frame = world.frame()
+    assert world.down == {"1": 1, "3": 1} and ("key", "2") not in hands.events and len(looks) <= 6
+
+
 def test_spots_are_clear_of_you_and_of_the_hotbar():
     """The lower ones are needed: on some maps the enemies only walk down there."""
     spots = B._grid(0.5, 0.5)

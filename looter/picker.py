@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from .vision import DIGITS
+
 LEVELS = ("Easy", "Medium", "Hard", "Impossible", "Nightmare")         # the arrows go round: left of Easy is Nightmare
 COLOURS = {"Easy": (79, 255, 66), "Medium": (57, 255, 252), "Hard": (45, 41, 255), "Impossible": (21, 19, 139)}     # BGR
 NIGHTS = 6                              # the most a game has
@@ -20,11 +22,7 @@ CLICKS, LIMIT_S = 15, 90.0              # in all. If it isn't done by then, it i
 SETTLE_S = 0.5                          # after a change, before the next click
 ENDLESS_S = 2.5                         # a page without a difficulty for this long is one of Endless
 ARROWS_X, ARROWS_Y = (0.06, 0.94), 1.3  # where the arrows are below the first night, in widths of its row
-# the digits of the game's two fonts: 8 rows of 8 dots in "Night 1", 5 rows in the boxes of the games
-DIGITS = {0: (56, 76, 198, 198, 198, 100, 56, 0), 1: (24, 56, 24, 24, 24, 24, 126, 0), 2: (124, 198, 14, 60, 120, 224, 254, 0),
-          3: (126, 12, 24, 60, 6, 198, 124, 0), 4: (28, 60, 108, 204, 254, 12, 12, 0), 5: (252, 192, 252, 6, 6, 198, 124, 0),
-          6: (60, 96, 192, 252, 198, 198, 124, 0), 7: (254, 198, 12, 24, 48, 48, 48, 0),
-          8: (120, 196, 228, 120, 158, 134, 124, 0), 9: (124, 198, 198, 126, 6, 12, 120, 0)}
+# "Night 1" is in the font of all the game's texts, and these are the 5 rows of dots of the digits in the boxes of the games
 BIG_DIGITS = {0: (6, 9, 9, 9, 6), 1: (6, 2, 2, 2, 7), 2: (14, 1, 6, 8, 15), 3: (14, 1, 6, 1, 14), 4: (10, 10, 15, 2, 2),
               5: (15, 8, 14, 1, 14), 6: (6, 8, 14, 9, 6), 7: (15, 1, 2, 4, 4), 8: (6, 9, 6, 9, 6)}
 

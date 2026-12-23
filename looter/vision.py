@@ -187,17 +187,29 @@ class MoneyReader:
 
 # ---------------------------------------------------------------- what a unit costs ($600 on its card)
 
-class PriceReader(MoneyReader):
-    """Reads the price at the bottom of every unit card, in the same font as the money but smaller."""
+# the digits of the game's font, 8 rows of 8 dots each
+DIGITS = {0: (56, 76, 198, 198, 198, 100, 56, 0), 1: (24, 56, 24, 24, 24, 24, 126, 0), 2: (124, 198, 14, 60, 120, 224, 254, 0),
+          3: (126, 12, 24, 60, 6, 198, 124, 0), 4: (28, 60, 108, 204, 254, 12, 12, 0), 5: (252, 192, 252, 6, 6, 198, 124, 0),
+          6: (60, 96, 192, 252, 198, 198, 124, 0), 7: (254, 198, 12, 24, 48, 48, 48, 0),
+          8: (120, 196, 228, 120, 158, 134, 124, 0), 9: (124, 198, 198, 126, 6, 12, 120, 0)}
+DOLLAR = (16, 124, 208, 124, 22, 252, 16, 0)
+SLOT = 1.475                # from one unit's price box to the next one, in widths of it
+
+
+class PriceReader:
+    """Reads the price at the bottom of every unit card. In a small window its letters are only 5 pixels wide, so it compares
+    them with the dots they are made of, and not with pictures of them."""
+
+    def __init__(self):
+        self.letters = {}                   # how blurred -> what $ and the digits look like then, a dot being 2 pixels wide
 
     def read(self, img):
-        """{"1": 600, "2": 1000, ...}, one for every card in the hotbar, with None where the number can't be read.
-        Empty when the hotbar isn't there, or something covers a part of it."""
-        h, w = img.shape[:2]
-        top = int(0.65 * h)
-        low = img[top:]
-        row = self._row(self._boxes(green_text(low)), w, ui_scale(img))
-        return {str(i): self._price(low[y:y + bh, x:x + bw]) for i, (x, y, bw, bh) in enumerate(row, 1)}
+        """{"1": 600, "2": 1000, ...}, one for every unit in the hotbar, with None where the number can't be read. A slot
+        without a unit is left out. Empty when the hotbar isn't there."""
+        low = img[int(0.65 * img.shape[0]):]
+        row = self._row(self._boxes(green_text(low)), low, ui_scale(img))
+        cost = {slot: box and self._price(low[box[1]:box[1] + box[3], box[0]:box[0] + box[2]]) for slot, box in row.items()}
+        return cost if any(cost.values()) else {}
 
     @staticmethod
     def _boxes(mask):
@@ -220,29 +232,69 @@ class PriceReader(MoneyReader):
         return out
 
     @staticmethod
-    def _row(boxes, wide, s):
-        """The price boxes out of everything that is outlined in green: as large as each other, side by side with the
-        same gap, in the middle of the window."""
+    def _row(boxes, img, s):
+        """{"1": its price box, ...} out of everything that is outlined in green: as large as each other, side by side, and
+        each in the place of a slot. The hotbar is in the middle of the window, and shows the slots without a unit as well:
+        black. None when there is a unit whose price is covered by something."""
+        middle = img.shape[1] / 2
         for x, y, w, h in boxes:
-            row = sorted(b for b in boxes if abs(b[1] - y) <= 2 * s and abs(b[2] - w) <= 0.1 * w and abs(b[3] - h) <= 3 * s)
-            at = [b[0] + b[2] / 2 for b in row]
-            gaps = [b - a for a, b in zip(at, at[1:])]
-            if gaps and max(gaps) <= 1.1 * min(gaps) and max(gaps) < 2 * w and abs(at[0] + at[-1] - wide) < 0.2 * w:
-                return row
-        return []
+            row = [b for b in boxes if abs(b[1] - y) <= 2 * s and abs(b[2] - w) <= 0.1 * w and abs(b[3] - h) <= 3 * s]
+            for slots in (5, 4, 6):
+                place = lambda slot: middle + (slot - (slots + 1) / 2) * SLOT * w
+                at = {round((b[0] + b[2] / 2 - middle) / (SLOT * w) + (slots + 1) / 2): b for b in row}
+                if not all(1 <= slot <= slots and abs(b[0] + b[2] / 2 - place(slot)) < 0.12 * w for slot, b in at.items()):
+                    continue
+                for slot in range(1, slots + 1):
+                    left = int(place(slot) - w / 2)
+                    if slot not in at and (img[max(0, y - int(2.8 * h)):y - h // 2, left:left + w] > 60).any(axis=2).mean() > 0.02:
+                        at[slot] = None
+                if len(row) > 1 or len(at) == 1:
+                    return {str(slot): at[slot] for slot in sorted(at)}
+        return {}
 
     def _price(self, box):
-        """The number in a price box, looked at four times as large. Every price in the game is a multiple of 50."""
-        edge = max(2, round(box.shape[0] / 7))
-        text = box[edge:-edge, edge:-edge]
-        if min(text.shape[:2]) < 4:
+        """The number in a price box: $ and what follows it, every letter as wide as the others. It is always a multiple of 50."""
+        h, w = box.shape[:2]
+        edge, side = max(2, round(h / 7)), max(2, round(0.08 * w))
+        b, g, r = cv2.split(box[edge:-edge, side:-side].astype(np.float32))
+        light = (g - cv2.max(b, r)).clip(0)
+        if min(light.shape) < 4 or light.max() < 80:
             return None
-        mask = green_text(cv2.resize(text, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC))
-        first = _glyph_boxes(mask, 4 * text.shape[0] / 34)[:1]
-        if not first or self.classify(mask, first[0])[0] != "$":
-            return None
-        n = self.number(mask, first, comma=False)
-        return n if n and n >= 50 and n % 50 == 0 else None
+        lit = np.flatnonzero(light.max(axis=0) > 0.4 * light.max())
+        wide = {n: (lit[-1] - lit[0] + 1) / (n - 1 / 8) for n in range(3, 8)}            # a letter with the space after it
+        found = [self._read_as(light, lit[0], n, f * one) for n, one in wide.items() if 0.115 * w < one < 0.16 * w for f in (0.97, 1, 1.03)]
+        like, sure, number = max(found, default=(0, 0, 0))
+        return number if number >= 50 and (like > 0.6 and sure > 0.1 or like > 0.705 and sure > 0.06) else None
+
+    def _read_as(self, light, left, n, wide):
+        """(how much it looks like that, how much less the next best digit does, the number) if it is n letters that begin
+        there, each that wide with the space after it."""
+        up = 16 / wide
+        big = np.pad(cv2.resize(light, None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC if up > 1 else cv2.INTER_AREA), 4)
+        if big.shape[0] < 18:
+            return 0, 0, 0
+        looks = np.stack([cv2.matchTemplate(big, letter, cv2.TM_CCOEFF_NORMED) for letter in self._letters(max(1, round(up)))])
+        best, start = (0, None), round(left * up) + 2
+        for x in range(max(0, start - 3), min(start + 4, looks.shape[2] - 16 * (n - 1))):
+            at = looks[:, :, x:x + 16 * n:16].copy()         # letter, height, place
+            at[2:, :, -1] = at[2:6, :, -2] = at[7:, :, -2] = -1                       # it ends with 00 or 50
+            like = at[0, :, 0] + at[1:, :, 1:].max(axis=0).sum(axis=1)
+            y = int(like.argmax())
+            if like[y] > best[0]:
+                best = like[y], at[1:, y, 1:]
+        if best[1] is None:
+            return 0, 0, 0
+        first, second = np.sort(best[1], axis=0)[:-3:-1]
+        return best[0] / n, (first - second).min(), int("".join(map(str, best[1].argmax(axis=0))))
+
+    def _letters(self, blur):
+        if blur not in self.letters:
+            self.letters[blur] = []
+            for rows in (DOLLAR, *DIGITS.values()):
+                dots = np.array([[row >> (7 - x) & 1 for x in range(8)] for row in rows], np.float32)
+                big = np.kron(np.pad(dots, ((3, 2), (3, 2))), np.ones((2, 2), np.float32))
+                self.letters[blur].append(cv2.blur(big, (blur, blur))[4:-4, 4:-4])
+        return self.letters[blur]
 
 
 # ---------------------------------------------------------------- wave (Wave 4/15, or Wave 133/∞ on Endless)
@@ -631,6 +683,9 @@ def health(img):
     return None
 
 
+FEET = 2.0                              # so many times as far below the bar as that is wide: 1.7 for small enemies, 2.4 for big ones
+
+
 def enemies(img):
     """(x, y, wide) of the enemies in the picture, as fractions: where their feet are, and how wide the bar over their head is,
     which tells how far away they are. It is green in a dark frame, with a white number in the middle, and shows through walls.
@@ -647,18 +702,37 @@ def enemies(img):
             parts.append((x, y, bw, bh))
     bars = []
     for x, y, bw, bh in sorted(parts):
-        if bars and abs(bars[-1][1] - y) <= 1 and abs(bars[-1][3] - bh) <= 1 and x - bars[-1][0] - bars[-1][2] < 5 * bh:
-            bars[-1] = bars[-1][0], y, x + bw - bars[-1][0], bh            # the number was between them
+        for bar in bars:
+            x0, y0, bw0, bh0 = bar
+            if (abs(y0 - y) <= 1 and abs(bh0 - bh) <= 1 and x - x0 - bw0 < 7 * bh and x + bw - x0 <= 17 * bh
+                    and _some_white(img[y:y + bh, x0 + bw0:x])):            # the number is between them
+                bar[2] = x + bw - x0
+                break
         else:
-            bars.append((x, y, bw, bh))
+            bars.append([x, y, bw, bh])
     out = []
     for x, y, bw, bh in bars:
-        wide = bw if 11 * bh <= bw <= 16 * bh else 13.5 * bh               # some health is missing, and that on the right
-        number = img[y:y + bh, x + round(wide / 4):x + round(3 * wide / 4)]
-        least, most = number.min(axis=2), number.max(axis=2)
-        if ((least > 110) & (most - least < 50)).any():
-            out.append(((x + wide / 2) / w, (y + 1.25 * wide) / h, wide / w))
+        wide = bw + _lost(img[y:y + bh, x + bw:x + 17 * bh], 7 * bh)
+        wide = wide if 8 * bh <= wide <= 17 * bh else 11.5 * bh             # otherwise something covers a part of it
+        if _some_white(img[y:y + bh, x + round(wide / 4):x + round(3 * wide / 4)]):
+            out.append(((x + wide / 2) / w, (y + FEET * wide) / h, wide / w))
     return out
+
+
+def _some_white(part):
+    return part.size > 0 and bool(((part.min(axis=2) > 110) & (np.ptp(part, axis=2) < 50)).any())
+
+
+def _lost(rest, most):
+    """How wide the red part of such a bar is, to the right of the green one: that is the health it has lost. The number may
+    cover up to `most` of it."""
+    b, g, r = cv2.split(rest.astype(np.int16)) if rest.size else np.zeros((3, 1, 1), np.int16)
+    end = 0
+    for x in np.flatnonzero(((r > 110) & (r > 2 * g) & (r > 2 * b)).mean(axis=0) > 0.4).tolist():
+        if x - end > 2 and not (x - end < most and _some_white(rest[:, end:x])):
+            break                                      # that is the next one's
+        end = x + 1
+    return end
 
 
 class PathHeat:

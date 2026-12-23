@@ -166,6 +166,12 @@ def work_area():
     return int(left), int(bottom - free.size.height), int(left + free.size.width), int(bottom)
 
 
+def undisturbed() -> bool:
+    """Whether a new window of this app would take the keyboard from nobody. On a Mac all of the app comes to the front with it,
+    so only while it is there already."""
+    return bool(NSRunningApplication.currentApplication().isActive())
+
+
 @_pool
 def front():
     """The Roblox window in front, or 0. Goes by app: in full screen the game has a second, thin window on top."""

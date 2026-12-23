@@ -77,10 +77,32 @@ def _prices(name, size=None, blur=0):
     return [got.get(k) for k in "12345"] if set(got) == set("12345") else got
 
 
-@pytest.mark.parametrize("size", [None, (1600, 900), (1920, 1080), (2560, 1440)], ids=str)
+@pytest.mark.parametrize("size", [None, (640, 360), (801, 451), (958, 539), (1100, 620), (1366, 768), (1920, 1080), (2560, 1440)], ids=str)
 def test_reads_what_the_units_cost(size):
     wrong = {n: got for n, right in PRICES.items() if n != "2dd06fa" and (got := _prices(n, size)) != right}
     assert wrong == {}
+
+
+@pytest.mark.parametrize("size", [None, (801, 451), (958, 539), (1920, 1080)], ids=str)
+@pytest.mark.parametrize("empty", ["5", "2", "45", "135", "2345"])
+def test_a_slot_can_be_empty(size, empty):
+    """The hotbar shows it as well: a white frame with nothing in it, and no price."""
+    for name, right in PRICES.items():
+        if name == "2dd06fa":
+            continue
+        img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))
+        for slot in empty:
+            x = round(640 + 91.4 * (int(slot) - 3))
+            img[608:703, x - 42:x + 42] = 4
+            cv2.rectangle(img, (x - 39, 611), (x + 39, 688), (255, 255, 255), 3)
+        img = cv2.resize(img, size or (1280, 720), interpolation=cv2.INTER_AREA if size and size[0] < 1280 else cv2.INTER_CUBIC)
+        assert prices.read(img) == {str(slot): price for slot, price in enumerate(right, 1) if str(slot) not in empty}, name
+
+
+def test_a_covered_price_is_not_an_empty_slot():
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+    img[676:706, 700:762] = 90, 140, 200
+    assert prices.read(img) == {str(i): price if i != 4 else None for i, price in enumerate(PRICES["5f0708"], 1)}
 
 
 def test_reads_them_on_a_very_wide_screen():
@@ -113,9 +135,9 @@ def test_any_of_the_cards_can_have_a_green_frame(size, green):
         if name == "2dd06fa":
             continue
         img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))
-        row = prices._row(prices._boxes(green_text(img[int(0.65 * img.shape[0]):])), img.shape[1], ui_scale(img))
-        for i, (x, y, w, h) in enumerate(row, 1):
-            if str(i) in green:                          # as wide as the card is, and down to the middle of the price
+        low = img[int(0.65 * img.shape[0]):]
+        for slot, (x, y, w, h) in prices._row(prices._boxes(green_text(low)), low, ui_scale(img)).items():
+            if slot in green:                            # as wide as the card is, and down to the middle of the price
                 y += int(0.65 * img.shape[0])
                 wide, low = round(0.14 * w), y + round(0.35 * h)
                 old = img[y - 1:y + h + 1, x - 1:x + w + 1].copy()
@@ -302,7 +324,7 @@ def test_something_else_that_is_green_is_not_the_base():
     assert vision.health(img) == pytest.approx(1.0, abs=0.012)
 
 
-ENEMIES = {"121017e": 2, "21d051a": 6, "23f0704": 1, "2900a70": 1, "29b003c": 1, "35208b0": 2, "6b09e8": 1, "780732": 1,
+ENEMIES = {"121017e": 2, "21d051a": 7, "23f0704": 1, "2900a70": 1, "29b003c": 1, "35208b0": 2, "6b09e8": 1, "780732": 1,
            "950882": 1}                                             # some where they can be told apart by eye, too
 
 
@@ -315,7 +337,24 @@ def test_finds_the_enemies(name):
 def test_knows_where_their_feet_are():
     """Read by eye: the one in front, and how far to the right and down it stands."""
     x, y, wide = max(vision.enemies(cv2.imread(str(ROOT / "tests" / "frames" / "match_35208b0.png"))), key=lambda e: e[2])
-    assert (x, y) == (pytest.approx(0.877, abs=0.02), pytest.approx(0.59, abs=0.05))
+    assert (x, y) == (pytest.approx(0.872, abs=0.01), pytest.approx(0.64, abs=0.05))
+
+
+@pytest.mark.parametrize("name, left, right", [("35208b0", 1062, 1171), ("6b09e8", 303, 367), ("780732", 296, 323), ("2900a70", 933, 966),
+                                               ("84005e", 343, 403), ("e10b9e", 134, 206), ("df0bd0", 1036, 1071)])
+def test_measures_how_wide_a_bar_is(name, left, right):
+    """Read by eye. Four of them have lost some health: that part is red. How far away an enemy is depends on this."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))
+    found = [(round((x - wide / 2) * 1280), round((x + wide / 2) * 1280)) for x, _, wide in vision.enemies(img)]
+    assert [f for f in found if abs(f[0] - left) <= 1 and abs(f[1] - right) <= 1], found
+
+
+def test_tells_enemies_apart_that_walk_close_together():
+    """Read by eye: the bars of all but the two on the right touch each other, or nearly."""
+    found = vision.enemies(cv2.imread(str(SCREENS / "match_night_15x.jpg")))
+    bars = [(327, 387), (394, 448), (452, 501), (502, 542), (572, 612)]
+    got = [(round((x - wide / 2) * 1280), round((x + wide / 2) * 1280)) for x, _, wide in found]
+    assert all(any(abs(a - left) <= 2 and abs(b - right) <= 2 for a, b in got) for left, right in bars), sorted(got)
 
 
 @pytest.mark.parametrize("path", [p for p in sorted(SCREENS.glob("*")) if p.stem != "match_night_15x"], ids=lambda p: p.stem)
@@ -334,7 +373,7 @@ def test_an_enemy_has_a_number_in_its_bar():
     assert vision.enemies(img) == []
     img[500:503, 316:325] = 230
     (x, y, wide), = vision.enemies(img)
-    assert (x * 1280, wide * 1280) == (pytest.approx(320.5, abs=1), pytest.approx(41, abs=1)) and 540 < y * 720 < 565
+    assert (x * 1280, wide * 1280) == (pytest.approx(320.5, abs=1), pytest.approx(41, abs=1)) and 570 < y * 720 < 595
 
 
 def test_measures_which_way_the_camera_looks_on_real_pictures():

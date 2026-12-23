@@ -180,6 +180,11 @@ def work_area():
     return r.left, r.top, r.right, r.bottom
 
 
+def undisturbed() -> bool:
+    """Whether a new window of this app would take the keyboard from nobody. On Windows it never does."""
+    return True
+
+
 def front():
     """The window in front."""
     return u32.GetForegroundWindow()

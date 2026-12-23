@@ -21,6 +21,7 @@ Match policy (this is how 3,700+ logged nights were won):
   - Endless pays nothing special after wave 150 and only ends by losing: at that wave (you can change it)
     every unit is sold, so the run ends and the next one starts
 Never: a sale at any other time, the X key, Back To Lobby, Notify Me, anything in a shop."""
+import itertools
 import math
 import time
 from collections import Counter, defaultdict
@@ -36,9 +37,11 @@ from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveR
                      roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
-GRID = (14, 9)                          # candidate spots across x, y
+GRID = (14, 9)                          # so many places across x, y to look at or to click
+APART, LEAST = 4.0, 0.02                # candidate spots are so many studs apart, and at least this fraction of the picture
 LOW, YOU = 0.60, (0.40, 0.60)           # further down than that, the middle isn't free: you stand there, over the hotbar
-MIN_GAP = 0.055                         # fraction of the width kept between units
+GAP, SMALLER = (0.055, 0.088), (25, 45) # fractions of the width and the height kept between units, less for those further from the
+#                                         camera than so many studs: they look smaller, but none may hide behind another one
 FIRST_UNITS = 6
 HEAT_WAIT_S = 10.0                      # look at the path this long before the first unit (unless a spot is marked)
 CLEAR = 400                             # so much has moved around the best spot: that is where they walk
@@ -58,11 +61,13 @@ ASTRAY = (0, 24, -48, 72, -96, 48)      # and when it can't tell how far it is o
 #                                         it is where it was
 SAVE_S, HOPE_S = 120.0, 10.0            # it saves up to so long for the first unit on another side: upgrades elsewhere don't help
 #                                         there. After the second time it can tell whether that will be enough
-CELL, REACH = 3.0, (10.0, 18.0)         # studs: the path is kept in pieces of this size. A unit reaches all that is this close,
-#                                         and maybe nothing further away than that. Most reach 20 and more, some less at first
+CELL, REACH = 3.0, (8.0, 15.0)          # studs: the path is kept in pieces of this size. A unit reaches all that is this close,
+#                                         and maybe nothing further away than that: at level 1 it is 9 to 15 for most of them
 BESIDE = 4.0                            # and it has to stand so far from the middle of the path
 TRAIL = 4                               # with fewer pieces of the path it goes by what moves
-CHAT = (500, 350)                       # pixels from the top left that Roblox's chat window may cover, at any window size
+SPOTS = 10                              # so many spots it tries with a unit, before it does something else
+CHAT, PLAYERS = (500, 350), 200         # pixels from the top left that Roblox's chat window may cover, at any window size. This game
+#                                         begins with it closed. And how wide the list of players on the right is
 SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alone this long, then twice as long each time
 SLOT_COOL_MAX_S = 300.0
 MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
@@ -87,6 +92,7 @@ OPEN_COOL_S = 30.0                      # between tries to open a minimized wind
 SURE = 3                                # looks in a row that must show the same wave
 NO_WAVE_S = 15.0                        # a match whose wave can't be read starts after this long
 BARE_S = 2.0                            # a match without waves, money and cards for this long is over
+LOOKS = 3                               # at the cards of the units, a second apart, before a slot counts as empty
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 SELL_TRIES = 3                          # on one unit that won't sell: it isn't yours
@@ -104,9 +110,13 @@ MAP_MATCH = 22.0                        # mean grey difference under which two m
 def _grid(di, dj):
     """Evenly spread places in the play area, as fractions; di and dj shift them within their cells."""
     x0, y0, x1, y1 = PLAY_AREA
-    all_of_it = [(x0 + (x1 - x0) * (i + di) / GRID[0], y0 + (y1 - y0) * (j + dj) / GRID[1])
-                 for i in range(GRID[0]) for j in range(GRID[1])]
-    return [(x, y) for x, y in all_of_it if y < LOW or not YOU[0] < x < YOU[1]]
+    return _free([(x0 + (x1 - x0) * (i + di) / GRID[0], y0 + (y1 - y0) * (j + dj) / GRID[1])
+                  for i in range(GRID[0]) for j in range(GRID[1])])
+
+
+def _free(places):
+    """Those that you don't stand in front of."""
+    return [(x, y) for x, y in places if y < LOW or not YOU[0] < x < YOU[1]]
 
 
 def map_signature(img):
@@ -194,10 +204,13 @@ class Match:
     rounds: int = 0            # how often that was in vain
     look_at: float = 0.0       # when it may do so again
     known: list = field(default_factory=list)              # directions in which enemies walked in the match before, in degrees
+    chat: tuple = (0.0, 0.0)   # up to here from the top left it is known to be covered by the chat, as fractions
     purse: tuple = None        # when it began to save for the first unit on another side, and the money it had then
     units: list = field(default_factory=list)
     slots: dict = field(default_factory=dict)
-    cards: int = 0             # units in the hotbar; 0 while that isn't known
+    cards: set = field(default_factory=set)              # the slots with a unit in them; empty while that isn't known
+    cards_at: float = 0.0      # when it may look at them again,
+    looks: int = 0             # and how often it has seen some
     turn: str = "place"
     wave: int = None           # None until it could be read
     total: int = None          # waves this night has; None on Endless
@@ -558,7 +571,7 @@ class Bot:
             angle = self._watch(now)
             if angle != 0:                             # watching where the enemies walk
                 return angle and (lambda hands, now: self._turn(hands, angle, now))
-        self._read_prices()
+        self._read_prices(now)
         if not m.units and m.turns < TURNS and sum(s.refused + m.side.tries[k].refused for k, s in m.slots.items()
                                                    if 0 < s.price <= money) >= NO_PLACE:
             return lambda hands, now: self._turn(hands, camera.SIDE, now, "found no place for a unit, so it turned the camera")
@@ -568,9 +581,10 @@ class Bot:
         if to != m.at:
             return lambda hands, now: self._face(hands, to)
         slot = self._pick_slot(money, now)
-        spots = self._spots(marked, slot)[:10] if slot else []
+        spots = self._spots(marked, slot) if slot else []
         if slot and not spots:
             self.say_once("nospot", "no free spot left on screen")
+            m.side.full += 1
             m.side.tries[slot.key].cool_until, slot = now + 20, None
         up = self._pick_upgrade(money, now) if self.cfg.get("upgrade", True) else None
         first = slot and len(m.units) < FIRST_UNITS and not slot.refused and not m.side.tries[slot.key].refused
@@ -965,19 +979,21 @@ class Bot:
 
     def _left(self):
         """Those that aren't at their limit yet."""
-        return [s for s in self._slots() if not s.capped and not (self.match.cards and int(s.key) > self.match.cards)]
+        return [s for s in self._slots() if not s.capped and not (self.match.cards and s.key not in self.match.cards)]
 
-    def _read_prices(self):
-        """What the units cost stands on their cards. Looks until it knows all of them."""
+    def _read_prices(self, now):
+        """What the units cost stands on their cards. Looks until it knows all of them, and a few times whether an empty slot
+        stays empty: the cards can come up one after the other."""
         m, slots = self.match, self._slots()
-        if m.cards and all(s.price or int(s.key) > m.cards for s in slots):
+        if now < m.cards_at or m.looks >= LOOKS and all(s.price or s.key not in m.cards for s in slots):
             return
-        cards = self.prices.read(self.frame)
+        cards, m.cards_at = self.prices.read(self.frame), now + 1
         for s in slots:
             s.price = s.price or cards.get(s.key) or 0
-        if cards and not m.cards:
-            m.cards = len(cards)
+        if set(cards) - m.cards:
+            m.cards |= set(cards)
             self.log(self.name, "the units cost " + ", ".join(f"${p:,}" if p else "?" for p in cards.values()))
+        m.looks += bool(cards)
 
     def _pick_slot(self, money, now, side=None):
         """A slot whose price isn't known yet and might be covered (to learn it), else the dearest
@@ -1009,20 +1025,28 @@ class Bot:
         return best[1] if best else None
 
     def _by_the_chat(self, p):
-        """Whether a spot may be under the chat window, or so close below it that a click higher up on a unit there is."""
+        """Whether a spot may be under the chat window, if that is open."""
         h, w = self.frame.shape[:2]
-        return p[0] * w < CHAT[0] and p[1] * h < CHAT[1] - AIMS[-1] * h / REF_H
+        return p[0] * w < CHAT[0] and p[1] * h < CHAT[1]
+
+    def _covered(self, p, chat=None):
+        """Whether it is known to be, or so close below it that a click higher up on a unit there is."""
+        x, y = chat or self.match.chat
+        return p[0] <= x and p[1] <= y - AIMS[-1] / REF_H
 
     def _spots(self, marked, slot):
         """Candidate spots as fractions, best first. Those this slot already tried in vain come after the others."""
         side, tried = self.match.side, self.match.side.tries[slot.key].spots
         taken = [(u.fx, u.fy) for u in self.match.units if u.side == self.match.at]
-        free = lambda p: all(abs(p[0] - a) > MIN_GAP or abs(p[1] - b) > MIN_GAP * 1.6 for a, b in taken)
-        out = [p for p in marked if free(p) and p not in side.bad]
-        grid = [p for p in _grid(0.5, 0.5) if free(p) and p not in side.bad]
+        taken = [(x, y, *(gap * min(1, far / camera.ground(0.5, y, self.frame.shape)[1]) for gap, far in zip(GAP, SMALLER)))
+                 for x, y in taken]
+        free = lambda p: (p not in side.bad and not self._covered(p) and
+                          all(abs(p[0] - x) > across or abs(p[1] - y) > down for x, y, across, down in taken))
+        grid = _free(camera.on_floor(PLAY_AREA, self.frame.shape, APART, LEAST))
         worth = self._worth(grid)
+        grid = [p for p in grid if free(p) and (worth[p][0] or len(side.trail) < TRAIL)]         # it has to reach the path
         grid.sort(key=lambda p: (-worth[p][0], -worth[p][1], abs(p[0] - 0.5) + abs(p[1] - 0.4)))       # nothing known yet: centre out
-        return sorted(out + grid, key=lambda p: (p not in marked and self._by_the_chat(p), tried[p]))
+        return sorted([p for p in marked if free(p)] + grid, key=lambda p: tried[p])
 
     def _worth(self, spots):
         """What each of these spots is good for: how much of the enemies' path a unit there would reach, in fifths of the most,
@@ -1033,7 +1057,8 @@ class Bot:
             there = np.stack(camera.ground(*np.array(spots).T, self.frame.shape), axis=1)
             far = np.linalg.norm(path[None] - there[:, None], axis=2)
             reached = np.clip((REACH[1] - far) / (REACH[1] - REACH[0]), 0, 1).sum(axis=1)
-            reached[far.min(axis=1) < BESIDE] *= 0.4   # nothing can stand on the path itself
+            near = far.min(axis=1)                     # nothing can stand on the path itself, and not every unit reaches far
+            reached[(near < BESIDE) | (near > REACH[0])] *= 0.4
         most = max(1e-9, reached.max(initial=0))
         return {p: (round(5 * r / most), side.heat.score(*p)) for p, r in zip(spots, reached.tolist())}
 
@@ -1050,8 +1075,8 @@ class Bot:
         before = system.grab(self.win)
         hands.key(slot.key)
         time.sleep(0.3)
-        red, blind, green, asked = [], 0, False, began
-        for p in spots:
+        red, blind, green, asked, chat = [], 0, False, began, None
+        for p in itertools.islice((p for p in spots if not (chat and self._covered(p, chat))), SPOTS):
             if time.monotonic() - asked >= HURRY_S:
                 if self.hurry():
                     return hands.key("Q")
@@ -1075,6 +1100,7 @@ class Bot:
                 # placement. Once previews are known to show, there simply is none
                 blind += 1
                 if self.tints:
+                    chat = p if self._by_the_chat(p) else chat
                     continue
             green = v == "green"
             money = money if fresh is None else fresh
@@ -1085,6 +1111,8 @@ class Bot:
                 slot.refused = tries.refused = side.full = 0
                 self.tints = self.tints or green
                 side.bad.update(red)                     # it could be placed, only not there
+                if chat:                                 # nor there: the chat is open, and swallowed the click
+                    m.chat = max(m.chat[0], chat[0]), max(m.chat[1], chat[1])
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for
                 m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at))
@@ -1092,8 +1120,11 @@ class Bot:
                 self.log(self.name, f"placed a unit from slot {slot.key} for ${slot.price:,}, {len(m.units)} down now")
                 self.next_at = now + 0.4
                 return
-            if green:
+            if green and (chat or not self._by_the_chat(p)):
                 break
+            chat = p if green else chat                  # that may be why. Tries it somewhere else
+        if chat:                                         # takes the keys back from it
+            self._click(hands, (CHAT[0] + w - PLAYERS) // 2, h // 10)
         hands.key("Q")                                   # let go of the preview
         if green:
             side.bad.update(red)

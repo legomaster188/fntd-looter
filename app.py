@@ -652,6 +652,8 @@ class App(tk.Tk):
                 self.news.destroy()
                 self.news = None
             return
+        if not self.news and not system.undisturbed():   # it comes as soon as you look at the app again
+            return
         new = self.news or News(self, self._answer)
         if u.going:
             new.say(f"Updating to {version}", "This opens again by itself in a few seconds.", no=False)

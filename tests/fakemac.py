@@ -54,6 +54,7 @@ class FakeMac:
         self.this_desktop_only = False          # macOS 26+: ScreenCaptureKit refuses windows on another desktop
         self.asked = []
         self.keeps_focus = False                # macOS 14+: the app in front doesn't give way
+        self.looter_in_front = False
         self.hot = {}
         self.semaphores = set()                 # names that exist
         self.started = {}                       # pid -> when, in seconds since 1970
@@ -162,7 +163,8 @@ class FakeMac:
         screen = types.SimpleNamespace(frame=lambda: _rect(0, 0, wide, high),               # AppKit's y goes upwards
                                        visibleFrame=lambda: _rect(0, 70, wide, high - 25 - 70))
         return dict(NSScreen=types.SimpleNamespace(screens=lambda: [screen]), NSRunningApplication=types.SimpleNamespace(
-                        runningApplicationWithProcessIdentifier_=lambda pid: App(pid) if pid in mac.apps else None),
+                        runningApplicationWithProcessIdentifier_=lambda pid: App(pid) if pid in mac.apps else None,
+                        currentApplication=lambda: types.SimpleNamespace(isActive=lambda: mac.looter_in_front)),
                     NSApplicationActivateAllWindows=1, NSApplicationActivateIgnoringOtherApps=2)
 
     def accessibility(self):
