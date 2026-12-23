@@ -35,9 +35,12 @@ def stretch(img) -> float:
 
 # ---------------------------------------------------------------- money ($239,223 under the base bar)
 
-def green_text(img):
-    """Mask of the HUD's bright green pixel font (money, unit prices)."""
+def green_text(img, exact=False):
+    """Mask of the HUD's bright green pixel font (money, unit prices). exact: only the very green of the money, which has
+    hardly any red in it. The fir tree on the Christmas maps is bright green, too, and stands right behind the money."""
     b, g, r = (img[:, :, i].astype(np.int16) for i in range(3))
+    if exact:
+        return ((g > 150) & (5 * r < g) & (5 * b < 2 * g)).astype(np.uint8)
     return ((g > 150) & (g - r > 70) & (g - b > 40)).astype(np.uint8)
 
 
@@ -107,12 +110,12 @@ class MoneyReader:
         i = int(d.argmin())
         return self.labels[i], float(d[i])
 
-    def find_line(self, img, region=(0.25, 0.0, 0.75, 0.40)):
+    def find_line(self, img, region=(0.25, 0.0, 0.75, 0.40), exact=False):
         """(mask, boxes, offset) of the money line: the green line that starts with '$'."""
         h, w = img.shape[:2]
         x0, y0, x1, y1 = int(region[0] * w), int(region[1] * h), int(region[2] * w), int(region[3] * h)
         crop = img[y0:y1, x0:x1]
-        mask = green_text(crop)
+        mask = green_text(crop, exact)
         s = ui_scale(img)
         best = None
         for ln in _lines(_glyph_boxes(mask, s)):
@@ -124,8 +127,12 @@ class MoneyReader:
     def read(self, img):
         """The money on screen, or None when it can't be read. Every letter of the font is equally wide, so a digit that
         got lost leaves a hole. That is None as well: a part of the number must not pass for all of it."""
-        mask, line, _ = self.find_line(img)
-        return self.number(mask, line) if line else None
+        for exact in (True, False):                  # a screen with other colours can make it another green
+            mask, line, _ = self.find_line(img, exact=exact)
+            number = self.number(mask, line) if line else None
+            if number is not None:
+                return number
+        return None
 
     def number(self, mask, line, comma=True):
         """The number on a line that starts with $, with a comma in front of every three digits or without any."""
@@ -553,6 +560,10 @@ class PathHeat:
     """Where things move while the camera stands still: the enemies' path (and attack effects,
     which sit next to it anyway). Spots near the most heat are where units do the most."""
 
+    # what moves there is never an enemy: the top line, wave and base and money, the hotbar, the speed button, and you
+    OTHERS = ((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.2), (0.42, 0.2, 0.58, 0.26), (0.29, 0.8, 0.71, 1), (0, 0.73, 0.07, 1),
+              (0.45, 0.42, 0.55, 0.72))
+
     def __init__(self):
         self.prev, self.heat = None, None
 
@@ -568,6 +579,8 @@ class PathHeat:
             if moved.mean() > 0.07:        # the camera: this pair says nothing
                 return
         moved = moved.astype(np.float32)
+        for x0, y0, x1, y1 in self.OTHERS:
+            moved[round(90 * y0):round(90 * y1), round(160 * x0):round(160 * x1)] = 0
         self.heat = moved if self.heat is None else self.heat + moved
 
     def score(self, fx, fy, radius=0.12):

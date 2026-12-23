@@ -1,4 +1,4 @@
-"""Picking the night, on a page that is put together here in many ways (night_page.py)."""
+"""Picking the night, on a page that is drawn like the real one (night_page.py)."""
 import sys
 from pathlib import Path
 
@@ -10,9 +10,10 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import picker  # noqa: E402
 from looter.vision import Templates  # noqa: E402
-from night_page import LOOKS, Night, votes  # noqa: E402
+from night_page import Night, votes  # noqa: E402
 
 T = Templates()
+SIZES = [(1280, 720), (1920, 1009), (816, 638), (3440, 1377)]
 
 
 def pick(page, seconds=60, before=None, **want):
@@ -37,9 +38,9 @@ PRESSES = {"Easy": 0, "Medium": 1, "Hard": 2, "Impossible": 2, "Nightmare": 1}  
 
 
 @pytest.mark.parametrize("want", WANTED, ids=picker.name_of)
-@pytest.mark.parametrize("look", LOOKS)
-def test_picks_the_night_you_want(look, want):
-    page = Night(look)
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_picks_the_night_you_want(size, want):
+    page = Night(size)
     p, did = pick(page, **want)
     assert page.voted == want and not p.failed, (did, p.failed)
     assert p.voted and page.now < 15
@@ -48,11 +49,10 @@ def test_picks_the_night_you_want(look, want):
 
 @pytest.mark.parametrize("n", range(len(shapes.WINDOWS)), ids=lambda n: "%dx%d" % shapes.WINDOWS[n])
 def test_picks_it_in_a_window_of_any_size(n):
-    want = dict(game=2, night=5, level="Nightmare")
-    for look in (list(LOOKS)[n % 5], list(LOOKS)[(n + 2) % 5]):         # all five with all sizes would take minutes
-        page = Night(look, shapes.WINDOWS[n])
-        p, did = pick(page, **want)
-        assert page.voted == want, (look, did, p.failed)
+    want = dict(game=2, night=1 + n % 6, level=picker.LEVELS[n % 5])
+    page = Night(shapes.WINDOWS[n])
+    p, did = pick(page, **want)
+    assert page.voted == want, (did, p.failed)
 
 
 @pytest.mark.parametrize("deaf", [1, 2])
@@ -64,17 +64,16 @@ def test_clicks_get_lost_and_the_server_is_slow(want, lag, deaf):
     assert page.voted == want and len(did) == deaf + 3 + PRESSES[want["level"]], (did, p.failed)
 
 
-@pytest.mark.parametrize("look", LOOKS)
-def test_something_is_picked_already(look):
+@pytest.mark.parametrize("level", picker.LEVELS)
+def test_something_is_picked_already(level):
     """You did that, or your vote was turned down: then the page comes back as it was."""
-    for level in picker.LEVELS[:4]:
-        for game, night in ((1, 3), (2, 3), (1, 5), (1, None)):
-            page = Night(look)
-            page.game, page.night, page.level = game, night, level
-            p, did = pick(page, game=1, night=3, level="Medium")
-            assert page.voted == dict(game=1, night=3, level="Medium"), (game, night, level, did, p.failed)
-            if (game, night, level) == (1, 3, "Medium"):
-                assert did == ["vote"]
+    for game, night in ((1, 3), (2, 3), (1, 5), (1, None)):
+        page = Night()
+        page.game, page.night, page.level = game, night, level
+        p, did = pick(page, game=1, night=3, level="Medium")
+        assert page.voted == dict(game=1, night=3, level="Medium"), (game, night, did, p.failed)
+        if (game, night, level) == (1, 3, "Medium"):
+            assert did == ["vote"]
 
 
 def test_a_vote_that_was_turned_down():
@@ -85,7 +84,7 @@ def test_a_vote_that_was_turned_down():
     again, did = pick(page, seconds=page.now + 30, before=p, level="Nightmare")
     assert page.voted == dict(game=1, night=1, level="Nightmare") and did == ["vote"]
     page.voted = None
-    again, did = pick(page, seconds=page.now + 30, before=again, level="Impossible")       # it knows where the arrows are
+    again, did = pick(page, seconds=page.now + 30, before=again, level="Impossible")
     assert page.voted == dict(game=1, night=1, level="Impossible") and did == ["back", "vote"]
 
 
@@ -111,9 +110,8 @@ def test_you_choose_another_one_right_after_its_click_on_the_difficulty():
 
 @pytest.mark.parametrize("when", [("night", 0), ("night", 1), ("vote", 0)],
                          ids=["before it does", "right after it did", "before it votes"])
-@pytest.mark.parametrize("look", LOOKS)
-def test_you_click_on_another_night(look, when):
-    page, p = Night(look, lag=0), picker.Picker(dict(game=1, night=1, level="Easy"))
+def test_you_click_on_another_night(when):
+    page, p = Night(lag=0), picker.Picker(dict(game=1, night=1, level="Easy"))
     _until(page, p, lambda: (p.step[0], p.tries) == when)
     x0, y0, x1, y1 = page.places["night", 2]
     page.click((x0 + x1) // 2, (y0 + y1) // 2)
@@ -121,25 +119,40 @@ def test_you_click_on_another_night(look, when):
     assert page.voted == dict(game=1, night=1, level="Easy")
 
 
-@pytest.mark.parametrize("look", LOOKS)
-def test_nightmare_is_chosen_already(look):
+def test_nightmare_is_chosen_already():
     """You did that, and it doesn't know about it: it was started after that."""
     for size, night in zip(shapes.WINDOWS[::4], (None, 3, 5, None, 3, 5)):
-        page = Night(look, size)
+        page = Night(size)
         page.game, page.night, page.level = 1, night, "Nightmare"
         p, did = pick(page, game=1, night=3, level="Nightmare")
         assert page.voted == dict(game=1, night=3, level="Nightmare"), (size, night, did, p.failed)
         assert did == (["vote"] if night == 3 else [("night", 3), "vote"])
 
 
-@pytest.mark.parametrize("look", LOOKS)
-def test_a_night_you_picked_is_not_endless(look):
-    """You have picked one on Nightmare, which is black and can't be read. It wants another one, so it doesn't vote."""
+def test_another_difficulty_than_nightmare():
+    """That one is black, so neither the word nor its arrows can be seen. They are where they always are."""
     for size in shapes.WINDOWS[::5]:
-        page = Night(look, size)
+        page = Night(size)
         page.game, page.night, page.level = 1, 3, "Nightmare"
         p, did = pick(page, game=1, night=5, level="Hard")
-        assert not page.voted and did == [] and p.failed == "can't read this page.", size
+        assert page.voted == dict(game=1, night=5, level="Hard"), (size, p.failed)
+        assert did == ["back", "back", ("night", 5), "vote"]
+
+
+def test_the_first_nights_are_covered():
+    """Something is in front of them. The numbers of the others say which ones they are."""
+    page, draw = Night(), Night.draw
+    def covered():
+        img = draw(page)
+        img[240:300, 830:1030] = 60
+        return img
+    page.draw = covered
+    p, did = pick(page, night=4)
+    assert page.voted == dict(game=1, night=4, level="Easy"), (did, p.failed)
+    page = Night()
+    page.draw = covered
+    p, did = pick(page, night=1)
+    assert not page.voted and did == [("game", 1)] and p.failed == "This game has no Night 1."
 
 
 @pytest.mark.parametrize("slow", [1.0, 2.0, 3.0])
@@ -175,7 +188,7 @@ def test_its_time_is_up_right_after_its_vote(monkeypatch):
 def test_a_page_that_never_stays_the_same():
     """After a change it waits a moment before it clicks. It doesn't do only that for the rest of the night."""
     p, now = picker.Picker({"game": 2, "night": 1, "level": "Easy"}), 0
-    whole = Night(list(LOOKS)[0]).image()
+    whole = Night().image()
     title, bare = T.find(whole, "choose_game"), whole.copy()
     bare[title.y + 2 * title.h:] = 0
     while now < 200 and not p.failed:
@@ -184,10 +197,9 @@ def test_a_page_that_never_stays_the_same():
     assert p.failed and now < picker.LIMIT_S + 1
 
 
-@pytest.mark.parametrize("look", LOOKS)
-def test_presses_no_other_button_instead_of_vote(look):
-    """VOTE can't be seen, but below it there is another button that looks like it."""
-    page = Night(look, dim=True)
+def test_waits_for_vote_to_light_up():
+    """It never does. It is there, but one sees through it."""
+    page = Night(dim=True)
     p, did = pick(page, game=2, night=2, level="Medium")
     assert p.failed == "can't read this page." and did == [("game", 2), "next", ("night", 2)]
 
@@ -198,13 +210,12 @@ def test_a_vote_that_does_nothing():
     assert p.failed == "VOTE doesn't do anything." and did == [("game", 1), ("night", 2)] + ["vote"] * 3 and p.voted
 
 
-@pytest.mark.parametrize("look", LOOKS)
-def test_a_night_or_a_game_that_is_not_unlocked(look):
-    page = Night(look, locked=(4, 5, 6), closed=(2,))
+def test_a_night_or_a_game_that_is_not_unlocked():
+    page = Night(locked=(4, 5, 6), closed=(2,))
     p, did = pick(page, night=5)
     assert not page.voted and p.failed == "Night 5 can't be picked. Is it unlocked on this account?"
     assert did == [("game", 1)] + [("night", 5)] * 3
-    page = Night(look, closed=(2,))
+    page = Night(closed=(2,))
     p, did = pick(page, game=2)
     assert not page.voted and p.failed == "Game 2 can't be picked. Is it unlocked on this account?"
 
@@ -219,9 +230,10 @@ def test_christmas_has_fewer_nights():
     assert did == [("game", 1)]
 
 
+@pytest.mark.parametrize("vote", ["on the edge", "on its own"])
 @pytest.mark.parametrize("size", shapes.WINDOWS[::3], ids=lambda s: f"{s[0]}x{s[1]}")
-def test_endless_has_only_games(size):
-    page = Night(size=size, endless=True)
+def test_endless_has_only_games(size, vote):
+    page = Night(size, endless=vote)
     p, did = pick(page, game=2, night=4, level="Hard")
     assert did == [("game", 2), "vote"], p.failed
 
@@ -249,8 +261,10 @@ def test_reads_what_was_chosen(size):
 
 def test_reads_the_other_nights_too():
     for game, night, level in ((2, 6, "Hard"), (1, 3, "Medium"), (800, 5, "Impossible"), (801, 2, "Nightmare"), (2, 4, "Easy")):
-        assert picker.chosen(votes(game, night, level)) == {"game": {800: 1, 801: 2}.get(game, game), "night": night,
-                                                            "level": None if level == "Nightmare" else level}
+        page = votes(game, night, level)
+        assert picker.chosen(page) == {"game": {800: 1, 801: 2}.get(game, game), "night": night,
+                                       "level": None if level == "Nightmare" else level}
+        assert picker.is_christmas(page) == (game > 10)
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / "tests" / "screens").glob("*.jpg")), ids=lambda p: p.stem)

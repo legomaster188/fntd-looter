@@ -88,9 +88,10 @@ class FakeHands:
         self.events.append(("click", self.world.cursor))
         self.world.on_click()
 
-    def key(self, k):
+    def key(self, k, hold=0.05):
         assert k != "X"
         self.events.append(("key", k))
+        self.world.held = hold
         self.world.on_key(k)
 
 
@@ -152,6 +153,100 @@ def test_places_only_on_green_and_learns_prices(sim):
     assert all(u.fx * 1280 >= 500 for u in bot.match.units)    # never on a red spot
     assert bot.match.slots["2"].price == 800 or bot.match.slots["1"].price == 200
     assert ("key", "X") not in hands.events
+
+
+def test_spots_are_clear_of_you_and_of_the_hotbar():
+    """The lower ones are needed: on some maps the enemies only walk down there."""
+    spots = B._grid(0.5, 0.5)
+    assert max(y for _, y in spots) > 0.75 and all(y < 0.79 for _, y in spots)
+    assert not [p for p in spots if p[1] > 0.6 and 0.4 < p[0] < 0.6]
+
+
+class Around(World):
+    """You stand in the middle of it, and the picture shows 102 of 360 degrees. Enemies walk by between two directions, from
+    the first wave on. A unit can stand everywhere."""
+
+    def __init__(self, walk, turns=True):
+        super().__init__(money=900)
+        rng = np.random.default_rng(3)
+        self.wide = cv2.resize(rng.integers(40, 160, (6, 40), np.uint8), (4500, 720), interpolation=cv2.INTER_NEAREST)
+        self.walk, self.turns, self.facing, self.now, self.held = walk, turns, 0.0, 0.0, 0.0
+        self.wave = 0
+
+    def frame(self):
+        img = np.dstack([np.roll(self.wide, round(640 - self.facing * 12.5), axis=1)[:, :1280]] * 3)
+        for k in range(5):
+            at = self.walk[0] + (self.now * 9 + k * 11) % (self.walk[1] - self.walk[0])
+            x = round(640 + ((at - self.facing + 180) % 360 - 180) * 12.5)
+            if self.wave and 20 < x < 1260:
+                img[470:560, x - 14:x + 14] = 20, 230, 250
+        if self.holding:
+            x, y = self.cursor
+            img[max(0, y - 60):y + 60, max(0, x - 60):x + 60, 1] += 60
+        return img
+
+    def on_key(self, k):
+        if k in ("LEFT", "RIGHT"):
+            self.facing += self.turns * (self.held * 120 * (1 if k == "RIGHT" else -1))
+        else:
+            super().on_key(k)
+
+    def on_click(self):
+        self.where = (self.cursor[0] - 640) / 12.5 + self.facing
+        self.cursor = 900, 0                                   # the place is never a wrong one here
+        super().on_click()
+
+
+def _first_unit(monkeypatch, world, christmas=True, seconds=60, marked=()):
+    """Plays until the first unit is down. Gives back when that was and which keys turned the camera."""
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    monkeypatch.setattr(B.time, "monotonic", lambda: world.now)
+    monkeypatch.setattr(B, "classify", lambda img, T: ("match", {"speed": ("1.5x", None)}))
+    bot, hands = B.Bot(FakeWin(), {"slots": ["1", "2"], "maps": []}, lambda *a: None), FakeHands(world)
+    bot.money.read, bot.waves.read, bot.christmas = lambda img: world.money, lambda img: (world.wave, 15), christmas
+    monkeypatch.setattr(B.Bot, "_marked_spots", lambda self: list(marked))
+    while world.now < seconds and not sum(world.down.values()):
+        world.now += 0.25
+        world.wave = int(world.now > 6)
+        bot.observe()
+        turn(bot, hands, world.now)
+    return world.now, [k for what, k in hands.events if what == "key" and k in ("LEFT", "RIGHT")]
+
+
+@pytest.mark.parametrize("walk", [(-25, 25), (20, 40), (-40, 0)])
+def test_the_first_unit_goes_down_as_soon_as_the_path_is_clear(monkeypatch, walk):
+    world = Around(walk)
+    at, turned = _first_unit(monkeypatch, world)
+    assert not turned and at < 10 and walk[0] - 12 < world.where < walk[1] + 12
+
+
+@pytest.mark.parametrize("walk, key", [((38, 75), "RIGHT"), ((-80, -38), "LEFT")])
+def test_turns_to_enemies_that_walk_out_of_the_picture(monkeypatch, walk, key):
+    world = Around(walk)
+    at, turned = _first_unit(monkeypatch, world)
+    assert turned == [key] and at < 13 and walk[0] - 12 < world.where < walk[1] + 12
+
+
+@pytest.mark.parametrize("walk", [(70, 110), (150, 210), (-120, -80)])
+def test_turns_round_until_it_sees_the_enemies(monkeypatch, walk):
+    world = Around(walk)
+    at, turned = _first_unit(monkeypatch, world)
+    assert turned and at < 34 and walk[0] - 12 < (world.where + 180) % 360 - 180 < walk[1] + 12 or walk[0] - 12 < world.where < walk[1] + 12
+
+
+def test_a_camera_that_does_not_turn(monkeypatch):
+    at, turned = _first_unit(monkeypatch, Around((70, 110), turns=False))
+    assert turned == ["RIGHT"] and at < 20
+
+
+def test_turns_the_camera_only_where_it_has_to(monkeypatch):
+    """Not on the other maps: there the enemies can take a while until one sees them. And not when you marked the spots."""
+    for walk in ((70, 110), (38, 75)):
+        at, turned = _first_unit(monkeypatch, Around(walk), christmas=False)
+        assert not turned and at < 12
+    at, turned = _first_unit(monkeypatch, Around((70, 110)), marked=[(0.6, 0.4)])
+    assert not turned and at < 3
 
 
 def test_slot_cap_is_noticed(sim):

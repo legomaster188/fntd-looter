@@ -9,12 +9,14 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import shapes  # noqa: E402
 from looter import vision  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
                            preview_verdict, sell_button, white_text)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
+TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. That fir tree is on the maps of Christmas
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
 SCREENS = ROOT / "tests" / "screens"
 WAVES = json.loads((ROOT / "tests" / "frames" / "waves.json").read_text(encoding="utf-8"))      # read by eye
@@ -118,6 +120,16 @@ def test_money_is_never_read_as_another_number(size):
     assert {k: got for k, got in read.items() if got not in (None, int(k[0].split("_")[0]))} == {}
     clear = [got for (_, blur), got in read.items() if not blur]
     assert clear.count(None) <= len(clear) * (0 if size[0] >= 960 else 0.5)
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1017), (1024, 768), (816, 638)], ids=lambda s: f"{s[0]}x{s[1]}")
+@pytest.mark.parametrize("path", TREE, ids=lambda p: p.stem)
+def test_money_in_front_of_a_green_tree(path, size):
+    img = np.zeros((720, 1280, 3), np.uint8)
+    img[70:190, 380:900] = cv2.imread(str(path))
+    img = shapes.match(img, *size, (slice(74, 100), slice(540, 740)), (slice(155, 176), slice(590, 692)))
+    wave, money = map(int, path.stem.split("_"))
+    assert (waves.read(img), reader.read(img)) == ((wave, 15), money)
 
 
 def test_money_none_on_black():
@@ -247,6 +259,17 @@ def test_a_moving_camera_is_no_path(far):
     for t in range(6):
         heat.add(np.roll(base, t * far, axis=1))
     assert heat.heat is None
+
+
+@pytest.mark.parametrize("x, y", [(640, 80), (640, 112), (640, 165), (640, 660), (46, 575), (1200, 30), (640, 400)],
+                         ids=["wave", "base", "money", "hotbar", "speed", "corner", "you"])
+def test_what_moves_there_is_no_enemy(x, y):
+    heat, base = PathHeat(), np.full((720, 1280, 3), 60, np.uint8)
+    for i in range(10):
+        f = base.copy()
+        f[y - 12:y + 12, x - 25:x + 25] = 220 * (i % 2)
+        heat.add(f)
+    assert heat.heat.sum() == 0
 
 
 def test_path_heat_prefers_motion():

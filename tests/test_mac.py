@@ -247,7 +247,7 @@ def test_keys_use_the_mac_numbers_and_ignore_what_you_hold(mac, monkeypatch):
 
 def test_only_the_same_keys_as_on_windows_and_never_x(mac, monkeypatch):
     looter = mac.load(monkeypatch)
-    assert sorted(looter.KEYS) == ["1", "2", "3", "4", "5", "6", "E", "Q"]
+    assert sorted(looter.KEYS) == ["1", "2", "3", "4", "5", "6", "E", "LEFT", "Q", "RIGHT"]
     with pytest.raises(KeyError):
         looter.key("X", True)
     assert mac.posted == []

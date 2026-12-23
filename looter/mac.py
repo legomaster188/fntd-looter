@@ -32,7 +32,7 @@ TITLE_BAR = 28                          # points. A few off does no harm: pictur
 SRGB = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB)
 
 # keys the macro may press, by their Mac number. X (sell) is deliberately missing.
-KEYS = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "E": 14, "Q": 12}
+KEYS = {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "E": 14, "Q": 12, "LEFT": 123, "RIGHT": 124}
 F_KEYS = {"f1": 122, "f6": 97, "f7": 98}
 
 _known = {}                             # window number -> Window, for every Roblox window that is open

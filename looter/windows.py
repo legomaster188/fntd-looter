@@ -258,7 +258,7 @@ def _roblox_processes():
 # ---------------------------------------------------------------- mouse and keys
 
 # keys the macro may press. X (sell) is deliberately missing.
-SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0x12, "Q": 0x10}
+SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0x12, "Q": 0x10, "LEFT": 0x4B, "RIGHT": 0x4D}
 
 
 class MOUSEINPUT(ctypes.Structure):
@@ -281,7 +281,7 @@ class INPUT(ctypes.Structure):
 
 u32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 MOVE, LDOWN, LUP, ABSOLUTE, VDESK = 0x1, 0x2, 0x4, 0x8000, 0x4000
-K_SCAN, K_UP = 0x8, 0x2
+K_SCAN, K_UP, K_ARROW = 0x8, 0x2, 0x1            # without the last one an arrow is a key of the number pad
 
 
 def _send(*items):
@@ -354,7 +354,8 @@ def button(down):
 
 def key(name, down):
     """A key, down or up. KeyError for anything not allowed (X)."""
-    _send(INPUT(1, _U(ki=KEYBDINPUT(0, SCAN[name], K_SCAN if down else K_SCAN | K_UP, 0, 0))))
+    how = K_SCAN | (0 if down else K_UP) | (K_ARROW if len(name) > 1 else 0)
+    _send(INPUT(1, _U(ki=KEYBDINPUT(0, SCAN[name], how, 0, 0))))
 
 
 # ---------------------------------------------------------------- the app

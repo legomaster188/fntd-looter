@@ -947,7 +947,7 @@ class Picked(Game):
 
     def __init__(self, mode="night", waves=NIGHT, seconds=10, **page):
         super().__init__(mode, waves, seconds)
-        self.how, self.plays, self.others, self.voted_at = {"endless": mode == "endless", **page}, [], None, None
+        self.how, self.plays, self.others, self.voted_at = {"endless": mode == "endless" and "on the edge", **page}, [], None, None
 
     def go(self, screen):
         super().go(screen)
@@ -980,7 +980,7 @@ class Picked(Game):
 
 
 HARD = {"game": 2, "night": 4, "level": "Nightmare"}
-OLD, OLDER = _steps([(595, 277), (368, 359), (370, 538)]), {"game": 1, "night": 2, "level": "Easy"}      # how you picked that one
+OLD, OLDER = _steps([(595, 277), (927, 289), (926, 511)]), {"game": 1, "night": 2, "level": "Easy"}      # how you picked that one
 
 
 def test_plays_the_night_you_chose(desk):

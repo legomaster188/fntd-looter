@@ -26,15 +26,20 @@ import cv2
 import numpy as np
 
 from . import system
-from .picker import Picker, chosen, name_of
+from .picker import Picker, chosen, is_christmas, name_of
 from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, preview_verdict, roblox_box,
                      sell_button, ui_scale, yes_button, yes_place, yes_state)
 
-PLAY_AREA = (0.07, 0.19, 0.93, 0.60)   # where spots may go (clear of the HUD, hotbar and unit card)
-GRID = (14, 6)                          # candidate spots across x, y
+PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
+GRID = (14, 9)                          # candidate spots across x, y
+LOW, YOU = 0.60, (0.40, 0.60)           # further down than that, the middle isn't free: you stand there, over the hotbar
 MIN_GAP = 0.055                         # fraction of the width kept between units
 FIRST_UNITS = 6
 HEAT_WAIT_S = 10.0                      # look at the path this long before the first unit (unless a spot is marked)
+CLEAR = 400                             # so much has moved around the best spot: that is where they walk
+# On the Christmas maps the path is often out of sight. The arrow keys turn the camera, 120 degrees a second.
+NOTHING_S, TURNS, TURN = 4.0, 5, 72.0   # how long without anybody before a turn, how often, and how far (a full circle)
+DEGREES_S, VIEW = 120.0, 51.0           # and how far the edge of the picture is from its middle
 CHAT = (500, 350)                       # pixels from the top left that Roblox's chat window may cover, at any window size
 SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alone this long, then twice as long each time
 SLOT_COOL_MAX_S = 300.0
@@ -73,8 +78,9 @@ MAP_MATCH = 22.0                        # mean grey difference under which two m
 def _grid(di, dj):
     """Evenly spread places in the play area, as fractions; di and dj shift them within their cells."""
     x0, y0, x1, y1 = PLAY_AREA
-    return [(x0 + (x1 - x0) * (i + di) / GRID[0], y0 + (y1 - y0) * (j + dj) / GRID[1])
-            for i in range(GRID[0]) for j in range(GRID[1])]
+    all_of_it = [(x0 + (x1 - x0) * (i + di) / GRID[0], y0 + (y1 - y0) * (j + dj) / GRID[1])
+                 for i in range(GRID[0]) for j in range(GRID[1])]
+    return [(x, y) for x, y in all_of_it if y < LOW or not YOU[0] < x < YOU[1]]
 
 
 def map_signature(img):
@@ -122,6 +128,8 @@ class Match:
     started: float
     sig: object = None
     heat: PathHeat = field(default_factory=PathHeat)
+    came: float = None         # since when enemies are out, or since the camera was turned after that
+    turns: int = 0
     units: list = field(default_factory=list)
     slots: dict = field(default_factory=dict)
     bad: set = field(default_factory=set)                  # spots where nothing can stand
@@ -149,6 +157,7 @@ class Bot:
         self.match = self.last = None              # the match being played, and the one before
         self.counter, self.same = None, 0          # what the wave counter said, and for how many looks
         self.uncounted = True                      # this match isn't in the stats yet
+        self.christmas = False                     # the night that was voted for is one of the event
         self.stats = {"wins": 0, "losses": 0, "runs": 0, "best_wave": 0, "placed": 0, "upgrades": 0, "sold": 0}
         self.todo = None
         self.clicks, self.clicked_at = [], 0.0     # all clicks on the page for picking a night but VOTE, and when the last was
@@ -253,7 +262,13 @@ class Bot:
                 self.log(self.name, "speed set to 1.5x")
             self._see_wave(img, wave)
             if self.match is not None:
+                if self.match.came is None and self.match.wave != 0:       # what has moved before was something else
+                    self.match.came, self.match.heat = time.monotonic(), PathHeat()
                 self.match.heat.add(img)
+        if screen == "votes":
+            self.christmas = self.christmas or is_christmas(img)
+        elif screen in ("choose", "lobby"):
+            self.christmas = False
         if self.screen == "lobby":
             self.say_once("lobby", "in the lobby: walk into an elevator and pick a night, it takes over from there")
         if self.screen == "choose" and not self.cfg.get("vote_steps") and not self.cfg.get("night"):
@@ -404,8 +419,10 @@ class Bot:
         if money is None:
             return None
         marked = self._marked_spots()
-        if not marked and not m.units and now - m.started < HEAT_WAIT_S:
-            return None                                # watching where the enemies walk
+        if not marked and not m.units:
+            angle = self._watch(now)
+            if angle != 0:                             # watching where the enemies walk
+                return angle and (lambda hands, now: self._turn(hands, angle, now))
         self._read_prices()
         slot = self._pick_slot(money, now)
         spots = self._spots(marked, slot)[:10] if slot else []
@@ -419,6 +436,33 @@ class Bot:
         if up:
             return lambda hands, now: self._upgrade(hands, up, money, now)
         return None
+
+    def _watch(self, now):
+        """How many degrees to turn the camera (less than 0: to the left) so that it shows where the enemies walk. 0 when the
+        first unit can go down, None to go on watching."""
+        m = self.match
+        if not self.christmas or m.came is None:
+            return None if now - m.started < HEAT_WAIT_S else 0
+        x, y = max(_grid(0.5, 0.5), key=lambda p: m.heat.score(*p))
+        if m.heat.score(x, y) >= CLEAR:                # turns to them if they are close and about to leave the picture
+            beside = y > 0.5 and not 0.2 < x < 0.8 and m.turns < TURNS
+            return math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW)))) if beside else 0
+        if now - m.came < NOTHING_S:
+            return None
+        return TURN if m.turns < TURNS else 0
+
+    def _turn(self, hands, angle, now):
+        m, before = self.match, map_signature(self.frame)
+        hands.key("RIGHT" if angle > 0 else "LEFT", abs(angle) / DEGREES_S)
+        time.sleep(0.2)
+        after = system.grab(self.win)
+        m.turns += 1
+        if after is None or same_map(before, map_signature(after)) < 5:        # it can't be turned here
+            m.turns = TURNS
+        elif m.turns == 1:
+            self.log(self.name, "turned the camera to see where the enemies walk")
+        m.heat, m.came = PathHeat(), now + abs(angle) / DEGREES_S
+        self.next_at = m.came + 0.3
 
     def _time_to_sell(self):
         """True once an Endless run has reached the wave you end it at. From then on nothing is placed any more."""
@@ -586,7 +630,7 @@ class Bot:
         those put down by hand."""
         points = [(u.fx, u.fy + AIMS[(u.aim + i) % len(AIMS)] / REF_H) for i in range(len(AIMS)) for u in self.match.units]
         floor = [p for di, dj in ((0.5, 0.5), (0.0, 0.0), (0.5, 0.0), (0.0, 0.5)) for p in _grid(di, dj)]
-        return points + sorted(floor, key=self._by_the_chat)
+        return points + sorted(floor, key=lambda p: (self._by_the_chat(p), p[1] > LOW))
 
     def _sell(self, hands, now):
         """Clicks the next place and, if a unit's card opens, the Sell button on it."""
