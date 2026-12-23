@@ -11,6 +11,7 @@ import uuid
 from collections import deque
 
 import cv2
+import numpy as np
 
 from . import __version__, system, updates
 
@@ -25,16 +26,28 @@ SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "severa
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
 
 
-def picture(frame):
-    """The game as a JPEG, without what other people say in it."""
+def _private(frame, wide, small=1.0):
+    """The game that wide, without what other people say in it. It can be a smaller picture of the window already."""
     img = frame.copy()
-    for corner in (img[:CHAT[1], :CHAT[0]], img[:PLAYERS[1], -PLAYERS[0]:]):
+    (x0, y0), (x1, y1) = ((round(x * small), round(y * small)) for x, y in (CHAT, PLAYERS))
+    for corner in (img[:y0, :x0], img[:y1, -x1:]):
         h, w = corner.shape[:2]
-        few = cv2.resize(corner, (max(1, w // 24), max(1, h // 24)), interpolation=cv2.INTER_AREA)
+        few = cv2.resize(corner, (max(1, round(w / small) // 24), max(1, round(h / small) // 24)), interpolation=cv2.INTER_AREA)
         corner[:] = cv2.resize(few, (w, h))
     h, w = img.shape[:2]
-    if w > WIDE:
-        img = cv2.resize(img, (WIDE, h * WIDE // w), interpolation=cv2.INTER_AREA)
+    return cv2.resize(img, (wide, h * wide // w), interpolation=cv2.INTER_AREA) if w > wide else img
+
+
+def picture(frame, sides=()):
+    """The game as a JPEG, and below it what it looked like in other directions, three in a row."""
+    img = _private(frame, WIDE)
+    wide = img.shape[1] // 3
+    for i in range(0, len(sides), 3):
+        some = [_private(side, wide, side.shape[1] / frame.shape[1]) for side in sides[i:i + 3]]
+        row = np.zeros((some[0].shape[0], img.shape[1], 3), np.uint8)
+        for j, one in enumerate(some):
+            row[:, j * wide:(j + 1) * wide] = one
+        img = np.vstack([img, row])
     return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
 
 
@@ -82,17 +95,20 @@ class Reports:
 
     def _parts(self, what, bot, more):
         frame, played, cfg = (bot.frame, bot.played, bot.cfg) if bot else (None, None, self.cfg)
+        story, sides = bot.story() if bot else ("", [])
         self.cfg["copy"] = self.cfg["copy"] or uuid.uuid4().hex[:4]
         about = f"{__version__}, copy {self.cfg['copy']}, {platform.platform()}" + (", mouse buttons swapped" if system.swapped() else "")
         if frame is not None:
             about += f", window {frame.shape[1]} x {frame.shape[0]}, {bot.state()}"
-        log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self.lines, more])[-CHARS:]
+        log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self.lines, story, more])[-CHARS:]
+        if sides and played is not None:
+            return {"what": what, "about": about, "log": log, "picture": frame, "before": (played, sides)}
         return {"what": what, "about": about, "log": log, "picture": frame, "before": None if played is frame else played}
 
     def _send(self, parts):
         try:
-            parts = {name: self._clean(part).encode() if isinstance(part, str) else picture(part)
-                     for name, part in parts.items() if part is not None}
+            parts = {name: self._clean(part).encode() if isinstance(part, str) else
+                     picture(*part) if isinstance(part, tuple) else picture(part) for name, part in parts.items() if part is not None}
             body, kind = _pack(parts)
             ask = urllib.request.Request(ADDRESS, body, {"Content-Type": kind, "User-Agent": "fntd-looter"})
             with urllib.request.urlopen(ask, timeout=30, context=updates.trusted()):

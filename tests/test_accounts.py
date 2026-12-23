@@ -925,7 +925,9 @@ class Walled(Game):
             return img
         if ("wall", id(img)) not in self.cache:
             self.cache["wall", id(img)] = img, img.copy()
-            self.cache["wall", id(img)][1][215:560] //= 3
+            view = self.cache["wall", id(img)][1][60:560]
+            view[:] = view[:, ::-1] // 3
+            view[:135, 345:935] = img[60:195, 345:935]
         wall = self.cache["wall", id(img)][1]
         wall[0, :3] = img[0, :3]
         return wall

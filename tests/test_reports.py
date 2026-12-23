@@ -57,8 +57,8 @@ def _reports(yes=True, **settings):
     return r
 
 
-def _window(name="Account 1", frame=FRAME, played=None, **settings):
-    return SimpleNamespace(name=name, frame=frame, played=played, state=lambda: "Wave 4 of 15",
+def _window(name="Account 1", frame=FRAME, played=None, sides=(), story="", **settings):
+    return SimpleNamespace(name=name, frame=frame, played=played, state=lambda: "Wave 4 of 15", story=lambda: (story, list(sides)),
                            cfg={**config.DEFAULTS, **settings})
 
 
@@ -93,6 +93,24 @@ def test_a_report_shows_how_the_match_looked_last(receiver):
     assert cv2.absdiff(before, R_seen(end)).mean() < 3 and "picture" in got
     r.wrong("stuck", _window(played=FRAME))                                     # it is still that one
     assert "before" not in _wait(receiver, 2)[1]
+
+
+def test_a_report_shows_every_side_it_has_looked_at(receiver):
+    """After a lost night one wants to know where they came from. Nobody can read the chat on those pictures either."""
+    end, side = np.full_like(FRAME, 30), np.full((360, 640, 3), (40, 90, 40), np.uint8)
+    for y in range(20, 170, 9):
+        cv2.putText(side, "Somebody: hello there", (5, y), 0, 0.3, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.circle(side, (500, 250), 40, (0, 0, 255), -1)
+    r = _reports()
+    r.wrong("lost the night", _window(played=end, sides=[side, side[:, ::-1]], story="side 1: enemies"))
+    got, = _wait(receiver)
+    before = cv2.imdecode(np.frombuffer(got["before"], np.uint8), 1)
+    h, w = before.shape[:2]
+    assert w == R.WIDE and h == 720 + w // 3 * 9 // 16 and len(got["before"]) < 200_000 and b"side 1: enemies" in got["log"]
+    row = cv2.resize(before[720:], (1920, 360))
+    assert np.allclose(row[250, [500, 640 + 139]], (0, 0, 255), atol=30) and row[:, 1300:].max() < 12        # and none in third place
+    sharp = lambda img: cv2.Laplacian(img[20:170, 5:180], cv2.CV_64F).std()
+    assert sharp(row) < 0.15 * sharp(side)
 
 
 def test_a_report_has_the_settings_and_which_copy_it_is_from(receiver):

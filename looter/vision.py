@@ -576,6 +576,55 @@ def sell_button(img):
 
 # ---------------------------------------------------------------- the enemy path, learned from motion
 
+def _green(img):
+    b, g, r = cv2.split(img)
+    return cv2.compare(cv2.min(cv2.subtract(g, 90), cv2.subtract(g, cv2.max(b, r))), 60, cv2.CMP_GT)
+
+
+def health(img):
+    """How much of the green bar under the waves is left, 0 to 1. None where there is no such bar. It has a black frame."""
+    h, w = img.shape[:2]
+    top, left = int(0.08 * h), int(0.25 * w)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(_green(img[top:int(0.27 * h), left:w - left]), connectivity=4)
+    for x, y, bw, bh, area in stats[1:].tolist():
+        x, y = x + left, y + top
+        full = w - 2 * x                               # it is in the middle, and what is lost goes on the right
+        if (0.022 * h < bh < 0.06 * h and area > 0.5 * bw * bh and 11 * bh < full < 20 * bh
+                and (img[y:y + bh, x - 4:x - 1].max(axis=2) < 70).mean() > 0.7):
+            return min(1.0, bw / (full - bh / 5))
+    return None
+
+
+def enemies(img):
+    """(x, y, wide) of the enemies in the picture, as fractions: where their feet are, and how wide the bar over their head is,
+    which tells how far away they are. It is green in a dark frame, with a white number in the middle, and shows through walls.
+    Units have none."""
+    h, w = img.shape[:2]
+    dark = lambda y0, y1, x, bw: (img[y0:y1, x:x + bw].max(axis=2) < 70).any(axis=0).mean() > 0.7
+    top = int(0.1 * h)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(_green(img[top:int(0.9 * h)]), connectivity=4)
+    parts = []
+    for x, y, bw, bh, area in stats[1:].tolist():
+        y += top
+        if (2 <= bh <= h / 45 and max(5, 2.2 * bh) <= bw <= 16 * bh and area > 0.75 * bw * bh
+                and dark(y - 2, y, x, bw) and dark(y + bh, y + bh + 2, x, bw)):
+            parts.append((x, y, bw, bh))
+    bars = []
+    for x, y, bw, bh in sorted(parts):
+        if bars and abs(bars[-1][1] - y) <= 1 and abs(bars[-1][3] - bh) <= 1 and x - bars[-1][0] - bars[-1][2] < 5 * bh:
+            bars[-1] = bars[-1][0], y, x + bw - bars[-1][0], bh            # the number was between them
+        else:
+            bars.append((x, y, bw, bh))
+    out = []
+    for x, y, bw, bh in bars:
+        wide = bw if 11 * bh <= bw <= 16 * bh else 13.5 * bh               # some health is missing, and that on the right
+        number = img[y:y + bh, x + round(wide / 4):x + round(3 * wide / 4)]
+        least, most = number.min(axis=2), number.max(axis=2)
+        if ((least > 110) & (most - least < 50)).any():
+            out.append(((x + wide / 2) / w, (y + 1.25 * wide) / h, wide / w))
+    return out
+
+
 class PathHeat:
     """Where things move while the camera stands still: the enemies' path (and attack effects,
     which sit next to it anyway). Spots near the most heat are where units do the most."""

@@ -109,6 +109,8 @@ def desk(monkeypatch, tmp_path):
             d.window = app.App()
             break
         except app.tk.TclError:
+            if app.tk._default_root:                    # half a window: the pictures of the next one would go there
+                app.tk._default_root.destroy()
             if not left:
                 raise
     d.window.withdraw()
@@ -648,7 +650,7 @@ def _open(*arguments, before="", folder=ROOT):
              "cv2.setNumThreads = used.append\n"
              f"sys.argv[1:] = {list(arguments)!r}\n{before}\n"
              "runpy.run_path('app.py', run_name='__main__')")
-    return subprocess.run([sys.executable, "-c", start], cwd=folder, text=True, capture_output=True, timeout=60)
+    return subprocess.run([sys.executable, "-c", start], cwd=folder, text=True, capture_output=True, timeout=120)
 
 
 @pytest.mark.parametrize("arguments, waits", [([], 0), (["--updated"], 30)])

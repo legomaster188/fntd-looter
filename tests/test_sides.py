@@ -1,0 +1,217 @@
+"""Enemies that come from several sides. Played on the small 3D map in practice.py, with a camera that turns like the real one."""
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+from looter import bot as B, camera  # noqa: E402
+from practice import Practice, at  # noqa: E402
+from test_bot import FakeHands, FakeWin, turn  # noqa: E402
+
+FRONT, BACK, RIGHT = [at(-45, 45), at(-15, 20), at(40, 24)], [at(140, 42), at(185, 18), at(225, 40)], [at(80, 42), at(105, 18), at(140, 40)]
+
+
+def play(monkeypatch, world, seconds, until=lambda: False, **settings):
+    """Plays that long on this map, or until something is reached. A look and a step take as long as they really do."""
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
+    monkeypatch.setattr(B.time, "sleep", world.advance)
+    monkeypatch.setattr(B.time, "monotonic", lambda: world.now)
+    monkeypatch.setattr(B, "classify", lambda img, T: ("match", {"speed": ("1.5x", None)}))
+    monkeypatch.setattr(B, "sell_button", lambda img: world.button())
+    said = world.said = getattr(world, "said", [])
+    bot = B.Bot(FakeWin(), {"slots": ["1", "2"], "maps": [], **settings}, lambda who, text: said.append((round(world.now, 1), text)))
+    bot.money.read, bot.waves.read = lambda img: int(world.money), lambda img: (world.wave, world.waves)
+    bot.prices.read = lambda img: dict(world.PRICES)
+    world.bot, world.hands = bot, FakeHands(world)
+    while world.now < seconds and not until():
+        world.advance(0.2)
+        bot.observe()
+        turn(bot, world.hands, world.now)
+    return world
+
+
+def turned(world):
+    return [k for what, k in world.hands.events if what == "key" and k in ("LEFT", "RIGHT")]
+
+
+SLIPS = {"exact": 0.0, "as in the real game": -0.04, "on a slow computer": [0.09, -0.08, 0.05, -0.1, 0.1, -0.03, 0.07, -0.09] * 20}
+
+
+@pytest.mark.parametrize("slip", SLIPS.values(), ids=SLIPS)
+@pytest.mark.parametrize("other", [BACK, RIGHT], ids=["behind you", "on your right"])
+def test_puts_units_on_the_other_side_when_the_base_loses_health(monkeypatch, other, slip):
+    world = play(monkeypatch, Practice([FRONT, other], money=900, income=40, slip=slip), 90)
+    assert world.covered(0) and world.covered(1), world.said
+    assert world.lives > 75 and world.lost_at[-1] < 60, (world.lives, world.lost_at, world.said)
+
+
+@pytest.mark.parametrize("down, back", [(18, 19), (30, 13)], ids=["flat", "steep"])
+def test_does_so_however_the_camera_stands(monkeypatch, down, back):
+    """The game picks that anew for every match: how far it looks down, and how far it is behind you."""
+    world = play(monkeypatch, Practice([FRONT, RIGHT], money=900, income=40, down=down, back=back), 75)
+    assert world.covered(0) and world.covered(1) and world.lives > 75, (world.lives, world.lost_at, world.said)
+
+
+def test_looks_only_ahead_while_the_base_loses_nothing(monkeypatch):
+    world = play(monkeypatch, Practice([FRONT], money=900, income=40), 90)
+    assert world.lives == 100 and turned(world) == []
+
+
+def test_a_single_enemy_that_got_through_is_no_reason_to_look_round(monkeypatch):
+    """The first ones may have walked past before the first unit stood there."""
+    world = Practice([FRONT], money=900, income=40)
+    play(monkeypatch, world, 20)
+    world.lives -= 3
+    world.advance(1)
+    before = world.now
+    while world.now < before + 30:
+        world.advance(0.2)
+        world.bot.observe()
+        turn(world.bot, world.hands, world.now)
+    assert turned(world) == []
+
+
+def test_units_that_are_too_weak_are_not_left_alone_for_long(monkeypatch):
+    """Nobody comes from anywhere else, so looking round doesn't help. It does so less and less, and upgrades meanwhile."""
+    world = play(monkeypatch, Practice([FRONT], money=900, income=90, strong=False), 200)
+    assert 5 <= len(turned(world)) <= 12
+    assert world.yaw % 360 == pytest.approx(0, abs=6) or world.yaw % 360 > 354
+    assert len(world.units) >= 9 and sum(u["level"] for u in world.units) > 2 * len(world.units), world.units
+
+
+@pytest.mark.parametrize("slip", SLIPS.values(), ids=SLIPS)
+def test_upgrades_the_units_on_every_side(monkeypatch, slip):
+    """It comes back a few degrees off. Then every unit is somewhere else in the picture."""
+    maxed = lambda: sum(u["level"] for u in world.units) >= 13 * 4 - 4         # one can stand in front of another one
+    world = Practice([FRONT, BACK], money=900, income=250, slip=slip)
+    play(monkeypatch, world, 240, until=maxed)
+    assert maxed(), (world.units, world.said)
+    assert world.covered(1)
+
+
+def test_goes_on_where_it_was_when_you_take_the_mouse_on_the_way_back(monkeypatch):
+    """It has turned by then, but doesn't know yet how far it is off, and so where its units are now."""
+    world = Practice([FRONT, BACK], money=900, income=40)
+    play(monkeypatch, world, 60, until=lambda: world.covered(1))
+    hands, bot, world.slip = world.hands, world.bot, iter([0.12] + [0.0] * 20)
+    keys, press = [], hands.key
+
+    def key(k, hold=0.05):
+        if k in ("LEFT", "RIGHT"):
+            keys.append(k)
+            if len(keys) == 2:
+                raise RuntimeError("your turn")
+        press(k, hold)
+    hands.key = key
+    bot.frame = world.frame()
+    with pytest.raises(RuntimeError):
+        bot._face(hands, 0)
+    hands.key = press
+    for _ in range(6):
+        world.advance(0.2)
+        bot.observe()
+        turn(bot, hands, world.now)
+    for u, real in zip(bot.match.units, world.units):
+        if u.side == bot.match.at:
+            x, y, _ = world.to_screen(real["x"], 0, real["z"])
+            assert abs(u.fx * 1280 - x) < 15 and abs(u.fy * 720 - y) < 15
+
+
+def test_a_camera_that_does_not_turn_is_left_alone(monkeypatch):
+    world = play(monkeypatch, Practice([FRONT, BACK], money=900, income=40, turns=False), 90)
+    assert len(turned(world)) == 1 and len(world.units) >= 3
+
+
+def test_sells_the_units_on_every_side_at_the_end_of_endless(monkeypatch):
+    world = Practice([FRONT, BACK], money=900, income=60, slip=-0.04)
+    world.waves = None
+    play(monkeypatch, world, 60, endless_slots=["1", "2"], endless_end=0)
+    assert world.covered(0) and world.covered(1)
+    world.bot.cfg["endless_end"] = 1
+    before = world.now
+    while world.units and world.now < before + 60:
+        world.advance(0.2)
+        world.bot.observe()
+        turn(world.bot, world.hands, world.now)
+    assert world.units == []
+
+
+def test_tells_what_it_knew_about_a_match(monkeypatch):
+    """For the report of a lost night: every side with what walks and stands there, and a picture of those it has left."""
+    world = Practice([FRONT, BACK], money=900, income=40)
+    play(monkeypatch, world, 90, until=lambda: world.covered(1))
+    text, pictures = world.bot.story()
+    walked = [s for s, side in world.bot.match.sides.items() if side.walked]
+    assert len(walked) >= 2 and all(f"side {s}: enemies" in text for s in walked)
+    assert text.count("slot ") == len(world.bot.match.units) and "health" in text
+    assert pictures and all(p.shape == (360, 640, 3) for p in pictures)
+
+
+def test_the_next_match_looks_there_before_anybody_gets_through(monkeypatch):
+    world = Practice([FRONT, BACK], money=900, income=40)
+    play(monkeypatch, world, 70)
+    first = 100 - world.lives
+    again = Practice([FRONT, BACK], money=900, income=40)
+    again.said = []
+    play(monkeypatch, again, 0)
+    again.bot.last = world.bot.match
+    while again.now < 70:
+        again.advance(0.2)
+        again.bot.observe()
+        turn(again.bot, again.hands, again.now)
+    assert again.covered(1) and 100 - again.lives < first / 2, (first, 100 - again.lives, again.said)
+
+
+# ---------------------------------------------------------------- measuring how far the camera has turned
+
+@pytest.mark.parametrize("angle", [0, 2, -4, 9, -15, 24, -30])
+def test_measures_how_far_the_camera_has_turned(angle):
+    world = Practice([FRONT])
+    world.advance(12)
+    before = camera.small(world.frame())
+    world.yaw += angle
+    world.advance(2)                                    # the enemies walk on meanwhile
+    assert camera.Change(before, camera.small(world.frame())).angle == pytest.approx(angle, abs=1.0)
+
+
+def _chat(img):
+    """The same picture with the chat open, full of what others have written."""
+    img[60:350, 10:480] //= 3
+    for i in range(12):
+        cv2.putText(img, f"[Player {i * 37}]: gg wp anyone {i}? {i * 7919}", (18, 82 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (240, 240, 240), 2)
+    return img
+
+
+@pytest.mark.parametrize("angle", [0, 5, -20, 72])
+def test_an_open_chat_does_not_look_like_a_still_camera(angle):
+    world = Practice([FRONT])
+    world.advance(12)
+    before = camera.small(_chat(world.frame()))
+    world.yaw += angle
+    change = camera.Change(before, camera.small(_chat(world.frame())))
+    assert change.angle == (pytest.approx(angle, abs=1.0) if angle < 45 else None)
+
+
+def test_does_not_make_up_an_angle():
+    world = Practice([FRONT])
+    before = camera.small(world.frame())
+    world.yaw = 150
+    assert camera.Change(before, camera.small(world.frame())).angle is None
+    assert camera.Change(before, np.full_like(before, 90)).angle is None
+
+
+def test_finds_a_place_on_the_floor_again():
+    world = Practice([FRONT])
+    before = camera.small(world.frame())
+    spots = [at(-30, 30), at(0, 12), at(20, 40), at(35, 22)]
+    old = [world.to_screen(x, 0, z)[:2] for x, z in spots]
+    world.yaw += 4
+    after = camera.small(world.frame())
+    for (x, z), (sx, sy) in zip(spots, old):
+        nx, ny = camera.Change(before, after).place(sx / 1280, sy / 720)
+        wx, wy, _ = world.to_screen(x, 0, z)
+        assert abs(nx * 1280 - wx) < 9 and abs(ny * 720 - wy) < 9

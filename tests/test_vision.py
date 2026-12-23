@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
-from looter import vision  # noqa: E402
+from looter import camera, vision  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
                            preview_verdict, sell_button, ui_scale, white_text)
 
@@ -220,6 +220,76 @@ def test_sell_button_at_other_sizes(name, size):
     scene[100:100 + card.shape[0], 300:300 + card.shape[1]] = card
     x, y = sell_button(scene)
     assert abs(x - (300 + 75 * size)) <= 3 * size and abs(y - (100 + 40 * size)) <= 2 * size
+
+
+# ---------------------------------------------------------------- the base's health, enemies, and which way the camera looks
+
+LEFT = {1.0: "121017e 21d051a 2900a70 2f70978 35208b0 5f0708 6b09e8 950882 df0bd0", 0.9: "4740aac", 0.8: "23f0704",
+        0.7: "1c90a22 29b003c 2dd06fa 780732 eb05c0", 0.3: "17609d4 1cd053a 2770a74 84005e 8c057c e10b9e"}           # read by eye
+
+
+@pytest.mark.parametrize("path", FRAMES + sorted(SCREENS.glob("*")), ids=lambda p: p.stem)
+def test_reads_how_much_health_the_base_has_left(path):
+    real = next((left for left, names in LEFT.items() if path.stem[6:] in names.split()), None)
+    real = {"match_night_1x": 1.0, "match_night_15x": 0.4}.get(path.stem, real)
+    assert vision.health(cv2.imread(str(path))) == (real and pytest.approx(real, abs=0.012))
+
+
+def test_something_else_that_is_green_is_not_the_base():
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_21d051a.png"))
+    img[57:77, 402:422] = 40, 230, 90                               # the ring round a unit you hold comes up there
+    assert vision.health(img) == pytest.approx(1.0, abs=0.012)
+
+
+ENEMIES = {"121017e": 2, "21d051a": 6, "23f0704": 1, "2900a70": 1, "29b003c": 1, "35208b0": 2, "6b09e8": 1, "780732": 1,
+           "950882": 1}                                             # some where they can be told apart by eye, too
+
+
+@pytest.mark.parametrize("name", ENEMIES)
+def test_finds_the_enemies(name):
+    found = vision.enemies(cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png")))
+    assert len(found) == ENEMIES[name] and all(0.02 < wide < 0.1 for _, _, wide in found)
+
+
+def test_knows_where_their_feet_are():
+    """Read by eye: the one in front, and how far to the right and down it stands."""
+    x, y, wide = max(vision.enemies(cv2.imread(str(ROOT / "tests" / "frames" / "match_35208b0.png"))), key=lambda e: e[2])
+    assert (x, y) == (pytest.approx(0.877, abs=0.02), pytest.approx(0.59, abs=0.05))
+
+
+@pytest.mark.parametrize("path", [p for p in sorted(SCREENS.glob("*")) if p.stem != "match_night_15x"], ids=lambda p: p.stem)
+def test_no_enemies_on_other_screens(path):
+    assert vision.enemies(cv2.imread(str(path))) == []
+
+
+def test_an_enemy_has_a_number_in_its_bar():
+    """The price on a unit's card is green on black as well, and its lines are as thin as a bar far away."""
+    img = np.full((720, 1280, 3), 90, np.uint8)
+    img[300:340, 600:680] = 12
+    for x, wide in ((610, 7), (622, 8), (640, 6), (650, 9)):
+        img[310:312, x:x + wide] = img[322:324, x:x + wide] = 0, 255, 0
+    assert vision.enemies(img) == []
+    img[498:505, 298:343], img[500:503, 300:341] = 10, (60, 200, 40)
+    assert vision.enemies(img) == []
+    img[500:503, 316:325] = 230
+    (x, y, wide), = vision.enemies(img)
+    assert (x * 1280, wide * 1280) == (pytest.approx(320.5, abs=1), pytest.approx(41, abs=1)) and 540 < y * 720 < 565
+
+
+def test_measures_which_way_the_camera_looks_on_real_pictures():
+    """From the first of three to the last one it is as far as over the one in between."""
+    see = lambda name: camera.small(cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png")))
+    for names in (("17609d4", "6b09e8", "950882"), ("35208b0", "780732", "8c057c"), ("17609d4", "eb05c0", "950882")):
+        a, b, c = map(see, names)
+        assert camera.Change(a, b).angle + camera.Change(b, c).angle == pytest.approx(camera.Change(a, c).angle, abs=1.0)
+        assert abs(camera.Change(a, c).angle) > 2
+
+
+def test_two_maps_are_not_the_same_place():
+    here = camera.small(cv2.imread(str(SCREENS / "match_night_1x.jpg")))
+    for path in FRAMES[::3]:
+        there = cv2.imread(str(path))
+        assert there.shape != (720, 1280, 3) or path.stem == "match_5f0708" or camera.Change(here, camera.small(there)).angle is None
 
 
 def test_preview_verdict_tints():

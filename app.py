@@ -38,6 +38,8 @@ HELP = (
      f"2. Choose the night under Night to play, and press Start or {F1}.",
      "3. Walk into an elevator. From there it does everything: it picks the night, places units near the path the enemies "
      "take, upgrades them to level 4, sets 1.5x speed and presses Play Again.",
+     "When the base loses health, it turns the camera to look at the other sides, and puts units there as well if enemies "
+     "come from there.",
      "Move the mouse yourself and it waits 5 seconds. With several accounts, the switches say which of them play, and a "
      "click on a name opens that account's own settings.",
      "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "

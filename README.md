@@ -32,9 +32,10 @@ night in the game, switch off **Pick it for me**: then it remembers what you cli
 
 It then, every match:
 - closes Roblox's pop-ups and turns on 1.5x speed
-- watches where enemies walk, then places units on the free spots nearest that path, only clicking where the unit's
-  range preview turns green. It turns the camera when nothing fits there, and on the Christmas maps when they walk out of
-  sight
+- watches where enemies walk, then places units on the free spots from which they reach most of that path, only clicking
+  where the unit's range preview turns green. On the Christmas maps it turns the camera when the enemies walk out of sight
+- turns the camera when the base loses health or no unit fits there any more. Where it finds enemies that it couldn't see
+  before, it places units as well, and in the next match it looks there early on
 - reads what each unit costs, so you can leave all of them switched on
 - after 6 units, takes turns placing and upgrading, until every unit is at level 4
 - presses **Play Again? YES** at the end, wins or losses
@@ -81,7 +82,8 @@ On a Mac, hold fn with these.
 - On Windows it updates itself: a newer version is downloaded from this page, tried out, and goes in the next time you open
   the app, or when you press **Update**. On a Mac it only tells you that there is one. The switch is in Settings.
 - It asks once whether it may report problems by itself. A report has the log since you opened the app, your settings, one or
-  two pictures of the game, the versions of the app and of your system, and a random number that tells your copy from others.
+  two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, and a
+  random number that tells your copy from others.
   A lost night counts as a problem, too. The names of your accounts are taken out, and the corners with the chat and the
   list of players are blurred. Reports are deleted after 30 days, and only the maker of this can read them.
   Nothing is sent without your yes, and **Report problems** in Settings switches it off again. **Send this log**, under Log,
