@@ -1,42 +1,51 @@
-// Takes the problem reports of FNTD Looter 2 and puts each one into a Discord channel. It keeps nothing, and it doesn't pass
-// on where one came from. The address of the channel is a secret: npx wrangler secret put DISCORD
+// Takes the problem reports of FNTD Looter 2 and keeps them for 30 days. Nobody can read them here, and where one came from
+// isn't kept. Only whoever runs this gets at them:
+// npx wrangler d1 execute fntd-looter-reports --remote --command "SELECT id, at, what, about FROM reports"
+
 const MOST = 1_000_000                                   // bytes, everything together
+const KEEP = 300                                         // reports, so that nobody can fill it up
+const DAY = 100                                          // reports, whoever sends them. LIMIT lets more through than it says
 
 const no = (status, why) => new Response(why + "\n", { status })
-const line = (text, most) => String(text ?? "").replace(/[`\s]+/g, " ").trim().slice(0, most)
+const line = text => String(text ?? "").replace(/[^!-~]+/g, " ").trim().slice(0, 300)
 
 export default {
   async fetch(request, env) {
     if (request.method !== "POST") return no(405, "FNTD Looter 2 sends its problem reports here.")
-    if (!env.DISCORD) return no(503, "it doesn't know the channel yet")
     const size = Number(request.headers.get("content-length"))
     if (!(size > 0 && size <= MOST)) return no(413, "too big")
-    const one = await env.LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "" })
-    if (!one.success || !(await env.ALL.limit({ key: "all" })).success) return no(429, "too many")
+    const { success } = await env.LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "" })
+    if (!success) return no(429, "too many")
 
     let form
     try { form = await request.formData() } catch { return no(400, "not a report") }
-    const log = form.get("log"), files = [[log, "log.txt"]]
+    const log = form.get("log")
     if (!(log instanceof Blob) || !log.size) return no(400, "no log")
-    for (const [name, as] of [["picture", "game.jpg"], ["before", "before.jpg"]]) {
-      const picture = form.get(name)
-      if (picture === null) continue
-      if (!(picture instanceof Blob && await isJpeg(picture))) return no(400, "not a picture")
-      files.push([picture, as])
-    }
+    const picture = await jpeg(form.get("picture")), before = await jpeg(form.get("before"))
+    if (picture === undefined || before === undefined) return no(400, "not a picture")
 
-    const out = new FormData()
-    out.append("payload_json", JSON.stringify({
-      content: `**${line(form.get("what"), 300)}**\n${line(form.get("about"), 300)}`, allowed_mentions: { parse: [] } }))
-    files.forEach(([file, as], i) => out.append(`files[${i}]`, file, as))
-    const took = await fetch(env.DISCORD, { method: "POST", body: out })
-    if (took.ok) return new Response(null, { status: 204 })
-    console.error(JSON.stringify({ discord: took.status }))
-    return no(502, "Discord didn't take it")
+    try {
+      const [added] = await env.DB.batch([
+        env.DB.prepare(`INSERT INTO reports (what, about, log, picture, before) SELECT ?, ?, ?, ?, ? WHERE
+            coalesce((SELECT at FROM reports WHERE id = (SELECT max(id) FROM reports) + 1 - ?), '') < datetime('now', '-1 day')`)
+          .bind(line(form.get("what")), line(form.get("about")), await log.text(), picture, before, DAY),
+        env.DB.prepare("DELETE FROM reports WHERE id <= (SELECT max(id) FROM reports) - ?").bind(KEEP)])
+      if (!added.meta.changes) return no(429, "too many today")
+    } catch (error) {
+      console.error(JSON.stringify({ error: String(error) }))
+      return no(500, "it couldn't be kept")
+    }
+    return new Response(null, { status: 204 })
+  },
+
+  async scheduled(_, env) {                              // once a day
+    await env.DB.prepare("DELETE FROM reports WHERE at < datetime('now', '-30 days')").run()
   },
 }
 
-async function isJpeg(blob) {
-  const [a, b, c] = new Uint8Array(await blob.slice(0, 3).arrayBuffer())
-  return a === 0xff && b === 0xd8 && c === 0xff
+/** A picture in base64, null if there is none, undefined if it is something else. */
+async function jpeg(file) {
+  if (file === null) return null
+  const bytes = new Uint8Array(file instanceof Blob ? await file.arrayBuffer() : 0)
+  return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? bytes.toBase64() : undefined
 }

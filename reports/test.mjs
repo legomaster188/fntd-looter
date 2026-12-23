@@ -1,20 +1,30 @@
-// node --test: the receiver on this computer, with a pretend Discord.
+// node --test: the receiver on this computer, with a database that is only in memory.
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test } from "node:test"
+import { readFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
+import { beforeEach, test } from "node:test"
 import worker from "./worker.js"
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(500).fill(7)])
-const DISCORD = "https://discord.com/api/webhooks/1/secret"
-let sent, answer, asked, allowed, room
-const env = { DISCORD, LIMIT: { limit: async ({ key }) => (asked.push(key), { success: allowed }) },
-  ALL: { limit: async () => ({ success: room }) } }
-const real = globalThis.fetch
+Uint8Array.prototype.toBase64 ??= function () { return Buffer.from(this).toString("base64") }      // Node has it since 25
+const TABLE = readFileSync(new URL("./reports.sql", import.meta.url), "utf8")
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...new Array(500).fill(7)])
+let db, asked, allowed, env
+
+const statement = (sql, values = []) => ({
+  bind: (...these) => statement(sql, these),
+  run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...values).changes) } }),
+})
+const kept = () => db.prepare("SELECT * FROM reports ORDER BY id").all()
 
 beforeEach(() => {
-  sent = [], asked = [], allowed = room = true, answer = new Response("{}", { status: 200 })
-  globalThis.fetch = async (url, how) => (sent.push({ url: String(url), how }), answer)
+  db = new DatabaseSync(":memory:")
+  db.exec(TABLE)
+  asked = [], allowed = true
+  env = {
+    DB: { prepare: sql => statement(sql), batch: async all => { const done = []; for (const one of all) done.push(await one.run()); return done } },
+    LIMIT: { limit: async ({ key }) => (asked.push(key), { success: allowed }) },
+  }
 })
-afterEach(() => { globalThis.fetch = real })
 
 async function report(parts = {}, { method = "POST", headers = {} } = {}) {
   const form = new FormData()
@@ -26,42 +36,41 @@ async function report(parts = {}, { method = "POST", headers = {} } = {}) {
     "content-type": packed.headers.get("content-type"), "content-length": String(body.byteLength), "cf-connecting-ip": "203.0.113.7", ...headers } }), env)
 }
 
-test("a report ends up in the channel, with the log and the picture", async () => {
+test("a report is kept, with the log and the picture", async () => {
   assert.equal((await report()).status, 204)
-  const [{ url, how }] = sent, told = JSON.parse(how.body.get("payload_json"))
-  assert.equal(url, DISCORD)
-  assert.match(told.content, /back in the lobby/)
-  assert.match(told.content, /2\.0\.3 on Windows/)
-  assert.deepEqual(told.allowed_mentions, { parse: [] })
-  assert.equal(await how.body.get("files[0]").text(), "22:41 match started\n")
-  assert.equal(how.body.get("files[0]").name, "log.txt")
-  assert.deepEqual(new Uint8Array(await how.body.get("files[1]").arrayBuffer()), JPEG)
-  assert.equal(how.body.get("files[1]").name, "game.jpg")
+  const [one, ...more] = kept()
+  assert.equal(more.length, 0)
+  assert.equal(one.what, "back in the lobby")
+  assert.equal(one.about, "2.0.3 on Windows 10.0.26100, window 816 x 638")
+  assert.equal(one.log, "22:41 match started\n")
+  assert.deepEqual(Buffer.from(one.picture, "base64"), JPEG)
+  assert.equal(one.before, null)
+  assert.ok(Math.abs(Date.parse(one.at.replace(" ", "T") + "Z") - Date.now()) < 5000)
 })
 
 test("a second picture shows what was there before", async () => {
-  const earlier = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
+  const earlier = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
   assert.equal((await report({ before: new Blob([earlier]) })).status, 204)
-  assert.equal(sent[0].how.body.get("files[1]").name, "game.jpg")
-  assert.equal(sent[0].how.body.get("files[2]").name, "before.jpg")
-  assert.deepEqual(new Uint8Array(await sent[0].how.body.get("files[2]").arrayBuffer()), earlier)
+  assert.deepEqual(Buffer.from(kept()[0].before, "base64"), earlier)
+  assert.deepEqual(Buffer.from(kept()[0].picture, "base64"), JPEG)
 })
 
 test("the picture may be missing", async () => {
   assert.equal((await report({ picture: null })).status, 204)
-  assert.equal(sent[0].how.body.get("files[1]"), null)
+  assert.equal(kept()[0].picture, null)
 })
 
-test("the address of whoever sent it isn't passed on", async () => {
+test("where it came from isn't kept", async () => {
   await report()
-  assert.doesNotMatch(sent[0].how.body.get("payload_json"), /203\.0\.113/)
+  assert.doesNotMatch(JSON.stringify(kept()), /203\.0\.113/)
   assert.deepEqual(asked, ["203.0.113.7"])
 })
 
-test("nobody can shout at the channel or draw a wall of text", async () => {
-  await report({ what: "@everyone ```" + "x".repeat(5000), about: "y".repeat(5000) })
-  const told = JSON.parse(sent[0].how.body.get("payload_json"))
-  assert.ok(told.content.length < 700 && !told.content.includes("```"))
+test("what it says about itself is one short, plain line", async () => {
+  await report({ what: "\u001b[2J\u202e stuck\r\n" + "x".repeat(5000), about: "y".repeat(5000) })
+  const [{ what, about }] = kept()
+  assert.match(what, /^\[2J stuck x+$/)
+  assert.ok(what.length <= 300 && about.length <= 300)
 })
 
 for (const [why, status, ask] of [
@@ -73,21 +82,54 @@ for (const [why, status, ask] of [
   ["the log is only a word", 400, () => report({ log: "hello" })],
   ["the picture is something else", 400, () => report({ picture: new Blob(["MZ a program"]) })],
   ["the second one is", 400, () => report({ before: new Blob(["MZ a program"]) })],
-  ["there is too much from one place", 429, () => ((allowed = false), report())],
-  ["there is too much from everywhere", 429, () => ((room = false), report())]])
-  test(`nothing gets through when ${why}`, async () => {
+  ["there is too much from one place", 429, () => ((allowed = false), report())]])
+  test(`nothing is kept when ${why}`, async () => {
     assert.equal((await ask()).status, status)
-    assert.equal(sent.length, 0)
+    assert.equal(kept().length, 0)
   })
 
-test("it says so as long as nobody has told it the channel", async () => {
-  delete env.DISCORD
-  assert.equal((await report()).status, 503)
-  env.DISCORD = DISCORD
-  assert.equal(sent.length, 0)
+test("nobody can read them here", async () => {
+  await report()
+  for (const method of ["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]) {
+    const answer = await worker.fetch(new Request("https://reports.example/1?id=1", { method }), env)
+    assert.equal(answer.status, 405)
+    assert.doesNotMatch(await answer.text(), /lobby|match/)
+  }
+  assert.equal(kept().length, 1)
 })
 
-test("it says so when Discord doesn't take it", async () => {
-  answer = new Response("no", { status: 404 })
-  assert.equal((await report()).status, 502)
+test("nobody can fill it up: only the newest 300 stay", async () => {
+  const add = db.prepare("INSERT INTO reports (at, what, about, log) VALUES (datetime('now', '-2 days'), ?, '', 'x')")
+  for (let i = 1; i <= 305; i++) add.run(`number ${i}`)
+  await report()
+  const all = kept()
+  assert.equal(all.length, 300)
+  assert.equal(all[0].what, "number 7")
+  assert.equal(all.at(-1).what, "back in the lobby")
+})
+
+test("there are at most 100 a day, whoever sends them", async () => {
+  const add = db.prepare("INSERT INTO reports (at, what, about, log) VALUES (datetime('now', ?), '', '', 'x')")
+  add.run("-25 hours")
+  for (let i = 0; i < 99; i++) add.run("-1 hours")
+  assert.equal((await report()).status, 204)
+  assert.equal((await report()).status, 429)
+  assert.equal(kept().length, 101)
+  db.exec("UPDATE reports SET at = datetime('now', '-25 hours') WHERE id = 2")
+  assert.equal((await report()).status, 204)
+})
+
+test("they are deleted after 30 days", async () => {
+  const add = db.prepare("INSERT INTO reports (at, what, about, log) VALUES (datetime('now', ?), ?, '', 'x')")
+  add.run("-31 days", "old")
+  add.run("-29 days", "newer")
+  await worker.scheduled({}, env)
+  assert.deepEqual(kept().map(one => one.what), ["newer"])
+})
+
+test("it says so when it couldn't keep one", async t => {
+  const said = t.mock.method(console, "error", () => {})
+  db.exec("DROP TABLE reports")
+  assert.equal((await report()).status, 500)
+  assert.match(said.mock.calls[0].arguments[0], /no such table/)
 })

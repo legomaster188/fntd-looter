@@ -72,7 +72,8 @@ On a Mac, hold fn with these.
   the app, or when you press **Update**. On a Mac it only tells you that there is one. The switch is in Settings.
 - It asks once whether it may report problems by itself. A report has the log since you opened the app, your settings, one or
   two pictures of the game, the versions of the app and of your system, and a random number that tells your copy from others.
-  The names of your accounts are taken out, and the corners with the chat and the list of players are blurred.
+  The names of your accounts are taken out, and the corners with the chat and the list of players are blurred. Reports are
+  deleted after 30 days, and only the maker of this can read them.
   Nothing is sent without your yes, and **Report problems** in Settings switches it off again. **Send this log**, under Log,
   sends one at once.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.
@@ -91,5 +92,4 @@ curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.
 
 `python -m pytest tests` runs the tests, most of them on real game frames. `python tools/build.py` makes the downloads.
 `looter/windows.py` and `looter/mac.py` are the only files that talk to the system. `python tools/mac_check.py` runs the
-whole app on a Mac against a stand-in for Roblox. `reports/` is the Cloudflare Worker that passes problem reports on to a
-Discord channel.
+whole app on a Mac against a stand-in for Roblox. `reports/` is the Cloudflare Worker that keeps the problem reports.
