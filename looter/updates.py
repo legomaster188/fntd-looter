@@ -1,0 +1,269 @@
+"""Keeps the app up to date. It asks GitHub for the newest release when it opens and every few hours. On Windows a newer one
+is downloaded, compared with the checksum GitHub lists for it and tried out. It takes the place of this one the next time the
+app opens, or at the press of a button, and this one closes only when the new one says that it is there. A Mac only says that
+there is a newer one: an app without a signature from Apple loses its permissions there with every new version."""
+import ctypes
+import hashlib
+import json
+import os
+import re
+import shutil
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import certifi
+
+from . import __version__, config
+
+REPO = "legomaster188/fntd-looter"
+LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+FILES = f"https://github.com/{REPO}/releases/download/"
+PAGE = f"https://github.com/{REPO}/releases/latest"
+SINGLE, SETUP = "FNTD-Looter-2.exe", "FNTD-Looter-2-Setup.exe"
+FOLDER = config.HOME / "update"         # in here: the newer version until it goes in, and before that while it is downloaded
+PART, HERE = "FNTD-Looter-2.part.exe", "here"           # and with HERE the new one says that it is there
+OLD, NEW = ".before-update.exe", ".new-version"         # what is next to the exe while that is replaced
+EVERY_S = 6 * 3600
+RUNS_S = 300                            # how long a new version may take to show that it runs here. A slow computer whose
+                                        # virus scanner looks at it for the first time can need more than a minute
+
+
+def number(version):
+    """2.0.10 as (2, 0, 10), so that it is more than 2.0.9."""
+    return tuple(int(n) for n in version.split(".")) if re.fullmatch(r"\d+(\.\d+)*", version) else ()
+
+
+def trusted():
+    """Who may say that they are GitHub: whoever this computer trusts, and the usual ones. A new computer may not know
+    those yet."""
+    context = ssl.create_default_context()
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT     # browsers aren't that strict, nor are the makers of virus scanners
+    context.load_verify_locations(certifi.where())
+    return context
+
+
+def _open(address):
+    ask = urllib.request.Request(address, headers={"User-Agent": "fntd-looter"})
+    return urllib.request.urlopen(ask, timeout=30, context=trusted())
+
+
+def newest():
+    """The newest release: its version, and for each file its address and checksum."""
+    with _open(LATEST) as answer:
+        told = json.load(answer)
+    return told["tag_name"].lstrip("v"), {a["name"]: (a["browser_download_url"], a.get("digest") or "") for a in told["assets"]}
+
+
+def mine():
+    """The file this copy of the app is updated with, or None when that has to be done by hand."""
+    if not getattr(sys, "frozen", False) or sys.platform != "win32":
+        return None
+    folder = Path(sys.executable).parent
+    if Path(sys._MEIPASS).parent != folder:             # the single exe unpacks its parts somewhere else
+        return SINGLE
+    return SETUP if (folder / "unins000.exe").exists() else None
+
+
+def same(path, checksum):
+    """Whether that is exactly the file GitHub lists."""
+    with open(path, "rb") as file:
+        return checksum == "sha256:" + hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def fetch(address, path):
+    """Downloads a file of a release."""
+    if not address.startswith(FILES):
+        raise ValueError("it isn't one of ours")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _open(address) as answer, open(path, "wb") as out:
+        shutil.copyfileobj(answer, out)
+
+
+def _start(*command, **how):
+    """Starts a program that has nothing to do with this one: it goes on when this one has closed, and doesn't take over
+    the folder this one is unpacked in."""
+    around = {k: v for k, v in os.environ.items() if not k.startswith("_PYI")}
+    ours = getattr(sys, "frozen", False) and sys.platform == "win32" and ctypes.windll.kernel32.SetDllDirectoryW
+    ours and ours(None)
+    try:
+        return subprocess.Popen([str(c) for c in command], env={**around, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
+                                close_fds=True, **how)
+    finally:
+        ours and ours(sys._MEIPASS)
+
+
+def _stop(program):
+    """Ends a program, with the ones it has started."""
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(program.pid)], creationflags=subprocess.CREATE_NO_WINDOW,
+                   capture_output=True)
+
+
+def runs(exe):
+    """Whether that version works on this computer. It is asked to open without a window and close again."""
+    try:
+        asked = _start(exe, "--check", creationflags=subprocess.CREATE_NO_WINDOW)
+        return asked.wait(RUNS_S) == 0
+    except OSError:                                     # a virus scanner doesn't let it
+        return False
+    except subprocess.TimeoutExpired:
+        _stop(asked)
+        return False
+
+
+def swap(new, here):
+    """Puts a new exe in the place of this one, and says where this one went: it can't be overwritten while it runs, but
+    renamed. Somebody may open it at any moment, so the new one is complete before it gets the name."""
+    old, there = here.with_suffix(OLD), here.with_suffix(NEW)
+    old.unlink(missing_ok=True)
+    try:
+        shutil.copyfile(new, there)
+        here.rename(old)
+        there.rename(here)
+    except OSError:
+        if not here.exists():
+            old.rename(here)
+        there.unlink(missing_ok=True)
+        raise
+    return old
+
+
+def swap_back(old, here):
+    for _ in range(50):                                 # what was in its place may still be closing
+        try:
+            return old.replace(here)
+        except OSError:
+            time.sleep(0.2)
+
+
+def put_in(file):
+    """Starts the new version and waits until that says that it is there. Then this one has to close. If it doesn't come,
+    everything is as it was."""
+    here, there, old = Path(sys.executable), FOLDER / HERE, None
+    there.unlink(missing_ok=True)
+    if file.name.endswith(SETUP):                       # it says so too, waits until this one has closed, and opens the new one
+        command = [file, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/CURRENTUSER", f"/DIR={here.parent}",
+                   "/update=1", f"/here={there}"]
+    else:
+        old, command = swap(file, here), [here, "--updated"]
+    try:
+        new, until = _start(*command), time.monotonic() + RUNS_S
+        while not there.exists():
+            if new.poll() is not None or time.monotonic() > until:
+                _stop(new)
+                raise OSError("it doesn't open")
+            time.sleep(0.1)
+    except OSError:
+        if old:
+            swap_back(old, here)
+        raise
+
+
+def say_here():
+    """Tells the version before that this one is there."""
+    if FOLDER.is_dir():
+        (FOLDER / HERE).touch()
+
+
+def clean_up(tries=20):
+    """What earlier updates left behind: downloads that are in by now, and the version before. That one may still be closing."""
+    left = [FOLDER / PART, FOLDER / HERE]
+    for path in FOLDER.glob("* *"):
+        version, name = path.name.split(" ", 1)
+        if name in (SINGLE, SETUP) and () < number(version) <= number(__version__):
+            left.append(path)
+    if getattr(sys, "frozen", False):
+        left += [Path(sys.executable).with_suffix(end) for end in (OLD, NEW)]
+    while True:
+        for path in left:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if not tries or not any(path.exists() for path in left):
+            break
+        tries -= 1
+        time.sleep(1)
+    try:
+        FOLDER.rmdir()                                  # only when nothing else is in it
+    except OSError:
+        pass
+
+
+class Updates(threading.Thread):
+    """Looks for a newer version, gets it ready and puts it in. When that happens is up to the window."""
+
+    def __init__(self, cfg, log, playing):
+        super().__init__(daemon=True)
+        self.cfg, self.log, self.playing = cfg, log, playing
+        self.ready = None                               # (version, file) that can go in
+        self.waited = False                             # it was here before the app opened
+        self.by_hand = None                             # a newer version you have to download yourself
+        self.going = self.there = False                 # it is going in, and it is there: now this one has to close
+
+    def run(self):
+        clean_up()
+        while True:
+            self.look()
+            time.sleep(EVERY_S)
+            while self.playing():                       # a download slows the game down
+                time.sleep(60)
+
+    def look(self):
+        if not self.cfg["updates"] or self.ready:
+            return
+        try:
+            version, files = newest()
+        except Exception as ex:                         # no internet, GitHub is busy, or a wifi that wants a sign-in
+            self.log("", f"couldn't look for a newer version: {ex or type(ex).__name__}")
+            return
+        if number(version) <= number(__version__):
+            return
+        name = mine()
+        if name in files and version != self.cfg["update_tried"]:
+            try:
+                self.ready = self.get(version, name, *files[name])
+            except Exception:                           # no internet any more. The next time it may work
+                pass
+        if not self.ready:
+            self.by_hand = version
+
+    def get(self, version, name, address, checksum):
+        """The newer version, ready to go in, or None. Mostly it is there since the last time."""
+        file, new = FOLDER / f"{version} {name}", FOLDER / PART
+        self.waited = file.exists() and same(file, checksum)
+        if self.waited:
+            return version, file
+        if version != self.cfg["update_got"] or file.exists():
+            self.log("", f"getting version {version}")
+            fetch(address, new)
+            try:
+                if not same(new, checksum):             # it broke off. The next time it may work
+                    return new.unlink()
+                if name == SETUP or runs(new):
+                    new.replace(file)
+                    self.cfg["update_got"] = version
+                    return version, file
+                new.unlink()
+            except OSError:                             # a virus scanner took it away
+                pass
+        self.cfg["update_tried"] = version              # it doesn't work on this computer, or it was here and is gone. Once is
+        return None                                     # enough, or there might be a virus warning every time
+
+    def go(self):
+        """Puts it in, while the window goes on."""
+        self.going = True
+        threading.Thread(target=self._go, daemon=True).start()
+
+    def _go(self):
+        version, file = self.ready
+        try:
+            put_in(file)
+            self.there = True
+        except Exception as ex:
+            self.log("", f"version {version} could not go in: {getattr(ex, 'strerror', None) or ex}")
+            self.ready, self.by_hand, self.going = None, version, False

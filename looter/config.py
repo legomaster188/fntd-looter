@@ -26,6 +26,9 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "upgrade": True, "speed": True,
             "endless_end": 150,              # the Endless wave to sell everything at and start over, 0 for never
             "several": True,                 # keep Roblox's one-window lock open
             "all_windows": False,            # windows opened later play too
+            "updates": True,                 # look for a newer version, and put it in where that can be done
+            "update_got": "",                # the version that was downloaded last
+            "update_tried": "",              # the version that was put in last. If another one runs, that went wrong
             "vote_steps": [], "maps": [],
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those}
 PER_ACCOUNT = ("slots", "upgrade", "speed", "endless_end", "vote_steps")     # what those can be

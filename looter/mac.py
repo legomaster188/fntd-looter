@@ -357,6 +357,6 @@ def to_allow():
 
 # ---------------------------------------------------------------- the app itself
 
-def already_running(name) -> bool:
+def already_running(name, wait=0) -> bool:
     """A Mac doesn't open the same app twice by itself."""
     return False

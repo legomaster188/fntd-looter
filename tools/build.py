@@ -50,9 +50,10 @@ def clean_python():
 
 
 def app(python, kind, out):
-    """kind: onefile or onedir."""
+    """kind: onefile or onedir. On Windows every version has a folder of its own for its parts, so putting a newer one next to
+    it can't break the one that is there."""
     extra = ["--osx-bundle-identifier", "io.github.legomaster188.fntd-looter-2"] if MAC else \
-            ["--version-file", BUILD / "about.txt"]
+            ["--version-file", BUILD / "about.txt", "--contents-directory", f"_internal-{VERSION}"]
     run(python, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "--windowed", f"--{kind}",
         "--name", NAME, "--icon", ROOT / "assets" / ("icon.icns" if MAC else "icon.ico"),
         "--add-data", f"{ROOT / 'assets'}{os.pathsep}assets", "--add-data", f"{ROOT / 'data'}{os.pathsep}data",

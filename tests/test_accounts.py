@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import shapes  # noqa: E402
 from looter import bot as B  # noqa: E402
 from looter import config, inputs  # noqa: E402
 from looter import runner as R  # noqa: E402
@@ -29,11 +30,11 @@ class Clock:
 
 
 class Win:
-    def __init__(self, hwnd):
-        self.hwnd, self.hidden = hwnd, False
+    def __init__(self, hwnd, size=(1280, 720)):
+        self.hwnd, self.hidden, self.size = hwnd, False, size
 
     def client_rect(self):
-        return 0, 0, 1280, 720
+        return 0, 0, *self.size
 
     def minimized(self):
         return self.hidden
@@ -47,7 +48,7 @@ class Desk:
         self.switches, self.lock, self.logs, self.pressed = [], [], {}, False
 
     def open(self, hwnd, game):
-        game.win, game.clock = Win(hwnd), self.clock
+        game.win, game.clock = Win(hwnd, game.SIZE), self.clock
         self.games[hwnd] = game
         return game
 
@@ -68,7 +69,7 @@ class Desk:
         self.logs[hwnd].write_text(f'joinScriptUrl x?ticket={{"UserId"%3a1%2c"UserName"%3a"{name}"%2c"DisplayName"%3a"D"}}')
 
     def grab(self, win):
-        return None if win.hidden else self.games[win.hwnd].picture()
+        return None if win.hidden else self.games[win.hwnd].fitted()
 
     def focus(self, hwnd):
         if self.in_front != hwnd:
@@ -84,13 +85,13 @@ class Desk:
         return self.at
 
     def move(self, x, y):
-        self.at = (x, y)
-        self.games[self.in_front].cursor = (x, y)
+        self.at, game = (x, y), self.games[self.in_front]
+        game.cursor = game.inside(x, y)
 
     def button(self, down):
         if down:
-            self.pressed = True
-            self.games[self.in_front].on_click(*self.at)
+            self.pressed, game = True, self.games[self.in_front]
+            game.on_click(*game.inside(*self.at))
 
     def clicked(self):
         pressed, self.pressed = self.pressed, False
@@ -98,7 +99,8 @@ class Desk:
 
     def you_click(self, runner, hwnd, x, y):
         """The person clicks somewhere themself."""
-        self.in_front, self.at, self.pressed = hwnd, (x, y), True
+        w, h = self.games[hwnd].SIZE if hwnd in self.games else (1280, 720)
+        self.in_front, self.at, self.pressed = hwnd, (round(x * w / 1280), round(y * h / 720)), True
         runner.watch()
         if hwnd in self.games:                              # Roblox answers when the button goes up again
             self.games[hwnd].on_click(x, y)
@@ -115,12 +117,20 @@ def _shot(name):
 
 class Idle:
     """A window that shows one screen all the time and writes down what is done to it."""
+    SIZE = (1280, 720)          # its window. Inside, everything is reckoned as in one of 1280x720
 
     def __init__(self, name):
         self.image, self.events, self.cursor = _shot(name), [], None
 
     def picture(self):
         return self.image
+
+    def fitted(self):
+        """Its picture, as big as its window."""
+        return self.picture()
+
+    def inside(self, x, y):
+        return round(x * 1280 / self.SIZE[0]), round(y * 720 / self.SIZE[1])
 
     def on_click(self, x, y):
         self.events.append(("click", x, y))
@@ -141,12 +151,14 @@ class Game(Idle):
     # the vote needs two clicks on two pages: a night, then Play
     VOTES = [(595, 197), (640, 500)]
     PAGE_S = 0                  # how long the second page takes to come up
+    WON = False                 # how its nights end
+    END = {}                    # what else is special about its end screen
 
     def __init__(self, mode, waves, seconds):
         super().__init__({"endless": "match_e10b9e", "night": "match_night_15x"}[mode])
         self.mode, self.seconds, self.cache = mode, seconds, {}
         self.waves = [(w, _shot(w)[self.COUNTER]) for w in waves]
-        self.runs, self.units, self.sold, self.best = 0, [], 0, 0
+        self.runs, self.units, self.sold, self.best, self.missed = 0, [], 0, 0, 0
         self.screen, self.since = "match", None
         self.new_match()
 
@@ -217,7 +229,22 @@ class Game(Idle):
     def shot(self, name):
         if name not in self.cache:
             self.cache[name] = _shot(name)
+            self.cache[name][0, :3] = 0                     # no money there
         return self.cache[name]
+
+    def fitted(self):
+        img, own = self.picture(), {"end": shapes.end, "choose": shapes.choose, "votes": shapes.votes}.get(self.screen)
+        if self.SIZE == (1280, 720) and not (self.screen == "end" and (self.WON or self.END)):
+            return img
+        if self.screen == "end":
+            own = lambda w, h: shapes.end(w, h, won=self.WON, **self.END)  # noqa: E731
+        elif self.screen == "choose" and self.voted or not own:
+            own = lambda w, h: shapes.match(img, w, h, self.COUNTER)  # noqa: E731
+        if ("fitted", id(img)) not in self.cache:
+            self.cache["fitted", id(img)] = own(*self.SIZE)
+        out = self.cache["fitted", id(img)]
+        out[0, :3] = img[0, :3]
+        return out
 
     def corner(self):
         return min(1200, max(0, self.card[0] - 40)), max(0, self.card[1] - 72)
@@ -237,6 +264,8 @@ class Game(Idle):
         if self.screen == "end":
             if abs(x - 544) < 70 and abs(y - 605) < 18:
                 self.go("teleport")
+            else:
+                self.missed += 1
         elif self.screen == "choose":
             at = self.VOTES[self.voted]
             if abs(x - at[0]) < 20 and abs(y - at[1]) < 12 and self.clock.now >= self.page_at:
@@ -286,7 +315,7 @@ def desk(monkeypatch, once, tmp_path):
         monkeypatch.setattr(module, "system", desk)
         monkeypatch.setattr(module, "time", clock)
     once(B, "classify"), once(B, "sell_button"), once(B.WaveReader, "read")
-    monkeypatch.setattr(B.MoneyReader, "read", lambda self, img: int.from_bytes(img[0, :3].tobytes(), "little"))
+    monkeypatch.setattr(B.MoneyReader, "read", lambda self, img: int.from_bytes(img[0, :3].tobytes(), "little") or None)
     monkeypatch.setattr(config, "save", lambda cfg: None)
     return desk
 
@@ -626,6 +655,53 @@ def test_a_window_that_does_not_play_still_has_a_picture(desk):
     for _ in range(4):
         runner.turn()
     assert all(b.frame is not None for b in runner.bots.values())
+
+
+# ---------------------------------------------------------------- the night after the night
+
+@pytest.mark.parametrize("won", [True, False], ids=["won", "lost"])
+@pytest.mark.parametrize("size", [(816, 638), (960, 1017), (1280, 720), (1366, 705), (3440, 1377)], ids=lambda s: "%dx%d" % s)
+def test_plays_the_night_again_in_a_window_of_any_shape(desk, monkeypatch, size, won):
+    """The first tester had a small window: the end screen was taken for a match there, and they ended up in the lobby."""
+    monkeypatch.setattr(Game, "SIZE", size)
+    monkeypatch.setattr(Game, "WON", won)
+    (game,), runner = _picking(desk, 1)
+    runner.toggle()
+    for x, y in Game.VOTES:
+        desk.you_click(runner, 1, x, y)
+        _play(desk, runner, 2)
+    _play(desk, runner, 170)
+    stats = runner.bots[1].stats
+    assert game.runs >= 3 and game.missed == 0
+    over = game.runs - 2                                # the first one was there before anything was picked
+    assert (stats["wins"], stats["losses"]) == ((over, 0) if won else (0, over))
+    assert any("match started" in text and "%d x %d" % size in text for _, text in runner.said)
+
+
+def test_an_end_screen_it_cannot_read(desk, monkeypatch):
+    """Should it ever look different: a match that lost its waves, its money and its cards is over, and YES is always
+    at the same place."""
+    monkeypatch.setattr(Game, "END", {"shown": ()})
+    game = desk.open(1, Game("night", NIGHT, seconds=15))
+    runner = _runner(vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 160)
+    assert game.runs >= 3 and game.missed == 0
+    assert len([text for _, text in runner.said if "looks different" in text]) == game.runs - 1
+
+
+def test_a_match_with_something_in_front_of_it_is_not_over(desk):
+    """A menu over the waves, the money and the cards. The speed button still says 1.5x, on an end screen it says 1x."""
+    game = desk.open(1, Idle("match_night_15x"))
+    runner = _runner(slots=[])
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 5)
+    game.image = game.image.copy()
+    game.image[:, 100:] = 40
+    game.image[0, :3] = 0
+    before = len(game.events)
+    _play(desk, runner, 30)
+    assert game.events[before:] == [] and runner.bots[1].screen == "match"
 
 
 # ---------------------------------------------------------------- an evening with three accounts

@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, runner as runmod  # noqa: E402
+from looter import bot as botmod, config, runner as runmod, updates  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -94,6 +94,7 @@ def desk(monkeypatch, tmp_path):
                            ("to_allow", lambda: []), ("front", lambda: 0)):
         monkeypatch.setattr(app.system, name, stand_in)
     monkeypatch.setattr(runmod.Runner, "start", lambda self: None)          # the test turns the loop by hand
+    monkeypatch.setattr(updates.Updates, "start", lambda self: None)
     for left in range(4, -1, -1):                       # under pytest, and only there, Tk now and then can't read its files
         try:
             d.window = app.App()
@@ -113,12 +114,13 @@ def desk(monkeypatch, tmp_path):
         d.logs[hwnd].write_text(f'"UserName"%3a"{name}"%2c')
     d.look, d.sign_in = look, sign_in
     yield d
-    d.window._close()
+    if not d.window.closed:
+        d.window._close()
 
 
 def test_every_setting_has_a_control_and_is_kept(desk):
     w = desk.window
-    before = {k: w.cfg[k] for k in ("upgrade", "speed", "several", "all_windows")}
+    before = {k: w.cfg[k] for k in ("upgrade", "speed", "several", "all_windows", "updates")}
     for name in before:
         w.controls[name].press()
     assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}
@@ -338,12 +340,119 @@ def test_every_page_opens(desk):
         assert w.page == name
 
 
-def test_starts():
-    """The lines that only run when somebody opens the app, up to where its window comes. By then it is to use only one
-    processor core for its pictures: more cost half as much again and aren't faster."""
-    start = ("import cv2, runpy, sys, tkinter\nsys.path.insert(0, '.')\nfrom looter import system\n"
-             "system.already_running = lambda name: False\n"
-             "tkinter.Tk.__init__ = lambda *a, **k: sys.exit(f'{cv2.getNumThreads()} thread')\n"
+# ---------------------------------------------------------------- a newer version
+
+@pytest.fixture
+def newer(desk, monkeypatch):
+    """A newer version is ready to go in. newer.gone: what was put in so far."""
+    u, gone = desk.window.updates, []
+
+    def go():
+        u.going = True
+        gone.append(u.ready[0])
+    monkeypatch.setattr(u, "go", go)
+    u.ready = "9.9.9", Path("9.9.9 new.exe")
+    return SimpleNamespace(window=desk.window, updates=u, gone=gone)
+
+
+def test_one_from_the_last_time_goes_in_as_soon_as_the_app_is_open(newer):
+    w = newer.window
+    newer.updates.waited = True
+    w.refresh(), w.refresh()
+    assert newer.gone == ["9.9.9"] and "9.9.9 goes in now" in w.line.cget("text")
+    assert json.loads(config.FILE.read_text())["update_tried"] == "9.9.9"
+
+
+def test_closes_once_the_new_one_is_there(newer):
+    w = newer.window
+    newer.updates.waited = True
+    w._tick()
+    assert newer.gone and not w.closed
+    newer.updates.there = True
+    w._tick()
+    assert w.closed
+
+
+def test_a_newer_version_waits_for_you(newer):
+    """You may be picking a night right then, and it would miss that."""
+    w = newer.window
+    w.refresh(), w.refresh()
+    assert newer.gone == [] and w.get.winfo_manager() and w.get.text == "Update to 9.9.9"
+    w.get.press(), w.get.press()
+    assert newer.gone == ["9.9.9"]
+
+
+@pytest.mark.parametrize("when", ["before it is found", "long before it is found"])
+def test_a_newer_version_waits_once_you_have_begun(newer, monkeypatch, when):
+    w = newer.window
+    newer.updates.waited = True
+    if when == "long before it is found":                # GitHub took that long to answer
+        monkeypatch.setattr(app.time, "monotonic", lambda real=app.time.monotonic: real() + 60)
+    else:
+        w.runner.toggle()
+    w.refresh(), w.refresh()
+    assert newer.gone == [] and w.get.text == "Update to 9.9.9"
+
+
+def test_a_newer_version_stays_out_once_that_is_switched_off(newer):
+    newer.updates.waited = True
+    newer.window.controls["updates"].press()
+    newer.window.refresh()
+    assert newer.gone == []
+
+
+def test_a_newer_version_that_could_not_go_in(newer, monkeypatch):
+    """No right to write there, or a virus scanner in between: this one stays, with a button to the download."""
+    opened = []
+    monkeypatch.setattr(app.webbrowser, "open", opened.append)
+    w, u = newer.window, newer.updates
+    u.waited = True
+    w.refresh()
+    u.ready, u.by_hand, u.going = None, "9.9.9", False
+    w.refresh()
+    assert w.get.winfo_manager() and w.get.text == "Get version 9.9.9"
+    w.get.press()
+    assert opened == [updates.PAGE] and len(newer.gone) == 1
+
+
+def test_a_newer_version_you_have_to_download_yourself(desk):
+    w = desk.window
+    assert not w.get.winfo_manager()
+    w.updates.by_hand, w.cfg["update_tried"] = "9.9.9", "9.9.9"                 # it doesn't run on this computer
+    w.refresh()
+    assert w.get.winfo_manager() and w.get.text == "Get version 9.9.9"
+    assert json.loads(config.FILE.read_text())["update_tried"] == "9.9.9"
+
+
+def test_says_that_it_is_the_new_version(desk):
+    w = desk.window
+    w.cfg["update_tried"] = app.__version__
+    w.say_updated(), w.refresh()
+    assert f"this is version {app.__version__} now" in w.log_box.get("1.0", "end") and w.cfg["update_tried"] == ""
+
+
+# ---------------------------------------------------------------- the lines that only run when somebody opens the app
+
+def _open(*arguments, before=""):
+    """Runs app.py as a program of its own, up to where its window comes."""
+    start = ("import cv2, runpy, sys, tkinter\nsys.path.insert(0, '.')\nfrom looter import system\nused = []\n"
+             "cv2.setNumThreads = used.append\n"
+             f"sys.argv[1:] = {list(arguments)!r}\n{before}\n"
              "runpy.run_path('app.py', run_name='__main__')")
-    done = subprocess.run([sys.executable, "-c", start], cwd=ROOT, text=True, capture_output=True)
-    assert done.stderr.strip() == "1 thread"
+    return subprocess.run([sys.executable, "-c", start], cwd=ROOT, text=True, capture_output=True, timeout=60)
+
+
+@pytest.mark.parametrize("arguments, waits", [([], 0), (["--updated"], 30)])
+def test_starts(arguments, waits):
+    """It is to use only one processor core for its pictures: more cost half as much again and aren't faster. After an
+    update it tells the version before that it is there, and waits until that one has closed."""
+    done = _open(*arguments, before="from looter import updates\nupdates.say_here = lambda: print('here')\n"
+                                    "system.already_running = lambda name, wait: print(wait)\n"
+                                    "tkinter.Tk.__init__ = lambda *a, **k: sys.exit(f'{used} threads')")
+    assert done.stdout.split() == (["here"] if waits else []) + [str(waits)] and done.stderr.strip() == "[1] threads"
+
+
+def test_shows_the_version_before_it_that_it_runs_here():
+    """--check: everything as when it is opened, but for the window. A mistake in there has to come out as one."""
+    assert _open("--check").returncode == 0
+    assert _open("--check", before="from looter import vision\nvision.Templates.find = None").returncode == 1

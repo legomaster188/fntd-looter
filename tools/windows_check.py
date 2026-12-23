@@ -2,15 +2,22 @@
 
   python tools/windows_check.py <folder with FNTD-Looter-2.exe and FNTD-Looter-2-Setup.exe>
 
-Opens a Roblox, then the exe, then a second Roblox in full screen. Picks a night there by hand, presses F1 and lets it
-play both accounts: a night, Play Again, and an Endless run that ends by selling everything. Then it installs the app,
-opens it and removes it again. What happened goes to windows-check/.
-It takes the mouse and says it is Roblox, so it only runs on GitHub's computers."""
+Opens a Roblox in a window of its usual size, then the exe, then a second Roblox in full screen. Picks a night there by
+hand, presses F1 and lets it play both accounts: a night, Play Again, and an Endless run that ends by selling everything.
+Then a newer version comes out: the exe has to get it by itself, and to be that one the next time it is opened. Then it
+installs the app, opens it, lets that one get a newer version too, and removes it again. What happened goes to windows-check/.
+It takes the mouse, says it is Roblox and says it is GitHub, so it only runs on GitHub's computers."""
 import ctypes
+import hashlib
+import http.server
 import json
 import os
+import shutil
+import ssl
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -18,44 +25,60 @@ import cv2
 import psutil
 from PIL import ImageGrab
 
-from mac_check import MONEY
-
 ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import shapes  # noqa: E402
+from looter import __version__  # noqa: E402
+from looter.updates import FOLDER, OLD, REPO, SETUP, SINGLE  # noqa: E402
+from mac_check import MONEY  # noqa: E402
+
 OUT = ROOT / "windows-check"
 NAME = "FNTD Looter 2"
 SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / NAME / "settings.json"
 CSC = Path(os.environ.get("windir", "")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 F1, F6, CLOSE = 0x70, 0x75, 0x10
+SMALL = (816, 638)                                       # Roblox's window when nobody has changed it
+NEWER = "9.9.9"
+HOSTS = Path(os.environ.get("windir", "")) / "System32" / "drivers" / "etc" / "hosts"
 NIGHT = ((0.44, 0.35), (0.50, 0.45), (0.62, 0.50), (0.50, 0.62))      # the game, a night, its difficulty, Play
 u32 = ctypes.windll.user32
 checks = {}
 
 
-def pictures(folder):
-    """The game's screens, from saved pictures. The amounts of money are cut from other real ones."""
+def pictures(folder, w, h, won):
+    """The game's screens as they are in a window of that size, from saved pictures. The amounts of money are cut from other
+    real ones."""
     screens, frames = ROOT / "tests" / "screens", ROOT / "tests" / "frames"
     folder.mkdir(parents=True)
-    card = cv2.imread(str(frames / "match_17609d4.png"))[174:216, 850:930]
-    cv2.imwrite(str(folder / "card.png"), card)
-    for name, path in (("choose", screens / "choose_1.jpg"), ("votes", screens / "votes_1.jpg"), ("end", screens / "end_lost_1.jpg"),
-                       ("slow", screens / "match_night_1x.jpg"), ("popup", screens / "match_popup_over_end.jpg"),
-                       ("late", frames / "match_e10b9e.png")):
-        cv2.imwrite(str(folder / f"{name}.png"), cv2.imread(str(path)))
-    page = cv2.imread(str(screens / "choose_1.jpg"))
+
+    def save(name, picture):
+        cv2.imwrite(str(folder / f"{name}.png"), picture)
+
+    def match(name, path, amount=None):
+        shot = cv2.imread(str(path))
+        if amount is not None:
+            shot[140:140 + amount.shape[0], 510:510 + amount.shape[1]] = amount
+        save(name, shapes.match(shot, w, h, (slice(72, 100), slice(500, 780)), (slice(140, 190), slice(510, 770))))
+    end, page = shapes.end(w, h, won=won), cv2.imread(str(screens / "choose_1.jpg"))
+    save("choose", shapes.choose(w, h)), save("votes", shapes.votes(w, h)), save("end", end), save("popup", shapes.popup(end))
+    save("card", cv2.imread(str(frames / "match_17609d4.png"))[174:216, 850:930])
     page[165:320, 400:880] = 0                       # the pages after the first one, without its title
-    cv2.imwrite(str(folder / "page.png"), page)
+    save("page", cv2.resize(page, (w, h)))
+    match("slow", screens / "match_night_1x.jpg"), match("late", frames / "match_e10b9e.png")
     for name, path, times in (("match", screens / "match_night_15x.jpg", 9), ("early", frames / "match_21d051a.png", 3)):
         for i, money in enumerate(MONEY[:times]):
-            shot, amount = cv2.imread(str(path)), cv2.imread(str(next((ROOT / "tests" / "money").glob(f"{money}_*.png"))))
-            shot[140:140 + amount.shape[0], 510:510 + amount.shape[1]] = amount
-            cv2.imwrite(str(folder / f"{name}{i}.png"), shot)
+            match(f"{name}{i}", path, cv2.imread(str(next((ROOT / "tests" / "money").glob(f"{money}_*.png")))))
 
 
 class Roblox:
-    def __init__(self, account, x, y, w, h):
-        self.journal = OUT / f"{account}.txt"
-        self.process = subprocess.Popen([str(OUT / "RobloxPlayerBeta.exe"), str(OUT / "pictures"), str(self.journal), account,
-                                         str(x), str(y), str(w), str(h)])
+    def __init__(self, account, x=0, y=0, size=None, won=False):
+        """Without a size it takes the whole screen."""
+        w, h = size or (u32.GetSystemMetrics(0), u32.GetSystemMetrics(1))
+        folder, self.journal = OUT / "pictures" / f"{w}x{h}", OUT / f"{account}.txt"
+        if not folder.exists():
+            pictures(folder, w, h, won)
+        self.process = subprocess.Popen([str(OUT / "RobloxPlayerBeta.exe"), str(folder), str(self.journal), account,
+                                         *map(str, (x, y, *(size or (0, 0))))])
 
     def got(self):
         """What it noted, without the times."""
@@ -107,19 +130,15 @@ def window():
     return u32.FindWindowW(None, NAME)
 
 
-def close(app):
+def close():
     u32.PostMessageW(window(), CLOSE, 0, 0)
-    try:
-        return app.wait(20) == 0
-    except subprocess.TimeoutExpired:
-        app.kill()
-        return False
+    return wait(lambda: not window(), 20)
 
 
 def play(exe):
-    one = Roblox("Kiki_77", 20, 10, 960, 540)
+    one = Roblox("Kiki_77", 20, 10, SMALL, won=True)
     checks["the stand-in opens"] = wait(lambda: one.count("screen choose"), 30)
-    clash = Roblox("Mo_12", 60, 60, 960, 540)
+    clash = Roblox("Mo_12", 60, 60, SMALL)
     checks["without the app, a second Roblox closes"] = wait(lambda: not clash.runs(), 20) and one.runs()
     clash.journal.unlink()
 
@@ -133,7 +152,7 @@ def play(exe):
         return
     print(f"the window is there after {time.monotonic() - began:.1f} s")
     time.sleep(8)
-    two = Roblox("Mo_12", 0, 0, 0, 0)
+    two = Roblox("Mo_12")
     checks["with the app, a second Roblox stays open"] = wait(lambda: two.count("screen choose"), 30) and one.runs()
     time.sleep(8)
 
@@ -173,6 +192,9 @@ def play(exe):
         checks[f"{who}: places two units"] = night.count("placed") == 2
         checks[f"{who}: upgrades both to level 4"] = night.count("upgraded") == 6
         checks[f"{who}: closes the pop-up and plays again"] = got.count("screen end") >= 1 and got.count("screen choose") >= 2
+        pressed = [line.split()[1:3] for line in got if line.startswith("click") and line.endswith(" end")]
+        checks[f"{who}: presses nothing but YES on the end screen"] = bool(pressed) and all(
+            abs(float(x) - 0.425) < 0.02 and abs(float(y) - 0.84) < 0.02 for x, y in pressed)
         checks[f"{who}: Endless, sells both units at the wave"] = endless.count("placed") == 2 and endless.count("sold") == 2
         checks[f"{who}: starts the next night"] = got.count("screen slow") >= 2
         checks[f"{who}: never clicks on red"] = "placed" in got and "clicked on red" not in got
@@ -184,46 +206,169 @@ def play(exe):
     checks["F6 marks a spot"] = [len(m["spots"]) for m in saved["maps"]] == [1]
     checks["lets the game go first"] = [p.nice() for p in program.children()] == [psutil.BELOW_NORMAL_PRIORITY_CLASS]
     checks["knows both accounts by name"] = {"Kiki_77", "Mo_12"} <= set(saved["accounts"])
-    checks["still runs, and closes by itself"] = app.poll() is None and close(app)
+    checks["still runs, and closes by itself"] = app.poll() is None and close() and app.wait(20) == 0
     checks["leaves Roblox open"] = one.runs() and two.runs()
     for r in both:
         r.process.kill()
 
 
+class GitHub(http.server.BaseHTTPRequestHandler):
+    """Says that it is GitHub, on this computer only. The next `newer` times it is asked a newer version is out: the same files
+    with a few bytes more."""
+    files, newer, got, before = {}, 0, [], None
+
+    def do_GET(self):
+        name = self.path.rsplit("/", 1)[1]
+        if self.path == f"/repos/{REPO}/releases/latest":
+            version = NEWER if GitHub.newer > 0 else __version__
+            GitHub.newer -= 1
+            body = json.dumps({"tag_name": f"v{version}", "assets": [
+                {"name": name, "browser_download_url": f"https://github.com/{REPO}/releases/download/v{version}/{name}",
+                 "digest": "sha256:" + hashlib.sha256(file).hexdigest()} for name, file in self.files.items()]}).encode()
+        else:
+            body = self.files.get(name)
+        self.send_response(404 if body is None else 200)
+        self.end_headers()
+        self.wfile.write(body or b"")
+        if name in self.files:
+            self.got.append(name)
+
+    def log_message(self, *args):
+        pass
+
+    @staticmethod
+    def certificate(made):
+        """Like those of a virus scanner that looks into every connection: a root that this computer trusts, but without
+        everything Python likes to see in one, and with it one for GitHub."""
+        openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
+        (made / "how.txt").write_text("[req]\ndistinguished_name=who\nprompt=no\nx509_extensions=root\n[who]\nCN=A virus scanner\n"
+                                      "[root]\nbasicConstraints=CA:TRUE\n[site]\nsubjectAltName=DNS:github.com,DNS:api.github.com\n")
+        for command in ("req -x509 -newkey rsa:2048 -nodes -days 2 -config how.txt -keyout root.key -out root.pem",
+                        "req -newkey rsa:2048 -nodes -config how.txt -subj /CN=github.com -keyout site.key -out site.csr",
+                        "x509 -req -in site.csr -CA root.pem -CAkey root.key -CAcreateserial -days 2 -extfile how.txt "
+                        "-extensions site -out site.pem"):
+            subprocess.run([openssl, *command.split()], cwd=made, check=True, capture_output=True)
+        secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        secure.load_cert_chain(made / "site.pem", made / "site.key")
+        return secure
+
+    @classmethod
+    def begin(cls, folder):
+        cls.files = {name: (folder / name).read_bytes() + bytes(16) for name in (SINGLE, SETUP)}
+        made = Path(tempfile.mkdtemp())
+        secure = cls.certificate(made)
+        subprocess.run(["certutil", "-addstore", "-f", "Root", str(made / "root.pem")], check=True, capture_output=True)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), cls)
+        server.socket = secure.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cls.before = HOSTS.read_text()
+        HOSTS.write_text(cls.before + "\n127.0.0.1 github.com api.github.com\n")
+        subprocess.run(["ipconfig", "/flushdns"], capture_output=True)
+
+    @classmethod
+    def end(cls):
+        if cls.before is None:
+            return
+        HOSTS.write_text(cls.before)
+        subprocess.run(["ipconfig", "/flushdns"], capture_output=True)
+
+
+def owner():
+    """The process the app's window belongs to."""
+    pid = ctypes.c_ulong()
+    u32.GetWindowThreadProcessId(window(), ctypes.byref(pid))
+    return psutil.Process(pid.value) if pid.value else None
+
+
+def update(who, exe, name, is_new):
+    """Opens the app twice while a newer version is out. The first time it gets it, the second time that goes in."""
+    SETTINGS.write_text("{}")
+    GitHub.newer, waiting = 2, FOLDER / f"{NEWER} {name}"
+    first = subprocess.Popen([str(exe)])
+    checks[f"{who}: gets a newer version"] = wait(waiting.exists, 120) and same(waiting, GitHub.files[name])
+    time.sleep(3)
+    shot(f"6 {who} has a newer version")
+    checks[f"{who}: that waits, and it closes as always"] = not is_new() and close() and first.wait(20) == 0
+    second = subprocess.Popen([str(exe)])
+    checks[f"{who}: the next time it goes in"] = wait(window, 60) and wait(lambda: second.poll() is not None, 120) and (
+        second.poll() == 0)
+    checks[f"{who}: opens again as the new one"] = wait(window, 120) and is_new() and Path(owner().exe()) == exe
+    time.sleep(10)
+    shot(f"7 {who} is the new version")
+    checks[f"{who}: the old one is gone, and nothing was downloaded twice"] = (
+        not list(exe.parent.glob(f"*{OLD}")) and GitHub.got.count(name) == 1)
+    checks[f"{who}: still runs, and closes"] = bool(window()) and close()
+    for app in (first, second):
+        if app.poll() is None:
+            app.kill()
+
+
+def same(path, content):
+    return path.read_bytes() == content
+
+
+def single(file):
+    exe = OUT / "desktop" / "FNTD-Looter-2 (1).exe"          # somebody downloaded it twice
+    exe.parent.mkdir()
+    shutil.copy(file, exe)
+    checks["the exe says that it runs here"] = subprocess.run([str(exe), "--check"], timeout=120).returncode == 0
+    update("exe", exe, SINGLE, lambda: same(exe, GitHub.files[SINGLE]))
+
+
 def install(setup):
     programs, menu = Path(os.environ["LOCALAPPDATA"]) / "Programs" / NAME, Path(os.environ["APPDATA"])
     menu = menu / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{NAME}.lnk"
-    subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"], timeout=180)
+    quiet = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"]
+    subprocess.run([str(setup), *quiet], timeout=180)
     exe = programs / f"{NAME}.exe"
     checks["installs, with a Start menu entry"] = exe.exists() and menu.exists()
     if not exe.exists():
         return
-    app = subprocess.Popen([str(exe)])
+    checks["installing alone doesn't open it"] = not window()
+    subprocess.Popen([str(exe)])
     checks["the installed app opens"] = wait(window, 60)
     time.sleep(4)
     shot("5 installed")
-    checks["the installed app closes"] = close(app)
+    here, before = OUT / "here", owner().pid
+    updating = subprocess.Popen([str(setup), "/SILENT", *quiet[1:], "/update=1", f"/here={here}"])      # as the app does it
+    checks["the installer says that it is there"] = wait(here.exists, 60)
+    time.sleep(4)
+    checks["and waits until the app has closed"] = updating.poll() is None and window() and close()
+    checks["then it opens the app again"] = wait(window, 60) and owner().pid != before
+    time.sleep(4)
+    checks["the installed app closes"] = close()
+
+    original, older = exe.read_bytes(), programs / "_internal-1.9.9"
+    exe.write_bytes(original + bytes(16))                    # so that one can tell whether it was replaced
+    older.mkdir()
+    (older / "part.dll").write_bytes(b"of the version before")
+    update("installed", exe, SETUP, lambda: same(exe, original))
+    checks["installed: has only the parts of its own version"] = [p.name for p in programs.iterdir() if p.is_dir()] == [
+        f"_internal-{__version__}"]
     subprocess.run([str(programs / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=120)
-    checks["uninstalls"] = wait(lambda: not exe.exists() and not menu.exists(), 30)
+    checks["uninstalls, and leaves nothing there"] = wait(lambda: not programs.exists() and not menu.exists(), 30)
 
 
 def main(folder):
     if os.environ.get("GITHUB_ACTIONS") != "true":
-        sys.exit("This takes the mouse and says it is Roblox: it only runs on GitHub's computers.")
-    pictures(OUT / "pictures")
+        sys.exit("This takes the mouse and says it is Roblox and GitHub: it only runs on GitHub's computers.")
+    OUT.mkdir()
     subprocess.run([str(CSC), "/nologo", "/target:winexe", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
                     f"/out:{OUT / 'RobloxPlayerBeta.exe'}", str(ROOT / "tools" / "windows_standin.cs")], check=True)
     print("screen", u32.GetSystemMetrics(0), "x", u32.GetSystemMetrics(1), "| Windows", sys.getwindowsversion().build)
     try:
-        play(folder / "FNTD-Looter-2.exe")
-        install(folder / "FNTD-Looter-2-Setup.exe")
+        play(folder / SINGLE)
+        GitHub.begin(folder)
+        single(folder / SINGLE)
+        install(folder / SETUP)
     finally:
+        GitHub.end()
         text = "\n".join(f"{'ok  ' if ok else 'FAIL'} {name}" for name, ok in checks.items())
         (OUT / "result.txt").write_text(text, encoding="utf-8")
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 34 and all(checks.values())
+    return len(checks) == 54 and all(checks.values())
 
 
 if __name__ == "__main__":

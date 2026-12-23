@@ -65,9 +65,11 @@ On a Mac, hold fn with these.
 ## Good to know
 
 - The screen reading is tested on real pictures of the game, and both apps play whole nights on clean Windows and Mac
-  computers, but there only against a stand-in for Roblox. In the real game it has **only been tried briefly**.
+  computers, but there only against a stand-in for Roblox. In the real game **one tester** has used it so far.
 - In the lobby it does nothing: walking to an elevator is up to you.
 - Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
+- On Windows it updates itself: a newer version is downloaded from this page, tried out, and goes in the next time you open
+  the app, or when you press **Update**. On a Mac it only tells you that there is one. The switch is in Settings.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.
 - Using macros can break a game's rules; use it on your own account at your own risk.
 

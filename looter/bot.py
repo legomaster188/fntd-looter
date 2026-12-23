@@ -24,8 +24,8 @@ import cv2
 import numpy as np
 
 from . import system
-from .vision import (MoneyReader, PathHeat, PriceReader, Templates, WaveReader, preview_verdict, sell_button,
-                     ui_scale)
+from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, popup_there, preview_verdict,
+                     sell_button, ui_scale, yes_button, yes_place)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.60)   # where spots may go (clear of the HUD, hotbar and unit card)
 GRID = (14, 6)                          # candidate spots across x, y
@@ -40,7 +40,7 @@ BLIND_TRIES = 3                         # clicks on spots whose preview tint cou
 FULL_GREEN, FULL = 2, 5                 # times in a row a unit finds no place before it counts as being at its limit
 MAX_LEVEL = 4                           # every unit in the game has three upgrades
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
-AIMS = (0, -28, -48)                    # where to click a unit: its spot, then higher up its body (pixels at 1280x720)
+AIMS = (0, -28, -48)                    # where to click a unit: its spot, then higher up its body (pixels in a window 720 high)
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
 MISSED_COOL_MAX_S = 300.0
 END_COOL_S = 6.0
@@ -48,6 +48,7 @@ SPEED_COOL_S = 5.0
 OPEN_COOL_S = 30.0                      # between tries to open a minimized window
 SURE = 3                                # looks in a row that must show the same wave
 NO_WAVE_S = 15.0                        # a match whose wave can't be read starts after this long
+BARE_S = 2.0                            # a match without waves, money and cards for this long is over
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 SELL_TRIES = 3                          # on one unit that won't sell: it isn't yours
@@ -141,6 +142,7 @@ class Bot:
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
         self.end_at = self.speed_at = self.vote_at = self.open_at = 0.0
+        self.bare_at = None                        # since when the match has had neither waves, nor money, nor cards
 
     def say_once(self, key, text):
         if key not in self.said:
@@ -170,11 +172,15 @@ class Bot:
             if self.win.minimized():
                 self._now_on("hidden", {})
             return
-        self._now_on(*classify(img, self.T))
-        if self.screen in ("end", "choose", "votes", "lobby"):
+        screen, hits = classify(img, self.T)
+        wave = self.waves.read(img) if screen == "match" else None
+        if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
+            screen, hits = "end", {"yes": yes_place(img), "strange": True}
+        self._now_on(screen, hits)
+        if screen in ("end", "choose", "votes", "lobby"):
             self.last, self.match = self.match or self.last, None
-        elif self.screen == "match":
-            self._see_wave(img)
+        elif screen == "match":
+            self._see_wave(img, wave)
             if self.match is not None:
                 self.match.heat.add(img)
         if self.screen == "lobby":
@@ -187,15 +193,25 @@ class Bot:
         img = system.grab(self.win)
         return img is not None and classify(img, self.T)[0]
 
+    def _is_bare(self, img, screen, hits, wave):
+        """Whether the match that was being played has lost its waves, its money and its cards, and is back at 1x speed.
+        That is what an end screen looks like, also one it doesn't know."""
+        known = self.bare_at is not None or self.match is not None and self.match.wave is not None
+        if (not known or screen != "match" or hits["speed"][0] != "1x" or "join_event" in hits or wave
+                or self.money.read(img) or self.prices.read(img)):
+            self.bare_at = None
+        elif self.bare_at is None:
+            self.bare_at = time.monotonic()
+        return self.bare_at is not None
+
     def _now_on(self, screen, hits):
         self.hits = hits
         if screen != self.screen:
             self.screen, self.since = screen, time.monotonic()
             self.said.discard("lobby")
 
-    def _see_wave(self, img):
+    def _see_wave(self, img, got):
         """Follows the wave counter. A match starts when the counter shows up, or when it goes back down."""
-        got = self.waves.read(img)
         self.same = self.same + 1 if got == self.counter else 1
         self.counter = got
         m = self.match
@@ -209,7 +225,7 @@ class Bot:
 
     def _start(self, img):
         self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img)), True
-        self.log(self.name, "match started")
+        self.log(self.name, "match started, window %d x %d" % img.shape[1::-1])
 
     # ------------------------------------------------------------ deciding (still no input)
     def wants_hands(self, now) -> bool:
@@ -237,7 +253,7 @@ class Bot:
         return todo
 
     def _next_in_match(self, now):
-        m, speed = self.match, self.hits.get("speed")
+        m, speed = self.match, self.bare_at is None and self.hits.get("speed")
         if self.cfg.get("speed", True) and speed and speed[0] == "1x" and now >= self.speed_at:
             return self._speed_up
         if self._time_to_sell():
@@ -304,15 +320,19 @@ class Bot:
         hands.key("Q")                                 # lets go of nothing: just a sign of life
 
     def _close_popup(self, hands, now):
-        x, y = self.hits["join_event"].center
-        self._click(hands, x - int(158 * ui_scale(self.frame)), y)      # the pop-up's X, left of its title
+        title = self.hits["join_event"]
+        x, y = title.center
+        self._click(hands, x - int(158 * title.scale), y)              # the pop-up's X, left of its title
         self.log(self.name, "closed the Join Event pop-up")
         self.next_at = now + 1.0
 
     def _end(self, hands, now):
         if self.uncounted:                             # once per match, also when Play Again needs a second click
             self.uncounted = False
-            self._count("losses" if self.hits.get("you_lost") else "wins")
+            if self.hits.get("strange"):
+                self.log(self.name, "the match is over, but its end screen looks different: pressing where Play Again always is")
+            else:
+                self._count("losses" if self.hits.get("you_lost") else "wins")
         self._click(hands, *self.hits["yes"].center)
         self.end_at = now + END_COOL_S
 
@@ -344,8 +364,7 @@ class Bot:
     def _sell_points(self):
         """Where to click to find every unit, as fractions: the ones placed here first, then all over the floor for
         those put down by hand."""
-        up = ui_scale(self.frame) / self.frame.shape[0]
-        points = [(u.fx, u.fy + AIMS[(u.aim + i) % len(AIMS)] * up) for i in range(len(AIMS)) for u in self.match.units]
+        points = [(u.fx, u.fy + AIMS[(u.aim + i) % len(AIMS)] / REF_H) for i in range(len(AIMS)) for u in self.match.units]
         floor = [p for di, dj in ((0.5, 0.5), (0.0, 0.0), (0.5, 0.0), (0.0, 0.5)) for p in _grid(di, dj)]
         return points + sorted(floor, key=self._by_the_chat)
 
@@ -439,7 +458,7 @@ class Bot:
     def _by_the_chat(self, p):
         """Whether a spot may be under the chat window, or so close below it that a click higher up on a unit there is."""
         h, w = self.frame.shape[:2]
-        return p[0] * w < CHAT[0] and p[1] * h < CHAT[1] - AIMS[-1] * ui_scale(self.frame)
+        return p[0] * w < CHAT[0] and p[1] * h < CHAT[1] - AIMS[-1] * h / REF_H
 
     def _spots(self, marked, slot):
         """Candidate spots as fractions, best first. Those this slot already tried in vain come after the others."""
@@ -513,7 +532,7 @@ class Bot:
     def _upgrade(self, hands, u, money, now):
         self.match.turn = "place"
         h, w = self.frame.shape[:2]
-        self._click(hands, int(u.fx * w), int(u.fy * h + AIMS[u.aim] * ui_scale(self.frame)))
+        self._click(hands, int(u.fx * w), int(u.fy * h + AIMS[u.aim] * h / REF_H))
         time.sleep(0.35)
         img = system.grab(self.win)
         fresh = self.money.read(img) if img is not None else None
@@ -562,26 +581,31 @@ class Bot:
         return pts
 
 
+def _red(img, hit):
+    """Whether what was found there is red: "You Lost!" is, and whatever stands there after a win won't be."""
+    b, g, r = cv2.split(img[hit.y:hit.y + hit.h, hit.x:hit.x + hit.w])
+    return r.max() > 2 * int(np.percentile(g[r > r.max() // 2], 50))
+
+
 def classify(img, T):
-    """(screen, hits): end / choose / votes / lobby / match / loading, plus the buttons found."""
+    """(screen, hits): end / choose / votes / lobby / match / loading, plus the buttons found. The screens it sees the
+    most of come first, so that a look at a match is a quick one."""
     hits = {}
-    pop = T.find(img, "join_event")
+    pop = popup_there(img) and T.find(img, "join_event")
     if pop:
         hits["join_event"] = pop
-    yes = T.find(img, "yes")
-    if yes:
+    yes = yes_button(img) or T.find(img, "yes") or T.find(img, "play_again") and yes_place(img)
+    if yes:                                              # the speed button is there, too
         hits["yes"] = yes
         lost = T.find(img, "you_lost")
-        if lost:
+        if lost and _red(img, lost):
             hits["you_lost"] = lost
         return "end", hits
-    for name in ("choose_game", "votes"):
-        if T.find(img, name):
-            return ("choose" if name == "choose_game" else "votes"), hits
     a, b = T.find(img, "speed_1x"), T.find(img, "speed_15x")
     if a or b:
         hits["speed"] = ("1x", a) if a and (not b or a.score > b.score) else ("1.5x", b)
         return "match", hits
-    if T.find(img, "lobby_swords"):
-        return "lobby", hits
+    for name, screen in (("choose_game", "choose"), ("votes", "votes"), ("lobby_swords", "lobby")):
+        if T.find(img, name):
+            return screen, hits
     return "loading", hits

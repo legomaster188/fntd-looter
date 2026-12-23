@@ -373,11 +373,17 @@ def to_allow():
 
 # ---------------------------------------------------------------- the app itself
 
-def already_running(name) -> bool:
-    """True if a copy of the app is open. Then its window comes to the front."""
-    k32.CreateMutexW(None, False, name)                  # kept until the app ends
-    if ctypes.get_last_error() != 183:
-        return False
+def already_running(name, wait=0) -> bool:
+    """True if a copy of the app is open, also after `wait` seconds. Then its window comes to the front."""
+    until = time.monotonic() + wait
+    while True:
+        mine = k32.CreateMutexW(None, False, name)       # kept until the app ends
+        if ctypes.get_last_error() != 183:
+            return False
+        k32.CloseHandle(mine)                            # or it would still be there when the other copy has closed
+        if time.monotonic() >= until:
+            break
+        time.sleep(0.2)
     window = u32.FindWindowW(None, name)
     if window:
         u32.ShowWindow(window, 9)

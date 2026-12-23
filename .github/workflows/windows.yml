@@ -12,7 +12,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]                # built like Windows 10 and like Windows 11
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
@@ -21,7 +21,7 @@ jobs:
           $version = python -c "import looter; print(looter.__version__)"
           gh release download "v$version" --pattern "*.exe" --dir files
           Get-FileHash files/*.exe | Format-List Hash, Path
-          pip install -q opencv-python-headless pillow psutil
+          pip install -q opencv-python-headless pillow psutil certifi
         env:
           GH_TOKEN: ${{ github.token }}
       - run: python -u tools/windows_check.py files

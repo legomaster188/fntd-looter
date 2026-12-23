@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import shapes  # noqa: E402
 from looter import bot as B  # noqa: E402
 from looter.vision import Hit, Templates, sell_button  # noqa: E402
 
@@ -386,6 +387,40 @@ def test_a_match_without_a_readable_wave_still_starts(watch, monkeypatch):
     assert bot.match is None
     clock[0] += 30
     assert watch("match_night_15x").match is not None and not bot.match.endless
+
+
+def test_closes_the_popup_in_a_small_window(watch):
+    """Roblox's pop-ups have the same size in every window, so the X is just as far from the title."""
+    bot = watch("match_2dd06fa")                                    # a real one, 800x599
+    hands = FakeHands(World(0))
+    assert turn(bot, hands, 0.0)
+    (_, (x, y)), = hands.events
+    assert abs(x - 242) < 8 and abs(y - 216) < 8
+
+
+def test_a_popup_over_the_end_screen_is_closed_first(watch, monkeypatch):
+    """In a small window it covers YES, and where YES would be is the pop-up's own button."""
+    clock = [1000.0]
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    bot = watch("match_night_15x")
+    over = shapes.popup(shapes.end(816, 638, won=True))
+    monkeypatch.setattr(B.system, "grab", lambda win: over)
+    for _ in range(20):
+        clock[0] += 0.5
+        bot.observe()
+    hands = FakeHands(World(0))
+    assert turn(bot, hands, clock[0])
+    (_, (x, y)), = hands.events
+    assert abs(x - 250) < 5 and abs(y - 162) < 5
+
+
+def test_aims_higher_by_the_height_of_the_window(sim):
+    """How big things in the 3D world look depends on that alone."""
+    bot, world, hands = sim
+    bot.frame = np.full((638, 816, 3), 70, np.uint8)
+    unit = B.Unit(0.5, 0.5, "1", last_cost=600, aim=2)
+    bot._upgrade(hands, unit, 1000, 0.0)
+    assert hands.events[0] == ("click", (408, int(319 - 48 * 638 / 720)))
 
 
 def test_an_endless_run_is_counted_with_its_wave(watch):

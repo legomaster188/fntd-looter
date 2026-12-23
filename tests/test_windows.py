@@ -1,6 +1,7 @@
 """Freeing Roblox's one-window lock on Windows. A small program stands in for Roblox and the lock gets a
 made-up name, so no real Roblox window is ever touched."""
 import subprocess
+import threading
 import sys
 import uuid
 from pathlib import Path
@@ -140,6 +141,15 @@ def test_the_work_area_ends_above_the_taskbar():
     wide, high = windows.u32.GetSystemMetrics(0), windows.u32.GetSystemMetrics(1)
     assert 0 <= left < right <= wide and 0 <= top < bottom <= high
     assert right - left > wide / 2 and bottom - top > high / 2
+
+
+def test_waits_for_the_version_before_to_close():
+    """After an update both are there for a moment."""
+    name = f"test-{uuid.uuid4()}"
+    held = windows.k32.CreateMutexW(None, False, name)
+    assert windows.already_running(name, wait=0.3) is True
+    threading.Timer(0.5, windows.k32.CloseHandle, [held]).start()
+    assert windows.already_running(name, wait=10) is False
 
 
 def test_only_one_copy_of_the_app_runs():

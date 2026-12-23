@@ -1,7 +1,8 @@
-// A stand-in for Roblox, built and used by windows_check.py. It goes through the game's screens with saved pictures: four
-// clicks pick the game, a night, its difficulty and Play, then the speed button, then a match. There the area round the cursor is tinted like a unit
-// preview (red on the left half, green on the right), two units fit, each has three upgrades, and the next picture shows
-// less money whenever something is bought. After the last upgrade the match is over: a pop-up, then YES to play again.
+// A stand-in for Roblox, built and used by windows_check.py. It goes through the game's screens with pictures made for its
+// window: four clicks pick the game, a night, its difficulty and Play, then the speed button, then a match. There the area
+// round the cursor is tinted like a unit preview (red on the left half, green on the right), two units fit, each has three
+// upgrades, and the next picture shows less money whenever something is bought. After the last upgrade the match is over: a
+// pop-up as big as Roblox's own, then YES to play again.
 // Every second match is Endless. It gets to wave 95 once two units stand, and is over when both are sold.
 //   RobloxPlayerBeta <pictures> <journal> <account> <x> <y> <width> <height>          width 0: the whole screen
 // Like Roblox it writes a log with the account's name, and it closes when another one is open. Every key and click goes
@@ -169,7 +170,7 @@ class Game : Form
             if (Near(x, pick[picks, 0], 0.03) && Near(y, pick[picks, 1], 0.03)) Go(++picks == 4 ? "votes" : "page");
         }
         else if (screen == "slow") { if (Near(x, 0.035, 0.02) && Near(y, 0.80, 0.04)) Go("match"); }
-        else if (screen == "popup") { if (Near(x, 0.377, 0.015) && Near(y, 0.281, 0.02)) Go("end"); }
+        else if (screen == "popup") { if (Near(e.X, ClientSize.Width / 2 - 158, 14) && Near(e.Y, ClientSize.Height / 2 - 157, 14)) Go("end"); }
         else if (screen == "end") { if (Near(x, 0.425, 0.05) && Near(y, 0.84, 0.025)) Go("choose"); }
         else if (holding) Place();
         else if (screen == "late" && chosen != null && OnSell()) Sell();

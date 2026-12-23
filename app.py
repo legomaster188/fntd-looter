@@ -2,23 +2,29 @@
 spots or the night. This file is the window, a sidebar at the edge of the screen; what plays is looter/runner.py
 and looter/bot.py."""
 import json
+import os
 import queue
 import sys
 import time
 import tkinter as tk
+import webbrowser
 
 import cv2
 
-from looter import config, system, ui
+from looter import __version__, config, system, ui, updates
+from looter.bot import Bot, classify
 from looter.runner import LOCKED, Runner
 from looter.ui import px
 from looter.vision import ASSETS
 
 NAME = "FNTD Looter 2"
 F1 = "fn F1" if ui.MAC else "F1"                         # a Mac's F keys need fn held
+UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac you have to download it yourself.") if ui.MAC else
+           ("Automatic updates", "A newer version goes in the next time you open this, or when you press Update."))
 MENU = ("Settings", "Nights", "Log", "Help")
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
+OPENING_S = 20                                           # an update goes in by itself only this soon after the app opened
 HELP = (
     ("Getting started",
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
@@ -156,8 +162,11 @@ class Options(tk.Frame):
 
 
 class App(tk.Tk):
-    def __init__(self):
+    def __init__(self, looks=True):
+        """looks: False only builds the window, without showing it or doing anything."""
         super().__init__()
+        if not looks:
+            self.withdraw()
         self.title(NAME)
         ui.start(self)
         self.configure(bg=ui.BG)
@@ -167,7 +176,10 @@ class App(tk.Tk):
         self.cfg = config.load()
         self.said, self.last, self.last_at, self.note = queue.Queue(), "", -100.0, None
         self.logged = self.account = None                # who and when the log's last heading says; the page's window
-        self.runner = Runner(self.cfg, lambda who, text: self.said.put((who, text)))
+        self.log = lambda who, text: self.said.put((who, text))
+        self.runner = Runner(self.cfg, self.log)
+        self.updates = updates.Updates(self.cfg, self.log, lambda: self.runner.running)
+        self.opened, self.closed = time.monotonic(), False
         self.controls, self.accounts, self.menu = {}, {}, {}
         missing = system.to_allow()
         self.trouble = allow_line(missing) if missing else ""
@@ -177,11 +189,13 @@ class App(tk.Tk):
         self.resizable(False, True)
         self.minsize(1, px(360))
         self.geometry(self.place_for(system.work_area(), (0, 28) if ui.MAC else (px(8), px(31))))
-        self.after(50, self._dock)
-        self.runner.start()
-        system.hotkeys({"f1": self.runner.toggle, "f6": self.runner.mark, "f7": self.runner.clear})
         self.protocol("WM_DELETE_WINDOW", self._close)
-        self.after(100, self._tick)
+        if looks:
+            self.say_updated()
+            self.after(50, self._dock)
+            self.runner.start(), self.updates.start()
+            system.hotkeys({"f1": self.runner.toggle, "f6": self.runner.mark, "f7": self.runner.clear})
+            self.after(100, self._tick)
 
     def _build(self):
         begin = ui.Button(self, "Start", self.runner.toggle, WIDE, 40, look="blue", size=15, after=F1, tell=self.tell,
@@ -194,6 +208,7 @@ class App(tk.Tk):
             self.menu[name].pack()
         self.line = ui.label(self, size=12, wraplength=px(WIDE), justify="left", anchor="w")
         self.line.pack(side="bottom", fill="x", padx=px(EDGE), pady=px(10))
+        self.get = ui.Button(self, "", self._newer, WIDE, 34, tell=self.tell)
         self.back = ui.Button(self, "", lambda: self.show("Home"), WIDE + 16, 34, "quiet", 15, left=8)
         self.body = tk.Frame(self, bg=ui.BG)
         self.body.pack(fill="both", expand=True)
@@ -308,9 +323,11 @@ class App(tk.Tk):
                 ("several", "Several Roblox windows", lambda: self.options._set("several", not self.cfg["several"]),
                  "Lets more than one Roblox run at a time, one for each account."),
                 ("all_windows", "New windows play too", lambda: self.runner.play_all(not self.cfg["all_windows"]) or
-                 self.refresh(), "Every Roblox window plays, also those you open later.")):
+                 self.refresh(), "Every Roblox window plays, also those you open later."),
+                ("updates", UPDATES[0], lambda: self.options._set("updates", not self.cfg["updates"]), UPDATES[1])):
             self.controls[name] = ui.Switch(side, text, command, WIDE, h=36, note=note, tell=self.tell)
             self.controls[name].pack(anchor="w")
+        ui.label(side, f"Version {__version__}", colour=ui.DIM).pack(anchor="w", pady=px(10))
         return page
 
     def _changed(self):
@@ -384,6 +401,7 @@ class App(tk.Tk):
     def refresh(self):
         """Shows what the runner is up to now."""
         r, on = self.runner, self.controls
+        self._update()
         while not self.said.empty():
             who, text = self.said.get()
             self.last, self.last_at = f"{who}: {text}" if who else text, time.monotonic()
@@ -397,7 +415,7 @@ class App(tk.Tk):
         self._say()
         on["start"].set(text="Stop" if r.running else "Start", look="red" if r.running else "blue")
         self.options.show(self.cfg)
-        for name in ("several", "all_windows"):
+        for name in ("several", "all_windows", "updates"):
             on[name].set(on=bool(self.cfg[name]))
         on["several"].set(alarm=r.several is False)
         with r.lock:
@@ -406,12 +424,52 @@ class App(tk.Tk):
         if self.page == "Account":
             self._show_account(bots[self.account]) if self.account in bots else self.show("Home")
 
+    # ---- a newer version
+    def say_updated(self):
+        if self.cfg["update_tried"] == __version__:
+            self.cfg["update_tried"] = ""
+            config.save(self.cfg)
+            self.log("", f"this is version {__version__} now")
+
+    def _update(self):
+        """A newer version that is here since the last time goes in as soon as the app is open. After that you may be picking
+        a night, and it would miss that: then there is a button."""
+        u = self.updates
+        if u.going or not self.cfg["updates"]:
+            return
+        if u.ready and u.waited:
+            u.waited = False
+            if not self.runner.running and time.monotonic() - self.opened < OPENING_S:
+                return self._put_in()
+        text = f"Update to {u.ready[0]}" if u.ready else f"Get version {u.by_hand}" if u.by_hand else ""
+        if text != self.get.text:
+            self.get.set(text=text, note="Puts it in now. Otherwise that happens the next time you open this." if u.ready else
+                         "There is a newer version. This opens the page with the download.")
+            self.get.pack(side="bottom", after=self.line, padx=px(EDGE), pady=(0, px(4)))
+            config.save(self.cfg)                        # what it got, or that it doesn't work here
+
+    def _newer(self):
+        """The button."""
+        if self.updates.by_hand:
+            webbrowser.open(updates.PAGE)
+        elif not self.updates.going:
+            self._put_in()
+
+    def _put_in(self):
+        version = self.updates.ready[0]
+        self.cfg["update_tried"] = version               # also when it goes wrong: once is enough
+        config.save(self.cfg)
+        self.log("", f"version {version} goes in now, then this opens again by itself")
+        self.updates.go()
+
     def _tick(self):
+        if self.updates.there:                           # it waits for this one to close
+            return self._close()
         self.refresh()
         self.after(300, self._tick)
 
     def _close(self):
-        self.runner.stop_flag = True
+        self.closed = self.runner.stop_flag = True
         config.save(self.cfg)
         self.destroy()
 
@@ -419,7 +477,6 @@ class App(tk.Tk):
 def selftest():
     """--selftest: load everything, read every Roblox window once, write selftest.txt and a picture of what it saw
     in each, exit (no window)."""
-    from looter.bot import classify
     from looter.vision import MoneyReader, Templates
     T, M, lines = Templates(), MoneyReader(), []
     config.HOME.mkdir(parents=True, exist_ok=True)
@@ -436,10 +493,36 @@ def selftest():
     sys.exit(0)
 
 
+def check():
+    """--check: does this version run on this computer? The one it is about to replace asks that, and only the exit code
+    answers. It does what happens when the app is opened, and looks at a picture, but shows and touches nothing."""
+    try:
+        start()
+        window = App(looks=False)
+        window.update()
+        bot = Bot(None, window.cfg, window.log)
+        good = classify(cv2.imread(str(ASSETS / "icon.png")), bot.T)[0] == "loading"
+        system.hotkeys({}), updates.trusted()            # both need parts that come with the app
+        window.destroy()
+    except Exception:
+        good = False
+    sys.stdout and sys.stdout.flush()
+    os._exit(0 if good else 1)
+
+
+def start():
+    system.let_the_game_go_first()
+    cv2.setNumThreads(1)                                 # more take half as much again of the processor and aren't faster
+
+
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         selftest()
-    if not system.already_running(NAME):
-        system.let_the_game_go_first()
-        cv2.setNumThreads(1)                             # more take half as much again of the processor and aren't faster
+    if "--check" in sys.argv:
+        check()
+    updated = "--updated" in sys.argv
+    if updated:                                          # now the version before closes
+        updates.say_here()
+    if not system.already_running(NAME, wait=30 if updated else 0):
+        start()
         App().mainloop()
