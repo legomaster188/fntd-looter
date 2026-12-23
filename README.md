@@ -70,6 +70,10 @@ On a Mac, hold fn with these.
 - Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
 - On Windows it updates itself: a newer version is downloaded from this page, tried out, and goes in the next time you open
   the app, or when you press **Update**. On a Mac it only tells you that there is one. The switch is in Settings.
+- It asks once whether it may report problems by itself. A report has the log since you opened the app and a picture of the
+  game. The names of your accounts are taken out, and the corners with the chat and the list of players are blurred.
+  Nothing is sent without your yes, and **Report problems** in Settings switches it off again. **Send this log**, under Log,
+  sends one at once.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.
 - Using macros can break a game's rules; use it on your own account at your own risk.
 
@@ -86,4 +90,5 @@ curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.
 
 `python -m pytest tests` runs the tests, most of them on real game frames. `python tools/build.py` makes the downloads.
 `looter/windows.py` and `looter/mac.py` are the only files that talk to the system. `python tools/mac_check.py` runs the
-whole app on a Mac against a stand-in for Roblox.
+whole app on a Mac against a stand-in for Roblox. `reports/` is the Cloudflare Worker that passes problem reports on to a
+Discord channel.
