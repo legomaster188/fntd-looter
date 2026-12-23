@@ -2,6 +2,8 @@
 
   python tools/windows_check.py <folder with FNTD-Looter-2.exe and FNTD-Looter-2-Setup.exe>
 
+In that folder, last/ has the installer of the last public version.
+
 Opens a Roblox in a window of its usual size, then the exe, then a second Roblox in full screen. Picks a night there by
 hand, presses F1 and lets it play both accounts: a night, Play Again, and an Endless run that ends by selling everything.
 Then a newer version comes out: the exe has to get it by itself, and to be that one the next time it is opened. Then it
@@ -29,7 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import __version__  # noqa: E402
-from looter.updates import FOLDER, OLD, REPO, SETUP, SINGLE  # noqa: E402
+from looter.updates import OLD, REPO, SETUP, SINGLE  # noqa: E402
 from mac_check import MONEY  # noqa: E402
 
 OUT = ROOT / "windows-check"
@@ -283,7 +285,7 @@ def owner():
 def update(who, exe, name, is_new):
     """Opens the app twice while a newer version is out. The first time it gets it, the second time that goes in."""
     SETTINGS.write_text("{}")
-    GitHub.newer, waiting = 2, FOLDER / f"{NEWER} {name}"
+    GitHub.newer, waiting = 2, SETTINGS.parent / "update" / f"{NEWER} {name}"
     first = subprocess.Popen([str(exe)])
     checks[f"{who}: gets a newer version"] = wait(waiting.exists, 120) and same(waiting, GitHub.files[name])
     time.sleep(3)
@@ -319,9 +321,15 @@ def install(setup):
     programs, menu = Path(os.environ["LOCALAPPDATA"]) / "Programs" / NAME, Path(os.environ["APPDATA"])
     menu = menu / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{NAME}.lnk"
     quiet = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"]
+    exe, settings = programs / f"{NAME}.exe", '{"slots": ["2", "4"]}'
+    subprocess.run([str(setup.parent / "last" / SETUP), *quiet], timeout=180)       # somebody has the last version
+    before = exe.read_bytes() if exe.exists() else b""
+    SETTINGS.write_text(settings)
     subprocess.run([str(setup), *quiet], timeout=180)
-    exe = programs / f"{NAME}.exe"
-    checks["installs, with a Start menu entry"] = exe.exists() and menu.exists()
+    checks["installs over the last version, with a Start menu entry"] = bool(before) and exe.read_bytes() != before and menu.exists()
+    checks["the parts of the last version are gone"] = [p.name for p in programs.iterdir() if p.is_dir()] == [
+        f"_internal-{__version__}"]
+    checks["the settings are still there"] = SETTINGS.read_text() == settings
     if not exe.exists():
         return
     checks["installing alone doesn't open it"] = not window()
@@ -368,7 +376,7 @@ def main(folder):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 54 and all(checks.values())
+    return len(checks) == 56 and all(checks.values())
 
 
 if __name__ == "__main__":
