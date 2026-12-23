@@ -872,6 +872,32 @@ def test_the_lobby_after_a_match_is_a_problem(desk):
     assert wrong == [("back in the lobby after a match", "Account 1", "")]
 
 
+def test_keeps_how_the_match_looked_last(desk):
+    game, runner, _ = _watched(desk, Idle("match_night_15x"))
+    _play(desk, runner, 5)
+    game.image = _shot("lobby_1")
+    _play(desk, runner, 5)
+    b = runner.bots[1]
+    assert np.array_equal(b.played, _shot("match_night_15x")) and np.array_equal(b.frame, _shot("lobby_1"))
+
+
+def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):
+    """The loop is a thread of its own: it would be gone without a word, and the window would still say that it plays."""
+    _, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    turns = []
+
+    def turn():
+        turns.append(1)
+        if len(turns) == 3:
+            runner.stop_flag = True
+        raise OSError("this computer is out of handles")
+    monkeypatch.setattr(runner, "turn", turn)
+    monkeypatch.setattr(runner, "_watch", lambda: None)
+    runner.wrong = lambda what, bot=None, more="": wrong.append((what, bot, "in turn" in more))
+    runner.run()
+    assert len(turns) == 3 and wrong[0] == ("round failed: OSError", None, True)
+
+
 def test_the_lobby_is_no_problem_when_you_went_there(desk):
     game, runner, wrong = _watched(desk, Idle("match_night_15x"))
     _play(desk, runner, 10)

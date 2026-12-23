@@ -23,7 +23,7 @@ F1 = "fn F1" if ui.MAC else "F1"                         # a Mac's F keys need f
 UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac you have to download it yourself.") if ui.MAC else
            ("Automatic updates", "A newer version goes in the next time you open this, or when you press Update."))
 SEND = "Send this log"
-REPORTS = "When something goes wrong, the log and a picture of the game go to the maker of this, without your account names."
+REPORTS = "When something goes wrong, the log and pictures of the game go to the maker of this, without your account names."
 MENU = ("Settings", "Nights", "Log", "Help")
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
@@ -179,7 +179,7 @@ class App(tk.Tk):
         self.cfg = config.load()
         self.said, self.last, self.last_at, self.note = queue.Queue(), "", -100.0, None
         self.logged = self.account = None                # who and when the log's last heading says; the page's window
-        self.reports, self.mail = reports.Reports(self.cfg), ""         # and how sending the log yourself is going
+        self.reports, self.mail = reports.Reports(self.cfg, self.log), ""           # and how sending the log yourself is going
         self.runner = Runner(self.cfg, self.log)
         self.updates = updates.Updates(self.cfg, self.log, lambda: self.runner.running)
         self.runner.wrong = self.updates.wrong = self.reports.wrong
@@ -227,7 +227,7 @@ class App(tk.Tk):
     def _question(self):
         """Asked once, above the last line: may it report what goes wrong?"""
         ask = tk.Frame(self, bg=ui.BG)
-        ui.label(ask, "Report problems by itself? That sends the log and a picture of the game, without your account names.",
+        ui.label(ask, "Report problems by itself? That sends the log and pictures of the game, without your account names.",
                  size=12, wraplength=px(WIDE), justify="left").pack(anchor="w", pady=(0, px(8)))
         for name, yes in (("Yes", True), ("No", False)):
             self.controls[name] = ui.Button(ask, name, lambda yes=yes: self._may_report(yes), (WIDE - 8) // 2, 30, tell=self.tell)
@@ -412,7 +412,7 @@ class App(tk.Tk):
         self.log_box.tag_configure("who", foreground=ui.DIM, font=ui.font(12), spacing1=px(10))
         if reports.ADDRESS:
             send = ui.Button(page, SEND, self._send, WIDE, 34, tell=self.tell,
-                             note="Sends the log and a picture of the game to the maker of this, without your account names.")
+                             note="Sends the log and pictures of the game to the maker of this, without your account names.")
             send.pack(side="bottom", before=self.log_box, pady=(px(8), 0))
             self.controls["send"] = send
         return page
@@ -512,8 +512,15 @@ class App(tk.Tk):
     def _tick(self):
         if self.updates.there:                           # it waits for this one to close
             return self._close()
-        self.refresh()
+        try:
+            self.refresh()
+        except Exception as ex:                          # otherwise the window would stand still from now on
+            self.runner.failed("window", ex)
         self.after(300, self._tick)
+
+    def report_callback_exception(self, kind, ex, where):
+        """A mistake in what a button does. Tk would only print it, and nobody sees that."""
+        self.runner.failed("button", ex)
 
     def _close(self):
         self.closed = self.runner.stop_flag = True

@@ -31,6 +31,7 @@ class Runner(threading.Thread):
         self.acting = None             # the window that has the mouse right now
         self.clicks = threading.Lock()         # while somebody asks who clicked
         self.wrong = lambda what, bot=None, more="": None      # gets to know what goes wrong
+        self.failures = {}                     # what failed, and when that was last said
         self.several = None            # may several Roblox windows run? None: that is switched off
         self.found_at = -100.0
         self.glances = itertools.count()
@@ -120,7 +121,11 @@ class Runner(threading.Thread):
     def run(self):
         threading.Thread(target=self._watch, daemon=True).start()
         while not self.stop_flag:
-            self.turn()
+            try:
+                self.turn()
+            except Exception as ex:                    # without this thread nothing plays any more
+                self.failed("round", ex)
+                time.sleep(1)
             time.sleep(self.pause())
 
     def pause(self):
@@ -143,7 +148,7 @@ class Runner(threading.Thread):
             try:
                 b.observe()
             except Exception as ex:                    # a window closing mid-grab
-                self._failed("look", ex, b)
+                self.failed("look", ex, b)
             if b.win.hwnd in self.chosen:
                 self._remember(b)
             self._check(b)
@@ -161,7 +166,7 @@ class Runner(threading.Thread):
         except HandsOff:                               # it goes on from there later
             pass
         except Exception as ex:
-            self._failed("step", ex, b)
+            self.failed("step", ex, b)
             b.next_at = time.monotonic() + 2
         with self.clicks:
             system.clicked()                           # those were its own
@@ -175,9 +180,13 @@ class Runner(threading.Thread):
         if b.trouble and b.trouble != before and self.running and b.win.hwnd in self.chosen:
             self.wrong(b.trouble, b)
 
-    def _failed(self, what, ex, b=None):
-        self.log(b.name if b else "", f"{what} failed: {type(ex).__name__}: {ex}")
-        self.wrong(f"{what} failed: {type(ex).__name__}", b, traceback.format_exc())
+    def failed(self, what, ex, b=None):
+        """A mistake in the app itself. It may come back many times a second, so it is only said once a minute."""
+        now, line = time.monotonic(), (b.name if b else "", f"{what} failed: {type(ex).__name__}: {ex}")
+        if now - self.failures.get(line, -60) >= 60:
+            self.failures[line] = now
+            self.log(*line)
+        self.wrong(f"{what} failed: {type(ex).__name__}", b, "".join(traceback.format_exception(ex)))
 
     # ---- the night you pick
     def _watch(self):
@@ -185,7 +194,7 @@ class Runner(threading.Thread):
             try:
                 self.watch()
             except Exception as ex:                    # a window closing at that moment
-                self._failed("look", ex)
+                self.failed("look", ex)
             time.sleep(0.02)
 
     def watch(self):

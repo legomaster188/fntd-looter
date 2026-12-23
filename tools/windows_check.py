@@ -2,12 +2,13 @@
 
   python tools/windows_check.py <folder with FNTD-Looter-2.exe and FNTD-Looter-2-Setup.exe>
 
-In that folder, last/ has the installer of the last public version.
+In that folder, last/ has the same two of the last public version.
 
 Opens a Roblox in a window of its usual size, then the exe, then a second Roblox in full screen. Picks a night there by
 hand, presses F1 and lets it play both accounts: a night, Play Again, and an Endless run that ends by selling everything.
-Then a newer version comes out: the exe has to get it by itself, and to be that one the next time it is opened. Then it
-installs the app, opens it, lets that one get a newer version too, and removes it again. What happened goes to windows-check/.
+Then this version comes out for somebody who has the last one: that has to get it by itself, and to be this one the next time it
+is opened. After it comes a version that doesn't run, which this one has to leave alone and report, and one that does. Then the
+same with the installed app, which is removed again in the end. What happened goes to windows-check/.
 It takes the mouse, says it is Roblox and says it is GitHub, so it only runs on GitHub's computers."""
 import ctypes
 import hashlib
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import __version__  # noqa: E402
+from looter.reports import ADDRESS  # noqa: E402
 from looter.updates import OLD, REPO, SETUP, SINGLE  # noqa: E402
 from mac_check import MONEY  # noqa: E402
 
@@ -41,7 +43,8 @@ SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / NAME / "settings.json"
 CSC = Path(os.environ.get("windir", "")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 F1, F6, CLOSE = 0x70, 0x75, 0x10
 SMALL = (816, 638)                                       # Roblox's window when nobody has changed it
-NEWER = "9.9.9"
+NEWER, BROKEN = "9.9.9", "9.9.8"
+TAKES_REPORTS = ADDRESS.split("/")[2]
 HOSTS = Path(os.environ.get("windir", "")) / "System32" / "drivers" / "etc" / "hosts"
 NIGHT = ((0.44, 0.35), (0.50, 0.45), (0.62, 0.50), (0.50, 0.62))      # the game, a night, its difficulty, Play
 u32 = ctypes.windll.user32
@@ -218,14 +221,14 @@ def play(exe):
 
 
 class GitHub(http.server.BaseHTTPRequestHandler):
-    """Says that it is GitHub, on this computer only. The next `newer` times it is asked a newer version is out: the same files
-    with a few bytes more."""
-    files, newer, got, before = {}, 0, [], None
+    """Says that it is GitHub, on this computer only. The next `newer` times it is asked, `version` is out with these files. It
+    also takes the problem reports."""
+    files, newer, version, got, reports, before = {}, 0, NEWER, [], [], None
 
     def do_GET(self):
         name = self.path.rsplit("/", 1)[1]
         if self.path == f"/repos/{REPO}/releases/latest":
-            version = NEWER if GitHub.newer > 0 else __version__
+            version = GitHub.version if GitHub.newer > 0 else __version__
             GitHub.newer -= 1
             body = json.dumps({"tag_name": f"v{version}", "assets": [
                 {"name": name, "browser_download_url": f"https://github.com/{REPO}/releases/download/v{version}/{name}",
@@ -238,6 +241,11 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         if name in self.files:
             self.got.append(name)
 
+    def do_POST(self):
+        GitHub.reports.append(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_response(204)
+        self.end_headers()
+
     def log_message(self, *args):
         pass
 
@@ -247,7 +255,8 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         everything Python likes to see in one, and with it one for GitHub."""
         openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
         (made / "how.txt").write_text("[req]\ndistinguished_name=who\nprompt=no\nx509_extensions=root\n[who]\nCN=A virus scanner\n"
-                                      "[root]\nbasicConstraints=CA:TRUE\n[site]\nsubjectAltName=DNS:github.com,DNS:api.github.com\n")
+                                      "[root]\nbasicConstraints=CA:TRUE\n[site]\nsubjectAltName="
+                                      f"DNS:github.com,DNS:api.github.com,DNS:{TAKES_REPORTS}\n")
         for command in ("req -x509 -newkey rsa:2048 -nodes -days 2 -config how.txt -keyout root.key -out root.pem",
                         "req -newkey rsa:2048 -nodes -config how.txt -subj /CN=github.com -keyout site.key -out site.csr",
                         "x509 -req -in site.csr -CA root.pem -CAkey root.key -CAcreateserial -days 2 -extfile how.txt "
@@ -259,7 +268,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
 
     @classmethod
     def begin(cls, folder):
-        cls.files = {name: (folder / name).read_bytes() + bytes(16) for name in (SINGLE, SETUP)}
+        cls.files = {name: (folder / name).read_bytes() for name in (SINGLE, SETUP)}
         made = Path(tempfile.mkdtemp())
         secure = cls.certificate(made)
         subprocess.run(["certutil", "-addstore", "-f", "Root", str(made / "root.pem")], check=True, capture_output=True)
@@ -267,7 +276,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         server.socket = secure.wrap_socket(server.socket, server_side=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         cls.before = HOSTS.read_text()
-        HOSTS.write_text(cls.before + "\n127.0.0.1 github.com api.github.com\n")
+        HOSTS.write_text(cls.before + f"\n127.0.0.1 github.com api.github.com {TAKES_REPORTS}\n")
         subprocess.run(["ipconfig", "/flushdns"], capture_output=True)
 
     @classmethod
@@ -285,10 +294,11 @@ def owner():
     return psutil.Process(pid.value) if pid.value else None
 
 
-def update(who, exe, name, is_new):
+def update(who, exe, name, is_new, version=NEWER):
     """Opens the app twice while a newer version is out. The first time it gets it, the second time that goes in."""
-    SETTINGS.write_text("{}")
-    GitHub.newer, waiting = 2, SETTINGS.parent / "update" / f"{NEWER} {name}"
+    SETTINGS.write_text('{"slots": ["2", "4"]}')
+    GitHub.got.clear()
+    GitHub.version, GitHub.newer, waiting = version, 2, SETTINGS.parent / "update" / f"{version} {name}"
     first = subprocess.Popen([str(exe)])
     checks[f"{who}: gets a newer version"] = wait(waiting.exists, 120) and same(waiting, GitHub.files[name])
     time.sleep(3)
@@ -303,6 +313,7 @@ def update(who, exe, name, is_new):
     checks[f"{who}: the old one is gone, and nothing was downloaded twice"] = (
         not list(exe.parent.glob(f"*{OLD}")) and GitHub.got.count(name) == 1)
     checks[f"{who}: still runs, and closes"] = bool(window()) and close()
+    checks[f"{who}: your settings stay"] = json.loads(SETTINGS.read_text(encoding="utf-8"))["slots"] == ["2", "4"]
     for app in (first, second):
         if app.poll() is None:
             app.kill()
@@ -312,11 +323,32 @@ def same(path, content):
     return path.read_bytes() == content
 
 
+def broken(exe):
+    """A newer version is out that doesn't run on this computer, and somebody said yes to reports."""
+    good, before = GitHub.files[SINGLE], exe.read_bytes()
+    SETTINGS.write_text('{"reports": true}')
+    GitHub.files[SINGLE], GitHub.version, GitHub.newer = b"MZ this is no program" * 1000, BROKEN, 1
+    app = subprocess.Popen([str(exe)])
+    there = wait(lambda: GitHub.reports, 60)
+    checks["a newer version that doesn't run stays out"] = there and exe.read_bytes() == before and app.poll() is None
+    text = b"".join(GitHub.reports)
+    checks["that is reported, with the log"] = all(part in text for part in (
+        f"version {BROKEN} doesn't run".encode(), f"getting version {BROKEN}".encode(), __version__.encode())) and (
+        len(GitHub.reports) == 1)
+    time.sleep(2)
+    shot("6 a broken version")
+    checks["and it closes as always"] = close() and app.wait(20) == 0
+    GitHub.files[SINGLE] = good
+
+
 def single(file):
     exe = OUT / "desktop" / "FNTD-Looter-2 (1).exe"          # somebody downloaded it twice
     exe.parent.mkdir()
-    shutil.copy(file, exe)
+    shutil.copy(file.parent / "last" / SINGLE, exe)
+    update("last exe", exe, SINGLE, lambda: same(exe, GitHub.files[SINGLE]), __version__)
     checks["the exe says that it runs here"] = subprocess.run([str(exe), "--check"], timeout=120).returncode == 0
+    broken(exe)
+    GitHub.files[SINGLE] += bytes(16)                        # so that one can tell whether it was replaced
     update("exe", exe, SINGLE, lambda: same(exe, GitHub.files[SINGLE]))
 
 
@@ -324,14 +356,14 @@ def install(setup):
     programs, menu = Path(os.environ["LOCALAPPDATA"]) / "Programs" / NAME, Path(os.environ["APPDATA"])
     menu = menu / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{NAME}.lnk"
     quiet = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"]
+    parts = lambda: [p.name for p in programs.iterdir() if p.is_dir()]
     exe, settings = programs / f"{NAME}.exe", '{"slots": ["2", "4"]}'
     subprocess.run([str(setup.parent / "last" / SETUP), *quiet], timeout=180)       # somebody has the last version
     before = exe.read_bytes() if exe.exists() else b""
     SETTINGS.write_text(settings)
     subprocess.run([str(setup), *quiet], timeout=180)
     checks["installs over the last version, with a Start menu entry"] = bool(before) and exe.read_bytes() != before and menu.exists()
-    checks["the parts of the last version are gone"] = [p.name for p in programs.iterdir() if p.is_dir()] == [
-        f"_internal-{__version__}"]
+    checks["the parts of the last version are gone"] = parts() == [f"_internal-{__version__}"]
     checks["the settings are still there"] = SETTINGS.read_text() == settings
     if not exe.exists():
         return
@@ -349,13 +381,16 @@ def install(setup):
     time.sleep(4)
     checks["the installed app closes"] = close()
 
+    subprocess.run([str(setup.parent / "last" / SETUP), *quiet], timeout=180)       # the same without doing it by hand
+    before = exe.read_bytes()
+    update("last installed", exe, SETUP, lambda: exe.read_bytes() != before and parts() == [f"_internal-{__version__}"],
+           __version__)
     original, older = exe.read_bytes(), programs / "_internal-1.9.9"
     exe.write_bytes(original + bytes(16))                    # so that one can tell whether it was replaced
     older.mkdir()
     (older / "part.dll").write_bytes(b"of the version before")
     update("installed", exe, SETUP, lambda: same(exe, original))
-    checks["installed: has only the parts of its own version"] = [p.name for p in programs.iterdir() if p.is_dir()] == [
-        f"_internal-{__version__}"]
+    checks["installed: has only the parts of its own version"] = parts() == [f"_internal-{__version__}"]
     subprocess.run([str(programs / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=120)
     checks["uninstalls, and leaves nothing there"] = wait(lambda: not programs.exists() and not menu.exists(), 30)
 
@@ -379,7 +414,7 @@ def main(folder):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 56 and all(checks.values())
+    return len(checks) == 75 and all(checks.values())
 
 
 if __name__ == "__main__":

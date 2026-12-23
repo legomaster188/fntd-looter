@@ -11,20 +11,24 @@ export default {
     if (!env.DISCORD) return no(503, "it doesn't know the channel yet")
     const size = Number(request.headers.get("content-length"))
     if (!(size > 0 && size <= MOST)) return no(413, "too big")
-    const { success } = await env.LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "" })
-    if (!success) return no(429, "too many")
+    const one = await env.LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "" })
+    if (!one.success || !(await env.ALL.limit({ key: "all" })).success) return no(429, "too many")
 
     let form
     try { form = await request.formData() } catch { return no(400, "not a report") }
-    const log = form.get("log"), picture = form.get("picture")
+    const log = form.get("log"), files = [[log, "log.txt"]]
     if (!(log instanceof Blob) || !log.size) return no(400, "no log")
-    if (picture !== null && !(picture instanceof Blob && await isJpeg(picture))) return no(400, "not a picture")
+    for (const [name, as] of [["picture", "game.jpg"], ["before", "before.jpg"]]) {
+      const picture = form.get(name)
+      if (picture === null) continue
+      if (!(picture instanceof Blob && await isJpeg(picture))) return no(400, "not a picture")
+      files.push([picture, as])
+    }
 
     const out = new FormData()
     out.append("payload_json", JSON.stringify({
       content: `**${line(form.get("what"), 300)}**\n${line(form.get("about"), 300)}`, allowed_mentions: { parse: [] } }))
-    out.append("files[0]", log, "log.txt")
-    if (picture) out.append("files[1]", picture, "game.jpg")
+    files.forEach(([file, as], i) => out.append(`files[${i}]`, file, as))
     const took = await fetch(env.DISCORD, { method: "POST", body: out })
     if (took.ok) return new Response(null, { status: 204 })
     console.error(JSON.stringify({ discord: took.status }))

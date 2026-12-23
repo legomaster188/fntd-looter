@@ -5,12 +5,13 @@ import worker from "./worker.js"
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(500).fill(7)])
 const DISCORD = "https://discord.com/api/webhooks/1/secret"
-let sent, answer, asked, allowed
-const env = { DISCORD, LIMIT: { limit: async ({ key }) => (asked.push(key), { success: allowed }) } }
+let sent, answer, asked, allowed, room
+const env = { DISCORD, LIMIT: { limit: async ({ key }) => (asked.push(key), { success: allowed }) },
+  ALL: { limit: async () => ({ success: room }) } }
 const real = globalThis.fetch
 
 beforeEach(() => {
-  sent = [], asked = [], allowed = true, answer = new Response("{}", { status: 200 })
+  sent = [], asked = [], allowed = room = true, answer = new Response("{}", { status: 200 })
   globalThis.fetch = async (url, how) => (sent.push({ url: String(url), how }), answer)
 })
 afterEach(() => { globalThis.fetch = real })
@@ -38,6 +39,14 @@ test("a report ends up in the channel, with the log and the picture", async () =
   assert.equal(how.body.get("files[1]").name, "game.jpg")
 })
 
+test("a second picture shows what was there before", async () => {
+  const earlier = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
+  assert.equal((await report({ before: new Blob([earlier]) })).status, 204)
+  assert.equal(sent[0].how.body.get("files[1]").name, "game.jpg")
+  assert.equal(sent[0].how.body.get("files[2]").name, "before.jpg")
+  assert.deepEqual(new Uint8Array(await sent[0].how.body.get("files[2]").arrayBuffer()), earlier)
+})
+
 test("the picture may be missing", async () => {
   assert.equal((await report({ picture: null })).status, 204)
   assert.equal(sent[0].how.body.get("files[1]"), null)
@@ -63,7 +72,9 @@ for (const [why, status, ask] of [
   ["the log is missing", 400, () => report({ log: null })],
   ["the log is only a word", 400, () => report({ log: "hello" })],
   ["the picture is something else", 400, () => report({ picture: new Blob(["MZ a program"]) })],
-  ["there is too much from one place", 429, () => ((allowed = false), report())]])
+  ["the second one is", 400, () => report({ before: new Blob(["MZ a program"]) })],
+  ["there is too much from one place", 429, () => ((allowed = false), report())],
+  ["there is too much from everywhere", 429, () => ((room = false), report())]])
   test(`nothing gets through when ${why}`, async () => {
     assert.equal((await ask()).status, status)
     assert.equal(sent.length, 0)

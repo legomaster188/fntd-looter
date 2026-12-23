@@ -70,8 +70,9 @@ On a Mac, hold fn with these.
 - Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
 - On Windows it updates itself: a newer version is downloaded from this page, tried out, and goes in the next time you open
   the app, or when you press **Update**. On a Mac it only tells you that there is one. The switch is in Settings.
-- It asks once whether it may report problems by itself. A report has the log since you opened the app and a picture of the
-  game. The names of your accounts are taken out, and the corners with the chat and the list of players are blurred.
+- It asks once whether it may report problems by itself. A report has the log since you opened the app, your settings, one or
+  two pictures of the game, the versions of the app and of your system, and a random number that tells your copy from others.
+  The names of your accounts are taken out, and the corners with the chat and the list of players are blurred.
   Nothing is sent without your yes, and **Report problems** in Settings switches it off again. **Send this log**, under Log,
   sends one at once.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.

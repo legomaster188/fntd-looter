@@ -18,6 +18,11 @@ from looter import config, reports as R  # noqa: E402
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # 1280x720
 
 
+def R_seen(frame):
+    """A picture as it arrives."""
+    return cv2.imdecode(np.frombuffer(R.picture(frame), np.uint8), 1)
+
+
 @pytest.fixture
 def receiver(monkeypatch):
     """receiver.got: the reports that came in, each as {part: bytes}. receiver.answers: what it says to them."""
@@ -46,11 +51,15 @@ def receiver(monkeypatch):
 
 
 def _reports(yes=True, **settings):
-    return R.Reports({**config.DEFAULTS, "accounts": {}, "reports": yes, **settings})
+    said = []
+    r = R.Reports({**config.DEFAULTS, "accounts": {}, "reports": yes, **settings}, lambda who, text: said.append(text))
+    r.said = said
+    return r
 
 
-def _window(name="Account 1", frame=FRAME):
-    return SimpleNamespace(name=name, frame=frame, state=lambda: "Wave 4 of 15")
+def _window(name="Account 1", frame=FRAME, played=None, **settings):
+    return SimpleNamespace(name=name, frame=frame, played=played, state=lambda: "Wave 4 of 15",
+                           cfg={**config.DEFAULTS, **settings})
 
 
 def _wait(receiver, n=1):
@@ -71,6 +80,43 @@ def test_a_report_has_the_log_the_versions_and_a_picture(receiver):
     assert re.search(rb"\d\d:\d\d:\d\d  started\n\d\d:\d\d:\d\d  Account 1: match started, window 816 x 638", got["log"])
     picture = cv2.imdecode(np.frombuffer(got["picture"], np.uint8), 1)
     assert picture.shape[1] == R.WIDE and len(got["picture"]) < 200_000
+
+
+def test_a_report_shows_how_the_match_looked_last(receiver):
+    """Back in the lobby: what it took for a match right before that is what one wants to see."""
+    end = np.full_like(FRAME, 30)
+    cv2.putText(end, "Play Again?", (500, 480), 0, 1, (255, 255, 255), 2)
+    r = _reports()
+    r.wrong("back in the lobby after a match", _window(played=end))
+    got, = _wait(receiver)
+    before = cv2.imdecode(np.frombuffer(got["before"], np.uint8), 1)
+    assert cv2.absdiff(before, R_seen(end)).mean() < 3 and "picture" in got
+    r.wrong("stuck", _window(played=FRAME))                                     # it is still that one
+    assert "before" not in _wait(receiver, 2)[1]
+
+
+def test_a_report_has_the_settings_and_which_copy_it_is_from(receiver):
+    r = _reports()
+    r.wrong("stuck", _window(slots=["2", "4"], endless_end=95, vote_steps=[[0.5, 0.5]] * 4))
+    r.wrong("step failed")
+    one, two = _wait(receiver, 2)
+    assert b'"slots": ["2", "4"]' in one["log"] + two["log"] and b'"endless_end": 95' in one["log"] + two["log"]
+    copy = r.cfg["copy"]
+    assert re.fullmatch("[0-9a-f]{4}", copy) and copy.encode() in one["about"] and copy.encode() in two["about"]
+
+
+def test_says_that_it_has_reported_something(receiver):
+    r = _reports()
+    r.wrong("stuck", _window())
+    until = time.monotonic() + 5
+    while not r.said and time.monotonic() < until:
+        time.sleep(0.01)
+    assert r.said == ["reported a problem: stuck"]
+    receiver.answers = 502
+    r.wrong("step failed", _window())
+    _wait(receiver, 2)
+    time.sleep(0.2)
+    assert len(r.said) == 1
 
 
 def test_what_went_wrong_in_the_app_itself_has_no_picture(receiver):

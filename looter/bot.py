@@ -144,6 +144,7 @@ class Bot:
         self.end_at = self.speed_at = self.vote_at = self.open_at = 0.0
         self.bare_at = None                        # since when the match has had neither waves, nor money, nor cards
         self.trouble = None                        # what was wrong at the last look
+        self.played = None                         # the last picture that it took for a match
 
     def say_once(self, key, text):
         if key not in self.said:
@@ -191,6 +192,7 @@ class Bot:
         if screen in ("end", "choose", "votes", "lobby"):
             self.last, self.match = self.match or self.last, None
         elif screen == "match":
+            self.played = img
             self._see_wave(img, wave)
             if self.match is not None:
                 self.match.heat.add(img)

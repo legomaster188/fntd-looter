@@ -474,6 +474,35 @@ def test_what_goes_wrong_is_reported_with_the_log(receiver, desk):
     assert all("Somebody: won, playing again" in r["log"] for r in receiver.got)
 
 
+def test_a_mistake_in_the_window_is_reported_and_it_goes_on(receiver, desk, monkeypatch):
+    w = desk.window
+    w.controls["Yes"].press()
+    waits = []
+    monkeypatch.setattr(w, "refresh", lambda: 1 / 0)
+    monkeypatch.setattr(w, "after", lambda ms, what: waits.append(what))
+    w._tick()
+    w._tick()
+    for _ in range(100):
+        if receiver.got:
+            break
+        app.time.sleep(0.02)
+    assert waits == [w._tick, w._tick]
+    assert [r["what"] for r in receiver.got] == ["window failed: ZeroDivisionError"] and "in _tick" in receiver.got[0]["log"]
+    monkeypatch.undo()
+
+
+def test_a_mistake_in_a_button_is_reported(receiver, desk, monkeypatch):
+    w, wrong = desk.window, []
+    w.runner.wrong = lambda what, bot=None, more="": wrong.append((what, "in broken" in more))
+
+    def broken():
+        raise ValueError("nobody thought of this")
+    w.after(0, broken)
+    w.update()
+    w.refresh()
+    assert wrong == [("button failed: ValueError", True)] and "nobody thought of this" in w.log_box.get("1.0", "end")
+
+
 @pytest.mark.parametrize("takes, says", [(True, "Sent"), (False, "Couldn't send it")])
 def test_you_can_send_the_log_yourself(receiver, desk, takes, says):
     w, receiver.takes = desk.window, takes

@@ -1,6 +1,7 @@
 """Tells whoever makes this app when something goes wrong, if you agreed to that. A report has the log since the app was
-opened, the versions and a picture of the game. The names of your accounts are taken out of the log, and in the picture the
-corners with the chat and the list of players can't be read."""
+opened, the settings, the versions, and what the game looks like and what the match looked like last. The names of your
+accounts are taken out of the log, and in the pictures the corners with the chat and the list of players can't be read."""
+import json
 import platform
 import re
 import threading
@@ -13,12 +14,13 @@ import cv2
 
 from . import __version__, updates
 
-ADDRESS = ""                            # of the receiver, see reports/. Without one there are no reports at all
+ADDRESS = "https://fntd-looter-reports.legomaster188.workers.dev/"      # the receiver, see reports/. Empty: no reports at all
 AGAIN_S = 3600                          # before the same problem is reported again
 MOST = 20                               # reports from the time the app opens until it closes
 LINES, CHARS = 400, 100_000             # of the log, from its end
 WIDE = 1280                             # pixels of a picture. A smaller window is sent as it is
 CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size
+SETTINGS = ("slots", "upgrade", "speed", "endless_end", "several", "all_windows", "vote_steps")
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
 
 
@@ -39,14 +41,14 @@ def _pack(parts):
     """What a browser makes of a form: its body, and the line that names its type."""
     edge, body = uuid.uuid4().hex, b""
     for name, content in parts.items():
-        file = f'; filename="{name}"' if name in ("log", "picture") else ""
+        file = f'; filename="{name}"' if name in ("log", "picture", "before") else ""
         body += f'--{edge}\r\nContent-Disposition: form-data; name="{name}"{file}\r\n\r\n'.encode() + content + b"\r\n"
     return body + f"--{edge}--\r\n".encode(), f"multipart/form-data; boundary={edge}"
 
 
 class Reports:
-    def __init__(self, cfg):
-        self.cfg, self.lines, self.names = cfg, deque(maxlen=LINES), []
+    def __init__(self, cfg, log):
+        self.cfg, self.log, self.lines, self.names = cfg, log, deque(maxlen=LINES), []
         self.sent, self.count, self.lock = {}, 0, threading.Lock()
 
     def heard(self, who, text):
@@ -70,26 +72,26 @@ class Reports:
                     or now - self.sent.get(what, -AGAIN_S) < AGAIN_S):
                 return
             self.sent[what], self.count = now, self.count + 1
-        threading.Thread(target=self._send, args=(self._parts(what, bot, more),), daemon=True).start()
+        parts = self._parts(what, bot, more)
+        threading.Thread(target=lambda: self._send(parts) and self.log("", f"reported a problem: {what}"), daemon=True).start()
 
     def send(self, what, bot=None, more=""):
         """Sends a report now. True once it has arrived."""
         return self._send(self._parts(what, bot, more))
 
     def _parts(self, what, bot, more):
-        frame = bot and bot.frame
-        about = f"{__version__} on {platform.platform()}"
+        frame, played, cfg = (bot.frame, bot.played, bot.cfg) if bot else (None, None, self.cfg)
+        self.cfg["copy"] = self.cfg["copy"] or uuid.uuid4().hex[:4]
+        about = f"{__version__}, copy {self.cfg['copy']}, {platform.platform()}"
         if frame is not None:
             about += f", window {frame.shape[1]} x {frame.shape[0]}, {bot.state()}"
-        log = "\n".join([*self.lines, *([more] if more else [])])[-CHARS:]
-        return {"what": what, "about": about, "log": log, "picture": frame}
+        log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self.lines, more])[-CHARS:]
+        return {"what": what, "about": about, "log": log, "picture": frame, "before": None if played is frame else played}
 
     def _send(self, parts):
-        frame = parts.pop("picture")
         try:
-            parts = {name: self._clean(text).encode() for name, text in parts.items()}
-            if frame is not None:
-                parts["picture"] = picture(frame)
+            parts = {name: self._clean(part).encode() if isinstance(part, str) else picture(part)
+                     for name, part in parts.items() if part is not None}
             body, kind = _pack(parts)
             ask = urllib.request.Request(ADDRESS, body, {"Content-Type": kind, "User-Agent": "fntd-looter"})
             with urllib.request.urlopen(ask, timeout=30, context=updates.trusted()):
