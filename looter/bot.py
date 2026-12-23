@@ -154,6 +154,8 @@ class Bot:
         self.who = None                            # whose that was: "you", "it", or nobody's yet since the page is there
         self.learned = None                        # how you have just picked a night
         self.in_vain = 0                           # how often all the clicks it knows by now didn't pick one on this page
+        self.row = 0                               # clicks since it began with those
+        self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
@@ -230,6 +232,7 @@ class Bot:
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"yes": yes_place(img), "strange": True}
         self._now_on(screen, hits)
+        self.fresh = True
         if screen not in ("error", "loading", "question") and time.monotonic() - self.reconnect_at >= RECONNECT_S:
             self.reconnects = RECONNECTS               # sooner it could be the old picture, before the message comes back
             self.said.discard("later")
@@ -279,6 +282,7 @@ class Bot:
         self.who, vote = None, (self.learned or self._steps())[-1:]
         if self.screen != "votes":
             self.before, self.clicks, self.in_vain, self.vote_at = None, [], 0, 0.0
+        self.row = 0
         while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
             self.clicks.pop()                                  # all but the vote is still picked there
         night = self.asked and self.screen == "votes" and chosen(img)
@@ -291,6 +295,15 @@ class Bot:
                 self.gave_up, self.again_at = self.asked, math.inf
         if night or self.screen != "votes":
             self.asked = None
+
+    def picking(self):
+        """Whether the click that was just noticed belongs to the night picker. The page can have changed since, because of
+        that very click, so the last look counts. Unless it has done something here itself after that."""
+        pages = ("choose", "loading", None) if self.who else ("choose",)       # the later ones look like nothing it knows
+        if self.fresh and ("popup" in self.hits or self.screen in ("question", "error")):
+            self.fresh = False                         # that one was for the box, and it may be gone for your next one
+            return False
+        return self.fresh and self.screen in pages or self.sees() in pages
 
     def sees(self):
         """The screen at this very moment, or "popup" if there is one in front: the last look can be a while ago."""
@@ -413,6 +426,7 @@ class Bot:
     # ------------------------------------------------------------ doing (window in front)
     def act(self, hands, now):
         """Does the step wants_hands() came up with."""
+        self.fresh = False
         if not hands.focus(self.win.hwnd):
             self.log(self.name, "couldn't bring the window to the front, trying again soon")
             self.next_at = now + 3
@@ -520,32 +534,32 @@ class Bot:
         return ways[self.in_vain // 2 % len(ways)] if ways else []
 
     def _vote(self, hands, now):
-        """The same clicks you picked your last night with, and as slowly: that is how long the pages take to come up. What is
-        done on this page already is left out, when something came in between or the vote was turned down. If all of them
-        weren't enough, it does the last one once more, and after that it starts over."""
+        """The next of the clicks you picked your last night with, and as slowly: that is how long the pages take to come up.
+        One at a time, because Play Again in another window can't wait for all of them. What is done on this page already is
+        left out, when something came in between or the vote was turned down. If they weren't enough, it does the last one
+        once more, and after that it starts over."""
+        if now < self.vote_at:                         # you have clicked while it brought the window to the front
+            return
         steps, (h, w) = self._steps(), self.frame.shape[:2]
         if self.clicks != steps[:len(self.clicks)]:
             if self.clicks[:len(steps)] == steps:
                 self.in_vain += 1
                 if self.in_vain == 2 * len(self._ways()):
+                    self.again_at = min(self.again_at, now + LATER_S)          # the chosen one may be unlocked by then
                     self.say_once("pick", NO_NIGHT + ". Pick one yourself once more, from the game to VOTE")
                 elif self.in_vain == 2:
                     self.log(self.name, NO_NIGHT + ", so it goes by those from before that")
             self.clicks, steps = [], self._steps()
-        left = steps[len(self.clicks):] or steps[-1:]
-        for step in left:
-            fx, fy, *pause = step
-            if self.clicks:
-                time.sleep(min(3, max([0.9, *pause])))
-                if self.sees() not in ("choose", "loading"):
-                    return
-            self._click(hands, int(fx * w), int(fy * h))
-            self.clicks.append(step)                   # what you click next is added to them
-            self.clicked_at, self.who = now, "it"
-        time.sleep(0.9)
-        self.log(self.name, "pressed VOTE, that night was still picked" if len(left) == 1 < len(steps) else
-                 "picked the same night as you did last")
-        self.vote_at = max(self.vote_at, now + 20)     # later if you have just clicked there
+        step, *left = steps[len(self.clicks):] or steps[-1:]
+        self._click(hands, int(step[0] * w), int(step[1] * h))
+        self.clicks.append(step)                       # what you click next is added to them
+        self.clicked_at, self.who, self.row = time.monotonic(), "it", self.row + 1
+        pause = min(3, max([0.9, *left[0][2:]])) if left else 20
+        self.vote_at = max(self.vote_at, self.clicked_at + pause)      # later if you have just clicked there
+        if not left:
+            self.log(self.name, "pressed VOTE, that night was still picked" if self.row == 1 < len(steps) else
+                     "picked the same night as you did last")
+            self.row = 0
 
     # ---- the end of an Endless run
     def _sell_points(self):

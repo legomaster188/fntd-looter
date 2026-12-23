@@ -47,6 +47,7 @@ class Desk:
     def __init__(self, clock):
         self.clock, self.games, self.in_front, self.at = clock, {}, None, (5, 5)
         self.switches, self.lock, self.logs, self.pressed = [], [], {}, False
+        self.late = False           # whether your clicks are noticed late
 
     def open(self, hwnd, game):
         game.win, game.clock = Win(hwnd, game.SIZE), self.clock
@@ -102,9 +103,12 @@ class Desk:
         """The person clicks somewhere themself."""
         w, h = self.games[hwnd].SIZE if hwnd in self.games else (1280, 720)
         self.in_front, self.at, self.pressed = hwnd, (round(x * w / 1280), round(y * h / 720)), True
-        runner.watch()
+        if not self.late:
+            runner.watch()
         if hwnd in self.games:                              # Roblox answers when the button goes up again
             self.games[hwnd].on_click(x, y)
+        if self.late:                                       # and that can be on the screen before the click is noticed
+            runner.watch()
 
     def key(self, name, down):
         assert name in "123456EQ"
@@ -495,9 +499,12 @@ def _picking(desk, *hwnds, **settings):
     return games, runner
 
 
-def test_remembers_the_night_you_pick(desk):
-    """Game, night, difficulty: whatever you click until the votes show up."""
+@pytest.mark.parametrize("late", [False, True], ids=["in time", "late"])
+def test_remembers_the_night_you_pick(desk, late):
+    """Game, night, difficulty: whatever you click until the votes show up. The last one brings them up, so by the time it is
+    noticed that page can be gone."""
     (game,), runner = _picking(desk, 1)
+    desk.late = late
     runner.toggle()
     clicks = [Game.VOTES[0], (200, 400), Game.VOTES[1]]
     for x, y in clicks:
@@ -545,9 +552,7 @@ def test_takes_as_long_as_you_did(desk):
     _play(desk, runner, 85)
     assert game.runs == 3                               # the night you picked, and the same once more
     runner.cfg["vote_steps"][1][2] = 600                # you had a coffee in between
-    began = desk.clock.now
-    runner.bots[1].observe(), runner.bots[1]._vote(runner.hands, began)
-    assert desk.clock.now - began < 6
+    _until(desk, runner, lambda: game.runs == 4, 90)
 
 
 def test_picking_in_two_windows_in_turn(desk):
@@ -1286,13 +1291,35 @@ def test_somebody_else_votes_while_you_pick(desk):
     assert ("Account 1", NO_NIGHT + ", so it goes by those from before that") in runner.said
 
 
-def _take_over(desk, runner, game, when):
-    """You click on the second game in the middle of its clicks, once `when(seconds it waits now)` is true."""
+def test_play_again_does_not_wait_for_the_clicks_in_another_window(desk):
+    """You took your time with six clicks, so doing them again takes a quarter of a minute. An end screen stays for ten seconds."""
+    slowly = [[*OLD[0][:2], 0], *[[0.9, 0.9, 3]] * 3, *([*step[:2], 3] for step in OLD[1:])]
+    picks, ends = desk.open(1, Picked()), desk.open(2, Game("night", NIGHT, seconds=15))
+    runner = _runner(vote_steps=slowly, all_windows=True)
+    runner.refresh()
+    picks.go("choose")
+    runner.toggle()
     wait = desk.clock.sleep
 
     def sleep(seconds):
         wait(seconds)
-        if when(seconds):
+        if _clicks(picks):
+            desk.clock.sleep = wait
+            ends.go("end")
+    desk.clock.sleep = sleep
+    _until(desk, runner, lambda: picks.plays and ends.screen != "end")
+    assert ends.screen != "lobby"
+    assert picks.plays == [OLDER] and len(_clicks(picks)) == 6
+
+
+def _take_over(desk, runner, game, when):
+    """You click on the second game in the middle of its clicks, once `when()` is true. Right after one of its own clicks
+    yours would be taken for that one."""
+    wait = desk.clock.sleep
+
+    def sleep(seconds):
+        wait(seconds)
+        if desk.clock.now - runner.hands.last_click[0] >= 0.4 and when():
             desk.clock.sleep = wait
             x0, y0, x1, y1 = game.page.places["game", 2]
             desk.you_click(runner, 1, (x0 + x1) // 2, (y0 + y1) // 2)
@@ -1300,11 +1327,12 @@ def _take_over(desk, runner, game, when):
     _until(desk, runner, lambda: desk.clock.sleep == wait)
 
 
-def test_you_take_over_while_it_picks(desk):
+@pytest.mark.parametrize("busy", [False, True], ids=["between two clicks", "it is about to click"])
+def test_you_take_over_while_it_picks(desk, busy):
     """The first of your clicks counts as well: that is the one on the game."""
     game, runner, wrong = _watched(desk, Picked(), vote_steps=OLD)
     game.go("choose")
-    _take_over(desk, runner, game, lambda seconds: seconds >= 0.9 and len(runner.bots[1].clicks) == 1)
+    _take_over(desk, runner, game, lambda: len(runner.bots[1].clicks) == 1 and busy == (runner.acting is not None))
     _pick_by_hand(desk, runner, game, ("night", 3), "vote")
     _play(desk, runner, 100)
     assert len(game.plays) >= 2 and all(play == {"game": 2, "night": 3, "level": "Easy"} for play in game.plays)
@@ -1343,7 +1371,7 @@ def test_a_slow_computer_tells_late_about_its_own_clicks(desk, night, late):
 def test_you_take_over_right_after_its_last_click(desk):
     game, runner, wrong = _watched(desk, Picked(mute=True), vote_steps=OLD)
     game.go("choose")
-    _take_over(desk, runner, game, lambda seconds: seconds == 0.9 and len(runner.bots[1].clicks) == 3)
+    _take_over(desk, runner, game, lambda: len(runner.bots[1].clicks) == 3)
     clicks = len(_clicks(game))
     _play(desk, runner, 50)
     assert len(_clicks(game)) == clicks                      # it gives you a minute for your next one
@@ -1353,8 +1381,12 @@ def test_you_click_on_the_votes_right_after_its_last_click(desk):
     """That page has come up since its last look, and what you do there has nothing to do with the night."""
     game, runner, wrong = _watched(desk, Picked(), vote_steps=OLD)
     game.go("choose")
-    _take_over(desk, runner, game, lambda seconds: seconds == 0.9 and len(runner.bots[1].clicks) == 3)
-    assert game.screen == "votes"
+    while len(runner.bots[1].clicks) < 3:
+        runner.turn(), desk.clock.sleep(0.5)                 # a slow computer: the next look takes a while
+    game.tick()
+    assert game.screen == "votes" and runner.bots[1].screen == "choose"
+    x0, y0, x1, y1 = game.page.places["game", 2]
+    desk.you_click(runner, 1, (x0 + x1) // 2, (y0 + y1) // 2)
     _play(desk, runner, 100)
     assert runner.cfg["vote_steps"] == OLD and len(game.plays) >= 2 and all(play == OLDER for play in game.plays)
 
@@ -1373,6 +1405,20 @@ def test_your_clicks_do_not_pick_a_night(desk):
     _pick_by_hand(desk, runner, game, ("night", 2), "vote")
     _play(desk, runner, 100)
     assert len(game.plays) >= 2 and all(play == OLDER for play in game.plays)
+
+
+def test_the_chosen_night_is_unlocked_meanwhile(desk):
+    """It goes by your clicks instead, but those don't pick a night here. Then it is worth another try."""
+    game, runner, wrong = _watched(desk, Picked(locked=(4, 5, 6)), night=HARD)
+    game.go("choose")
+    _until(desk, runner, lambda: runner.bots[1].state() == "Pick a night")
+    _pick_by_hand(desk, runner, game, ("game", 1))
+    game.page.voted = theirs = {"game": 1, "night": 1, "level": "Easy"}
+    _play(desk, runner, 1)
+    _until(desk, runner, lambda: game.screen == "choose" and runner.bots[1].state() == "Pick a night", 300)
+    game.how["locked"] = game.page.locked = ()
+    _until(desk, runner, lambda: len(game.plays) == 3, 500)
+    assert game.plays == [theirs, HARD, HARD]
 
 
 def test_f7_forgets_the_clicks_from_before_too(desk):
@@ -1398,7 +1444,7 @@ def test_its_click_on_vote_gets_lost(desk):
     _pick_by_hand(desk, runner, game, ("game", 1), "next", ("night", 2), "vote")
     game.how["mute"] = True
     runner.toggle()
-    _until(desk, runner, lambda: game.runs == 2 and game.screen == "choose" and game.page.night)
+    _until(desk, runner, lambda: game.runs == 2 and game.screen == "choose" and game.page.night, 90)
     _play(desk, runner, 8)
     game.how["mute"] = game.page.mute = False
     _play(desk, runner, 25)
@@ -1429,8 +1475,10 @@ def test_minutes_in_which_it_could_not_do_anything(desk, how, steps):
     assert game.plays[:1] == [HARD] and not [text for _, text in runner.said if "can't" in text]
 
 
-@pytest.mark.parametrize("box", [shapes.popup, shapes.purchase], ids=["a pop-up", "a question"])
-def test_a_click_on_something_in_front_picks_nothing(desk, box):
+@pytest.mark.parametrize("late", [False, True], ids=["in time", "late"])
+@pytest.mark.parametrize("box", [shapes.popup, shapes.purchase, shapes.error], ids=["a pop-up", "a question", "an error"])
+def test_a_click_on_something_in_front_picks_nothing(desk, box, late):
+    """It can be gone by the time your click is noticed."""
     game, runner, wrong = _watched(desk, Asked())
     runner.toggle()
     game.box = None
@@ -1439,11 +1487,14 @@ def test_a_click_on_something_in_front_picks_nothing(desk, box):
     _pick_by_hand(desk, runner, game, ("game", 1))
     game.box = box
     _play(desk, runner, 1)
+    if late:
+        game.box, desk.late = None, True
     desk.you_click(runner, 1, 482, 202)
-    game.box = None
+    game.box, desk.late = None, False
     _pick_by_hand(desk, runner, game, ("night", 2), "vote")
     _play(desk, runner, 3)
-    assert game.plays == [OLDER] and len(runner.cfg["vote_steps"]) == 3
+    assert game.plays == [OLDER]
+    assert len(runner.cfg["vote_steps"]) == (2 if box is shapes.error else 3)      # after an error that page is a new one
 
 
 def test_a_click_of_yours_after_its_vote_is_no_night(desk):

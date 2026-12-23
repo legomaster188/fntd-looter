@@ -210,9 +210,7 @@ class Runner(threading.Thread):
             return
         if b.picker is not None and b.picker.voted and not b.picker.failed:
             return                                     # there is nothing left to pick
-        known = b.screen == "choose" and "popup" not in b.hits and self.acting is None       # else that can be seconds old
-        here = "choose" if known else b.sees()
-        if here == "choose" or here in ("loading", None) and b.who:
+        if b.picking():
             b.clicks.append([*at, round(now - b.clicked_at, 1) if b.clicks else 0])
             b.clicked_at, b.vote_at, b.who = now, now + 60, "you"      # you are at it, so it leaves this window alone
 
