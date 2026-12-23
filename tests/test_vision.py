@@ -49,6 +49,26 @@ def test_money_small_window():
     assert reader.read(cv2.imread(str(small[0]))) is not None
 
 
+def _money_in(path, size, blur):
+    """That money on the HUD of a window of this size, squashed and blurred the way a picture can get."""
+    top = np.zeros((300, 1280, 3), np.uint8)
+    top[140:190, 510:770] = cv2.imread(str(path))
+    if blur:
+        top = cv2.GaussianBlur(top, (0, 0), blur)
+    img = np.zeros((size[1], size[0], 3), np.uint8)
+    img[:size[1] * 300 // 720] = cv2.resize(top, (size[0], size[1] * 300 // 720), interpolation=cv2.INTER_AREA)
+    return img
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (1024, 768), (960, 540), (800, 600)], ids=str)
+def test_money_is_never_read_as_another_number(size):
+    """Digits that touch or fade may make it unreadable, but a part of the number must not pass for all of it."""
+    read = {(path.stem, blur): reader.read(_money_in(path, size, blur)) for path in MONEY for blur in (0, 0.8, 1.1)}
+    assert {k: got for k, got in read.items() if got not in (None, int(k[0].split("_")[0]))} == {}
+    clear = [got for (_, blur), got in read.items() if not blur]
+    assert clear.count(None) <= len(clear) * (0 if size[0] >= 960 else 0.5)
+
+
 def test_money_none_on_black():
     assert reader.read(np.zeros((720, 1280, 3), np.uint8)) is None
 

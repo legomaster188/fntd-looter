@@ -14,7 +14,7 @@ jobs:
       contents: write
     env:
       RUN: .mac/uv run --no-project --managed-python --python 3.13 --no-build --with-requirements requirements.txt --with pytest python
-      APP: build/folder/FNTD Looter 2.app
+      APP: unpacked/FNTD Looter 2.app
     steps:
       - uses: actions/checkout@v5
       - run: curl -fsSL https://astral.sh/uv/0.14.0/install.sh | UV_UNMANAGED_INSTALL="$PWD/.mac" sh
@@ -25,7 +25,10 @@ jobs:
       - if: always()
         run: $RUN tools/build.py
       - if: always()
-        run: $RUN tools/mac_check.py "$APP"
+        run: |
+          ditto -x -k dist/*.zip unpacked
+          codesign --verify --deep --strict "$APP"
+          $RUN tools/mac_check.py "$APP"
       - if: always()
         run: sh mac.sh --selftest && cat "$HOME/FNTD Looter 2/selftest.txt"
       - uses: actions/upload-artifact@v5

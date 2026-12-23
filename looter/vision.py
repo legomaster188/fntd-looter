@@ -105,28 +105,52 @@ class MoneyReader:
         s = ui_scale(img)
         best = None
         for ln in _lines(_glyph_boxes(mask, s)):
-            if len(ln) < 2:
-                continue
-            c, _ = self.classify(mask, ln[0])
-            if c != "$":
-                continue
-            if best is None or len(ln) > len(best):
+            c, d = self.classify(mask, ln[0])
+            if c == "$" and d <= 0.35 and (best is None or len(ln) > len(best)):
                 best = ln
         return mask, best, (x0, y0)
 
     def read(self, img):
-        """The money on screen, or None when it can't be read."""
+        """The money on screen, or None when it can't be read. Every letter of the font is equally wide, so a digit that
+        got lost leaves a hole. That is None as well: a part of the number must not pass for all of it."""
         mask, line, _ = self.find_line(img)
         if not line:
             return None
-        digits = ""
-        for box in line[1:]:
+        x, _, w, _ = line[0]
+        step, end, place, digits, commas = w * 13 / 12, x + w, 0, {}, set()
+        for box in self._after(mask, line[0], step):
+            if box[3] < 0.7 * line[0][3]:
+                commas.add(place + 1)
+                continue
+            right = box[0] + box[2]
+            place, end = place + round((right - end) / step), right
             c, d = self.classify(mask, box)
-            if d > 0.35:
+            if d > 0.35 or not c.isdigit() or place in digits:
                 return None
-            if c.isdigit():
-                digits += c
-        return int(digits) if digits else None
+            digits[place] = c
+        last = max(digits, default=0)
+        due = {p for p in range(1, last + 1) if (last - p) % 4 == 3}          # $1,234,567
+        if not last or 1 in due or digits.keys() | due != set(range(1, last + 1)) or digits.keys() & due or commas - due:
+            return None
+        return int("".join(digits[p] for p in sorted(digits)))
+
+    @staticmethod
+    def _after(mask, dollar, step):
+        """The boxes of what follows the $ on its line, from left to right. Digits that touch are cut apart."""
+        x0, y0, w0, h0 = dollar
+        end, top = x0 + w0, max(0, y0 - h0 // 4)
+        n, _, stats, _ = cv2.connectedComponentsWithStats(mask[top:y0 + h0 + h0 // 2, end:end + int(13 * step)], connectivity=8)
+        for x, y, w, h, _ in sorted((x + x0 + w0, y + top, w, h, area) for x, y, w, h, area in stats[1:n].tolist()):
+            comma = 0.3 * h0 <= h < 0.7 * h0 and w <= 0.7 * w0 and y > y0 + 0.5 * h0
+            if h < 0.7 * h0 and not comma:               # something else that is green
+                continue
+            if x - end > 2.2 * step:
+                break
+            parts = 1 if comma else max(1, round((w + step - w0) / step))
+            for i in range(parts):
+                yield (round(x + i * step), y, w - round((parts - 1) * step), h)
+            if not comma:
+                end = x + w
 
 
 # ---------------------------------------------------------------- wave (Wave 4/15, or Wave 133/∞ on Endless)
