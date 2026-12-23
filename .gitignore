@@ -16,4 +16,8 @@ release/code-screenshots/
 
 # each person's own settings and recorded spots
 settings.json
-selftest.txt
+selftest*
+
+# what tools/mac_check.py writes
+mac-check/
+.mac/

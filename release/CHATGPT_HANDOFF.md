@@ -1,17 +1,17 @@
 # FNTD Looter 2: handoff for a coding agent
 
-You are helping someone finish a macro for **Five Nights TD Legacy** (Roblox, Windows). The base already exists. Improve it; don't rewrite it.
+You are helping someone improve a macro for **Five Nights TD Legacy** (Roblox, on Windows or a Mac). The base already works through nights and Endless on its own. Improve it; don't rewrite it.
 
-**Attach with this file:** `FNTD-Looter-2-source.zip` (4.2 MB). It has the code, the button images, the money font and test screenshots. If you only have `FNTD-Looter-2-code.txt`, you can read the code but can't run it or its tests: ask for the zip.
+**The code:** https://github.com/legomaster188/fntd-looter (public). If you can't open links, ask for the repository as a zip (on that page: Code > Download ZIP).
 
 ## Goal
 
-Farm **Endless**: play to wave 150, sell every unit so the run ends, press Play Again, repeat.
+Farm **Endless**: play to wave 150, sell every unit so the run ends, press Play Again, repeat. The base has all of these steps. What is missing is proof in the real game, and better choices about units.
 
 ## Rules
 
 - Screen reading plus normal mouse and keyboard only. No memory reading, injection, or scripts running inside Roblox.
-- Never press `X` (sell) except in the end-of-run step below.
+- Sell only to end an Endless run at the wave the user set. The base clicks the red button on a unit's card for that. The `X` key is not among the keys it can press: leave it that way.
 - Never click Back To Lobby, Notify Me, or anything in a shop.
 - Don't count an action as done because you clicked. Check it on screen, as the base does with the money.
 - Say plainly what you tested and what you didn't.
@@ -20,14 +20,18 @@ Farm **Endless**: play to wave 150, sell every unit so the run ends, press Play 
 
 | File | Job |
 |---|---|
-| `app.py` | window, settings, night guide, hotkeys (F1 start/stop, F6 mark, F7 clear) |
-| `looter/runner.py` | main loop; gives the mouse to one window at a time |
-| `looter/bot.py` | decisions: `classify`, `_play`, `_place`, `_upgrade`, `_end` |
-| `looter/vision.py` | money reader, button matching, green/red preview check, enemy path from motion |
-| `looter/inputs.py` | mouse and keys; `SCAN` lists the only keys allowed |
-| `looter/capture.py` | finds Roblox windows and screenshots them |
+| `app.py` | the sidebar: accounts, settings, night guide, log; hotkeys (F1 start/stop, F6 mark, F7 clear) |
+| `looter/ui.py` | the buttons and switches it is made of |
+| `looter/runner.py` | main loop; finds the windows and gives the mouse to one at a time |
+| `looter/bot.py` | decisions for one window: `classify`, `_next`, `_place`, `_upgrade`, `_sell`, `_end` |
+| `looter/vision.py` | money and wave reader, button matching, sell button on a unit's card, green/red preview check, enemy path from motion |
+| `looter/accounts.py` | reads which account a window belongs to from Roblox's own log file |
+| `looter/config.py` | settings, general and per account |
+| `looter/inputs.py` | clicks and key presses; waits when the user takes the mouse |
+| `looter/windows.py`, `looter/mac.py` | the same functions for each system: find and screenshot Roblox, mouse, keys. `SCAN` / `KEYS` list the only keys allowed |
+| `tools/build.py` | makes the exe, the installer and the Mac app |
 
-It already closes the Join Event pop-up, sets 1.5x speed, places units near the path, **remembers where it put each unit** (`match.units`), upgrades them, and presses Play Again. The user starts the first run; it can't walk to an elevator.
+It closes the Join Event pop-up, sets 1.5x speed, places units near the path, remembers where it put each one (`match.units`), upgrades them to level 4, reads the wave, ends an Endless run at the wave the user set, and presses Play Again. It plays several accounts at once, each with its own settings if the user wants. The user starts the first run; it can't walk to an elevator.
 
 **It has never played a real match.** It was tested on real screenshots and a simulated match only.
 
@@ -41,64 +45,32 @@ It already closes the Join Event pop-up, sets 1.5x speed, places units near the 
 - The top of the screen shows `Wave 133/∞` in Endless and `Wave 3/15` on a night. White text, black outline.
 - Endless rewards: wave 60 Random Present, 80 Exclusive Present, 100 Endo Present, 150 Exclusive Present. Nothing limited after 150. The author's runs reach 150 in about 34 minutes at 1.5x.
 - A run pays out when it ends. Losing is a normal way to end it.
+- Roblox closes a window that got no input for 20 minutes. The base presses `Q` every 10.
 
 ## Tasks, in order
 
 ### 1. Watch one real match first
-Have the user run the base with one window and report back. Get screenshots of: the green circle, the red circle, an open unit card, and what happens after pressing `X` on a cheap unit. `preview_verdict` has never been checked against the real circle. Fix it from those screenshots before building on it.
+Have the user run it with one window and report back. Get screenshots of: the green circle, the red circle, an open unit card, and the end of an Endless run (set "Endless until" to a low wave like 5 to see it soon). `preview_verdict` and `sell_button` have never been checked while playing. Fix them from those screenshots before building on them.
 
-### 2. Read the wave number
-Add a reader for the wave text next to `MoneyReader`. The money reader looks for green text, so this needs a white-text mask and its own characters. Return `(wave, total)`, with `total = None` for `∞`. Answers for the bundled frames:
+### 2. Let the user say which unit is in each slot
+Right now the base tries unknown slots to learn their prices, which wastes early time. Add a unit name per slot (for each account, next to the slots) and use the table below for price, limit and upgrade costs. Keep the money check as proof.
 
-| `tests/frames/` | Wave | Money |
-|---|---|---|
-| `match_2dd06fa.png` (800x599) | 29/∞ | 50 |
-| `match_17609d4.png` | 133/∞ | 403396 |
-| `match_eb05c0.png` | 20/∞ | 2347 |
-| `match_5f0708.png` | 3/15 | 750 |
-
-The digits 4, 6, 7 and 8 never appear in these wave numbers, so ask the user for more screenshots.
-
-### 3. End the run at wave 150
-Add a setting `endless_end_wave` (default 150, 0 = off). Start only when all of these are true:
-- the total is `∞`, never on a night
-- the wave read 150 or more three times in a row
-- the user is playing solo (other players' units would keep the run going)
-
-Then stop placing and upgrading. For each unit in `match.units`: click it, check that its card opened, press `X`, check that it's gone, about 1.5 s apart. Retry misses. When the base falls, the existing end screen code presses Play Again.
-
-`X` isn't in `SCAN` on purpose. Its scan code is `0x2D`. Allow it only through a separate `sell()` method that this step calls, and update the tests that ban it. If the macro was started mid-match it won't know about units placed earlier, so tell the user when units are left.
-
-### 4. Let the user say which unit is in each slot
-Right now the base tries unknown slots to learn their prices, which wastes early time. Add a unit name per slot and use the table below for price, limit and upgrade costs. Keep the money check as proof.
-
-### 5. Priorities
+### 3. Priorities
 - Starters first: **Freddy, then Endo 02**. Endo 02 costs $600, so it can't be the first unit on $300. It's about 5x Freddy's damage.
 - Place the first 6 units as soon as they're affordable. After that, alternate placing and upgrading.
 - Upgrade whatever adds the most damage per second per dollar. The base currently picks the cheapest guess.
 - Skip boosters and supports. They need careful placement. Careful: **`Endo` is a booster, `Endo 02` is a damage unit.**
 - Endless needs better spots than nights. Spots the user marks with F6 are used first, so suggest marking good ones.
 
-### 6. Known problems
-- `_end` adds a win or loss on every click, so a slow end screen counts twice. Endless always ends as a loss, so track the wave reached instead.
-- The map picture used for F6 spots is taken on the first match frame. A pop-up or loading screen there can stop the spots from matching. Take it once the screen is clear.
+### 4. Known limits
 - Saved unit positions are screen positions. If the camera moves, upgrades and selling miss. Detect that and warn.
-- `_pick_upgrade` guesses when a unit is maxed. Use level 4.
+- Other players' units can't be sold, so in a shared run they keep it going.
 
 ## Testing
 
-`pip install -r requirements.txt pytest`, then `python -m pytest tests` (45 tests in the zip).
+`pip install -r requirements.txt pytest`, then `python -m pytest tests`.
 
-The app only runs on Windows. In a Linux sandbox `test_vision.py` works, but `test_bot.py` needs this in `tests/conftest.py`:
-
-```python
-import ctypes
-from unittest.mock import MagicMock
-if not hasattr(ctypes, "windll"):
-    ctypes.windll = MagicMock()
-```
-
-Add tests for the wave reader, for never selling on a night, for never selling before 150, and for one bad wave read not starting a sale.
+The app runs on Windows and Macs. In a Linux sandbox only the tests of the screen reading work: `python -m pytest tests/test_vision.py`.
 
 ## Ask the user first
 

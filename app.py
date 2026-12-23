@@ -1,171 +1,416 @@
-"""FNTD Looter 2: a screen-reading macro for Five Nights TD Legacy.
-F1 start/stop  ·  F6 mark (a spot in a match, or a night-pick click)  ·  F7 clear marks"""
+"""FNTD Looter 2: a screen-reading macro for Five Nights TD Legacy. F1 start/stop, F6 mark a spot or record a
+click, F7 forget those. This file is the window, a sidebar at the edge of the screen; what plays is looter/runner.py
+and looter/bot.py."""
 import json
 import queue
+import sys
 import time
 import tkinter as tk
 
-import customtkinter as ctk
-import keyboard
+import cv2
 
-from looter import config
+from looter import config, system, ui
+from looter.runner import LOCKED, Runner
+from looter.ui import px
 from looter.vision import ASSETS
-from looter.runner import Runner
 
-ctk.set_appearance_mode("dark")
-DIM = "#8a8f98"
+NAME = "FNTD Looter 2"
+F1 = "fn F1" if ui.MAC else "F1"                         # a Mac's F keys need fn held
+MENU = ("Settings", "Nights", "Log", "Help")
+GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
+WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
 HELP = (
-    "Start a night yourself (walk into an elevator, pick it), then press F1.\n"
-    "It places units where their preview turns green, nearest the path it sees enemies walk,\n"
-    "upgrades with E, sets 1.5x and presses Play Again.\n\n"
-    "F6 in a match: mark the spot under the cursor for this map (used first).\n"
-    "F6 on the night-pick screens: record your clicks once (game, night, difficulty, play);\n"
-    "after a Play Again it repeats them. F7 clears what F6 recorded on that screen.\n"
-    "Move the mouse yourself and it waits 5 seconds. It never sells (X)."
+    ("Getting started",
+     "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
+     "2. Switch on the accounts that should play. If there is only one, it is on already. "
+     "A click on a name opens that account's own settings.",
+     f"3. Walk into an elevator, pick a night or Endless, and press Start or {F1}.",
+     "It places units near the path the enemies take, upgrades them to level 4, sets 1.5x speed and presses Play Again. "
+     "Move the mouse yourself and it waits 5 seconds."),
+    ("Keys that work in the game" + (" (hold fn)" if ui.MAC else ""),
+     ("F1", "Start or stop."),
+     ("F6 in a match", "Mark the spot under the cursor for this map. Marked spots are used first."),
+     ("F6 while picking a night", "Record this click. After Play Again it repeats your clicks, for every account."),
+     ("F7", "Forget what F6 recorded on that screen.")),
+    ("Endless",
+     "At the wave you set, it sells every unit so the run ends, then plays again. The last present comes at wave 150.",
+     "Record your clicks for picking Endless with F6 once, so it can start the next run by itself. "
+     "In a match with other players, the run goes on until their units are gone too."),
+    ("Several accounts",
+     "Roblox allows one window at a time. Several Roblox windows, under Settings, lifts that, so each account can have its own. "
+     "If a second window still won't open, close every Roblox window and its icon near the clock, then open them again. "
+     "Roblox doesn't support this, so it is at your own risk.",
+     "The accounts share one mouse: it goes from one to the next, whenever one has something to do. Their windows may "
+     "cover each other, but don't minimize them.",
+     "Names come from the log file Roblox keeps for each window, and stay on this computer. A window without one is "
+     "called Account 1, 2 and so on."),
 )
 
 
-class App(ctk.CTk):
+def allow_line(missing):
+    """What to switch on before a Mac lets this see the game and use the mouse."""
+    who = NAME if getattr(sys, "frozen", False) else "Terminal"
+    return (f"Allow {who} under System Settings > Privacy & Security > {' and '.join(missing)}, "
+            f"then quit {who} and open this again.")
+
+
+# ---------------------------------------------------------------- what the pages say
+
+def count(n, thing):
+    return f"{n:,} {thing}{'' if n == 1 else 's'}"
+
+
+def doing(bot):
+    """What an account is doing, in one line."""
+    s = bot.stats
+    return bot.state() + (f", {s['wins']} won" if s["wins"] else f", best {s['best_wave']}" if s["runs"] else "")
+
+
+def details(bot):
+    """The same with everything it has done so far."""
+    s, lines = bot.stats, [bot.state()]
+    if bot.match is not None and bot.match.units:
+        lines.append(f"{count(len(bot.match.units), 'unit')} placed")
+    if s["wins"] or s["losses"]:
+        lines.append(f"{s['wins']} won, {s['losses']} lost")
+    if s["runs"]:
+        lines.append(f"{count(s['runs'], 'run')}, best wave {s['best_wave']}")
+    return "\n".join(lines)
+
+
+def guide(data):
+    """The night guide: ([(game, [(night, boss, win time, what it pays, what won it)])], [(wave, reward, reached after)])"""
+    minutes = lambda s, digits=1: f"{s / 60:.{digits}f} min" if s else ""
+    games, endless = {}, {}
+    for n in data.get("nights", []):
+        hour, setups = (n.get("tokens_per_hour") or {}).get("fast"), n.get("setups") or []
+        won = max(setups, key=lambda s: s["wins"])["units"] if setups else []
+        games.setdefault(GAMES.get(n["game"], f"Game {n['game']}"), []).append(
+            (str(n["night"]), n["boss"], minutes(n.get("secs_fast")),
+             f"{n['tokens']['Easy']} tokens" + (f", {hour:,} an hour" if hour else ""),
+             ", ".join(f"{u['count']} {u['name']}" for u in won)))
+    for e in data.get("endless", []):
+        for m in e["milestones"]:
+            reward = ", ".join(m["rewards"])
+            row = endless.setdefault(m["wave"], [str(m["wave"]), reward, minutes(m["secs_fast"], 0)])
+            if reward not in row[1]:
+                row[1] += f" (game {e['game']}: {reward.split()[0]})"
+    return list(games.items()), [tuple(row) for row in endless.values()]
+
+
+# ---------------------------------------------------------------- the window
+
+class Options(tk.Frame):
+    """The settings that an account can have for itself."""
+
+    def __init__(self, parent, tell, changed):
+        super().__init__(parent, bg=ui.BG)
+        self.cfg, self.tell, self.changed, self.controls = None, tell, changed, {}
+        ui.label(self, "Slots to place").pack(anchor="w", pady=(px(4), px(8)))
+        row = tk.Frame(self, bg=ui.BG)
+        row.pack(anchor="w", pady=(0, px(8)))
+        for k in "123456":
+            slot = ui.Button(row, k, lambda k=k: self._set("slots", sorted(set(self.cfg["slots"]) ^ {k})), 29, 30,
+                             tell=tell, note=f"Slot {k} of the hotbar: blue if it may place this unit.")
+            slot.pack(side="left", padx=(0, px(5) if k != "6" else 0))
+            self.controls[f"slot {k}"] = slot
+        for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
+                                 ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts.")):
+            self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
+        self.wave = tk.StringVar()
+        self._switch("endless", "Endless until", lambda: self._set("endless_end", 0 if self.cfg["endless_end"] else
+                                                                  int(self.wave.get() or config.DEFAULTS["endless_end"])),
+                     "At this wave it sells every unit, so the run ends and it can play again.")
+        field = ui.Field(self, self.wave, 48, 26, tell=tell, validate="key",
+                         note="The last present comes at wave 150, about 35 minutes into a run.",
+                         validatecommand=(self.register(lambda t: t == "" or t.isdigit() and len(t) <= 3), "%P"))
+        field.place(in_=self.controls["endless"], relx=1, x=-px(48), rely=0.5, anchor="e")
+        self.wave.trace_add("write", lambda *_: self._wave_typed())
+        self.marks = ui.label(self, colour=ui.DIM, wraplength=px(WIDE), justify="left")
+        self.marks.pack(anchor="w", pady=px(10))
+
+    def _switch(self, name, text, command, note):
+        self.controls[name] = ui.Switch(self, text, command, WIDE, h=36, note=note, tell=self.tell)
+        self.controls[name].pack(anchor="w")
+
+    def _set(self, name, value):
+        self.cfg[name] = value
+        self.changed()
+
+    def _wave_typed(self):
+        text = self.wave.get()
+        if self.cfg is not None and self.cfg["endless_end"] and text.isdigit() and int(text):
+            self._set("endless_end", int(text))
+
+    def show(self, cfg):
+        """Shows the settings in `cfg`, and changes them from now on."""
+        if cfg is not self.cfg:
+            self.cfg = None
+            self.wave.set(str(cfg["endless_end"] or config.DEFAULTS["endless_end"]))
+            self.cfg = cfg
+        for k in "123456":
+            self.controls[f"slot {k}"].set(look="picked" if k in cfg["slots"] else "plain")
+        for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("endless", "endless_end")):
+            self.controls[name].set(on=bool(cfg[key]))
+        steps = len(cfg["vote_steps"])
+        self.marks.configure(text=f"Next night: your {count(steps, 'click')}. F7 forgets them." if steps else
+                             "Next night: you pick it, or record your clicks with F6.")
+
+
+class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("FNTD Looter 2")
-        self.geometry("760x620")
+        self.title(NAME)
+        ui.start(self)
+        self.configure(bg=ui.BG)
+        self.icon = tk.PhotoImage(file=str(ASSETS / "icon.png")) if (ASSETS / "icon.png").exists() else None
+        if self.icon:
+            self.iconphoto(True, self.icon)
         self.cfg = config.load()
-        self.logq = queue.Queue()
-        self.runner = Runner(self.cfg, lambda who, msg: self.logq.put((who, msg)))
-        self.win_vars = {}
-        self.nights = self._load_nights()
+        self.said, self.last, self.last_at, self.note = queue.Queue(), "", -100.0, None
+        self.logged = self.account = None                # who and when the log's last heading says; the page's window
+        self.runner = Runner(self.cfg, lambda who, text: self.said.put((who, text)))
+        self.controls, self.accounts, self.menu = {}, {}, {}
+        missing = system.to_allow()
+        self.trouble = allow_line(missing) if missing else ""
         self._build()
+        self.show("Home")
+        self.refresh()
+        self.resizable(False, True)
+        self.minsize(1, px(360))
+        self.geometry(self.place_for(system.work_area(), (0, 28) if ui.MAC else (px(8), px(31))))
+        self.after(50, self._dock)
         self.runner.start()
-        keyboard.add_hotkey("f1", self.runner.toggle)
-        keyboard.add_hotkey("f6", self.runner.mark)
-        keyboard.add_hotkey("f7", self.runner.clear)
+        system.hotkeys({"f1": self.runner.toggle, "f6": self.runner.mark, "f7": self.runner.clear})
         self.protocol("WM_DELETE_WINDOW", self._close)
-        self.after(300, self._tick)
+        self.after(100, self._tick)
 
-    # ---- layout
     def _build(self):
-        top = ctk.CTkFrame(self, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(12, 6))
-        self.start_btn = ctk.CTkButton(top, text="Start (F1)", width=120, command=self.runner.toggle)
-        self.start_btn.pack(side="left")
-        self.state_lbl = ctk.CTkLabel(top, text="stopped", text_color=DIM)
-        self.state_lbl.pack(side="left", padx=12)
-        ctk.CTkButton(top, text="Help", width=60, fg_color="#333", command=self._help).pack(side="right")
+        begin = ui.Button(self, "Start", self.runner.toggle, WIDE, 40, look="blue", size=15, after=F1, tell=self.tell,
+                          note="Plays the accounts that are switched on. Move the mouse yourself and it waits 5 seconds.")
+        begin.pack(padx=px(EDGE), pady=(px(EDGE), px(12)))
+        self.controls["start"] = begin
+        self.nav = tk.Frame(self, bg=ui.BG)
+        for name in MENU:
+            self.menu[name] = ui.Button(self.nav, name, lambda name=name: self.show(name), WIDE + 16, 34, "quiet", left=8)
+            self.menu[name].pack()
+        self.line = ui.label(self, size=12, wraplength=px(WIDE), justify="left", anchor="w")
+        self.line.pack(side="bottom", fill="x", padx=px(EDGE), pady=px(10))
+        self.back = ui.Button(self, "", lambda: self.show("Home"), WIDE + 16, 34, "quiet", 15, left=8)
+        self.body = tk.Frame(self, bg=ui.BG)
+        self.body.pack(fill="both", expand=True)
+        self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(),
+                      "Nights": self._nights(), "Log": self._log(), "Help": self._help()}
 
-        mid = ctk.CTkFrame(self, fg_color="transparent")
-        mid.pack(fill="x", padx=14)
-        left = ctk.CTkFrame(mid)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 6))
-        ctk.CTkLabel(left, text="Roblox windows", anchor="w").pack(fill="x", padx=10, pady=(8, 0))
-        self.win_box = ctk.CTkFrame(left, fg_color="transparent")
-        self.win_box.pack(fill="both", expand=True, padx=10, pady=6)
+    def place_for(self, area, frame):
+        """Along the right edge of the screen, from the top down. frame: how thick the window's border and title are."""
+        self.update_idletasks()
+        left, top, right, bottom = area
+        wide, (border, title) = px(WIDE + 2 * EDGE), frame
+        return f"{wide}x{bottom - top - title}+{right - wide - border}+{top}"
 
-        right = ctk.CTkFrame(mid)
-        right.pack(side="left", fill="y")
-        ctk.CTkLabel(right, text="Hotbar slots to use", anchor="w").pack(fill="x", padx=10, pady=(8, 0))
-        row = ctk.CTkFrame(right, fg_color="transparent")
-        row.pack(padx=10, pady=4)
-        self.slot_vars = {}
-        for k in "123456":
-            v = tk.BooleanVar(value=k in self.cfg["slots"])
-            ctk.CTkCheckBox(row, text=k, variable=v, width=40, command=self._save_opts).pack(side="left")
-            self.slot_vars[k] = v
-        self.up_var = tk.BooleanVar(value=self.cfg["upgrade"])
-        self.speed_var = tk.BooleanVar(value=self.cfg["speed"])
-        ctk.CTkSwitch(right, text="Upgrade units", variable=self.up_var, command=self._save_opts).pack(anchor="w", padx=10, pady=2)
-        ctk.CTkSwitch(right, text="1.5x speed", variable=self.speed_var, command=self._save_opts).pack(anchor="w", padx=10, pady=(2, 8))
-        self.marks_lbl = ctk.CTkLabel(right, text="", text_color=DIM, justify="left", anchor="w")
-        self.marks_lbl.pack(fill="x", padx=10, pady=(0, 8))
+    def _dock(self):
+        """Once more when the real border is known."""
+        if self.winfo_viewable():
+            self.geometry(self.place_for(system.work_area(),
+                                         (self.winfo_rootx() - self.winfo_x(), self.winfo_rooty() - self.winfo_y())))
 
-        guide = ctk.CTkFrame(self)
-        guide.pack(fill="x", padx=14, pady=6)
-        head = ctk.CTkFrame(guide, fg_color="transparent")
-        head.pack(fill="x", padx=10, pady=(8, 0))
-        ctk.CTkLabel(head, text="Night guide").pack(side="left")
-        names = [self._night_name(n) for n in self.nights.get("nights", [])] or ["(no data)"]
-        self.night_menu = ctk.CTkOptionMenu(head, values=names, width=260, command=self._show_night)
-        self.night_menu.pack(side="left", padx=10)
-        ctk.CTkLabel(head, text=f"from logged wins, {self.nights.get('built', '?')}", text_color=DIM).pack(side="right")
-        self.night_lbl = ctk.CTkLabel(guide, text="", justify="left", anchor="w")
-        self.night_lbl.pack(fill="x", padx=10, pady=8)
-        self._show_night(names[0])
-
-        self.log_box = ctk.CTkTextbox(self, height=180)
-        self.log_box.pack(fill="both", expand=True, padx=14, pady=(6, 12))
-        self.log_box.configure(state="disabled")
-
-    # ---- night guide
-    def _load_nights(self):
-        p = ASSETS.parent / "data" / "nights.json"
-        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-
-    @staticmethod
-    def _night_name(n):
-        return f"Game {n['game']} night {n['night']}: {n['boss']}"
-
-    def _show_night(self, name):
-        n = next((n for n in self.nights.get("nights", []) if self._night_name(n) == name), None)
-        if not n:
-            self.night_lbl.configure(text="")
-            return
-        lines = [f"{n['waves']} waves, start cash ${n['start_cash']:,}, Easy pays {n['tokens'].get('Easy', '?')} tokens"]
-        if n.get("secs_fast"):
-            tph = n.get("tokens_per_hour") or {}
-            lines.append(f"median win {n['secs_fast'] / 60:.1f} min at 1.5x ({n['secs_slow'] / 60:.1f} at 1x), "
-                         f"~{tph.get('fast', '?')} tokens/hour, {n['wins_logged']:,} wins logged")
+    def show(self, name):
+        self.page = name
+        for page in self.pages.values():
+            page.pack_forget()
+        self.pages[name].pack(fill="both", expand=True)
+        if name == "Home":
+            self.back.pack_forget()
+            self.nav.pack(side="bottom", before=self.line, pady=(0, px(8)))
         else:
-            lines.append("not measured yet")
-        for s in n.get("setups", [])[:3]:
-            units = ", ".join(f"{u['count']}x {u['name']}" for u in s["units"])
-            lines.append(f"  won with {units}  ({s['wins']} wins, {s['secs_fast'] / 60:.1f} min)")
-        self.night_lbl.configure(text="\n".join(lines))
+            self.nav.pack_forget()
+            self.back.set(text=f"‹  {name}")
+            self.back.pack(before=self.body, pady=(0, px(6)))
 
-    # ---- options
-    def _save_opts(self):
-        self.cfg["slots"] = [k for k, v in self.slot_vars.items() if v.get()]
-        self.cfg["upgrade"] = self.up_var.get()
-        self.cfg["speed"] = self.speed_var.get()
+    # ---- the accounts
+    def _home(self):
+        page = tk.Frame(self.body, bg=ui.BG)
+        self.column = ui.Column(page)
+        self.column.pack(fill="both", expand=True, padx=(px(EDGE - 8), px(EDGE)))
+        self.bind("<MouseWheel>", lambda e: self.page == "Home" and self.column.wheel(e.delta / (6 if ui.MAC else 120)))
+        self.nobody = ui.label(self.column.inside, "No Roblox window open", colour=ui.DIM)
+        self.nobody.pack(anchor="w", padx=px(8), pady=px(7))
+        return page
+
+    def _show_accounts(self, bots):
+        """A line for each Roblox window: whose it is, what it is doing, and whether it plays."""
+        r = self.runner
+        if list(self.accounts) != list(bots):
+            for row in self.accounts.values():
+                row.destroy()
+            self.accounts = {hwnd: ui.Switch(self.column.inside, "", lambda hwnd=hwnd: self._plays(hwnd), WIDE + 16,
+                                             hwnd in r.chosen, 44, 8, lambda hwnd=hwnd: self._open(hwnd), tell=self.tell,
+                                             note="The switch lets it play. The name opens its own settings.")
+                             for hwnd in bots}
+            for row in self.accounts.values():
+                row.pack(anchor="w")
+            if bots:
+                self.nobody.pack_forget()
+            else:
+                self.nobody.pack(anchor="w", padx=px(8), pady=px(7))
+            self.update_idletasks()
+            self.column.configure(scrollregion=(0, 0, 1, self.column.inside.winfo_reqheight()))
+        for hwnd, b in bots.items():
+            plays, line = hwnd in r.chosen, doing(b)
+            self.accounts[hwnd].set(text=b.name, below=line, on=plays, dim=not plays, busy=hwnd == r.acting,
+                                    alarm=plays and (b.screen == "hidden" or line.startswith(("Stuck", "Pick"))))
+
+    def _plays(self, hwnd):
+        self.runner.play(hwnd, hwnd not in self.runner.chosen)
+        self.refresh()
+
+    # ---- one account
+    def _account(self):
+        page = tk.Frame(self.body, bg=ui.BG)
+        side = tk.Frame(page, bg=ui.BG)
+        side.pack(anchor="nw", padx=px(EDGE))
+        self.did = ui.label(side, colour=ui.DIM, justify="left")
+        self.did.pack(anchor="w", pady=(px(2), px(10)))
+        self.own = ui.Switch(side, "Own settings", self._own, WIDE, h=36, tell=self.tell,
+                             note="Off: this account goes by the ones under Settings, like the others.")
+        self.own.pack(anchor="w")
+        self.own_options = Options(side, self.tell, self._changed)
+        return page
+
+    def _open(self, hwnd):
+        self.account = hwnd
+        self.show("Account")
+        self.refresh()
+
+    def _own(self):
+        self.runner.own(self.account, not self.own.on)
+        self.refresh()
+
+    def _show_account(self, b):
+        self.back.set(text=f"‹  {b.name}")
+        self.did.configure(text=details(b))
+        own = bool(b.own.get("own"))
+        self.own.set(on=own)
+        if own:
+            self.own_options.show(b.own)
+        if own != bool(self.own_options.winfo_manager()):
+            self.own_options.pack(anchor="w", pady=(px(8), 0)) if own else self.own_options.pack_forget()
+
+    # ---- the settings
+    def _settings(self):
+        page = tk.Frame(self.body, bg=ui.BG)
+        side = tk.Frame(page, bg=ui.BG)
+        side.pack(anchor="nw", padx=px(EDGE))
+        self.options = Options(side, self.tell, self._changed)
+        self.options.pack(anchor="w")
+        self.controls.update(self.options.controls)
+        self.wave = self.options.wave
+        for name, text, command, note in (
+                ("several", "Several Roblox windows", lambda: self.options._set("several", not self.cfg["several"]),
+                 "Lets more than one Roblox run at a time, one for each account."),
+                ("all_windows", "New windows play too", lambda: self.runner.play_all(not self.cfg["all_windows"]) or
+                 self.refresh(), "Every Roblox window plays, also those you open later.")):
+            self.controls[name] = ui.Switch(side, text, command, WIDE, h=36, note=note, tell=self.tell)
+            self.controls[name].pack(anchor="w")
+        return page
+
+    def _changed(self):
         config.save(self.cfg)
+        self.refresh()
+
+    def tell(self, note):
+        """What the control under the cursor does."""
+        self.note = note
+        self._say()
+
+    def _say(self):
+        """The text at the bottom: that, or what needs you, or for a few seconds what just happened."""
+        news = self.last if time.monotonic() - self.last_at < 10 else ""
+        trouble = self.trouble or (LOCKED if self.runner.several is False else "")
+        text, colour = (self.note, ui.TEXT) if self.note else (trouble, ui.AMBER) if trouble else (news, ui.DIM)
+        if (text, colour) != (self.line["text"], self.line["fg"]):
+            self.line.configure(text=text, fg=colour)
+
+    # ---- nights, log and help
+    def _text(self, **more):
+        page = tk.Frame(self.body, bg=ui.BG)
+        text = tk.Text(page, bg=ui.BG, fg=ui.TEXT, bd=0, highlightthickness=0, wrap="word", font=ui.font(13), width=1,
+                       height=1, padx=0, pady=0, spacing1=px(4), selectbackground="#2B4A70", insertwidth=0, cursor="arrow",
+                       **more)
+        text.pack(fill="both", expand=True, padx=px(EDGE))
+        text.tag_configure("head", font=ui.font(15, True), spacing1=px(20), spacing3=px(2))
+        text.tag_configure("first", spacing1=0)
+        text.tag_configure("dim", foreground=ui.DIM, font=ui.font(12))
+        text.tag_configure("bold", font=ui.font(13, True))
+        ui.mark(text)
+        return page, text
+
+    def _nights(self):
+        path = ASSETS.parent / "data" / "nights.json"
+        games, endless = guide(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})
+        page, text = self._text(tabs=(px(18), px(WIDE - 2), "right"))
+        text.tag_configure("below", foreground=ui.DIM, font=ui.font(12), lmargin1=px(18), lmargin2=px(18), spacing1=0)
+        text.tag_configure("wave", tabs=(px(30), px(WIDE - 2), "right"), lmargin2=px(30))
+        for i, (name, nights) in enumerate(games):
+            text.insert("end", name + "\n", ("head", "first") if not i else "head")
+            for night, boss, win, pays, won in nights:
+                text.insert("end", f"{night}\t", "dim", f"{boss}\t{win}\n", "", pays + "\n", "below",
+                            won and won + "\n", "below")
+        if endless:
+            text.insert("end", "Endless\n", "head")
+            for wave, reward, after in endless:
+                text.insert("end", f"{wave}\t{reward}\t{after}\n", "wave")
+        text.insert("end", "\nTokens are for Easy, each step up pays 20 more (25 at Christmas). Times are at 1.5x speed.", "dim")
+        text.configure(state="disabled")
+        return page
+
+    def _log(self):
+        page, self.log_box = self._text(state="disabled")
+        self.log_box.tag_configure("who", foreground=ui.DIM, font=ui.font(12), spacing1=px(10))
+        return page
 
     def _help(self):
-        top = ctk.CTkToplevel(self)
-        top.title("How it works")
-        ctk.CTkLabel(top, text=HELP, justify="left").pack(padx=16, pady=16)
+        page, text = self._text()
+        for i, (head, *lines) in enumerate(HELP):
+            text.insert("end", head + "\n", ("head", "first") if not i else "head")
+            for line in lines:
+                if isinstance(line, tuple):
+                    text.insert("end", line[0] + "\n", "bold", line[1] + "\n", "")
+                else:
+                    text.insert("end", line + "\n")
+        text.configure(state="disabled")
+        return page
 
-    # ---- refresh
-    def _tick(self):
-        while not self.logq.empty():
-            who, msg = self.logq.get()
+    # ---- keeping up
+    def refresh(self):
+        """Shows what the runner is up to now."""
+        r, on = self.runner, self.controls
+        while not self.said.empty():
+            who, text = self.said.get()
+            self.last, self.last_at = f"{who}: {text}" if who else text, time.monotonic()
             self.log_box.configure(state="normal")
-            self.log_box.insert("end", f"{time.strftime('%H:%M:%S')} {who + ' ' if who else ''}{msg}\n")
-            self.log_box.see("end")
+            if self.logged != (who, time.strftime("%H:%M")):
+                self.logged = who, time.strftime("%H:%M")
+                self.log_box.insert("end", f"{self.logged[1]}  {who}\n", "who")
+            self.log_box.insert("end", text + "\n")
             self.log_box.configure(state="disabled")
-        r = self.runner
-        self.start_btn.configure(text="Stop (F1)" if r.running else "Start (F1)")
-        self.state_lbl.configure(text="running" if r.running else "stopped")
+            self.log_box.see("end")
+        self._say()
+        on["start"].set(text="Stop" if r.running else "Start", look="red" if r.running else "blue")
+        self.options.show(self.cfg)
+        for name in ("several", "all_windows"):
+            on[name].set(on=bool(self.cfg[name]))
+        on["several"].set(alarm=r.several is False)
         with r.lock:
             bots = dict(r.bots)
-        for hwnd in list(self.win_vars):
-            if hwnd not in bots:
-                self.win_vars.pop(hwnd)[1].destroy()
-        for hwnd, b in bots.items():
-            if hwnd not in self.win_vars:
-                v = tk.BooleanVar(value=hwnd in r.chosen)
-                cb = ctk.CTkCheckBox(self.win_box, text="", variable=v, command=self._chosen)
-                cb.pack(anchor="w", pady=1)
-                self.win_vars[hwnd] = (v, cb)
-            st = b.stats
-            units = len(b.match.units) if b.match else 0
-            self.win_vars[hwnd][1].configure(
-                text=f"{b.name}  {b.screen:<8}  units {units}  {st['wins']}W {st['losses']}L  "
-                     f"placed {st['placed']}  upgrades {st['upgrades']}")
-        self.marks_lbl.configure(text=f"night-pick clicks: {len(self.cfg['vote_steps'])}\n"
-                                      f"maps with marked spots: {len(self.cfg['maps'])}")
-        self.after(400, self._tick)
+        self._show_accounts(bots)
+        if self.page == "Account":
+            self._show_account(bots[self.account]) if self.account in bots else self.show("Home")
 
-    def _chosen(self):
-        self.runner.set_chosen([h for h, (v, _) in self.win_vars.items() if v.get()])
+    def _tick(self):
+        self.refresh()
+        self.after(300, self._tick)
 
     def _close(self):
         self.runner.stop_flag = True
@@ -174,23 +419,27 @@ class App(ctk.CTk):
 
 
 def selftest():
-    """--selftest: load everything, read every Roblox window once, write selftest.txt, exit (no window)."""
-    import sys
-    from looter import capture
+    """--selftest: load everything, read every Roblox window once, write selftest.txt and a picture of what it saw
+    in each, exit (no window)."""
     from looter.bot import classify
     from looter.vision import MoneyReader, Templates
     T, M, lines = Templates(), MoneyReader(), []
+    config.HOME.mkdir(parents=True, exist_ok=True)
     lines.append(f"templates {len(T.meta)}, glyphs {len(M.labels)}, nights file {(ASSETS.parent / 'data' / 'nights.json').exists()}")
-    for w in capture.roblox_windows():
-        img = capture.grab(w)
+    for w in system.roblox_windows():
+        img = system.grab(w)
         if img is not None:
             lines.append(f"{w.hwnd:x} {img.shape[1]}x{img.shape[0]} {classify(img, T)[0]} money {M.read(img)}")
+            cv2.imwrite(str(config.HOME / f"selftest_{w.hwnd:x}.png"), img)
+    missing = system.to_allow()
+    if missing:
+        lines.append(allow_line(missing))
     (config.HOME / "selftest.txt").write_text("\n".join(lines), encoding="utf-8")
     sys.exit(0)
 
 
 if __name__ == "__main__":
-    import sys
     if "--selftest" in sys.argv:
         selftest()
-    App().mainloop()
+    if not system.already_running(NAME):
+        App().mainloop()

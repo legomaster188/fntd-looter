@@ -1,101 +1,176 @@
 """The loop: watches every chosen Roblox window in the background and hands the mouse to one
 window at a time when it has something to do. Hotkeys: F1 start/stop, F6 mark, F7 clear."""
-import ctypes
+import copy
+import itertools
 import threading
 import time
+from collections import ChainMap
 
-from . import capture, config
+from . import config, system
+from .accounts import Names
 from .bot import Bot, same_map, MAP_MATCH
-from .inputs import Hands, cursor
+from .inputs import Hands
 
-u32 = ctypes.windll.user32
+LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 
 
 class Runner(threading.Thread):
     def __init__(self, cfg, log):
         super().__init__(daemon=True)
         self.cfg, self.log = cfg, log
-        self.bots = {}                 # hwnd -> Bot
-        self.chosen = set(cfg.get("windows") or [])
+        self.bots = {}                 # hwnd -> Bot, in the order they were found
+        self.chosen = set()            # the windows that play
         self.running = False
         self.stop_flag = False
         self.hands = Hands()
         self.lock = threading.Lock()
+        self.names = Names(lambda win: system.log_of(win))
         self.last_act = {}
-        self.found_at = 0.0
+        self.acting = None             # the window that has the mouse right now
+        self.several = None            # may several Roblox windows run? None: that is switched off
+        self.found_at = -100.0
+        self.glances = itertools.count()
 
     # ---- windows
     def refresh(self):
-        wins = {w.hwnd: w for w in capture.roblox_windows()}
+        """Looks which windows are open. The only window plays by itself; of several you pick, or they all do."""
+        self._free_the_lock()
+        wins = {w.hwnd: w for w in system.roblox_windows()}
         with self.lock:
             for hwnd in list(self.bots):
                 if hwnd not in wins:
-                    self.log(f"{hwnd:x}", "window closed")
-                    del self.bots[hwnd]
+                    self.log(self.bots.pop(hwnd).name, "window closed")
+                    self.chosen.discard(hwnd)
+                    self.names.forget(hwnd)
             for hwnd, w in wins.items():
                 if hwnd not in self.bots:
-                    self.bots[hwnd] = Bot(w, self.cfg, self.log)
-            if not self.chosen and len(wins) == 1:
-                self.chosen = set(wins)              # one window: just use it
+                    taken = {b.number for b in self.bots.values()}
+                    number = next(n for n in itertools.count(1) if n not in taken)
+                    self.bots[hwnd] = Bot(w, self.cfg, self.log, number)
+                    if len(wins) == 1 or self.cfg.get("all_windows"):
+                        self.chosen.add(hwnd)
+            for b in self.bots.values():
+                self._sign_in(b)
         self.found_at = time.monotonic()
 
-    def set_chosen(self, hwnds):
-        self.chosen = set(hwnds)
-        self.cfg["windows"] = []                      # hwnds change every launch: not kept
+    def _sign_in(self, b):
+        """Gives a window the name of its account, and what you chose for that account."""
+        name, hwnd = self.names.of(b.win), b.win.hwnd
+        if not name or name == b.name:
+            return
+        b.name, b.own = name, self.cfg["accounts"].setdefault(name, b.own)
+        self._settle(b)
+        plays = b.own.get("plays")
+        if plays:
+            self.chosen.add(hwnd)
+        elif plays is False and len(self.bots) > 1:
+            self.chosen.discard(hwnd)
+
+    def _settle(self, b):
+        """Its own settings if it has them, and the general ones for the rest."""
+        b.cfg = ChainMap(b.own if b.own.get("own") else {}, self.cfg)
+
+    def own(self, hwnd, on):
+        """Whether an account has settings of its own. They begin as a copy of the general ones, and switched off they
+        are kept for later."""
+        b = self.bots[hwnd]
+        if on:
+            for k in config.PER_ACCOUNT:
+                b.own.setdefault(k, copy.deepcopy(self.cfg[k]))
+        b.own["own"] = on
+        self._settle(b)
+        config.save(self.cfg)
+
+    def _free_the_lock(self):
+        """Roblox allows one window. Asked every few seconds, because every newly opened Roblox can take it again."""
+        on = self.cfg.get("several", True)
+        was, freed = self.several, system.several_windows(on)
+        self.several = freed if on else None
+        if self.several is False and was is not False:
+            self.log("", LOCKED)
+
+    def play(self, hwnd, on):
+        """Whether this window plays. Kept for its account."""
+        (self.chosen.add if on else self.chosen.discard)(hwnd)
+        if hwnd in self.bots:
+            self.bots[hwnd].own["plays"] = on
+            config.save(self.cfg)
+
+    def play_all(self, on):
+        """Every window plays, also the ones opened later. Switched off, those that play now go on."""
+        self.cfg["all_windows"] = on
+        if on:
+            with self.lock:
+                self.chosen |= set(self.bots)
+                for b in self.bots.values():
+                    b.own["plays"] = True
+        config.save(self.cfg)
 
     def toggle(self):
         self.running = not self.running
-        self.log("", "started" if self.running else "stopped")
+        self.log("", "stopped" if not self.running else "started" if self.chosen else
+                 "started, but no account is switched on")
 
     # ---- the loop
     def run(self):
         while not self.stop_flag:
-            now = time.monotonic()
-            if now - self.found_at > 5:
-                self.refresh()
-            with self.lock:
-                bots = [b for h, b in self.bots.items() if h in self.chosen]
-            for b in bots:
-                try:
-                    b.observe()
-                except Exception as ex:                # a window closing mid-grab
-                    self.log(b.name, f"look failed: {type(ex).__name__}: {ex}")
-            if self.running and not self.hands.user_active():
-                ready = [b for b in bots if b.wants_hands(time.monotonic())]
-                if ready:
-                    b = min(ready, key=lambda b: self.last_act.get(b.win.hwnd, 0))
-                    self.last_act[b.win.hwnd] = time.monotonic()
-                    try:
-                        b.act(self.hands, time.monotonic())
-                    except Exception as ex:
-                        self.log(b.name, f"step failed: {type(ex).__name__}: {ex}")
-                        b.next_at = time.monotonic() + 2
+            self.turn()
             time.sleep(0.15 if self.running else 0.5)
+
+    def turn(self):
+        """A look at every window, then the mouse for the one that has waited longest for it."""
+        if time.monotonic() - self.found_at > 5:
+            self.refresh()
+        with self.lock:
+            bots = list(self.bots.values())
+        playing = [b for b in bots if b.win.hwnd in self.chosen]
+        others = [b for b in bots if b.win.hwnd not in self.chosen]
+        if others:                                     # the rest only get a new picture, one window each round
+            playing.append(others[next(self.glances) % len(others)])
+        for b in playing:
+            try:
+                b.observe()
+            except Exception as ex:                    # a window closing mid-grab
+                self.log(b.name, f"look failed: {type(ex).__name__}: {ex}")
+        if not self.running or self.hands.user_active():
+            return
+        now = time.monotonic()
+        ready = [b for b in playing if b.win.hwnd in self.chosen and b.wants_hands(now)]
+        if not ready:
+            return
+        b = min(ready, key=lambda b: self.last_act.get(b.win.hwnd, 0))
+        self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
+        try:
+            b.act(self.hands, now)
+        except Exception as ex:
+            self.log(b.name, f"step failed: {type(ex).__name__}: {ex}")
+            b.next_at = time.monotonic() + 2
+        self.acting = None
 
     # ---- F6 / F7: marking
     def _fg_bot(self):
-        fg = u32.GetForegroundWindow()
+        fg = system.front()
         with self.lock:
             return self.bots.get(fg)
 
     def mark(self):
         b = self._fg_bot()
         if b is None or b.frame is None:
-            self.log("", "F6: click into a Roblox window first")
+            self.log("", "F6 marks a place in a Roblox window: click into one first")
             return
         x, y, w, h = b.win.client_rect()
-        cx, cy = cursor()
+        cx, cy = system.cursor()
         fx, fy = round((cx - x) / max(1, w), 4), round((cy - y) / max(1, h), 4)
         if not (0 <= fx <= 1 and 0 <= fy <= 1):
-            self.log(b.name, "F6: the cursor is outside the window")
+            self.log(b.name, "F6 marks where the cursor is, and it is outside this window")
             return
         if b.screen == "match" and b.match is not None:
             entry = self._map_entry(b, create=True)
             entry["spots"].append([fx, fy])
-            self.log(b.name, f"marked spot {len(entry['spots'])} for this map ({fx:.2f}, {fy:.2f})")
+            self.log(b.name, f"marked spot {len(entry['spots'])} for this map")
         else:
-            self.cfg["vote_steps"].append([fx, fy])
-            self.log(b.name, f"night pick click {len(self.cfg['vote_steps'])} recorded ({fx:.2f}, {fy:.2f})")
+            b.cfg["vote_steps"].append([fx, fy])
+            self.log(b.name, f"recorded click {len(b.cfg['vote_steps'])} for picking the night")
         config.save(self.cfg)
 
     def clear(self):
@@ -106,8 +181,9 @@ class Runner(threading.Thread):
                 self.cfg["maps"].remove(entry)
             self.log(b.name, "cleared the marked spots for this map")
         else:
-            self.cfg["vote_steps"] = []
-            self.log("", "cleared the recorded night pick clicks")
+            own = b is not None and b.own.get("own")
+            (b.own if own else self.cfg)["vote_steps"] = []
+            self.log(b.name if own else "", "cleared the recorded clicks for picking the night")
         config.save(self.cfg)
 
     def _map_entry(self, b, create):

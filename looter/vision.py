@@ -1,10 +1,11 @@
-"""What the macro sees: the money on the HUD, the game's buttons and screens, and whether a
+"""What the macro sees: the money and the wave on the HUD, the game's buttons and screens, and whether a
 placement preview is green or red. Everything works on a BGR frame of the window's client
 area at any size; positions come back in that frame's pixels.
 
 The game's UI scales with the window: at 1280x720 it is 1.0, at 800x600 about 0.62, so
 everything is searched at a few scales round min(w/1280, h/720)."""
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -128,6 +129,50 @@ class MoneyReader:
         return int(digits) if digits else None
 
 
+# ---------------------------------------------------------------- wave (Wave 4/15, or Wave 133/∞ on Endless)
+
+def white_text(img):
+    """Mask of the HUD's white pixel font. Its black edge keeps the letters apart from what is behind them."""
+    return (img.min(axis=2) > 200).astype(np.uint8)
+
+
+class WaveReader(MoneyReader):
+    """Reads the wave counter over the base bar, glyph by glyph like the money (assets/wave_glyphs.json)."""
+
+    def __init__(self, path=ASSETS / "wave_glyphs.json"):
+        super().__init__(path)
+
+    @staticmethod
+    def lines(mask, s):
+        """Every run of blobs that could be the counter: a tall first letter, then what stands level with it."""
+        n, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        boxes = sorted(tuple(int(v) for v in r) for r in stats[1:n] if 5 * s <= r[3] <= 40 * s and r[4] >= 12 * s * s)
+        for x, y, w, h, _ in boxes:
+            if not 0.7 * h <= w <= 1.4 * h:
+                continue
+            line, slack = [(x, y, w, h)], 0.15 * h
+            for bx, by, bw, bh, _ in boxes:
+                if bx <= x or by < y - slack or by + bh > y + h + slack:
+                    continue
+                if bx - (line[-1][0] + line[-1][2]) > 2 * h:
+                    break
+                line.append((bx, by, bw, bh))
+            if len(line) >= 7:                       # W a v e 1 / 1
+                yield line
+
+    def read(self, img):
+        """(wave, waves this night has); None in place of the second is Endless. None when no counter is on screen."""
+        h, w = img.shape[:2]
+        mask = white_text(img[:int(0.25 * h), int(0.3 * w):int(0.7 * w)])
+        for line in self.lines(mask, ui_scale(img)):
+            glyphs = [self.classify(mask, box) for box in line]
+            text = "".join(c if d <= 0.35 else "?" for c, d in glyphs)
+            got = re.match(r"Wave(\d{1,3})/(\d{1,2}|∞)(?!\d)", text)
+            if got:
+                return int(got[1]), None if got[2] == "∞" else int(got[2])
+        return None
+
+
 # ---------------------------------------------------------------- buttons and screens
 
 @dataclass
@@ -171,21 +216,45 @@ class Templates:
         x0, y0 = int(region[0] * w), int(region[1] * h)
         x1, y1 = int(region[2] * w), int(region[3] * h)
         gray = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        base = ui_scale(img)
-        best = None
-        for f in (1.0, 0.92, 1.08, 0.85, 1.16, 0.78, 1.25):
-            s = base * f
+        base, shrunk = ui_scale(img), 1.0
+        if base > 1.05:                              # a big window: nothing is lost by looking at it smaller
+            gray, shrunk, base = cv2.resize(gray, None, fx=1 / base, fy=1 / base, interpolation=cv2.INTER_AREA), base, 1.0
+        found = self._look(gray, tpl, base, threshold)
+        if found is None or found[0] < threshold:
+            return None
+        score, (x, y), tw, th = found
+        return Hit(x0 + int(x * shrunk), y0 + int(y * shrunk), int(tw * shrunk), int(th * shrunk), float(score))
+
+    @staticmethod
+    def _look(gray, tpl, base, threshold):
+        """(score, place, width, height) of the best match at any of a few sizes. Most templates aren't on screen most
+        of the time, so a quick look at half the size comes first and only what is promising gets a proper one."""
+        def match(image, s):
             tw, th = max(4, int(tpl.shape[1] * s)), max(4, int(tpl.shape[0] * s))
-            if tw >= gray.shape[1] or th >= gray.shape[0]:
-                continue
+            if tw >= image.shape[1] or th >= image.shape[0]:
+                return None
             t = cv2.resize(tpl, (tw, th), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
-            res = cv2.matchTemplate(gray, t, cv2.TM_CCOEFF_NORMED)
-            _, score, _, loc = cv2.minMaxLoc(res)
-            if best is None or score > best.score:
-                best = Hit(x0 + loc[0], y0 + loc[1], tw, th, float(score))
-            if score >= 0.95:
-                break
-        return best if best and best.score >= threshold else None
+            _, score, _, at = cv2.minMaxLoc(cv2.matchTemplate(image, t, cv2.TM_CCOEFF_NORMED))
+            return score, at, tw, th
+
+        sizes = [base * f for f in (1.0, 0.92, 1.08, 0.85, 1.16, 0.78, 1.25)]
+        if base < 0.8:                               # a small window: quick anyway, and half of it is too little to go by
+            return max((m for m in (match(gray, s) for s in sizes) if m), default=None, key=lambda m: m[0])
+        half = cv2.resize(gray, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        quick = []
+        for s in sizes:
+            m = match(half, s / 2)
+            if m and m[0] >= threshold - 0.35:
+                quick.append((m[0], s, m[1]))
+                if m[0] >= 0.95:
+                    break
+        best = None
+        for _, s, (x, y) in sorted(quick, reverse=True)[:3]:
+            x, y = max(0, 2 * x - 8), max(0, 2 * y - 8)
+            m = match(gray[y:y + int(tpl.shape[0] * s) + 18, x:x + int(tpl.shape[1] * s) + 18], s)
+            if m and (best is None or m[0] > best[0]):
+                best = m[0], (x + m[1][0], y + m[1][1]), m[2], m[3]
+        return best
 
 
 # ---------------------------------------------------------------- the placement preview
@@ -206,6 +275,54 @@ def preview_verdict(before, after, cx, cy, radius):
         return "green"
     if dr > 6 and dr > dg + 4:
         return "red"
+    return None
+
+
+# ---------------------------------------------------------------- the card of a clicked unit
+
+def _outlines(mask, slack):
+    """(x, y, w, h) of the button-shaped outlines in a mask. Letters on a button can cut its edge: up to `slack`
+    pixels of that are bridged."""
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, slack), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    w, h = stats[:, 2], stats[:, 3]
+    shaped = (w >= 10) & (h >= 4) & (w >= 1.8 * h) & (w <= 5.5 * h)
+    shaped[0] = False                                # the background
+    return [tuple(int(v) for v in row[:4]) for row in stats[shaped]]
+
+
+def _mostly(one, others, low, high):
+    """Mask of the pixels where one colour channel is between low and high and at least twice each of the others."""
+    mask = cv2.inRange(one, low, high)
+    for other in others:
+        mask &= cv2.compare(one, cv2.add(other, other), cv2.CMP_GT)
+    return mask
+
+
+def sell_button(img):
+    """The middle of the Sell button on an open unit card (x, y), or None when no card is open. The card has three
+    outlined buttons side by side, all the same size: green to upgrade, blue for the target, red to sell."""
+    b, g, r = cv2.split(img)
+    slack = max(3, img.shape[1] // 180)
+
+    def beside(one, others):
+        """The outline right of this one, level with it and just as big."""
+        x, y, w, h = one
+        for ox, oy, ow, oh in others:
+            if abs(oy - y) <= 0.3 * h + 1 and abs(oh - h) <= 0.3 * h + 1 and abs(ow - w) <= 0.2 * w + 1 and -2 <= ox - (x + w) <= 0.25 * w:
+                return ox, oy, ow, oh
+        return None
+
+    green = _outlines(_mostly(g, (r, b), 34, 110), slack)
+    if not green:
+        return None
+    teal = _mostly(b, (r,), 34, 120) & cv2.compare(cv2.add(g, g), b, cv2.CMP_GT) & cv2.compare(b, g, cv2.CMP_GT)
+    blue, red = _outlines(teal, slack), _outlines(_mostly(r, (g, b), 34, 110), slack)
+    for one in green:
+        target = beside(one, blue)
+        sell = target and beside(target, red)
+        if sell:
+            return sell[0] + sell[2] // 2, sell[1] + sell[3] // 2
     return None
 
 

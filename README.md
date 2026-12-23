@@ -3,42 +3,84 @@
 A screen-reading macro for **Five Nights TD Legacy** (Roblox). It only looks at the Roblox window
 and uses the mouse and keyboard like a player: no memory reading, no injected scripts.
 
+<img src="docs/sidebar.png" alt="The sidebar with three accounts, and the settings of one of them" width="516">
+
+## Download
+
+| | |
+|---|---|
+| **Windows** | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe), or a [single exe](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2.exe) that runs without installing |
+| **Mac** (macOS 14 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Mac-Intel.zip) |
+
+It isn't signed, so your computer asks once before it runs:
+
+- **Windows** says "Windows protected your PC". Click **More info**, then **Run anyway**.
+- **Mac**: unzip it, move the app to Applications and open it. macOS refuses the first time: go to System Settings >
+  Privacy & Security, scroll down and click **Open Anyway**. The app then asks for **Screen Recording** and
+  **Accessibility** in the same place. Switch it on under both, quit it and open it again.
+
 ## Use
 
-1. `pip install -r requirements.txt`, then `python app.py` (Windows). `python tools/build_exe.py` makes an exe.
-2. In Roblox, walk into an elevator and pick a night yourself.
-3. Tick your Roblox window in the list (one window is ticked for you) and press **F1**.
+1. Open the game. Each Roblox window shows up in the sidebar with the name of its account.
+2. Switch on the accounts that should play. If there is only one, it is on already.
+3. Walk into an elevator, pick a night or Endless, and press **F1** (hold **fn** on a Mac).
 
 It then, every match:
 - closes Roblox's "Join Event" pop-up and turns on 1.5x speed
-- watches where enemies walk, then places units (keys 1-6) on the free spots nearest that path,
-  only clicking where the unit's range preview turns green
-- after 6 units, takes turns placing and upgrading (click the unit, E, Q)
+- watches where enemies walk, then places units on the free spots nearest that path, only clicking where the unit's
+  range preview turns green
+- after 6 units, takes turns placing and upgrading, until every unit is at level 4
 - presses **Play Again? YES** at the end, wins or losses
 
-Your mouse wins: move it and the macro waits 5 seconds. It never sells (X), never presses
-Back To Lobby or Notify Me.
+**Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (you can change it) it sells
+every unit, the run ends and the next one starts. It never sells at any other time, and never presses Back To Lobby or
+Notify Me.
+
+Your mouse wins: move it and the macro waits 5 seconds.
+
+## Several accounts
+
+- Roblox allows one window at a time. The app lifts that (the switch **Several Roblox windows** in Settings), so you
+  can open one for each account. If a second window still won't open, close every Roblox window and its icon near the
+  clock, then open them again. Roblox doesn't support this, so it is at your own risk.
+- Click an account's name to give it settings of its own: which slots, upgrades, speed, the Endless wave and the
+  recorded clicks. It remembers them, and whether the account plays.
+- The names come from the log file Roblox keeps for each window. They stay on your computer. A window without such a file
+  is called Account 1, 2 and so on.
+- The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
+  them.
 
 ## Keys
+
+On a Mac, hold fn with these.
 
 | key | does |
 |---|---|
 | F1 | start / stop |
 | F6 | in a match: mark the spot under the cursor for this map (used before the automatic ones) |
-| F6 | on the night-pick screens: record your clicks once (game tile, night, difficulty, play). After a Play Again it repeats them; without them the vote screen waits for you or its own timer |
-| F7 | clear what F6 recorded on that screen |
+| F6 | while picking a night: record this click (game tile, night, difficulty, play). After Play Again it repeats your clicks; without them it waits for you |
+| F7 | forget what F6 recorded on that screen |
 
-## Notes
+## Good to know
 
-- Status: the screen reading is tested on real game frames, but it has not played a full live match yet.
-- Several Roblox windows work: tick them all; it watches them in the background and takes the mouse
-  for one window at a time.
-- In the lobby it does nothing (walking to an elevator is up to you).
-- The night guide shows each night's measured win time, tokens per hour and the unit setups that
-  won it.
+- The screen reading is tested on real pictures of the game, but it has **not played a full live match yet**. The Mac
+  app was tried on a real Mac only with a stand-in for Roblox.
+- In the lobby it does nothing: walking to an elevator is up to you.
+- Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
+- Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.
 - Using macros can break a game's rules; use it on your own account at your own risk.
 
-## For developers
+If something is off, run it with `--selftest`: it writes what it sees to `selftest.txt` and a picture into that folder.
 
-`python -m pytest tests` (81 checks on real game frames), `python tools/build_glyphs.py` (money
-font), `python tools/build_exe.py` (the exe).
+## From source
+
+Windows: `pip install -r requirements.txt`, then `python app.py`. Mac, also older ones (macOS 12 or newer): paste this
+line into Terminal. It puts everything in one folder, `FNTD Looter 2`, in your home folder.
+
+```
+curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.sh | sh
+```
+
+`python -m pytest tests` runs the tests, most of them on real game frames. `python tools/build.py` makes the downloads.
+`looter/windows.py` and `looter/mac.py` are the only files that talk to the system. `python tools/mac_check.py` runs the
+whole app on a Mac against a stand-in for Roblox.

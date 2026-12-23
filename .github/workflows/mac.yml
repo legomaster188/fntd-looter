@@ -1,0 +1,42 @@
+name: Mac
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      RUN: .mac/uv run --no-project --managed-python --python 3.13 --no-build --with-requirements requirements.txt --with pytest python
+      APP: build/folder/FNTD Looter 2.app
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -fsSL https://astral.sh/uv/0.14.0/install.sh | UV_UNMANAGED_INSTALL="$PWD/.mac" sh
+      - run: $RUN -m pytest -q tests
+      - run: $RUN tools/mac_check.py
+      - if: always()
+        run: $RUN tools/mac_check.py full
+      - if: always()
+        run: $RUN tools/build.py
+      - if: always()
+        run: $RUN tools/mac_check.py "$APP"
+      - if: always()
+        run: sh mac.sh --selftest && cat "$HOME/FNTD Looter 2/selftest.txt"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            dist
+            mac-check
+            !mac-check/*/pictures
+      - if: github.ref_type == 'tag' && matrix.os != 'macos-26'       # one for each kind of chip
+        run: gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

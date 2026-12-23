@@ -1,0 +1,366 @@
+"""Everything that talks to Windows: finding the Roblox windows and taking their picture, letting several
+of them run, the mouse, the keys and the F keys. mac.py has the same functions for a Mac.
+
+Pictures come from PrintWindow, so a window can be watched while it sits behind other windows.
+Input is SendInput, the way Roblox wants it: the window in front, the cursor really moved there,
+keys as scan codes."""
+import ctypes
+import os
+import re
+import time
+from ctypes import wintypes as wt
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+u32 = ctypes.windll.user32
+g32 = ctypes.windll.gdi32
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kbase = ctypes.WinDLL("kernelbase")
+nt = ctypes.WinDLL("ntdll")
+try:
+    u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))   # per-monitor v2: real pixels
+except Exception:
+    pass
+
+PW_RENDERFULLCONTENT = 2
+ROBLOX = "robloxplayerbeta.exe"
+LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
+
+# handles are pointer sized: declare them, or ctypes cuts them to 32 bits
+_vp = ctypes.c_void_p
+for fn, res, args in (
+    (u32.GetDC, _vp, [wt.HWND]),
+    (u32.ReleaseDC, ctypes.c_int, [wt.HWND, _vp]),
+    (u32.PrintWindow, wt.BOOL, [wt.HWND, _vp, wt.UINT]),
+    (g32.CreateCompatibleDC, _vp, [_vp]),
+    (g32.CreateCompatibleBitmap, _vp, [_vp, ctypes.c_int, ctypes.c_int]),
+    (g32.SelectObject, _vp, [_vp, _vp]),
+    (g32.DeleteObject, wt.BOOL, [_vp]),
+    (g32.DeleteDC, wt.BOOL, [_vp]),
+    (g32.GetDIBits, ctypes.c_int, [_vp, _vp, wt.UINT, wt.UINT, _vp, _vp, wt.UINT]),
+    (k32.OpenProcess, _vp, [wt.DWORD, wt.BOOL, wt.DWORD]),
+    (k32.CloseHandle, wt.BOOL, [_vp]),
+    (k32.QueryFullProcessImageNameW, wt.BOOL, [_vp, wt.DWORD, wt.LPWSTR, _vp]),
+    (k32.K32EnumProcesses, wt.BOOL, [_vp, wt.DWORD, _vp]),
+    (k32.CreateMutexW, _vp, [_vp, wt.BOOL, wt.LPCWSTR]),
+    (k32.OpenEventW, _vp, [wt.DWORD, wt.BOOL, wt.LPCWSTR]),
+    (k32.GetCurrentProcess, _vp, []),
+    (k32.DuplicateHandle, wt.BOOL, [_vp, _vp, _vp, _vp, wt.DWORD, wt.BOOL, wt.DWORD]),
+    (kbase.CompareObjectHandles, wt.BOOL, [_vp, _vp]),
+    (nt.NtQuerySystemInformation, ctypes.c_ulong, [ctypes.c_int, _vp, wt.ULONG, _vp]),
+):
+    fn.restype, fn.argtypes = res, args
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG),
+                ("biPlanes", wt.WORD), ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
+                ("biSizeImage", wt.DWORD), ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG),
+                ("biClrUsed", wt.DWORD), ("biClrImportant", wt.DWORD)]
+
+
+@dataclass
+class Window:
+    hwnd: int
+    pid: int
+    title: str
+
+    def alive(self) -> bool:
+        return bool(u32.IsWindow(self.hwnd))
+
+    def client_rect(self):
+        """(x, y, w, h) of the client area in screen pixels."""
+        r = wt.RECT()
+        u32.GetClientRect(self.hwnd, ctypes.byref(r))
+        p = wt.POINT(0, 0)
+        u32.ClientToScreen(self.hwnd, ctypes.byref(p))
+        return p.x, p.y, r.right, r.bottom
+
+    def minimized(self) -> bool:
+        return bool(u32.IsIconic(self.hwnd))
+
+
+def roblox_windows():
+    """Every visible Roblox player window, in z-order."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def cb(hwnd, _):
+        if not u32.IsWindowVisible(hwnd):
+            return True
+        n = u32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u32.GetWindowTextW(hwnd, buf, n + 1)
+        cls = ctypes.create_unicode_buffer(64)
+        u32.GetClassNameW(hwnd, cls, 64)
+        if buf.value == "Roblox" and cls.value != "ApplicationFrameWindow":
+            pid = wt.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if _exe(pid.value) == ROBLOX:
+                found.append(Window(hwnd, pid.value, buf.value))
+        return True
+
+    u32.EnumWindows(cb, 0)
+    return found
+
+
+def _exe(pid):
+    """The file name of a running program, in small letters."""
+    h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(520)
+        size = wt.DWORD(520)
+        k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
+        return os.path.basename(buf.value).lower()
+    finally:
+        k32.CloseHandle(h)
+
+
+def grab(win: Window):
+    """The window's client area as a BGR array, or None (minimized, gone, or a black frame)."""
+    if not win.alive() or win.minimized():
+        return None
+    r = wt.RECT()
+    u32.GetClientRect(win.hwnd, ctypes.byref(r))
+    w, h = r.right, r.bottom
+    if w < 100 or h < 100:
+        return None
+    wdc = u32.GetDC(win.hwnd)
+    mdc = g32.CreateCompatibleDC(wdc)
+    bmp = g32.CreateCompatibleBitmap(wdc, w, h)
+    old = g32.SelectObject(mdc, bmp)
+    try:
+        # flag 1 = client area only, 2 = render DirectX content too
+        if not u32.PrintWindow(win.hwnd, mdc, 1 | PW_RENDERFULLCONTENT):
+            return None
+        bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        buf = (ctypes.c_ubyte * (w * h * 4))()
+        g32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0)
+        img = np.frombuffer(buf, np.uint8).reshape(h, w, 4)[:, :, :3].copy()
+    finally:
+        g32.SelectObject(mdc, old)
+        g32.DeleteObject(bmp)
+        g32.DeleteDC(mdc)
+        u32.ReleaseDC(win.hwnd, wdc)
+    if img.max() < 8:          # a black frame: the window isn't drawing
+        return None
+    return img
+
+
+_wrote = {}                                          # log file -> the thread that wrote its first line
+
+
+def log_of(win):
+    """The log file Roblox writes for this window, or None. Its first line is from the thread that made the window."""
+    thread, found = u32.GetWindowThreadProcessId(win.hwnd, None), None
+    for path in LOGS.glob("*_Player_*.log"):
+        try:
+            if path.name not in _wrote:
+                with open(path, "rb") as f:
+                    first = re.search(rb"(?m)^\d{4}-\d\d-\d\dT[^,\n]*,[^,\n]*,([0-9a-f]+),", f.read(8192))
+                if first is None:                    # just begun
+                    continue
+                _wrote[path.name] = int(first[1], 16)
+            if _wrote[path.name] == thread:          # numbers come back once a thread is gone: the newest log is it
+                found = max(found or path, path, key=lambda p: p.stat().st_mtime)
+        except OSError:
+            continue
+    return found
+
+
+def work_area():
+    """(left, top, right, bottom) of the main screen without the taskbar."""
+    r = wt.RECT()
+    u32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)
+    return r.left, r.top, r.right, r.bottom
+
+
+def front():
+    """The window in front."""
+    return u32.GetForegroundWindow()
+
+
+# ---------------------------------------------------------------- several Roblox windows
+
+ONE_WINDOW = "ROBLOX_singletonEvent"                 # the first Roblox makes an event with this name; the next one
+_held = None                                         # finds it there, and one of the two closes
+
+_ROW = np.dtype([("object", "u8"), ("pid", "u8"), ("handle", "u8"), ("access", "u4"), ("trace", "u2"),
+                 ("kind", "u2"), ("flags", "u4"), ("spare", "u4")])
+
+
+def several_windows(on):
+    """Lets any number of Roblox windows run, one per account. True while it does.
+
+    With a mutex of ours under the event's name, Roblox can't make its event and every window runs on its own.
+    A Roblox that was open first has the event already, so that gets closed. Ours lasts until this app closes."""
+    global _held
+    if not on:
+        if _held:
+            k32.CloseHandle(_held)
+        _held = None
+        return False
+    if not _held:
+        _held = k32.CreateMutexW(None, False, ONE_WINDOW)
+    if not _held:
+        _close_event()
+        _held = k32.CreateMutexW(None, False, ONE_WINDOW)
+    return bool(_held)
+
+
+def _close_event():
+    """Closes the event in every open Roblox. It is the one that is the same thing as our own handle to it."""
+    ours = k32.OpenEventW(0x100000, False, ONE_WINDOW)       # SYNCHRONIZE
+    if not ours:
+        return
+    rows = _all_handles()
+    kind = rows["kind"][(rows["pid"] == os.getpid()) & (rows["handle"] == ours)]
+    for pid in _roblox_processes():
+        process = k32.OpenProcess(0x40, False, pid)          # PROCESS_DUP_HANDLE
+        if not process:
+            continue
+        for handle in rows["handle"][(rows["pid"] == pid) & np.isin(rows["kind"], kind)].tolist():
+            copy = _vp()
+            if k32.DuplicateHandle(process, handle, k32.GetCurrentProcess(), ctypes.byref(copy), 0, False, 2):
+                same = kbase.CompareObjectHandles(copy, ours)
+                k32.CloseHandle(copy)
+                if same:
+                    k32.DuplicateHandle(process, handle, None, None, 0, False, 1)      # DUPLICATE_CLOSE_SOURCE
+        k32.CloseHandle(process)
+    k32.CloseHandle(ours)
+
+
+def _all_handles():
+    """Every handle open on this computer: which program has it, its number there, and what kind of thing it is."""
+    size, need = 1 << 24, wt.ULONG()
+    while True:
+        memory = ctypes.create_string_buffer(size)
+        status = nt.NtQuerySystemInformation(64, memory, size, ctypes.byref(need))     # SystemExtendedHandleInformation
+        if status != 0xC0000004:                             # STATUS_INFO_LENGTH_MISMATCH: the list didn't fit
+            break
+        size = need.value + (1 << 20)
+    count = int(np.frombuffer(memory, "u8", 1)[0]) if status == 0 else 0
+    return np.frombuffer(memory, _ROW, count, 16)
+
+
+def _roblox_processes():
+    """Every running Roblox, also the one without a window that sits next to the clock."""
+    pids, size = (wt.DWORD * 8192)(), wt.DWORD()
+    k32.K32EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(size))
+    return [pid for pid in pids[:size.value // 4] if _exe(pid) == ROBLOX]
+
+
+# ---------------------------------------------------------------- mouse and keys
+
+# keys the macro may press. X (sell) is deliberately missing.
+SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0x12, "Q": 0x10}
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD),
+                ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD), ("time", wt.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _U(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [("type", wt.DWORD), ("u", _U)]
+
+
+u32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+MOVE, LDOWN, LUP, ABSOLUTE, VDESK = 0x1, 0x2, 0x4, 0x8000, 0x4000
+K_SCAN, K_UP = 0x8, 0x2
+
+
+def _send(*items):
+    arr = (INPUT * len(items))(*items)
+    u32.SendInput(len(items), arr, ctypes.sizeof(INPUT))
+
+
+def _mouse(flags, dx=0, dy=0):
+    return INPUT(0, _U(mi=MOUSEINPUT(dx, dy, 0, flags, 0, 0)))
+
+
+def cursor():
+    p = wt.POINT()
+    u32.GetCursorPos(ctypes.byref(p))
+    return p.x, p.y
+
+
+def focus(hwnd) -> bool:
+    """Bring the window in front. Windows only lets a background program do this right after
+    a key event, so an Alt tap goes first (the classic workaround)."""
+    if u32.GetForegroundWindow() == hwnd:
+        return True
+    if u32.IsIconic(hwnd):
+        u32.ShowWindow(hwnd, 9)                      # SW_RESTORE
+    _send(INPUT(1, _U(ki=KEYBDINPUT(0x12, 0, 0, 0, 0))), INPUT(1, _U(ki=KEYBDINPUT(0x12, 0, K_UP, 0, 0))))
+    u32.SetForegroundWindow(hwnd)
+    for _ in range(20):
+        if u32.GetForegroundWindow() == hwnd:
+            time.sleep(0.15)                         # let Roblox take the focus before input
+            return True
+        time.sleep(0.03)
+    return False
+
+
+def move(x, y):
+    """The cursor to a spot in screen pixels."""
+    vx, vy = u32.GetSystemMetrics(76), u32.GetSystemMetrics(77)
+    vw, vh = u32.GetSystemMetrics(78), u32.GetSystemMetrics(79)
+    ax = int((x - vx) * 65535 / max(1, vw - 1))
+    ay = int((y - vy) * 65535 / max(1, vh - 1))
+    _send(_mouse(MOVE | ABSOLUTE | VDESK, ax, ay))
+    time.sleep(0.02)
+    _send(_mouse(MOVE, 1, 0))                        # a relative nudge: Roblox updates hover on a real move
+    time.sleep(0.02)
+    _send(_mouse(MOVE, -1, 0))
+
+
+def button(down):
+    """The left mouse button, down or up."""
+    _send(_mouse(LDOWN if down else LUP))
+
+
+def key(name, down):
+    """A key, down or up. KeyError for anything not allowed (X)."""
+    _send(INPUT(1, _U(ki=KEYBDINPUT(0, SCAN[name], K_SCAN if down else K_SCAN | K_UP, 0, 0))))
+
+
+# ---------------------------------------------------------------- the app
+
+def hotkeys(actions):
+    """F keys that work in every program: {"f1": function, ...}."""
+    import keyboard
+    for name, action in actions.items():
+        keyboard.add_hotkey(name, action)
+
+
+def to_allow():
+    """Permissions the person still has to give (none on Windows)."""
+    return []
+
+
+# ---------------------------------------------------------------- the app itself
+
+def already_running(name) -> bool:
+    """True if a copy of the app is open. Then its window comes to the front."""
+    k32.CreateMutexW(None, False, name)                  # kept until the app ends
+    if ctypes.get_last_error() != 183:
+        return False
+    window = u32.FindWindowW(None, name)
+    if window:
+        u32.ShowWindow(window, 9)
+        u32.SetForegroundWindow(window)
+    return True

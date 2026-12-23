@@ -1,4 +1,5 @@
 """Vision checks on real FNTD Legacy frames (tests/frames, tests/money). Run: python -m pytest tests"""
+import json
 import sys
 from pathlib import Path
 
@@ -8,11 +9,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from looter.vision import MoneyReader, PathHeat, _glyph_boxes, _lines, green_text, preview_verdict  # noqa: E402
+from looter.vision import (MoneyReader, PathHeat, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
+                           preview_verdict, sell_button)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
-reader = MoneyReader()
+SCREENS = ROOT / "tests" / "screens"
+WAVES = json.loads((ROOT / "tests" / "frames" / "waves.json").read_text(encoding="utf-8"))      # read by eye
+reader, waves = MoneyReader(), WaveReader()
 
 
 def _read_crop(path):
@@ -47,6 +51,63 @@ def test_money_small_window():
 
 def test_money_none_on_black():
     assert reader.read(np.zeros((720, 1280, 3), np.uint8)) is None
+
+
+def _counter(text):
+    wave, total = text.split("/")
+    return int(wave), None if total == "∞" else int(total)
+
+
+@pytest.mark.parametrize("path", FRAMES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("width", [None, 960, 1600, 2560], ids=lambda w: f"{w or 'own'} wide")
+def test_wave_counter(path, width):
+    img = cv2.imread(str(path))
+    if width:
+        k = width / img.shape[1]
+        img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
+    assert waves.read(img) == _counter(WAVES[path.stem.split("_")[1]])
+
+
+def test_wave_counter_on_a_night():
+    assert waves.read(cv2.imread(str(SCREENS / "match_night_15x.jpg"))) == (4, 15)
+    assert waves.read(cv2.imread(str(SCREENS / "match_night_1x.jpg"))) == (0, 15)
+
+
+@pytest.mark.parametrize("path", [p for p in sorted(SCREENS.glob("*.jpg")) if "night" not in p.stem], ids=lambda p: p.stem)
+def test_no_wave_counter_on_other_screens(path):
+    assert waves.read(cv2.imread(str(path))) is None
+
+
+CARDS = {"17609d4": (911, 205), "950882": (916, 205), "1cd053a": (845, 161), "2dd06fa": (446, 158),       # by eye
+         "2770a74": (1089, 176), "1c90a22": (1039, 203), "2f70978": (1012, 230), "6b09e8": (1090, 206)}
+
+
+@pytest.mark.parametrize("path", FRAMES, ids=lambda p: p.stem)
+def test_sell_button_of_an_open_unit_card(path):
+    """Eight of the saved frames have a unit's card open."""
+    got, want = sell_button(cv2.imread(str(path))), CARDS.get(path.stem.split("_")[1])
+    if want is None:
+        assert got is None
+    else:
+        assert abs(got[0] - want[0]) <= 3 and abs(got[1] - want[1]) <= 2
+
+
+@pytest.mark.parametrize("path", sorted(SCREENS.glob("*.jpg")), ids=lambda p: p.stem)
+def test_no_sell_button_on_other_screens(path):
+    assert sell_button(cv2.imread(str(path))) is None
+
+
+@pytest.mark.parametrize("size", [0.75, 1.5, 3])
+@pytest.mark.parametrize("name", sorted(set(CARDS) - {"2dd06fa"}))
+def test_sell_button_at_other_sizes(name, size):
+    """The card is bigger the closer the camera is."""
+    x, y = CARDS[name]
+    img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))[y - 40:y + 10, x - 75:x + 25]
+    scene = np.full((720, 1280, 3), 70, np.uint8)
+    card = cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_LINEAR)
+    scene[100:100 + card.shape[0], 300:300 + card.shape[1]] = card
+    x, y = sell_button(scene)
+    assert abs(x - (300 + 75 * size)) <= 3 * size and abs(y - (100 + 40 * size)) <= 2 * size
 
 
 def test_preview_verdict_tints():

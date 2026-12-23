@@ -1,0 +1,337 @@
+"""The window and the app's own helpers. The window is made for real but never shown."""
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import app  # noqa: E402
+from looter import bot as botmod, config, runner as runmod  # noqa: E402
+
+FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
+
+
+# ---------------------------------------------------------------- helpers without a window
+
+def test_says_what_the_mac_still_has_to_allow():
+    line = app.allow_line(["Screen Recording", "Accessibility"])
+    assert "Privacy & Security > Screen Recording and Accessibility" in line and "Terminal" in line
+
+
+def test_the_mac_app_is_what_has_to_be_allowed_when_it_runs_as_an_app(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    line = app.allow_line(["Accessibility"])
+    assert "FNTD Looter 2" in line and "Terminal" not in line
+
+
+def test_selftest_writes_what_it_sees(tmp_path, monkeypatch):
+    home = tmp_path / "not there yet"
+    monkeypatch.setattr(app.config, "HOME", home)
+    monkeypatch.setattr(app.system, "roblox_windows", lambda: [SimpleNamespace(hwnd=0xAB)])
+    monkeypatch.setattr(app.system, "grab", lambda win: FRAME)
+    monkeypatch.setattr(app.system, "to_allow", lambda: ["Accessibility"])
+    with pytest.raises(SystemExit):
+        app.selftest()
+    text = (home / "selftest.txt").read_text(encoding="utf-8")
+    assert "ab 1280x720 match money 2347" in text and "Accessibility" in text
+    assert np.array_equal(cv2.imread(str(home / "selftest_ab.png")), FRAME)
+
+
+def watched(**stats):
+    b = SimpleNamespace(state=lambda: "Wave 4 of 15", match=SimpleNamespace(units=[0] * 6),
+                        stats={"wins": 0, "losses": 0, "runs": 0, "best_wave": 0, "placed": 0, "upgrades": 0, "sold": 0})
+    b.stats.update(stats)
+    return b
+
+
+@pytest.mark.parametrize("stats,row,page", [
+    ({}, "Wave 4 of 15", ["Wave 4 of 15", "6 units placed"]),
+    ({"wins": 3, "losses": 1}, "Wave 4 of 15, 3 won", ["Wave 4 of 15", "6 units placed", "3 won, 1 lost"]),
+    ({"runs": 1, "best_wave": 150}, "Wave 4 of 15, best 150", ["Wave 4 of 15", "6 units placed", "1 run, best wave 150"]),
+])
+def test_says_what_an_account_is_doing(stats, row, page):
+    assert app.doing(watched(**stats)) == row
+    assert app.details(watched(**stats)).split("\n") == page
+
+
+def test_night_guide():
+    data = json.loads((ROOT / "data" / "nights.json").read_text(encoding="utf-8"))
+    games, endless = app.guide(data)
+    assert [name for name, _ in games] == ["Game 1", "Game 2", "Christmas game 1", "Christmas game 2"]
+    assert games[0][1][0] == ("1", "Mangled Bonnie", "4.0 min", "100 tokens, 1,300 an hour", "3 Withered Foxy, 8 Freddy")
+    assert games[1][1][2] == ("3", "Dreadful Chica", "6.0 min", "170 tokens", "")          # no setup on record
+    assert games[2][1][0] == ("1", "Giant Present Boy", "", "150 tokens", "")               # nor a time
+    assert ("60", "Random Present", "17 min") in endless and len(endless) == 12
+    assert ("100", "Endo Present (game 2: Puppet)", "25 min") in endless
+
+
+# ---------------------------------------------------------------- the window
+
+class Win:
+    def __init__(self, hwnd):
+        self.hwnd = hwnd
+
+    def client_rect(self):
+        return 0, 0, 1280, 720
+
+    def minimized(self):
+        return False
+
+
+@pytest.fixture
+def desk(monkeypatch, tmp_path):
+    """The real window with made-up Roblox windows, never shown. desk.open: which are open."""
+    d = SimpleNamespace(open=[], free=True, hotkeys={}, logs={})
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    for name, stand_in in (("roblox_windows", lambda: [Win(h) for h in d.open]), ("grab", lambda win: FRAME),
+                           ("hotkeys", d.hotkeys.update), ("log_of", lambda win: d.logs.get(win.hwnd)), ("several_windows", lambda on: d.free if on else None),
+                           ("to_allow", lambda: []), ("front", lambda: 0)):
+        monkeypatch.setattr(app.system, name, stand_in)
+    monkeypatch.setattr(runmod.Runner, "start", lambda self: None)          # the test turns the loop by hand
+    for left in range(4, -1, -1):                       # under pytest, and only there, Tk now and then can't read its files
+        try:
+            d.window = app.App()
+            break
+        except app.tk.TclError:
+            if not left:
+                raise
+    d.window.withdraw()
+
+    def look():
+        d.window.runner.refresh()
+        d.window.runner.turn()
+        d.window.refresh()
+
+    def sign_in(hwnd, name):
+        d.logs[hwnd] = tmp_path / f"{hwnd}.log"
+        d.logs[hwnd].write_text(f'"UserName"%3a"{name}"%2c')
+    d.look, d.sign_in = look, sign_in
+    yield d
+    d.window._close()
+
+
+def test_every_setting_has_a_control_and_is_kept(desk):
+    w = desk.window
+    before = {k: w.cfg[k] for k in ("upgrade", "speed", "several", "all_windows")}
+    for name in before:
+        w.controls[name].press()
+    assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}
+    assert {k: json.loads(config.FILE.read_text())[k] for k in before} == {k: not v for k, v in before.items()}
+    w.controls["slot 6"].press()
+    w.controls["slot 1"].press()
+    assert w.cfg["slots"] == ["2", "3", "4", "5", "6"]
+
+
+def test_endless_wave_can_be_changed_and_switched_off(desk):
+    w = desk.window
+    assert w.controls["endless"].on and w.wave.get() == "150"
+    w.wave.set("100")
+    assert w.cfg["endless_end"] == 100
+    w.wave.set("")                                              # half typed: nothing changes yet
+    assert w.cfg["endless_end"] == 100
+    w.wave.set("100")
+    w.controls["endless"].press()
+    assert w.cfg["endless_end"] == 0 and not w.controls["endless"].on
+    w.controls["endless"].press()
+    assert w.cfg["endless_end"] == 100
+    w.wave.set("12a")
+    assert w.cfg["endless_end"] == 100
+
+
+def test_start_and_stop(desk):
+    w = desk.window
+    w.controls["start"].press()
+    w.refresh()
+    assert w.runner.running and w.controls["start"].text == "Stop"
+    desk.hotkeys["f1"]()
+    w.refresh()
+    assert not w.runner.running and w.controls["start"].text == "Start"
+
+
+def test_one_row_for_each_roblox_window(desk):
+    w = desk.window
+    assert not w.accounts and w.nobody.winfo_manager()
+    desk.open = [7, 8]
+    desk.look()
+    assert list(w.accounts) == [7, 8] and not w.nobody.winfo_manager()
+    w.accounts[8].press()
+    assert w.runner.chosen == {8} and w.accounts[8].on and not w.accounts[7].on
+    w.accounts[8].press()
+    assert w.runner.chosen == set()
+    desk.open = [8]
+    desk.look()
+    assert list(w.accounts) == [8]
+    desk.open = []
+    desk.look()
+    assert not w.accounts and w.nobody.winfo_manager()
+
+
+@pytest.mark.parametrize("n", [2, 17])
+def test_long_texts_are_cut_and_never_reach_the_switch(desk, monkeypatch, n):
+    desk.open = list(range(1, n + 1))
+    monkeypatch.setattr(botmod.Bot, "state", lambda self: "Pick a night, or have a look " * 3)
+    desk.look()
+    assert len(desk.window.accounts) == n
+    for row in desk.window.accounts.values():
+        assert row.itemcget(row.second, "text").endswith("…")
+        assert row.bbox(row.second)[2] < row.bbox(row.back)[0]
+
+
+def test_rows_have_the_names_of_the_accounts(desk):
+    desk.open = [7, 8]
+    desk.sign_in(8, "Kiki_77")
+    desk.look()
+    assert [row.text for row in desk.window.accounts.values()] == ["Account 1", "Kiki_77"]
+
+
+def test_an_account_opens_its_own_settings(desk):
+    desk.open = [7, 8]
+    desk.sign_in(7, "Kiki_77"), desk.sign_in(8, "Momo88")
+    desk.look()
+    w = desk.window
+    row = w.accounts[7]
+    row.clicked(10)                                                 # on the name
+    assert w.page == "Account" and "Kiki_77" in w.back.text and w.runner.chosen == set()
+    assert not w.own.on and not w.own_options.winfo_manager()
+    w.own.press()
+    assert w.own.on and w.own_options.winfo_manager()
+    w.own_options.controls["slot 1"].press()
+    w.own_options.controls["speed"].press()
+    w.own_options.wave.set("100")
+    kiki, momo = w.runner.bots.values()
+    assert (kiki.cfg["slots"], kiki.cfg["speed"], kiki.cfg["endless_end"]) == (["2", "3", "4", "5"], False, 100)
+    assert (momo.cfg["slots"], momo.cfg["speed"], momo.cfg["endless_end"]) == (["1", "2", "3", "4", "5"], True, 150)
+    assert json.loads(config.FILE.read_text())["accounts"]["Kiki_77"]["endless_end"] == 100
+    w.back.press()
+    w.accounts[8].clicked(10)                                       # the other one still has the general ones
+    assert "Momo88" in w.back.text and not w.own.on
+    w.show("Home")
+    row.clicked(row.winfo_reqwidth() - 12)                          # on the switch
+    assert w.page == "Home" and w.runner.chosen == {7}
+
+
+def test_the_page_of_a_closed_window_closes_too(desk):
+    desk.open = [7, 8]
+    desk.look()
+    desk.window.accounts[7].clicked(10)
+    assert "Account 1" in desk.window.back.text
+    desk.sign_in(7, "Kiki_77")                                      # its name is there a moment later
+    desk.look()
+    assert "Kiki_77" in desk.window.back.text
+    desk.open = [8]
+    desk.look()
+    assert desk.window.page == "Home"
+
+
+def test_a_row_shows_who_has_the_mouse_and_who_needs_you(desk, monkeypatch):
+    desk.open = [7, 8]
+    desk.look()
+    w = desk.window
+    w.runner.chosen, w.runner.acting = {7, 8}, 8
+    monkeypatch.setattr(botmod.Bot, "state", lambda b: "Minimized" if b.number == 1 else "In a match")
+    w.runner.bots[7].screen = "hidden"
+    w.refresh()
+    assert [(r.alarm, r.busy) for r in w.accounts.values()] == [(True, False), (False, True)]
+    w.runner.chosen = {8}                                       # one that doesn't play needs nobody
+    w.refresh()
+    assert not w.accounts[7].alarm
+
+
+def test_a_sidebar_along_the_right_edge(desk):
+    w = desk.window
+    w.update_idletasks()
+    size, x, y = w.place_for((0, 0, 1920, 1040), frame=(8, 31)).replace("x", "+").rsplit("+", 2)
+    wide, high = map(int, size.split("+"))
+    assert wide <= app.px(240) and int(x) + 8 + wide == 1920                # flush with the edge
+    assert int(y) == 0 and int(y) + 31 + high == 1040                      # from the top down to the taskbar
+
+
+def test_the_first_page_is_only_start_accounts_and_the_menu(desk):
+    desk.open = [7, 8]
+    desk.look()
+    w = desk.window
+
+    def shown(widget):
+        for child in widget.winfo_children():
+            if child.winfo_manager():
+                if isinstance(child, app.ui.Control):
+                    yield child.text
+                yield from shown(child)
+    assert sorted(shown(w)) == sorted(["Start", *(row.text for row in w.accounts.values()), "Settings", "Nights", "Log", "Help"])
+    w.menu["Settings"].press()
+    assert w.page == "Settings" and "Upgrade units" in list(shown(w)) and "Nights" not in list(shown(w))
+    w.back.press()
+    assert w.page == "Home"
+
+
+def test_many_accounts_scroll(desk):
+    w = desk.window
+    desk.open = list(range(1, 80))
+    desk.look()
+    w.update_idletasks()
+    assert w.column.inside.winfo_reqheight() > w.winfo_screenheight()
+    w.column.wheel(-3)
+    assert w.column.yview()[0] > 0
+
+
+def test_news_goes_away_but_what_needs_you_stays(desk, monkeypatch):
+    w, now = desk.window, [100.0]
+    monkeypatch.setattr(app.time, "monotonic", lambda: now[0])
+    w.runner.log("1", "match started")
+    w.refresh()
+    assert "match started" in w.line.cget("text")
+    now[0] += 60
+    w.refresh()
+    assert w.line.cget("text") == ""
+    w.runner.several = False
+    w.refresh()
+    assert "close every Roblox window" in w.line.cget("text")
+
+
+def test_new_windows_play_too_starts_the_open_ones(desk):
+    desk.open = [7, 8]
+    desk.look()
+    desk.window.controls["all_windows"].press()
+    assert desk.window.runner.chosen == {7, 8}
+
+
+def test_warns_when_roblox_is_held_to_one_window(desk):
+    desk.free = False
+    desk.look()
+    assert desk.window.controls["several"].alarm
+    desk.free = True
+    desk.look()
+    assert not desk.window.controls["several"].alarm
+
+
+def test_log_and_last_line(desk):
+    w = desk.window
+    w.runner.log("Kiki_77", "match started")
+    w.runner.log("Kiki_77", "placed a unit")
+    w.refresh()
+    assert "Kiki_77\nmatch started\nplaced a unit" in w.log_box.get("1.0", "end")
+    assert w.line.cget("text") == "Kiki_77: placed a unit"
+    w.controls["upgrade"].tell(True)                                # the cursor on it: what it does
+    assert "level 4" in w.line.cget("text")
+    w.controls["upgrade"].tell(False)
+    assert "placed a unit" in w.line.cget("text")
+
+
+def test_says_who_picks_the_night(desk):
+    w = desk.window
+    assert "you pick" in w.options.marks.cget("text")
+    w.cfg["vote_steps"] = [[0.5, 0.5]] * 4
+    w.refresh()
+    assert "4 clicks" in w.options.marks.cget("text") and "F7" in w.options.marks.cget("text")
+
+
+def test_every_page_opens(desk):
+    w = desk.window
+    for name in ("Settings", "Nights", "Log", "Help", "Home"):
+        w.show(name)
+        assert w.page == name

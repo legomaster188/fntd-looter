@@ -1,0 +1,259 @@
+"""A pretend Mac for test_mac.py: the few Apple functions looter/mac.py calls, under their real names
+and numbers (from PyObjC's own tables), working on a small list of windows. It behaves like a Mac where
+that matters: pictures come in screen pixels with the title bar (and a shadow unless told not to), a held
+key sticks to new events, the cursor arrives a moment late, and a background app can't just push another
+one to the front."""
+import contextlib
+import importlib
+import sys
+import threading
+import types
+
+import cv2
+import numpy as np
+
+SHADOW = 40
+
+
+def _rect(x, y, w, h):
+    return types.SimpleNamespace(origin=types.SimpleNamespace(x=float(x), y=float(y)),
+                                 size=types.SimpleNamespace(width=float(w), height=float(h)))
+
+
+class Win:
+    """A window: `frame` is (x, y, w, h) in points, `picture` its pixels (or a function that makes them)."""
+
+    def __init__(self, number, pid, frame, picture=None, layer=0, onscreen=True):
+        self.number, self.pid, self.frame, self.picture = number, pid, frame, picture
+        self.layer, self.onscreen = layer, onscreen
+
+    def info(self):
+        x, y, w, h = self.frame
+        return {"kCGWindowNumber": self.number, "kCGWindowOwnerPID": self.pid, "kCGWindowLayer": self.layer,
+                "kCGWindowBounds": {"X": float(x), "Y": float(y), "Width": float(w), "Height": float(h)}}
+
+    def pixels(self, shadow):
+        img = self.picture() if callable(self.picture) else self.picture
+        return cv2.copyMakeBorder(img, SHADOW, SHADOW, SHADOW, SHADOW, cv2.BORDER_CONSTANT) if shadow else img
+
+
+class FakeMac:
+    def __init__(self):
+        self.windows = []                       # front to back
+        self.apps = {}                          # pid -> bundle id
+        self.active = None                      # pid of the app that gets the keys
+        self.screens = [(0, 0, 2560, 1440)]
+        self.at, self.arriving, self.lag = (0.0, 0.0), None, 0
+        self.held = 0                           # modifier keys the person is holding
+        self.posted = []                        # every event the macro sent
+        self.on_event = lambda event: None
+        self.screen_ok = self.access_ok = True
+        self.asked = []
+        self.keeps_focus = False                # macOS 14+: the app in front doesn't give way
+        self.hot = {}
+        self.semaphores = set()                 # names that exist
+        self.started = {}                       # pid -> when, in seconds since 1970
+
+    # ---- helpers for the tests
+    def window(self, number):
+        return next((w for w in self.windows if w.number == number), None)
+
+    def to_front(self, pid):
+        self.active = pid
+        self.windows.sort(key=lambda w: w.pid != pid)
+
+    # ---- Quartz
+    def _copy_info(self, option, number):
+        if option & 8:
+            return [w.info() for w in self.windows if w.number == number]
+        return [w.info() for w in self.windows if w.onscreen or not option & 1]
+
+    def _create_image(self, _rect_, option, number, flags):
+        w = self.window(number)
+        assert option == 8, "only the one window"
+        return w.pixels(shadow=not flags & 1) if w and self.screen_ok else None
+
+    def _draw(self, ctx, rect, image):
+        w, h = int(rect.size.width), int(rect.size.height)
+        assert (w, h) == (ctx.w, ctx.h)
+        small = cv2.resize(image, (w, h), interpolation=cv2.INTER_AREA)
+        np.frombuffer(ctx.buf, np.uint8).reshape(h, w, 4)[:, :, :3] = small
+
+    def _location(self, _event):
+        if self.arriving and self.lag <= 0:
+            self.at, self.arriving = self.arriving, None
+        self.lag -= 1
+        return types.SimpleNamespace(x=float(self.at[0]), y=float(self.at[1]))
+
+    def _post(self, tap, event):
+        assert tap == 0
+        if event.get("kind") == 5:
+            self.arriving = event["at"]
+            if self.lag <= 0:
+                self.at, self.arriving = event["at"], None
+        self.posted.append(dict(event))
+        self.on_event(event)
+
+    def quartz(self):
+        def context(buf, w, h, bits, stride, space, info):
+            assert not memoryview(buf).readonly and (bits, stride, info) == (8, w * 4, 6 | 8192)
+            assert space == "kCGColorSpaceSRGB"
+            return types.SimpleNamespace(buf=buf, w=w, h=h)
+
+        return dict(
+            kCGWindowListOptionOnScreenOnly=1, kCGWindowListOptionIncludingWindow=8,
+            kCGWindowListExcludeDesktopElements=16, kCGWindowImageBoundsIgnoreFraming=1,
+            kCGWindowImageNominalResolution=16, kCGNullWindowID=0, CGRectNull=_rect(0, 0, 0, 0),
+            kCGWindowNumber="kCGWindowNumber", kCGWindowOwnerPID="kCGWindowOwnerPID",
+            kCGWindowLayer="kCGWindowLayer", kCGWindowBounds="kCGWindowBounds",
+            kCGHIDEventTap=0, kCGEventLeftMouseDown=1, kCGEventLeftMouseUp=2, kCGEventMouseMoved=5,
+            kCGMouseButtonLeft=0, kCGImageAlphaNoneSkipFirst=6, kCGBitmapByteOrder32Little=8192,
+            kCGColorSpaceSRGB="kCGColorSpaceSRGB",
+            CGWindowListCopyWindowInfo=self._copy_info, CGWindowListCreateImage=self._create_image,
+            CGGetActiveDisplayList=lambda n, a, b: (0, tuple(range(len(self.screens))), len(self.screens)),
+            CGDisplayBounds=lambda i: _rect(*self.screens[i]),
+            CGColorSpaceCreateWithName=lambda name: name, CGBitmapContextCreate=context,
+            CGRectMake=_rect, CGContextDrawImage=self._draw,
+            CGEventCreate=lambda source: {}, CGEventGetLocation=self._location,
+            CGEventCreateMouseEvent=lambda source, kind, at, button: {"kind": kind, "at": tuple(at), "flags": self.held},
+            CGEventCreateKeyboardEvent=lambda source, code, down: {"key": code, "down": down, "flags": self.held},
+            CGEventSetFlags=lambda event, flags: event.update(flags=flags), CGEventPost=self._post,
+            CGPreflightScreenCaptureAccess=lambda: self.screen_ok,
+            CGRequestScreenCaptureAccess=lambda: self.asked.append("screen"))
+
+    # ---- AppKit and Accessibility
+    def appkit(self):
+        mac = self
+
+        class App:
+            def __init__(self, pid):
+                self.pid = pid
+
+            def bundleIdentifier(self):
+                return mac.apps[self.pid]
+
+            def launchDate(self):
+                at = mac.started.get(self.pid)
+                return at and types.SimpleNamespace(timeIntervalSince1970=lambda: at)
+
+            def isActive(self):
+                return mac.active == self.pid
+
+            def activateWithOptions_(self, options):
+                if not mac.keeps_focus:
+                    mac.to_front(self.pid)
+                return not mac.keeps_focus
+
+        _, _, wide, high = self.screens[0]
+        screen = types.SimpleNamespace(frame=lambda: _rect(0, 0, wide, high),               # AppKit's y goes upwards
+                                       visibleFrame=lambda: _rect(0, 70, wide, high - 25 - 70))
+        return dict(NSScreen=types.SimpleNamespace(screens=lambda: [screen]), NSRunningApplication=types.SimpleNamespace(
+                        runningApplicationWithProcessIdentifier_=lambda pid: App(pid) if pid in mac.apps else None),
+                    NSApplicationActivateAllWindows=1, NSApplicationActivateIgnoringOtherApps=2)
+
+    def accessibility(self):
+        def set_value(pid, name, value):
+            if not self.access_ok:
+                return -25211                   # kAXErrorAPIDisabled
+            assert (name, value) == ("AXFrontmost", True)
+            self.to_front(pid)
+            return 0
+
+        def trusted(options):
+            if options.get("AXTrustedCheckOptionPrompt") and not self.access_ok:
+                self.asked.append("accessibility")
+            return self.access_ok
+
+        return dict(AXUIElementCreateApplication=lambda pid: pid, AXUIElementSetAttributeValue=set_value,
+                    kAXFrontmostAttribute="AXFrontmost", AXIsProcessTrustedWithOptions=trusted,
+                    kAXTrustedCheckOptionPrompt="AXTrustedCheckOptionPrompt")
+
+    # ---- ScreenCaptureKit (macOS 14+): answers come later, from another thread
+    def capture_kit(self):
+        mac = self
+
+        def later(answer, *what):
+            threading.Thread(target=answer, args=what).start()
+
+        class Filter:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def initWithDesktopIndependentWindow_(self, window):
+                self.number = window.windowID()
+                return self
+
+        class Settings:
+            shadow = True
+            w, h = 1920, 1080
+
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def init(self):
+                return self
+
+            def setWidth_(self, w):
+                self.w = w
+
+            def setHeight_(self, h):
+                self.h = h
+
+            def setShowsCursor_(self, on):
+                self.cursor = on
+
+            def setIgnoreShadowsSingleWindow_(self, on):
+                self.shadow = not on
+
+        def content(_no_desktop, _onscreen_only, answer):
+            if not mac.screen_ok:
+                return later(answer, None, "not allowed")
+            found = [types.SimpleNamespace(windowID=lambda n=w.number: n) for w in mac.windows]
+            later(answer, types.SimpleNamespace(windows=lambda: found), None)
+
+        def shoot(flt, settings, answer):
+            w = mac.window(flt.number)
+            if w is None or not mac.screen_ok:
+                return later(answer, None, "no such window")
+            later(answer, cv2.resize(w.pixels(settings.shadow), (settings.w, settings.h), interpolation=cv2.INTER_AREA), None)
+
+        return dict(
+            SCShareableContent=types.SimpleNamespace(
+                getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_=content),
+            SCContentFilter=Filter, SCStreamConfiguration=Settings,
+            SCScreenshotManager=types.SimpleNamespace(captureImageWithFilter_configuration_completionHandler_=shoot))
+
+    # ---- semaphores, from Python's own library
+    def semaphore_module(self):
+        def unlink(name):
+            if name not in self.semaphores:
+                raise FileNotFoundError(2, "No such file or directory", name)
+            self.semaphores.remove(name)
+        return dict(sem_unlink=unlink)
+
+    # ---- hotkeys
+    def hotkey_package(self):
+        def quick(*, virtualKey, modifierMask):
+            def register(handler):
+                handler.register = handler.unregister = lambda: None     # the real one does this: no bound methods
+                self.hot[virtualKey, modifierMask] = handler
+                return handler
+            return register
+        return dict(quickHotKey=quick)
+
+    def load(self, monkeypatch, old=False):
+        """looter/mac.py, running on this Mac. `old`: macOS 13, without the new screenshot call."""
+        kit = self.capture_kit()
+        if old:
+            del kit["SCScreenshotManager"]
+        pool = dict(autorelease_pool=contextlib.nullcontext)
+        for name, names in (("Quartz", self.quartz()), ("AppKit", self.appkit()), ("objc", pool),
+                            ("ApplicationServices", self.accessibility()), ("ScreenCaptureKit", kit),
+                            ("quickmachotkey", self.hotkey_package()), ("_multiprocessing", self.semaphore_module())):
+            module = types.ModuleType(name)
+            module.__dict__.update(names)
+            monkeypatch.setitem(sys.modules, name, module)
+        monkeypatch.delitem(sys.modules, "looter.mac", raising=False)
+        return importlib.import_module("looter.mac")

@@ -1,0 +1,272 @@
+"""The Mac code on a pretend Mac (fakemac.py), so it can be checked on any computer. The real thing is
+checked by tools/mac_check.py on a real Mac."""
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+from fakemac import FakeMac, Win  # noqa: E402
+from looter import bot as B, inputs  # noqa: E402
+from looter.vision import MoneyReader  # noqa: E402
+from test_bot import World  # noqa: E402
+
+BAR = 28
+GAME, BROWSER, HELPER = 501, 502, 503
+FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
+
+
+def window_picture(game, scale):
+    """What a Mac shows for the game: a grey title bar on top, everything at the screen's pixel scale."""
+    h, w = game.shape[:2]
+    whole = np.vstack([np.full((BAR, w, 3), 210, np.uint8), game])
+    return cv2.resize(whole, (w * scale, (h + BAR) * scale), interpolation=cv2.INTER_NEAREST)
+
+
+@pytest.fixture
+def mac(monkeypatch):
+    m = FakeMac()
+    h, w = FRAME.shape[:2]
+    m.apps = {GAME: "com.roblox.RobloxPlayer", BROWSER: "com.apple.Safari", HELPER: "com.roblox.RobloxPlayer.MenuBar"}
+    m.windows = [Win(20, BROWSER, (0, 25, 1400, 900)),
+                 Win(10, GAME, (100, 80, w, h + BAR), window_picture(FRAME, 2)),
+                 Win(11, GAME, (0, -60, 1280, 52)),                          # the strip full screen keeps off the top
+                 Win(12, HELPER, (900, 0, 400, 400)),
+                 Win(13, GAME, (1200, 0, 300, 300), layer=25)]
+    m.active = BROWSER
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    return m
+
+
+@pytest.fixture(params=["macOS 14 and newer", "macOS 13"])
+def any_mac(request, mac, monkeypatch):
+    return mac, mac.load(monkeypatch, old=request.param == "macOS 13")
+
+
+# ---------------------------------------------------------------- seeing
+
+def test_finds_only_the_game_window(mac, monkeypatch):
+    assert [w.hwnd for w in mac.load(monkeypatch).roblox_windows()] == [10]
+
+
+def test_the_game_starts_under_the_title_bar(mac, monkeypatch):
+    win, = mac.load(monkeypatch).roblox_windows()
+    assert win.client_rect() == (100, 80 + BAR, FRAME.shape[1], FRAME.shape[0])
+
+
+def test_full_screen_has_no_title_bar(mac, monkeypatch):
+    mac.screens = [(0, 0, 1920, 1080), (1920, 0, 2560, 1440)]
+    mac.window(10).frame = (1920, 0, 2560, 1440)
+    win, = mac.load(monkeypatch).roblox_windows()
+    assert win.client_rect() == (1920, 0, 2560, 1440)
+
+
+def test_reads_the_money_on_a_retina_screen(any_mac):
+    _, looter = any_mac
+    win, = looter.roblox_windows()
+    img = looter.grab(win)
+    assert img.shape == FRAME.shape                     # one pixel per point, title bar gone
+    assert MoneyReader().read(img) == 2347
+    assert np.abs(img.astype(int) - FRAME.astype(int)).max() <= 1
+
+
+def test_no_picture_when_the_window_closed_or_is_black_or_not_allowed(any_mac):
+    mac, looter = any_mac
+    win, = looter.roblox_windows()
+    mac.window(10).picture = np.zeros((1496, 2560, 3), np.uint8)
+    assert looter.grab(win) is None
+    mac.window(10).picture, mac.screen_ok = window_picture(FRAME, 1), False
+    assert looter.grab(win) is None
+    mac.screen_ok = True
+    assert looter.grab(win) is not None                 # works as soon as it is allowed
+    mac.windows = []
+    assert looter.grab(win) is None
+
+
+def test_a_hidden_window_is_kept_and_a_closed_one_is_not(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    win, = looter.roblox_windows()
+    mac.window(10).onscreen = False                     # minimized, or on another desktop
+    assert looter.roblox_windows() == [win]
+    mac.windows = [w for w in mac.windows if w.number != 10]
+    assert looter.roblox_windows() == []
+
+
+# ---------------------------------------------------------------- several windows
+
+@pytest.mark.parametrize("name", ["/robloxPlayerStartedEvent", "/RobloxPlayerUniq"])
+def test_frees_the_one_window_lock(mac, monkeypatch, name):
+    looter = mac.load(monkeypatch)
+    assert looter.several_windows(True)                 # nothing there yet: fine
+    mac.semaphores = {name, "/something.else"}
+    assert looter.several_windows(True)
+    assert mac.semaphores == {"/something.else"}
+
+
+def test_leaves_the_lock_alone_when_switched_off(mac, monkeypatch):
+    mac.semaphores = {"/RobloxPlayerUniq"}
+    assert not mac.load(monkeypatch).several_windows(False)
+    assert mac.semaphores == {"/RobloxPlayerUniq"}
+
+
+def test_finds_every_account_also_copies_of_roblox(mac, monkeypatch):
+    """Tools that open several accounts on a Mac give each copy of Roblox its own name."""
+    mac.apps.update({601: "com.roblox.RobloxPlayer", 602: "com.roblox.RobloxPlayer.ram.2"})
+    mac.windows += [Win(21, 601, (0, 0, 1280, 748)), Win(22, 602, (50, 50, 1280, 748))]
+    looter = mac.load(monkeypatch)
+    assert [w.hwnd for w in looter.roblox_windows()] == [10, 21, 22]
+    mac.to_front(602)
+    assert looter.front() == 22
+
+
+def test_knows_when_a_window_is_minimized(mac, monkeypatch):
+    win, = mac.load(monkeypatch).roblox_windows()
+    assert not win.minimized()
+    mac.window(10).onscreen = False
+    assert win.minimized()
+
+
+# ---------------------------------------------------------------- the front window
+
+def test_front_is_the_game_even_with_another_strip_of_it_on_top(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    looter.roblox_windows()
+    assert looter.front() == 0                          # the browser is in front
+    mac.to_front(GAME)
+    mac.windows.insert(0, mac.windows.pop(mac.windows.index(mac.window(11))))
+    assert looter.front() == 10
+
+
+@pytest.mark.parametrize("keeps_focus", [False, True])
+def test_brings_the_game_to_the_front(mac, monkeypatch, keeps_focus):
+    mac.keeps_focus = keeps_focus
+    looter = mac.load(monkeypatch)
+    looter.roblox_windows()
+    assert looter.focus(10)
+    assert mac.active == GAME and mac.windows[0].pid == GAME
+
+
+def test_takes_the_keys_back_when_only_the_desktop_was_clicked(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    looter.roblox_windows()
+    mac.to_front(GAME)
+    mac.active = BROWSER                                # the game is on top but doesn't get the keys
+    assert looter.focus(10)
+    assert mac.active == GAME
+
+
+def test_says_so_when_the_game_will_not_come_forward(mac, monkeypatch):
+    mac.keeps_focus, mac.access_ok = True, False
+    looter = mac.load(monkeypatch)
+    looter.roblox_windows()
+    assert not looter.focus(10)
+    assert not looter.focus(999)
+
+
+# ---------------------------------------------------------------- mouse and keys
+
+def test_moves_then_clicks_at_that_point(mac, monkeypatch):
+    monkeypatch.setattr(inputs, "system", mac.load(monkeypatch))
+    inputs.Hands().click(300, 400)
+    assert [e["kind"] for e in mac.posted] == [5, 5, 1, 2]
+    assert [e["at"] for e in mac.posted[1:]] == [(300, 400)] * 3
+
+
+def test_a_late_cursor_is_not_taken_for_yours(mac, monkeypatch):
+    monkeypatch.setattr(inputs, "system", mac.load(monkeypatch))
+    hands = inputs.Hands()
+    mac.lag = 6
+    hands.move(300, 400)
+    assert not hands.user_active()
+
+
+def test_keys_use_the_mac_numbers_and_ignore_what_you_hold(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    mac.held = 1 << 20                                  # Cmd: with it, Q would quit the game
+    looter.key("Q", True)
+    looter.key("5", False)
+    assert mac.posted == [{"key": 12, "down": True, "flags": 0}, {"key": 23, "down": False, "flags": 0}]
+
+
+def test_only_the_same_keys_as_on_windows_and_never_x(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    assert sorted(looter.KEYS) == ["1", "2", "3", "4", "5", "6", "E", "Q"]
+    with pytest.raises(KeyError):
+        looter.key("X", True)
+    assert mac.posted == []
+
+
+def test_f_keys_run_their_action(mac, monkeypatch):
+    class Runner:
+        done = []
+
+        def mark(self):
+            self.done.append("mark")
+
+    mac.load(monkeypatch).hotkeys({"f1": lambda: None, "f6": Runner().mark, "f7": lambda: None})
+    mac.hot[97, 0]()
+    assert Runner.done == ["mark"] and set(mac.hot) == {(122, 0), (97, 0), (98, 0)}
+
+
+# ---------------------------------------------------------------- permissions
+
+def test_lists_what_still_has_to_be_allowed_and_asks_for_it(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    assert looter.to_allow() == [] and mac.asked == []
+    mac.screen_ok = mac.access_ok = False
+    assert looter.to_allow() == ["Screen Recording", "Accessibility"]
+    assert mac.asked == ["screen", "accessibility"]
+
+
+# ---------------------------------------------------------------- all of it together
+
+def test_places_units_in_a_retina_window(mac, monkeypatch):
+    """The whole macro against a small game: the clicks have to land where the picture said."""
+    looter, world = mac.load(monkeypatch), World(money=1000)
+    names = {code: name for name, code in looter.KEYS.items()}
+
+    def game_gets(event):
+        if "at" in event:
+            world.cursor = (event["at"][0] - 100, event["at"][1] - 80 - BAR)
+            if event["kind"] == 1:
+                world.on_click()
+        elif event["down"]:
+            world.on_key(names[event["key"]])
+
+    mac.on_event, mac.window(10).picture = game_gets, lambda: window_picture(world.frame(), 2)
+    monkeypatch.setattr(B, "system", looter)
+    monkeypatch.setattr(inputs, "system", looter)
+    win, = looter.roblox_windows()
+    bot = B.Bot(win, {"slots": ["1", "2"], "upgrade": False, "speed": True, "maps": []}, lambda *a: None)
+    bot.money.read = lambda img: world.money
+    bot.match, bot.screen = B.Match(started=-100.0, sig=np.zeros((24, 48))), "match"
+    hands = inputs.Hands()
+    for i in range(4):
+        bot.frame = looter.grab(win)
+        if bot.wants_hands(float(i * 10)):
+            bot.act(hands, float(i * 10))
+    assert mac.active == GAME
+    assert world.down["1"] + world.down["2"] == len(bot.match.units) >= 1
+    assert all(u.fx * 1280 >= 500 for u in bot.match.units)        # left of 500 the preview is red
+
+
+def test_finds_the_log_of_a_window_by_when_it_was_started(mac, monkeypatch, tmp_path):
+    looter = mac.load(monkeypatch)
+    monkeypatch.setattr(looter, "LOGS", tmp_path)
+    for second, name in ((10, "before"), (21, "mine"), (24, "next")):
+        (tmp_path / f"0.7.1_20261222T2236{second}Z_Player_{name}_last.log").write_text("")
+    win, = looter.roblox_windows()
+    assert looter.log_of(win) is None                                            # macOS doesn't always know when
+    mac.started[GAME] = 1797978980.4                                             # 22:36:20.4
+    assert "_mine_" in looter.log_of(win).name
+    mac.started[GAME] += 3600
+    assert looter.log_of(win) is None
+
+
+def test_the_work_area_leaves_out_the_menu_bar_and_the_dock(mac, monkeypatch):
+    assert mac.load(monkeypatch).work_area() == (0, 25, 2560, 1370)

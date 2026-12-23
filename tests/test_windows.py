@@ -1,0 +1,130 @@
+"""Freeing Roblox's one-window lock on Windows. A small program stands in for Roblox and the lock gets a
+made-up name, so no real Roblox window is ever touched."""
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip("Windows only", allow_module_level=True)
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from looter import windows  # noqa: E402
+
+# what Roblox does when it starts: make the event, and see whether another window already had it
+STAND_IN = """
+import ctypes, sys
+k = ctypes.WinDLL("kernel32", use_last_error=True)
+k.CreateEventW.restype = ctypes.c_void_p
+event = k.CreateEventW(None, False, False, sys.argv[1])
+error = ctypes.get_last_error()
+print("alone" if not event else "second" if error == 183 else "first", flush=True)
+sys.stdin.read()
+"""
+
+
+class Roblox:
+    """A started stand-in: `window` is "first", "second" (Roblox would close one of the two) or "alone"
+    (it couldn't make the event, so it runs on its own)."""
+
+    def __init__(self, name):
+        self.process = subprocess.Popen([sys.executable, "-c", STAND_IN, name], text=True,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.window = self.process.stdout.readline().strip()
+
+    def running(self):
+        return self.process.poll() is None
+
+    def close(self):
+        self.process.communicate("")
+
+
+@pytest.fixture
+def lock(monkeypatch):
+    """A lock with its own name; `open()` starts a stand-in, and those count as Roblox."""
+    started = []
+
+    class Lock:
+        name = f"fntd-test-{uuid.uuid4()}"
+
+        def open(self, roblox=True):
+            one = Roblox(self.name)
+            started.append((one, roblox))
+            return one
+
+    monkeypatch.setattr(windows, "ONE_WINDOW", Lock.name)
+    monkeypatch.setattr(windows, "_held", None)
+    monkeypatch.setattr(windows, "_roblox_processes", lambda: [r.process.pid for r, yes in started if yes and r.running()])
+    yield Lock()
+    windows.several_windows(False)
+    for one, _ in started:
+        one.close()
+
+
+def test_knows_a_program_by_its_file_name(monkeypatch):
+    import os
+    monkeypatch.setattr(windows, "ROBLOX", os.path.basename(sys.executable).lower())
+    assert os.getpid() in windows._roblox_processes()
+
+
+def test_without_help_a_second_window_clashes(lock):
+    assert [lock.open().window, lock.open().window] == ["first", "second"]
+
+
+def test_windows_opened_afterwards_all_run_on_their_own(lock):
+    assert windows.several_windows(True)
+    assert [lock.open().window for _ in range(3)] == ["alone"] * 3
+
+
+def test_frees_the_lock_of_a_roblox_that_was_open_first(lock):
+    first = lock.open()
+    assert first.window == "first"
+    assert windows.several_windows(True)
+    assert first.running()                          # it stays open, only its lock is gone
+    assert lock.open().window == "alone"
+
+
+def test_leaves_other_programs_alone(lock):
+    other = lock.open(roblox=False)
+    assert not windows.several_windows(True)
+    assert lock.open(roblox=False).window == "second" and other.running()
+
+
+def test_takes_it_once_the_other_program_is_gone(lock):
+    other = lock.open(roblox=False)
+    assert not windows.several_windows(True)
+    other.close()
+    assert windows.several_windows(True)
+
+
+def test_switched_off_roblox_gets_its_lock_back(lock):
+    windows.several_windows(True)
+    assert not windows.several_windows(False)
+    assert [lock.open().window, lock.open().window] == ["first", "second"]
+
+
+def test_asking_again_and_again_keeps_only_one_handle(lock):
+    windows.several_windows(True)
+    held = windows._held
+    assert windows.several_windows(True) and windows._held == held
+
+
+def test_the_work_area_ends_above_the_taskbar():
+    left, top, right, bottom = windows.work_area()
+    wide, high = windows.u32.GetSystemMetrics(0), windows.u32.GetSystemMetrics(1)
+    assert 0 <= left < right <= wide and 0 <= top < bottom <= high
+    assert right - left > wide / 2 and bottom - top > high / 2
+
+
+def test_only_one_copy_of_the_app_runs():
+    name = f"test-{uuid.uuid4()}"
+    ask = (f"import sys; sys.path.insert(0, {str(ROOT)!r}); from looter import windows; "
+           f"print(windows.already_running({name!r}), flush=True); sys.stdin.read()")
+    first = subprocess.Popen([sys.executable, "-c", ask], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert first.stdout.readline().strip() == "False"
+    assert subprocess.run([sys.executable, "-c", ask], input="", text=True, capture_output=True).stdout.strip() == "True"
+    first.communicate("")
+    assert subprocess.run([sys.executable, "-c", ask], input="", text=True, capture_output=True).stdout.strip() == "False"

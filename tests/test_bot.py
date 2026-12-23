@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from looter import bot as B  # noqa: E402
-from looter.vision import Templates  # noqa: E402
+from looter.vision import Hit, Templates, sell_button  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
@@ -53,10 +53,21 @@ def test_map_signature_tells_maps_apart():
 # ---------------------------------------------------------------- the match, simulated
 
 class FakeWin:
-    hwnd = 0x1234
+    hwnd, hidden = 0x1234, False
 
     def client_rect(self):
         return 0, 0, 1280, 720
+
+    def minimized(self):
+        return self.hidden
+
+
+def turn(bot, hands, now):
+    """What the runner does each round: the mouse goes to the bot only when it has something to do."""
+    if bot.wants_hands(now):
+        bot.act(hands, now)
+        return True
+    return False
 
 
 class FakeHands:
@@ -64,6 +75,7 @@ class FakeHands:
         self.world, self.events = world, []
 
     def focus(self, hwnd):
+        self.focused = getattr(self, "focused", 0) + 1
         return True
 
     def move(self, x, y):
@@ -121,7 +133,7 @@ class World:
 @pytest.fixture
 def sim(monkeypatch):
     world = World(money=1000)
-    monkeypatch.setattr(B.capture, "grab", lambda win: world.frame())
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
     monkeypatch.setattr(B.time, "sleep", lambda s: None)
     bot = B.Bot(FakeWin(), {"slots": ["1", "2"], "upgrade": True, "speed": True, "maps": []}, lambda *a: None)
     bot.money.read = lambda img: world.money
@@ -132,8 +144,8 @@ def sim(monkeypatch):
 
 def test_places_only_on_green_and_learns_prices(sim):
     bot, world, hands = sim
-    for _ in range(4):
-        bot._play(hands, now=0.0)
+    for i in range(4):
+        turn(bot, hands, float(i))
         bot.frame = world.frame()
     assert world.down["2"] >= 1                     # the dearer affordable unit first, once its price is known
     assert all(u.fx * 1280 >= 500 for u in bot.match.units)    # never on a red spot
@@ -146,7 +158,7 @@ def test_slot_cap_is_noticed(sim):
     world.money = 100000
     world.cap["2"] = 1
     for i in range(12):
-        bot._play(hands, now=float(i * 10))
+        turn(bot, hands, float(i * 10))
         bot.frame = world.frame()
     assert bot.match.slots["2"].capped
     assert world.down["1"] == 3                      # the other slot keeps going to its own cap
@@ -162,14 +174,38 @@ def test_upgrade_counts_only_when_money_drops(sim):
     assert u.level == 2 and u.short_at == 50
 
 
-def test_end_screen_presses_yes(sim):
+def test_end_screen_presses_yes_and_counts_the_match_once(sim):
     bot, world, hands = sim
-    hit = B.__dict__  # noqa: F841
-    from looter.vision import Hit
     bot.screen, bot.hits = "end", {"yes": Hit(474, 589, 140, 32, 1.0), "you_lost": Hit(0, 0, 1, 1, 1.0)}
-    bot._end(hands, now=0.0)
-    assert hands.events[-1] == ("click", (544, 605))
-    assert bot.stats["losses"] == 1
+    assert turn(bot, hands, 0.0) and turn(bot, hands, 10.0)         # the first click didn't take
+    assert hands.events == [("click", (544, 605))] * 2
+    assert (bot.stats["wins"], bot.stats["losses"]) == (0, 1)
+
+
+def test_learns_the_right_prices_while_money_keeps_coming_in(sim, monkeypatch):
+    """Late in an Endless run every second pays hundreds: that must not hide what a unit cost."""
+    bot, world, hands = sim
+    grab = B.system.grab
+
+    def paying(win):
+        world.money += 70
+        return grab(win)
+    monkeypatch.setattr(B.system, "grab", paying)
+    for i in range(70):
+        bot.frame = B.system.grab(None)
+        turn(bot, hands, float(i * 10))
+    slots = bot.match.slots
+    assert 130 <= slots["1"].price <= 200 and 640 <= slots["2"].price <= 800
+    assert len(bot.match.units) == world.down["1"] + world.down["2"] == 12       # every unit is known, up to both limits
+    assert all(u.last_cost >= 200 for u in bot.match.units if u.level > 1)
+
+
+def test_waits_for_the_money_to_stop_counting_down(sim, monkeypatch):
+    """Should the game count the money down bit by bit, the price is the whole way down."""
+    bot, world, hands = sim
+    shown = iter([1000, 1000, 950, 700, 420, 400, 400, 400])
+    bot.money.read = lambda img: next(shown)
+    assert bot._paid(1000, 0.8) == 600
 
 
 def test_places_even_when_the_tint_cannot_be_seen(sim, monkeypatch):
@@ -177,7 +213,297 @@ def test_places_even_when_the_tint_cannot_be_seen(sim, monkeypatch):
     bot, world, hands = sim
     monkeypatch.setattr(B, "preview_verdict", lambda *a, **k: None)
     for i in range(3):
-        bot._play(hands, now=float(i * 10))
+        turn(bot, hands, float(i * 10))
         bot.frame = world.frame()
     assert sum(world.down.values()) >= 1
     assert sum(1 for e in hands.events if e[0] == "click") <= 3 * (B.BLIND_TRIES + 1)
+
+
+# ---------------------------------------------------------------- upgrades: every unit gets maxed
+
+class Placed(World):
+    """Units already on the map. Each one only opens when the click lands on its body, which can
+    sit away from the spot it was placed on; three upgrades each, like every unit in the game."""
+    COSTS = (1200, 1600, 2200)
+
+    def __init__(self, money, bodies):
+        super().__init__(money)
+        self.bodies, self.levels, self.open = bodies, [1] * len(bodies), None
+
+    def on_click(self):
+        self.open = next((i for i, (x, y) in enumerate(self.bodies)
+                          if abs(self.cursor[0] - x) < 14 and abs(self.cursor[1] - y) < 14), None)
+
+    def on_key(self, k):
+        i = self.open
+        if k == "Q":
+            self.open = None
+        elif k == "E" and i is not None and self.levels[i] < 4 and self.money >= self.COSTS[self.levels[i] - 1]:
+            self.money -= self.COSTS[self.levels[i] - 1]
+            self.levels[i] += 1
+
+
+def _upgrade_run(monkeypatch, bodies, plays, money=50000):
+    """Plays `plays` turns with units placed at (768, 288), (960, 288)...; `bodies` is where each can be clicked."""
+    world = Placed(money, bodies)
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    bot = B.Bot(FakeWin(), {"slots": [], "upgrade": True, "speed": True, "maps": []}, lambda *a: None)
+    bot.money.read = lambda img: world.money
+    bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)))
+    bot.match.units = [B.Unit(0.6 + 0.15 * i, 0.4, "1", last_cost=600) for i in range(len(bodies))]
+    bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
+    hands = FakeHands(world)
+    for i in range(plays):
+        turn(bot, hands, float(i * 2))
+    return world, bot, hands
+
+
+def test_upgrade_finds_a_unit_that_stands_above_its_spot(monkeypatch):
+    world, _, _ = _upgrade_run(monkeypatch, [(768, 288 - 30)], plays=12)
+    assert world.levels == [4]
+
+
+def test_maxed_unit_is_not_clicked_again(monkeypatch):
+    world, _, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=12)
+    assert world.levels == [4]
+    assert sum(1 for e in hands.events if e[0] == "click") == 3
+
+
+def test_unit_that_cannot_be_opened_does_not_hold_up_the_others(monkeypatch):
+    world, bot, _ = _upgrade_run(monkeypatch, [(100, 100), (960, 288)], plays=14)
+    assert world.levels == [1, 4]
+    assert not bot.match.units[0].maxed                 # it gets another go later
+
+
+def test_a_unit_that_never_opens_is_tried_less_and_less(monkeypatch):
+    """Every try pulls the window to the front, and with several accounts the others wait for it."""
+    _, _, hands = _upgrade_run(monkeypatch, [(100, 100)], plays=900)          # half an hour, a turn every 2 s
+    assert 6 <= hands.focused <= 40
+
+
+# ---------------------------------------------------------------- only taking the mouse when there is something to do
+
+def _nothing_to_do(bot, world):
+    world.money = 10
+    bot.match.slots = {k: B.Slot(k, price=p) for k, p in world.PRICES.items()}
+
+
+def test_leaves_the_window_where_it_is_when_there_is_nothing_to_do(sim):
+    bot, world, hands = sim
+    _nothing_to_do(bot, world)
+    assert not any(turn(bot, hands, float(t)) for t in range(0, 60, 2))
+    assert hands.events == [] and not hasattr(hands, "focused")
+
+
+def test_presses_q_every_ten_minutes_so_roblox_stays_connected(sim):
+    """Roblox closes a window that got no input for 20 minutes. With every unit maxed there is nothing else to press."""
+    bot, world, hands = sim
+    _nothing_to_do(bot, world)
+    bot.touched = 0.0
+    pressed = [t for t in range(0, 3600, 5) if turn(bot, hands, float(t))]
+    assert pressed == [600, 1200, 1800, 2400, 3000]
+    assert set(hands.events) == {("key", "Q")}
+
+
+def test_opens_a_minimized_window_again(sim, monkeypatch):
+    """A minimized window has no picture: nothing may be done from the last one it had."""
+    bot, world, hands = sim
+    monkeypatch.setattr(B.system, "grab", lambda win: None)
+    bot.win = FakeWin()
+    bot.win.hidden = True
+    bot.observe()
+    assert bot.screen == "hidden" and bot.frame is None
+    assert turn(bot, hands, 0.0) and hands.focused == 1 and hands.events == []
+    assert not turn(bot, hands, 5.0)                    # not again and again
+
+
+def test_does_nothing_from_an_old_picture(sim, monkeypatch):
+    bot, world, hands = sim
+    monkeypatch.setattr(B.system, "grab", lambda win: None)         # black while the game loads
+    bot.observe()
+    assert not turn(bot, hands, 0.0)
+
+
+# ---------------------------------------------------------------- which match, which wave
+
+@pytest.fixture
+def watch(monkeypatch):
+    """A bot that looks at saved pictures: watch("name", ...) shows it each one four times."""
+    now = {"img": None}
+    monkeypatch.setattr(B.system, "grab", lambda win: now["img"])
+    said = []
+    bot = B.Bot(FakeWin(), {"vote_steps": [], "endless_end": 150}, lambda who, text: said.append(text))
+
+    def show(*names):
+        for name in names:
+            path = next(ROOT.glob(f"tests/*/{name}.*"))
+            now["img"] = cv2.imread(str(path))
+            for _ in range(4):
+                bot.observe()
+        return bot
+    show.said = said
+    return show
+
+
+def test_follows_the_wave(watch):
+    bot = watch("match_2770a74")
+    assert (bot.match.wave, bot.match.total, bot.match.endless) == (149, None, True)
+    first = bot.match
+    assert watch("match_35208b0").match is first and first.wave == 150
+    bot = watch("choose_1", "match_night_15x")
+    assert (bot.match.wave, bot.match.total, bot.match.endless) == (4, 15, False)
+
+
+def test_a_wave_counts_only_after_three_looks(watch, monkeypatch):
+    bot = watch("match_2770a74")
+    monkeypatch.setattr(B.system, "grab", lambda win: cv2.imread(str(ROOT / "tests" / "frames" / "match_35208b0.png")))
+    bot.observe(), bot.observe()
+    assert bot.match.wave == 149
+    bot.observe()
+    assert bot.match.wave == 150
+
+
+def test_the_wave_going_back_is_a_new_match(watch):
+    first = watch("match_2770a74").match
+    second = watch("match_21d051a").match
+    assert second is not first and second.wave == 3 and second.units == []
+
+
+def test_the_teleport_screen_is_not_a_match(watch):
+    bot = watch("match_2770a74", "end_lost_1", "match_teleport_hud", "loading_grey", "loading_waiting")
+    assert bot.match is None
+
+
+def test_a_match_without_a_readable_wave_still_starts(watch, monkeypatch):
+    """On a screen where the counter can't be read it plays the way it did before it could read waves."""
+    clock = [1000.0]
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    bot = watch("match_night_15x")
+    bot.match = None
+    bot.waves.read = lambda img: None
+    watch("match_night_15x")
+    assert bot.match is None
+    clock[0] += 30
+    assert watch("match_night_15x").match is not None and not bot.match.endless
+
+
+def test_an_endless_run_is_counted_with_its_wave(watch):
+    bot = watch("match_2770a74", "match_35208b0", "end_lost_1")
+    hands = FakeHands(World(0))
+    assert turn(bot, hands, 0.0) and turn(bot, hands, 10.0)
+    assert (bot.stats["runs"], bot.stats["best_wave"]) == (1, 150)
+    assert (bot.stats["wins"], bot.stats["losses"]) == (0, 0)           # every Endless run ends in a loss
+    watch("match_21d051a", "end_lost_2")
+    assert turn(bot, hands, 20.0)
+    assert (bot.stats["runs"], bot.stats["best_wave"]) == (2, 150)
+
+
+@pytest.mark.parametrize("names, words", [
+    (["match_night_15x"], "Wave 4 of 15"), (["match_2770a74"], "Endless, wave 149"), (["match_35208b0"], "Endless, wave 150"),
+    (["lobby_1"], "In the lobby"), (["choose_1"], "Pick a night"), (["votes_endless"], "About to start"),
+    (["loading_waiting"], "Loading"), (["end_lost_1"], "Match over"), (["match_teleport_hud"], "Loading")],
+    ids=lambda v: v if isinstance(v, str) else v[-1])
+def test_says_in_plain_words_what_a_window_is_doing(watch, names, words):
+    assert watch(*names).state() == words
+
+
+# ---------------------------------------------------------------- Endless: sell everything at wave 150, then play again
+
+class EndlessWorld(World):
+    """Units with their real card: it opens above the unit you click, and its Sell button sells the unit if it's yours."""
+    CARD = cv2.imread(str(ROOT / "tests" / "frames" / "match_17609d4.png"))[174:216, 850:930]
+    SELL = (61, 31)                     # where the card's Sell button is on that picture
+
+    def __init__(self, units, theirs=()):
+        super().__init__(money=500000)
+        self.units, self.theirs, self.open = list(units), list(theirs), None
+        self.pictures = {None: self.base}
+
+    def corner(self):
+        return self.open[0] - 40, self.open[1] - 70
+
+    def frame(self):
+        if self.open not in self.pictures:
+            img = self.pictures[self.open] = self.base.copy()
+            x, y = self.corner()
+            img[y:y + 42, x:x + 80] = self.CARD
+        return self.pictures[self.open]
+
+    def on_click(self):
+        x, y = self.cursor
+        if self.open:
+            cx, cy = self.corner()
+            if abs(x - cx - self.SELL[0]) <= 10 and abs(y - cy - self.SELL[1]) <= 3:
+                if self.open in self.units:
+                    self.units.remove(self.open)
+                    self.open = None
+                return
+        self.open = next((u for u in self.units + self.theirs if abs(x - u[0]) <= 18 and abs(y - u[1]) <= 24), None)
+
+    def on_key(self, k):
+        assert k == "Q", f"pressed {k} while selling"
+        self.open = None
+
+
+def _endless(monkeypatch, once, world, known, wave=150, total=None, end=150):
+    """A bot in the middle of a match that placed the units at `known` itself."""
+    said = []
+    once(B, "sell_button")
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    bot = B.Bot(FakeWin(), {"slots": ["1"], "upgrade": True, "speed": True, "maps": [], "endless_end": end},
+                lambda who, text: said.append(text))
+    bot.money.read = lambda img: world.money
+    bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)), wave=wave, total=total)
+    bot.match.units = [B.Unit(x / 1280, y / 720, "1", level=4) for x, y in known]
+    bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
+    return bot, FakeHands(world), said
+
+
+UNITS = [(400, 300), (560, 260), (560, 262), (900, 380)]        # two of them stand in the same place
+
+
+def test_sells_every_unit_at_wave_150(monkeypatch, once):
+    world = EndlessWorld(UNITS)
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    turns = 0
+    while world.units:
+        assert turn(bot, hands, float(turns)) and turns < 40
+        turns += 1
+    assert bot.stats["sold"] == 4
+    assert not [e for e in hands.events if e[0] == "key" and e[1] != "Q"]          # nothing placed or upgraded
+    assert any("150" in line for line in said)
+
+
+@pytest.mark.parametrize("wave, total, end", [(149, None, 150), (150, None, 0), (150, 150, 150), (None, None, 150)],
+                         ids=["wave 149", "switched off", "a night", "wave not readable"])
+def test_sells_nothing_otherwise(monkeypatch, once, wave, total, end):
+    world = EndlessWorld(UNITS)
+    bot, hands, _ = _endless(monkeypatch, once, world, UNITS, wave, total, end)
+    bot.match.slots["1"] = B.Slot("1", price=1, capped=True)
+    for t in range(60):
+        turn(bot, hands, float(t))
+    assert len(world.units) == 4 and bot.stats["sold"] == 0 and hands.events == []
+
+
+def test_also_sells_units_it_did_not_place(monkeypatch, once):
+    """Units you put down by hand, or before it was started, keep the run going just as well."""
+    world = EndlessWorld(UNITS + [(210, 200), (1100, 410), (730, 300)])
+    bot, hands, _ = _endless(monkeypatch, once, world, UNITS)
+    t = 0
+    while world.units:
+        assert turn(bot, hands, float(t)) and t < 400
+        t += 1
+
+
+def test_gives_the_mouse_back_when_the_rest_belong_to_others(monkeypatch, once):
+    world = EndlessWorld(UNITS[:1], theirs=[(700, 300)])
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS[:1])
+    t = 0
+    while turn(bot, hands, float(t)):
+        t += 1
+        assert t < 500
+    assert world.units == [] and len(world.theirs) == 1
+    assert any("other players" in line for line in said)
+    assert not turn(bot, hands, t + 60.0)
