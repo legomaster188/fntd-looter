@@ -1,5 +1,8 @@
 name: Mac
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 env:
@@ -13,8 +16,6 @@ jobs:
         os: [macos-15-intel, macos-15]                  # one for each kind of chip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
       - run: curl -fsSL https://astral.sh/uv/0.14.0/install.sh | UV_UNMANAGED_INSTALL="$PWD/.mac" sh
@@ -43,10 +44,6 @@ jobs:
         with:
           name: ${{ matrix.os }} app
           path: dist
-      - if: github.ref_type == 'tag'
-        run: gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
 
   newer:                                                # the app from above on newer versions of macOS
     needs: build

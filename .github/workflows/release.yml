@@ -1,0 +1,20 @@
+# For a new version: make a draft release with the Windows files from tools/build.py, wait until the Mac workflow has
+# passed on that commit, then push the tag. This adds the two Mac apps that were tested there.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  mac:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          run=$(gh run list -w Mac -c "$GITHUB_SHA" -s success -L 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$run" -n "macos-15 app" -n "macos-15-intel app" -D dist
+          gh release upload "$GITHUB_REF_NAME" dist/*/*.zip
