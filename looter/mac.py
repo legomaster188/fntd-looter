@@ -296,6 +296,11 @@ def cursor():
     return p.x, p.y
 
 
+def swapped() -> bool:
+    """Here the main button is always called the left one, also when somebody has it on the right."""
+    return False
+
+
 _clicks = None
 
 

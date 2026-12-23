@@ -473,6 +473,13 @@ def watch(monkeypatch):
     return show
 
 
+def test_keeps_the_last_picture_of_the_match_itself(watch):
+    """Not the black one after it, on which only the speed button is left. It is what a report shows."""
+    bot = watch("match_night_15x")
+    match = bot.played
+    assert watch("match_teleport_hud").played is match is not None
+
+
 def test_follows_the_wave(watch):
     bot = watch("match_2770a74")
     assert (bot.match.wave, bot.match.total, bot.match.endless) == (149, None, True)
@@ -563,11 +570,20 @@ def test_an_endless_run_is_counted_with_its_wave(watch):
 
 @pytest.mark.parametrize("names, words", [
     (["match_night_15x"], "Wave 4 of 15"), (["match_2770a74"], "Endless, wave 149"), (["match_35208b0"], "Endless, wave 150"),
-    (["lobby_1"], "In the lobby"), (["choose_1"], "Pick a night"), (["votes_endless"], "About to start"),
+    (["lobby_1"], "In the lobby"), (["choose_1"], "Picking a night"), (["votes_endless"], "About to start"),
     (["loading_waiting"], "Loading"), (["end_lost_1"], "Match over"), (["match_teleport_hud"], "Loading")],
     ids=lambda v: v if isinstance(v, str) else v[-1])
 def test_says_in_plain_words_what_a_window_is_doing(watch, names, words):
     assert watch(*names).state() == words
+
+
+@pytest.mark.parametrize("night, words", [(None, "Picking a night"), (False, "Pick a night"), ({"game": 2, "night": 3, "level": "Hard"}, "Picking a night")])
+def test_who_picks_the_night(watch, night, words):
+    """Somebody new only has to press Start. Those who have switched it off pick the first one themselves."""
+    bot = watch()
+    bot.cfg["night"] = night
+    watch("choose_1")
+    assert bot.state() == words
 
 
 # ---------------------------------------------------------------- Endless: sell everything at wave 150, then play again

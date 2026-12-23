@@ -136,6 +136,16 @@ def test_the_left_button_can_be_the_right_one(monkeypatch):
     assert asked == [2]
 
 
+@pytest.mark.parametrize("swapped, right", [(0, [0x2, 0x4]), (1, [0x8, 0x10])], ids=["as usual", "for the left hand"])
+def test_clicks_with_the_main_button(monkeypatch, swapped, right):
+    """What is sent is a button of the mouse itself. Where left and right are swapped, the main one is on the right."""
+    sent = []
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(GetSystemMetrics=lambda n: swapped if n == 23 else 0))
+    monkeypatch.setattr(windows, "_send", lambda *items: sent.extend(i.u.mi.dwFlags for i in items))
+    windows.button(True), windows.button(False)
+    assert sent == right
+
+
 def test_the_work_area_ends_above_the_taskbar():
     left, top, right, bottom = windows.work_area()
     wide, high = windows.u32.GetSystemMetrics(0), windows.u32.GetSystemMetrics(1)

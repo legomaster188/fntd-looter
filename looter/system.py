@@ -4,7 +4,8 @@ import sys
 
 if sys.platform == "darwin":
     from .mac import (already_running, button, clicked, cursor, focus, front, grab, hotkeys, key,  # noqa: F401
-                      let_the_game_go_first, log_of, move, roblox_windows, several_windows, to_allow, work_area)
+                      let_the_game_go_first, log_of, move, roblox_windows, several_windows, swapped, to_allow, work_area)
 else:
     from .windows import (already_running, button, clicked, cursor, focus, front, grab, hotkeys, key,  # noqa: F401
-                          let_the_game_go_first, log_of, move, roblox_windows, several_windows, to_allow, work_area)
+                          let_the_game_go_first, log_of, move, roblox_windows, several_windows, swapped, to_allow,
+                          work_area)

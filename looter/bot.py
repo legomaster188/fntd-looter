@@ -5,7 +5,8 @@ Match policy (this is how 3,700+ logged nights were won):
   - the first 6 units go down as soon as they can, the dearest affordable one first;
     after that a placement and an upgrade take turns
   - what a unit costs is read off its card. Where that can't be read, trying it shows whether the money is enough
-  - a unit that finds no place is tried less and less, and after a few times it is taken to be at its limit
+  - a unit that finds no place is tried less and less, and after a few times it is taken to be at its limit. When none of
+    them has found one yet, it is the view: then it turns the camera
   - spots: the ones you marked for this map first, then the free spots nearest the enemy path,
     which is learned by watching what moves while the camera stands still
   - a spot is only clicked when the unit's range preview there turns green; a placement or an
@@ -26,6 +27,7 @@ import cv2
 import numpy as np
 
 from . import system
+from .config import night_of
 from .picker import Picker, chosen, is_christmas, name_of
 from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, preview_verdict, roblox_box,
                      sell_button, ui_scale, yes_button, yes_place, yes_state)
@@ -47,6 +49,8 @@ MORE_MONEY = 1.15                       # a slot whose price isn't known is also
 BLIND_TRIES = 3                         # clicks on spots whose preview tint could not be read
 HURRY_S = 2.0                           # how often it looks at the other windows while it searches a spot
 FULL_GREEN, FULL = 2, 5                 # times in a row a unit finds no place before it counts as being at its limit
+NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
+BLIND_S = 20.0                          # money that can't be read for this long is a problem
 MAX_LEVEL = 4                           # every unit in the game has three upgrades
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
 AIMS = (0, -28, -48)                    # where to click a unit: its spot, then higher up its body (pixels in a window 720 high)
@@ -139,6 +143,7 @@ class Match:
     total: int = None          # waves this night has; None on Endless
     to_sell: list = None       # where to click to end an Endless run, once it is time
     tries: int = 0
+    blind: float = None        # since when its money can't be read
 
     @property
     def endless(self):
@@ -172,7 +177,7 @@ class Bot:
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
         self.speed_at = self.vote_at = self.open_at = 0.0
-        self.yes_at = -100.0                       # the last click on YES
+        self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
@@ -226,8 +231,15 @@ class Bot:
             return f"couldn't pick the night: {self.picker.failed}"
         if self.screen == "votes" and self.other_nights:
             return "another night gets played than the chosen one"
-        if self.screen == "end" and self.hits.get("strange"):
-            return "an end screen it doesn't know"
+        if self.screen == "end":
+            if self.hits.get("strange"):
+                return "an end screen it doesn't know"
+            if self.asks >= 3 and yes_state(self.frame) == "waiting":
+                return "the game doesn't react to clicks"
+            if self.hits.get("you_lost") and self.last is not None and not self.last.endless:
+                return "lost the night" + ("" if self.last.units else " without placing a unit")
+        if self.match is not None and self.match.blind is not None and now - self.match.blind > BLIND_S:
+            return "can't read the money"
         if now - self.since > STUCK_S:
             return {"loading": "stuck on a screen it doesn't know",
                     "choose": "picking the night doesn't work" if self.cfg.get("vote_steps") else None}.get(self.screen)
@@ -256,7 +268,8 @@ class Bot:
         if screen in ("end", "choose", "votes", "lobby"):
             self.last, self.match = self.match or self.last, None
         elif screen == "match":
-            self.played = img
+            if wave or self.played is None or self.match is not None and self.match.wave is None:
+                self.played = img                      # not the black ones after it, on which only the speed button is left
             if hits["speed"][0] == "1.5x" and self.speed_left < SPEED_TRIES:
                 self.speed_left = SPEED_TRIES
                 self.log(self.name, "speed set to 1.5x")
@@ -270,15 +283,15 @@ class Bot:
         elif screen in ("choose", "lobby"):
             self.christmas = False
         if self.screen == "lobby":
-            self.say_once("lobby", "in the lobby: walk into an elevator and pick a night, it takes over from there")
-        if self.screen == "choose" and not self.cfg.get("vote_steps") and not self.cfg.get("night"):
+            self.say_once("lobby", "in the lobby: walk into an elevator, it takes over from there")
+        if self.screen == "choose" and not self.cfg.get("vote_steps") and not night_of(self.cfg):
             self.say_once("novote", "pick a night yourself: it remembers it, difficulty too, and picks the same next time")
         if screen in LEFT:
             self._see_night(img)
-        if self.cfg.get("night") != self.gave_up:
+        if night_of(self.cfg) != self.gave_up:
             self.gave_up = None                        # you chose another one meanwhile
         failed = self.picker is not None and self.picker.failed
-        if self.again or failed and self.picker.want != self.cfg.get("night"):
+        if self.again or failed and self.picker.want != night_of(self.cfg):
             self.again, self.gave_up = False, None
             self.said.discard("pick")
             if failed:
@@ -286,7 +299,8 @@ class Bot:
 
     def picks_itself(self):
         """Whether it goes for the night chosen in the app, and not for the one you picked last."""
-        return bool(self.cfg.get("night")) and (self.cfg["night"] != self.gave_up or time.monotonic() >= self.again_at)
+        night = night_of(self.cfg)
+        return night is not None and (night != self.gave_up or time.monotonic() >= self.again_at)
 
     def _see_night(self, img):
         """What came of picking a night. Says which one gets played if it has voted."""
@@ -349,6 +363,7 @@ class Bot:
         if screen != self.screen:
             self.screen, self.since = screen, time.monotonic()
             self.said -= {"lobby", "error", "question", "pick"}
+            self.asks = 0
 
     def _see_wave(self, img, got):
         """Follows the wave counter. A match starts when the counter shows up, or when it goes back down."""
@@ -416,14 +431,17 @@ class Bot:
         if self._time_to_sell():
             return self._sell if m.to_sell else None
         money = self.money.read(self.frame)
+        m.blind = m.blind or now if money is None and self.counter else None       # without waves there is no money to see either
         if money is None:
             return None
-        marked = self._marked_spots()
+        marked = [] if m.turns else self._marked_spots()           # they are for the view it began with
         if not marked and not m.units:
             angle = self._watch(now)
             if angle != 0:                             # watching where the enemies walk
                 return angle and (lambda hands, now: self._turn(hands, angle, now))
         self._read_prices()
+        if not m.units and m.turns < TURNS and sum(s.refused for s in m.slots.values() if 0 < s.price <= money) >= NO_PLACE:
+            return lambda hands, now: self._turn(hands, TURN, now, "found no place for a unit, so it turned the camera")
         slot = self._pick_slot(money, now)
         spots = self._spots(marked, slot)[:10] if slot else []
         if slot and not spots:
@@ -442,7 +460,7 @@ class Bot:
         first unit can go down, None to go on watching."""
         m = self.match
         if not self.christmas or m.came is None:
-            return None if now - m.started < HEAT_WAIT_S else 0
+            return None if now - m.started < HEAT_WAIT_S or m.turns and now - m.came < NOTHING_S else 0
         x, y = max(_grid(0.5, 0.5), key=lambda p: m.heat.score(*p))
         if m.heat.score(x, y) >= CLEAR:                # turns to them if they are close and about to leave the picture
             beside = y > 0.5 and not 0.2 < x < 0.8 and m.turns < TURNS
@@ -451,7 +469,7 @@ class Bot:
             return None
         return TURN if m.turns < TURNS else 0
 
-    def _turn(self, hands, angle, now):
+    def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         m, before = self.match, map_signature(self.frame)
         hands.key("RIGHT" if angle > 0 else "LEFT", abs(angle) / DEGREES_S)
         time.sleep(0.2)
@@ -460,7 +478,10 @@ class Bot:
         if after is None or same_map(before, map_signature(after)) < 5:        # it can't be turned here
             m.turns = TURNS
         elif m.turns == 1:
-            self.log(self.name, "turned the camera to see where the enemies walk")
+            self.log(self.name, why)
+        for s in m.slots.values():                     # nothing was tried here yet
+            s.refused, s.cool_until, s.tried = 0, 0.0, Counter()
+        m.bad.clear()
         m.heat, m.came = PathHeat(), now + abs(angle) / DEGREES_S
         self.next_at = m.came + 0.3
 
@@ -544,7 +565,7 @@ class Bot:
             else:
                 self._count("losses" if self.hits.get("you_lost") else "wins")
         self._click(hands, *self.hits["yes"].center)
-        self.yes_at = now
+        self.yes_at, self.asks = now, self.asks + 1
 
     def _count(self, how):
         s, m = self.stats, self.last
@@ -558,7 +579,7 @@ class Bot:
 
     def _pick(self, now):
         """The next click towards the night chosen in the app, or None while there is nothing to click."""
-        night = self.cfg["night"]
+        night = night_of(self.cfg)
         if self.picker is None or self.picker.want != night or self.picker.failed:
             self.picker = Picker(dict(night), self.picker or self.before)
         at = self.picker.next(self.frame, self.hits["choose_game"], now)
@@ -798,7 +819,8 @@ class Bot:
         now += time.monotonic() - began
         slot.refused, slot.floor, slot.tried_at = slot.refused + 1, max(slot.floor, money), now
         slot.cool_until = now + min(SLOT_COOL_MAX_S, SLOT_COOL_S * 2 ** (slot.refused - 1))
-        if slot.price and money >= slot.price and slot.refused >= (FULL_GREEN if green else FULL):
+        if (slot.price and money >= slot.price and slot.refused >= (FULL_GREEN if green else FULL)
+                and any(u.slot == slot.key for u in m.units)):
             slot.capped = True
             self.log(self.name, f"slot {slot.key} is at its limit for this match")
         self.next_at = now + 0.4

@@ -31,13 +31,21 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "copy": "",                      # a random number, so that reports from this copy can be told from others
             "update_got": "",                # the version that was downloaded last
             "update_tried": "",              # the version that was put in last. If another one runs, that went wrong
-            "night": None,                   # the one to pick: {"game": 1, "night": 1, "level": "Easy"}. None: as you did last
+            "night": None,                   # the one to pick, like FIRST. False: as you did last. None: you haven't said yet
             "vote_steps": [],                # the clicks you picked your last night with
             "steps_before": [],              # those from before that, in case the last ones don't pick one
             "maps": [],
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those}
+FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play
 # what they can be
 PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps", "steps_before")
+
+
+def night_of(cfg):
+    """The night that it picks by itself, or None when it goes by how you did it. Until you have done one or the other it is
+    the first one, so that all a new player has to do is to press Start."""
+    night = cfg.get("night")
+    return dict(FIRST) if night is None and not cfg.get("vote_steps") else night or None
 
 
 def load():

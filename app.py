@@ -26,6 +26,7 @@ UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac yo
 SEND = "Send this log"
 REPORTS = "When something goes wrong, the log and pictures of the game go to the maker of this, without your account names."
 MENU = ("Settings", "Nights", "Log", "Help")
+NEEDS_YOU = ("Stuck", "Pick", "Walk", "Disconnected", "Roblox")            # how the lines begin that ask you for something
 NIGHT = "Night to play"
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
@@ -34,13 +35,13 @@ OPENING_S = 20                                           # an update goes in by 
 HELP = (
     ("Getting started",
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
-     "2. Switch on the accounts that should play. If there is only one, it is on already. "
-     "A click on a name opens that account's own settings.",
-     f"3. Walk into an elevator, pick a night and its difficulty, or Endless, and press Start or {F1}. "
-     "It remembers what you clicked and picks the same after Play Again. To change it, stop it and pick another. "
-     "Or choose one under Settings, Night to play, and it picks that one by itself.",
-     "It places units near the path the enemies take, upgrades them to level 4, sets 1.5x speed and presses Play Again. "
-     "Move the mouse yourself and it waits 5 seconds."),
+     f"2. Choose the night under Night to play, and press Start or {F1}.",
+     "3. Walk into an elevator. From there it does everything: it picks the night, places units near the path the enemies "
+     "take, upgrades them to level 4, sets 1.5x speed and presses Play Again.",
+     "Move the mouse yourself and it waits 5 seconds. With several accounts, the switches say which of them play, and a "
+     "click on a name opens that account's own settings.",
+     "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "
+     "same after Play Again."),
     ("Keys that work in the game" + (" (hold fn)" if ui.MAC else ""),
      ("F1", "Start or stop."),
      ("F6 in a match", "Mark the spot under the cursor for this map. Marked spots are used first."),
@@ -115,12 +116,14 @@ def guide(data):
 class Options(tk.Frame):
     """The settings that an account can have for itself."""
 
-    def __init__(self, parent, tell, changed, pick):
+    def __init__(self, parent, tell, changed, pick=None):
+        """pick: opens the page for the night. None where that has its place elsewhere."""
         super().__init__(parent, bg=ui.BG)
         self.cfg, self.tell, self.changed, self.controls = None, tell, changed, {}
-        self.controls["night to play"] = ui.Link(self, NIGHT, lambda: pick(self.cfg), WIDE, tell=tell,
-                                                 note="Which night it picks: one you choose here, or the one you picked last.")
-        self.controls["night to play"].pack(anchor="w", pady=(0, px(4)))
+        self.night = pick and night_line(self, lambda: pick(self.cfg), tell)
+        if pick:
+            self.controls["night to play"] = self.night
+            self.night.pack(anchor="w", pady=(0, px(4)))
         self._slots("Slots for nights", "slot", "slots", "on a night")
         self._slots("Slots for Endless", "endless slot", "endless_slots", "on Endless")
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
@@ -170,8 +173,18 @@ class Options(tk.Frame):
                 self.controls[f"{name} {k}"].set(look="picked" if k in cfg[key] else "plain")
         for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("endless", "endless_end")):
             self.controls[name].set(on=bool(cfg[key]))
-        self.controls["night to play"].set(below=name_of(cfg["night"]) if cfg["night"] else "The one you picked last"
-                                           if cfg["vote_steps"] else "You pick one in the game")
+        if self.night:
+            self.night.set(below=night_in_words(cfg))
+
+
+def night_line(parent, command, tell):
+    """The line that says which night gets played, and opens the page where that is chosen."""
+    return ui.Link(parent, NIGHT, command, WIDE, tell=tell, note="Which night it plays, again and again.")
+
+
+def night_in_words(cfg):
+    night = config.night_of(cfg)
+    return name_of(night) if night else "The one you picked last" if cfg["vote_steps"] else "You pick one in the game"
 
 
 class Night(tk.Frame):
@@ -180,9 +193,9 @@ class Night(tk.Frame):
     def __init__(self, parent, tell, changed):
         super().__init__(parent, bg=ui.BG)
         self.cfg, self.changed, self.controls = None, changed, {}
-        self.last = {"game": 1, "night": 1, "level": LEVELS[0]}
-        pick = ui.Switch(self, "Pick it for me", lambda: self._set(None if self.cfg["night"] else self.last), WIDE, h=36, tell=tell,
-                         note="Off: it repeats what you clicked the last time you picked a night.")
+        self.last = dict(config.FIRST)
+        pick = ui.Switch(self, "Pick it for me", lambda: self._set(False if config.night_of(self.cfg) else self.last), WIDE, h=36,
+                         tell=tell, note="Off: it repeats what you clicked the last time you picked a night.")
         pick.pack(anchor="w")
         self.controls["pick"] = pick
         self.choice = tk.Frame(self, bg=ui.BG)
@@ -206,7 +219,7 @@ class Night(tk.Frame):
 
     def show(self, cfg):
         """Shows the night in `cfg`, and changes that one from now on."""
-        self.cfg, night = cfg, cfg["night"]
+        self.cfg, night = cfg, config.night_of(cfg)
         self.last = night or self.last
         self.controls["pick"].set(on=bool(night))
         for name, control in self.controls.items():
@@ -323,6 +336,8 @@ class App(tk.Tk):
     # ---- the accounts
     def _home(self):
         page = tk.Frame(self.body, bg=ui.BG)
+        self.controls["night to play"] = night_line(page, lambda: self._choose(self.cfg), self.tell)
+        self.controls["night to play"].pack(anchor="w", padx=px(EDGE), pady=(0, px(6)))
         self.column = ui.Column(page)
         self.column.pack(fill="both", expand=True, padx=(px(EDGE - 8), px(EDGE)))
         self.bind("<MouseWheel>", lambda e: self.page == "Home" and self.column.wheel(e.delta / (6 if ui.MAC else 120)))
@@ -350,8 +365,10 @@ class App(tk.Tk):
             self.column.configure(scrollregion=(0, 0, 1, self.column.inside.winfo_reqheight()))
         for hwnd, b in bots.items():
             plays, line = hwnd in r.chosen, doing(b)
+            if plays and r.running and b.screen == "lobby":
+                line = "Walk into an elevator"
             self.accounts[hwnd].set(text=b.name, below=line, on=plays, dim=not plays, busy=hwnd == r.acting,
-                                    alarm=plays and (b.screen == "hidden" or line.startswith(("Stuck", "Pick", "Disconnected", "Roblox"))))
+                                    alarm=plays and (b.screen == "hidden" or line.startswith(NEEDS_YOU)))
 
     def _plays(self, hwnd):
         self.runner.play(hwnd, hwnd not in self.runner.chosen)
@@ -394,7 +411,7 @@ class App(tk.Tk):
         page = tk.Frame(self.body, bg=ui.BG)
         side = tk.Frame(page, bg=ui.BG)
         side.pack(anchor="nw", padx=px(EDGE))
-        self.options = Options(side, self.tell, self._changed, self._choose)
+        self.options = Options(side, self.tell, self._changed)
         self.options.pack(anchor="w")
         self.controls.update(self.options.controls)
         self.wave = self.options.wave
@@ -524,6 +541,7 @@ class App(tk.Tk):
         self._say()
         on["start"].set(text="Stop" if r.running else "Start", look="red" if r.running else "blue")
         self.options.show(self.cfg)
+        on["night to play"].set(below=night_in_words(self.cfg))
         for name in ("several", "all_windows", "updates", "reports"):
             if name in on:
                 on[name].set(on=bool(self.cfg[name]))

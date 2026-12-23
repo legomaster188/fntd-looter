@@ -225,7 +225,7 @@ class Runner(threading.Thread):
         cfg = b.own if b.own.get("own") else self.cfg
         if steps and steps != cfg["vote_steps"]:
             cfg["vote_steps"], cfg["steps_before"] = steps, cfg["vote_steps"]
-            self.log(b.name, f"after Play Again it picks {name_of(cfg['night'])}" if b.picks_itself() else
+            self.log(b.name, f"after Play Again it picks {name_of(config.night_of(cfg))}" if b.picks_itself() else
                      "remembered the night you picked: after Play Again it picks the same")
             config.save(self.cfg)
 
@@ -245,8 +245,8 @@ class Runner(threading.Thread):
     def mark(self):
         b = self._fg_bot()
         if b is None or b.screen != "match" or b.match is None:
-            self.log(b.name if b else "", "F6 marks a spot for a unit during a match. For the night you need no key: "
-                     "just pick it, it remembers your clicks")
+            self.log(b.name if b else "", "F6 is only for a match: it marks a spot for a unit there. Which night it plays, you "
+                     "choose here under Night to play")
             return
         at = self._cursor_in(b)
         if at is None:

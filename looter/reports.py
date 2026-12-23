@@ -12,7 +12,7 @@ from collections import deque
 
 import cv2
 
-from . import __version__, updates
+from . import __version__, system, updates
 
 ADDRESS = "https://fntd-looter-reports.legomaster188.workers.dev/"      # the receiver, see reports/. Empty: no reports at all
 AGAIN_S = 3600                          # before the same problem is reported again
@@ -83,7 +83,7 @@ class Reports:
     def _parts(self, what, bot, more):
         frame, played, cfg = (bot.frame, bot.played, bot.cfg) if bot else (None, None, self.cfg)
         self.cfg["copy"] = self.cfg["copy"] or uuid.uuid4().hex[:4]
-        about = f"{__version__}, copy {self.cfg['copy']}, {platform.platform()}"
+        about = f"{__version__}, copy {self.cfg['copy']}, {platform.platform()}" + (", mouse buttons swapped" if system.swapped() else "")
         if frame is not None:
             about += f", window {frame.shape[1]} x {frame.shape[0]}, {bot.state()}"
         log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self.lines, more])[-CHARS:]

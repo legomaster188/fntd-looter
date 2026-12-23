@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import vision  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
-                           preview_verdict, sell_button, white_text)
+                           preview_verdict, sell_button, ui_scale, white_text)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. That fir tree is on the maps of Christmas
@@ -94,6 +94,35 @@ def test_a_price_is_never_read_as_another(size, blur):
     for name, right in PRICES.items():
         got = _prices(name, size, blur)
         assert got == {} or all(g in (None, r) for g, r in zip(got, right)), (name, got, right)
+
+
+def test_reads_the_prices_of_the_first_units():
+    """Their cards have a green frame, and that touches the green box with the price. (This picture was sent as a JPEG, so
+    it is blurred a bit. A number that can't be read is no harm.)"""
+    img = np.zeros((688, 1278, 3), np.uint8)
+    img[560:688, 400:880] = cv2.imread(str(ROOT / "tests" / "cards" / "first_units.png"))
+    got = prices.read(img)
+    assert (got["1"], got["2"], got["4"]) == (300, 3000, 500) and got["3"] in (None, 12500) and got["5"] in (None, 5000)
+
+
+@pytest.mark.parametrize("size", [None, (1600, 900), (1920, 1080), (2560, 1440)], ids=str)
+@pytest.mark.parametrize("green", ["1", "25", "134", "12345"])
+def test_any_of_the_cards_can_have_a_green_frame(size, green):
+    for name, right in PRICES.items():
+        if name == "2dd06fa":
+            continue
+        img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))
+        row = prices._row(prices._boxes(green_text(img[int(0.65 * img.shape[0]):])), img.shape[1], ui_scale(img))
+        for i, (x, y, w, h) in enumerate(row, 1):
+            if str(i) in green:                          # as wide as the card is, and down to the middle of the price
+                y += int(0.65 * img.shape[0])
+                wide, low = round(0.14 * w), y + round(0.35 * h)
+                old = img[y - 1:y + h + 1, x - 1:x + w + 1].copy()
+                cv2.rectangle(img, (x - wide, y - round(2.1 * h)), (x + w + wide, low), (40, 250, 60), 2)
+                img[y - 1:y + h + 1, x - 1:x + w + 1] = old
+        if size:
+            img = cv2.resize(img, size, interpolation=cv2.INTER_CUBIC)
+        assert list(prices.read(img).values()) == right, name
 
 
 @pytest.mark.parametrize("path", [p for p in sorted(SCREENS.glob("*.jpg")) if p.stem.startswith(("choose", "votes"))],

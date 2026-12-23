@@ -280,7 +280,7 @@ class INPUT(ctypes.Structure):
 
 
 u32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
-MOVE, LDOWN, LUP, ABSOLUTE, VDESK = 0x1, 0x2, 0x4, 0x8000, 0x4000
+MOVE, LDOWN, LUP, RDOWN, RUP, ABSOLUTE, VDESK = 0x1, 0x2, 0x4, 0x8, 0x10, 0x8000, 0x4000
 K_SCAN, K_UP, K_ARROW = 0x8, 0x2, 0x1            # without the last one an arrow is a key of the number pad
 
 
@@ -299,14 +299,20 @@ def cursor():
     return p.x, p.y
 
 
+def swapped() -> bool:
+    """Whether left and right are swapped, the way left-handed people may have it. What is sent to Windows and asked from it
+    are the buttons of the mouse itself, so the main one is on the right then."""
+    return bool(u32.GetSystemMetrics(23))
+
+
 _was_down = False
 u32.GetAsyncKeyState.restype = ctypes.c_short
 
 
 def clicked() -> bool:
-    """Whether the left mouse button went down since the last time this was asked."""
+    """Whether the main mouse button went down since the last time this was asked."""
     global _was_down
-    state = u32.GetAsyncKeyState(2 if u32.GetSystemMetrics(23) else 1)       # 23: the buttons are swapped
+    state = u32.GetAsyncKeyState(2 if swapped() else 1)
     down, since = bool(state & 0x8000), bool(state & 1)
     went_down, _was_down = since or down and not _was_down, down
     return went_down
@@ -348,8 +354,8 @@ def move(x, y):
 
 
 def button(down):
-    """The left mouse button, down or up."""
-    _send(_mouse(LDOWN if down else LUP))
+    """The main mouse button, down or up."""
+    _send(_mouse((RDOWN if down else RUP) if swapped() else LDOWN if down else LUP))
 
 
 def key(name, down):

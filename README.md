@@ -22,15 +22,19 @@ It isn't signed, so your computer asks once before it runs:
 ## Use
 
 1. Open the game. Each Roblox window shows up in the sidebar with the name of its account.
-2. Switch on the accounts that should play. If there is only one, it is on already.
-3. Walk into an elevator, pick a night and its difficulty, or Endless, and press **F1** (hold **fn** on a Mac).
-   It remembers what you clicked and picks the same after Play Again. To change it, stop it and pick another.
-   Or choose game, night and difficulty under Settings, **Night to play**: then it picks that one by itself.
+2. Choose the night under **Night to play**, and press **Start** or **F1** (hold **fn** on a Mac). With several accounts,
+   switch on the ones that should play.
+3. Walk into an elevator, for the nights or for Endless. From there it does everything by itself.
+
+There is nothing to record or to set up. Until you choose another night it plays Game 1, Night 1 on Easy. The **Christmas**
+nights work the same way: in the event's elevators, Game 1 and 2 are the two of the event. If you would rather pick the
+night in the game, switch off **Pick it for me**: then it remembers what you click there and picks the same after Play Again.
 
 It then, every match:
 - closes Roblox's pop-ups and turns on 1.5x speed
 - watches where enemies walk, then places units on the free spots nearest that path, only clicking where the unit's
-  range preview turns green
+  range preview turns green. It turns the camera when nothing fits there, and on the Christmas maps when they walk out of
+  sight
 - reads what each unit costs, so you can leave all of them switched on
 - after 6 units, takes turns placing and upgrading, until every unit is at level 4
 - presses **Play Again? YES** at the end, wins or losses
@@ -69,17 +73,17 @@ On a Mac, hold fn with these.
 ## Good to know
 
 - The screen reading is tested on real pictures of the game, and both apps play whole nights on clean Windows and Mac
-  computers, but there only against a stand-in for Roblox. In the real game **one tester** has used it so far.
-- Choosing a night in the app is new. It has only been tried on a page put together from what is known about the real one. If
-  it can't find its way there, it says so, and you pick the night yourself as before.
+  computers, but there only against a stand-in for Roblox. In the real game a few people use it on Windows so far, and
+  nobody on a Mac.
+- If it can't find its way on the page where a night is picked, it says so, and you pick the night yourself.
 - In the lobby it does nothing: walking to an elevator is up to you.
 - Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
 - On Windows it updates itself: a newer version is downloaded from this page, tried out, and goes in the next time you open
   the app, or when you press **Update**. On a Mac it only tells you that there is one. The switch is in Settings.
 - It asks once whether it may report problems by itself. A report has the log since you opened the app, your settings, one or
   two pictures of the game, the versions of the app and of your system, and a random number that tells your copy from others.
-  The names of your accounts are taken out, and the corners with the chat and the list of players are blurred. Reports are
-  deleted after 30 days, and only the maker of this can read them.
+  A lost night counts as a problem, too. The names of your accounts are taken out, and the corners with the chat and the
+  list of players are blurred. Reports are deleted after 30 days, and only the maker of this can read them.
   Nothing is sent without your yes, and **Report problems** in Settings switches it off again. **Send this log**, under Log,
   sends one at once.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.

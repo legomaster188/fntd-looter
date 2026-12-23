@@ -178,6 +178,7 @@ class Game : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         mouse = e.Location;
+        if (e.Button != MouseButtons.Left) { Note("clicked with the other button"); return; }
         double x = (double)e.X / ClientSize.Width, y = (double)e.Y / ClientSize.Height;
         Note(string.Format(CultureInfo.InvariantCulture, "click {0:0.000} {1:0.000} {2}", x, y, screen));
         if (screen == "choose" || screen == "page")

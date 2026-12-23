@@ -184,8 +184,28 @@ class PriceReader(MoneyReader):
         h, w = img.shape[:2]
         top = int(0.65 * h)
         low = img[top:]
-        row = self._row(_outlines(green_text(low), 3), w, ui_scale(img))
+        row = self._row(self._boxes(green_text(low)), w, ui_scale(img))
         return {str(i): self._price(low[y:y + bh, x:x + bw]) for i, (x, y, bw, bh) in enumerate(row, 1)}
+
+    @staticmethod
+    def _boxes(mask):
+        """(x, y, w, h) of what is outlined in green. The frame of a card can be green as well, like those of the first units
+        everybody has, and it touches the box with the price. That box is the part of the two that goes down the furthest."""
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, 3), np.uint8))
+        out = _outlines(mask, 3)
+        n, parts, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        for i, (x, y, w, h, _) in enumerate(stats[1:].tolist(), 1):
+            if w < 14 or h < 8 or w >= 1.8 * h:
+                continue
+            part = parts[y:y + h, x:x + w] == i
+            foot = np.flatnonzero(part[-2:].any(axis=0))
+            x0, x1 = int(foot[0]), int(foot[-1])
+            sides = part[:, x0:x0 + 2].any(axis=1) & part[:, max(0, x1 - 1):x1 + 1].any(axis=1)
+            high = h if sides.all() else int(sides[::-1].argmin())             # as far up as both of its sides go
+            wide = x1 - x0 + 1
+            if high >= 4 and len(foot) > 0.9 * wide and 1.8 * high <= wide <= 5.5 * high:
+                out.append((x + x0, y + h - high, wide, high))
+        return out
 
     @staticmethod
     def _row(boxes, wide, s):

@@ -1,8 +1,9 @@
 """Does with the published Windows files what somebody does who just got them, against a stand-in for Roblox.
 
-  python tools/windows_check.py <folder with FNTD-Looter-2.exe and FNTD-Looter-2-Setup.exe>
+  python tools/windows_check.py <folder with FNTD-Looter-2.exe and FNTD-Looter-2-Setup.exe> [swapped]
 
-In that folder, last/ has the same two of the last public version.
+In that folder, last/ has the same two of the last public version. swapped: the mouse is set up for somebody left-handed, so its
+right button is the main one.
 
 Opens a Roblox in a window of its usual size, then the exe, then a second Roblox in full screen. Picks a night there by
 hand, while for the first one the night is chosen in the app. Then it presses F1 and lets it play both accounts: a night,
@@ -140,7 +141,7 @@ def click(x, y):
     """The person clicks, x and y as fractions of the screen."""
     u32.SetCursorPos(int(x * u32.GetSystemMetrics(0)), int(y * u32.GetSystemMetrics(1)))
     time.sleep(0.4)
-    for what in (2, 4):                              # left button down, up
+    for what in (8, 16) if u32.GetSystemMetrics(23) else (2, 4):         # the main button, down and up
         u32.mouse_event(what, 0, 0, 0, 0)
         time.sleep(0.08)
     time.sleep(0.8)
@@ -236,6 +237,7 @@ def play(exe):
         checks[f"{who}: Endless, sells both units at the wave"] = endless.count("placed") == 2 and endless.count("sold") == 2
         checks[f"{who}: starts the next night"] = got.count("screen slow") >= 2
         checks[f"{who}: never clicks on red"] = "placed" in got and "clicked on red" not in got
+        checks[f"{who}: only clicks with the main button"] = "placed" in got and "clicked with the other button" not in got
         checks[f"{who}: presses only 1 to 5, E and Q, nothing held"] = bool(keys) and keys <= {
             f"key {k} 0" for k in (2, 3, 4, 5, 6, 0x10, 0x12, 0x3B, 0x40)}              # and what was pressed here: F1, F6
     saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
@@ -431,13 +433,16 @@ def install(setup):
     checks["uninstalls, and leaves nothing there"] = wait(lambda: not programs.exists() and not menu.exists(), 30)
 
 
-def main(folder):
+def main(folder, swapped=False):
     if os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("This takes the mouse and says it is Roblox and GitHub: it only runs on GitHub's computers.")
     OUT.mkdir()
     subprocess.run([str(CSC), "/nologo", "/target:winexe", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
                     f"/out:{OUT / 'RobloxPlayerBeta.exe'}", str(ROOT / "tools" / "windows_standin.cs")], check=True)
-    print("screen", u32.GetSystemMetrics(0), "x", u32.GetSystemMetrics(1), "| Windows", sys.getwindowsversion().build)
+    u32.SwapMouseButton(swapped)
+    print("screen", u32.GetSystemMetrics(0), "x", u32.GetSystemMetrics(1), "| Windows", sys.getwindowsversion().build,
+          "| buttons swapped:", bool(u32.GetSystemMetrics(23)))
+    checks["the mouse is set up as it should be"] = bool(u32.GetSystemMetrics(23)) == swapped
     try:
         play(folder / SINGLE)
         GitHub.begin(folder)
@@ -450,8 +455,8 @@ def main(folder):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 78 and all(checks.values())
+    return len(checks) == 81 and all(checks.values())
 
 
 if __name__ == "__main__":
-    sys.exit(0 if main(Path(sys.argv[1]).resolve()) else 1)
+    sys.exit(0 if main(Path(sys.argv[1]).resolve(), "swapped" in sys.argv[2:]) else 1)

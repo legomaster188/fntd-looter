@@ -270,7 +270,7 @@ def test_a_sidebar_along_the_right_edge(desk):
     assert int(y) == 0 and int(y) + 31 + high == 1040                      # from the top down to the taskbar
 
 
-def test_the_first_page_is_only_start_accounts_and_the_menu(desk):
+def test_the_first_page_is_only_start_the_night_accounts_and_the_menu(desk):
     desk.open = [7, 8]
     desk.look()
     w = desk.window
@@ -281,9 +281,10 @@ def test_the_first_page_is_only_start_accounts_and_the_menu(desk):
                 if isinstance(child, app.ui.Control):
                     yield child.text
                 yield from shown(child)
-    assert sorted(shown(w)) == sorted(["Start", *(row.text for row in w.accounts.values()), "Settings", "Nights", "Log", "Help"])
+    assert sorted(shown(w)) == sorted(["Start", "Night to play", *(row.text for row in w.accounts.values()), "Settings", "Nights", "Log",
+                                       "Help"])
     w.menu["Settings"].press()
-    assert w.page == "Settings" and "Upgrade units" in list(shown(w)) and "Nights" not in list(shown(w))
+    assert w.page == "Settings" and "Upgrade units" in list(shown(w)) and not {"Nights", "Night to play"} & set(shown(w))
     w.back.press()
     assert w.page == "Home"
 
@@ -344,10 +345,13 @@ def test_log_and_last_line(desk):
 def test_says_which_night_is_next(desk):
     w = desk.window
     row = w.controls["night to play"]
-    assert row.below == "You pick one in the game"
+    assert row.below == "Game 1, Night 1, Easy", "somebody new only has to press Start"
     w.cfg["vote_steps"] = [[0.5, 0.5]] * 4
     w.refresh()
     assert row.below == "The one you picked last"
+    w.cfg.update(night=False, vote_steps=[])
+    w.refresh()
+    assert row.below == "You pick one in the game"
     w.cfg["night"] = {"game": 2, "night": 4, "level": "Nightmare"}
     w.refresh()
     assert row.below == "Game 2, Night 4, Nightmare"
@@ -357,23 +361,18 @@ def test_says_which_night_is_next(desk):
 def test_a_night_can_be_chosen(desk):
     w = desk.window
     kept = lambda: json.loads(config.FILE.read_text())["night"]  # noqa: E731
-    w.show("Settings")
     w.controls["night to play"].press()
     on = w.night.controls
     assert w.page == "Night to play" and "Night to play" in w.back.text
-    assert not on["pick"].on and not w.night.choice.winfo_manager()
-    on["pick"].press()
-    assert on["pick"].on and w.night.choice.winfo_manager() and kept() == {"game": 1, "night": 1, "level": "Easy"}
+    assert w.night.choice.winfo_manager() and {name for name, control in on.items() if control.on} == {"pick", "game 1", "night 1", "Easy"}
     for name in ("game 2", "night 4", "Nightmare"):
         on[name].press()
     assert w.cfg["night"] == kept() == {"game": 2, "night": 4, "level": "Nightmare"}
     assert {name for name, control in on.items() if control.on} == {"pick", "game 2", "night 4", "Nightmare"}
     on["pick"].press()
-    assert kept() is None and not w.night.choice.winfo_manager()
+    assert kept() is False and not w.night.choice.winfo_manager()
     on["pick"].press()
     assert kept() == {"game": 2, "night": 4, "level": "Nightmare"}, "it is still the one from before"
-    w.back.press()
-    assert w.page == "Settings"
     w.back.press()
     assert w.page == "Home"
 
@@ -381,7 +380,6 @@ def test_a_night_can_be_chosen(desk):
 def test_every_night_of_the_game_can_be_chosen(desk):
     w = desk.window
     w.controls["night to play"].press()
-    w.night.controls["pick"].press()
     for n in range(1, 7):
         w.night.controls[f"night {n}"].press()
         assert w.cfg["night"]["night"] == n
@@ -398,7 +396,7 @@ def test_an_account_can_have_its_own_night(desk):
     w.accounts[7].clicked(10)
     w.own.press()
     w.own_options.controls["night to play"].press()
-    w.night.controls["pick"].press(), w.night.controls["night 3"].press()
+    w.night.controls["night 3"].press()
     desk.look()
     assert w.page == "Night to play" and w.cfg["night"] is None
     assert w.runner.bots[7].cfg["night"] == {"game": 1, "night": 3, "level": "Easy"}
@@ -418,7 +416,7 @@ def test_the_name_of_an_account_comes_while_its_night_is_chosen(desk, own):
     desk.look()
     w = desk.window
     w.accounts[7].clicked(10)
-    w.own.press(), w.own_options.controls["night to play"].press(), w.night.controls["pick"].press()
+    w.own.press(), w.own_options.controls["night to play"].press()
     w.cfg["accounts"]["Kiki_77"] = {**{k: w.cfg[k] for k in config.PER_ACCOUNT}, "own": own, "night": {"game": 2, "night": 5, "level": "Hard"}}
     desk.sign_in(7, "Kiki_77")
     desk.look()
@@ -436,10 +434,13 @@ def test_what_needs_you_is_in_amber(desk):
     desk.open = [7]
     desk.look()
     w, b = desk.window, desk.window.runner.bots[7]
-    for screen, needs in (("question", True), ("lobby", False), ("choose", True)):
-        b.screen = screen
+    b.cfg["night"] = False
+    for running, screen, needs in ((False, "question", True), (False, "lobby", False), (True, "lobby", True), (False, "choose", True)):
+        w.runner.running, b.screen = running, screen
         w.refresh()
         assert (w.accounts[7].itemcget(w.accounts[7].second, "fill") == app.ui.AMBER) == needs, screen
+        assert (w.accounts[7].below == "Walk into an elevator") == (running and screen == "lobby")
+    w.runner.running = False
 
 
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])

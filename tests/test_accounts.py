@@ -111,7 +111,7 @@ class Desk:
             runner.watch()
 
     def key(self, name, down):
-        assert name in "123456EQ"
+        assert name in "123456EQ" or name in ("LEFT", "RIGHT")
         if down:
             self.games[self.in_front].on_key(name)
 
@@ -616,11 +616,11 @@ def test_the_night_you_pick_belongs_to_the_account_if_it_has_its_own_settings(de
     assert runner.bots[11].cfg["vote_steps"] == [] and _where(runner.cfg) == _steps()
 
 
-def test_f6_while_picking_says_that_it_is_not_needed(desk):
+def test_f6_while_picking_says_where_the_night_is_chosen(desk):
     _, runner = _picking(desk, 1)
     desk.in_front, desk.at = 1, (640, 360)
     runner.mark()
-    assert runner.cfg["vote_steps"] == [] and "remembers" in runner.said[-1][1]
+    assert runner.cfg["vote_steps"] == [] and "Night to play" in runner.said[-1][1]
 
 
 def test_a_slow_computer_gets_longer_breaks(desk, monkeypatch):
@@ -888,6 +888,58 @@ def test_units_that_are_too_dear_do_not_hold_up_the_others(desk, monkeypatch, pr
     assert len(game.units) >= 5 and tried <= (len(game.units) + 4 if card == "readable" else 60)
 
 
+# ---------------------------------------------------------------- a game that doesn't do what it should
+
+class Stubborn(Game):
+    """For a while it shows that a unit could stand there, but doesn't put it down."""
+
+    def on_map(self, x, y):
+        if not self.holding or self.clock.now - self.since > 35:
+            super().on_map(x, y)
+
+
+def test_a_unit_that_never_stood_anywhere_is_not_at_its_limit(desk):
+    game = desk.open(1, Stubborn("night", NIGHT, seconds=400))
+    runner = _runner()
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 34)
+    assert game.units == [] and [text for _, text in runner.said if "limit" in text] == []
+    _play(desk, runner, 90)
+    assert len(game.units) >= 5
+
+
+class Walled(Game):
+    """At first all you see is a wall."""
+    turned = 0
+
+    def on_key(self, k):
+        super().on_key(k)
+        self.turned += k == "RIGHT"
+
+    def fits(self, x, y):
+        return self.turned > 0 and super().fits(x, y)
+
+    def fitted(self):
+        img = super().fitted()
+        if self.turned or self.screen != "match":
+            return img
+        if ("wall", id(img)) not in self.cache:
+            self.cache["wall", id(img)] = img, img.copy()
+            self.cache["wall", id(img)][1][215:560] //= 3
+        wall = self.cache["wall", id(img)][1]
+        wall[0, :3] = img[0, :3]
+        return wall
+
+
+def test_looks_somewhere_else_when_nothing_fits_there(desk):
+    game = desk.open(1, Walled("night", NIGHT, seconds=400))
+    runner = _runner()
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 45)
+    assert game.turned == 1 and len(game.units) >= 2
+    assert [text for _, text in runner.said if "camera" in text] == ["found no place for a unit, so it turned the camera"]
+
+
 # ---------------------------------------------------------------- the person takes over in the middle of a step
 
 def _taken_over(desk, how):
@@ -981,6 +1033,23 @@ class Picked(Game):
 
 HARD = {"game": 2, "night": 4, "level": "Nightmare"}
 OLD, OLDER = _steps([(595, 277), (927, 289), (926, 511)]), {"game": 1, "night": 2, "level": "Easy"}      # how you picked that one
+
+
+def test_somebody_new_only_presses_start(desk):
+    """Nothing is chosen, and nothing was picked before."""
+    game, runner, wrong = _watched(desk, Picked())
+    _play(desk, runner, 130)
+    assert game.runs >= 3 and wrong == [] and all(play == {"game": 1, "night": 1, "level": "Easy"} for play in game.plays)
+
+
+def test_what_you_picked_in_the_game_before_start_counts(desk):
+    game, runner, wrong = _watched(desk, Picked())
+    runner.toggle()
+    game.go("choose"), _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 1), ("night", 2), "vote")
+    runner.toggle()
+    _play(desk, runner, 130)
+    assert len(game.plays) >= 2 and all(play == OLDER for play in game.plays)
 
 
 def test_plays_the_night_you_chose(desk):
@@ -1194,7 +1263,7 @@ def _until(desk, runner, true, seconds=60):
 
 def test_the_vote_for_your_night_is_turned_down(desk):
     """Then only VOTE is missing. All the clicks once more would lead to another difficulty."""
-    game, runner, wrong = _watched(desk, Refused())
+    game, runner, wrong = _watched(desk, Refused(), night=False)
     game.go("choose")
     _play(desk, runner, 1)
     _pick_by_hand(desk, runner, game, ("game", 1), "next", ("night", 2), "vote")
@@ -1204,7 +1273,7 @@ def test_the_vote_for_your_night_is_turned_down(desk):
 
 
 def test_you_vote_again_after_it_was_turned_down(desk):
-    game, runner, wrong = _watched(desk, Refused())
+    game, runner, wrong = _watched(desk, Refused(), night=False)
     game.go("choose")
     _play(desk, runner, 1)
     _pick_by_hand(desk, runner, game, ("game", 1), ("night", 2), "vote")
@@ -1216,7 +1285,7 @@ def test_you_vote_again_after_it_was_turned_down(desk):
 
 
 def test_you_pick_another_one_after_the_vote_was_turned_down(desk):
-    game, runner, wrong = _watched(desk, Refused())
+    game, runner, wrong = _watched(desk, Refused(), night=False)
     game.go("choose")
     _play(desk, runner, 1)
     _pick_by_hand(desk, runner, game, ("game", 1), ("night", 2), "vote")
@@ -1688,7 +1757,7 @@ def test_the_connection_is_lost_between_its_clicks(desk, after):
 
 def test_the_connection_is_lost_between_your_clicks(desk):
     """Then only those on the new page are how a night gets picked."""
-    game, runner, wrong = _watched(desk, Lost())
+    game, runner, wrong = _watched(desk, Lost(), night=False)
     game.after = 1
     game.go("choose")
     _play(desk, runner, 1)
@@ -1731,9 +1800,10 @@ def test_a_pop_up_that_does_not_close(desk, monkeypatch):
 # ---------------------------------------------------------------- what goes wrong
 
 def _watched(desk, game, **settings):
-    """A runner that plays it, and the problems it reports."""
+    """A runner that plays it, and the problems it reports. Most nights here are lost: runner.lost has those."""
     game, runner, wrong = desk.open(1, game), _runner(**settings), []
-    runner.wrong = lambda what, bot=None, more="": wrong.append((what, bot.name, more))
+    runner.lost = []
+    runner.wrong = lambda what, bot=None, more="": (runner.lost if "lost the night" in what else wrong).append((what, bot.name, more))
     runner.refresh(), runner.toggle()
     return game, runner, wrong
 
@@ -1742,6 +1812,44 @@ def test_a_night_that_goes_well_is_no_problem(desk):
     game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
     _play(desk, runner, 170)
     assert game.runs >= 3 and wrong == []
+
+
+@pytest.mark.parametrize("won", [False, True])
+def test_a_lost_night_is_reported(desk, monkeypatch, won):
+    monkeypatch.setattr(Game, "WON", won)
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    _play(desk, runner, 85)
+    assert game.runs == 2 and [what for what, *_ in runner.lost] == ([] if won else ["lost the night"])
+
+
+def test_a_night_lost_without_a_unit_says_so(desk, monkeypatch):
+    monkeypatch.setattr(Game, "fits", lambda self, x, y: False)
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    _play(desk, runner, 60)
+    assert runner.lost == [("lost the night without placing a unit", "Account 1", "")] and wrong == []
+
+
+def test_an_endless_run_that_ends_is_no_lost_night(desk):
+    game, runner, wrong = _watched(desk, Game("endless", ENDLESS[:2], 10), vote_steps=_steps(), endless_end=119)
+    _play(desk, runner, 150)
+    assert game.runs >= 2 and runner.lost == [] and wrong == []
+
+
+def test_money_it_cannot_read_is_a_problem(desk, monkeypatch):
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=400))
+    _play(desk, runner, 20)
+    monkeypatch.setattr(B.MoneyReader, "read", lambda self, img: None)
+    _play(desk, runner, 10)
+    assert wrong == []                                   # something can be in front of it for a moment
+    _play(desk, runner, 20)
+    assert wrong == [("can't read the money", "Account 1", "")]
+
+
+def test_a_game_that_does_not_react_to_clicks_is_a_problem(desk, monkeypatch):
+    monkeypatch.setattr(Game, "DEAF", 99)
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=10), vote_steps=_steps())
+    _play(desk, runner, 38)
+    assert game.screen == "end" and [what for what, *_ in wrong] == ["the game doesn't react to clicks"]
 
 
 def test_the_lobby_after_a_match_is_a_problem(desk):
