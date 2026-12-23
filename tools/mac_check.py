@@ -137,6 +137,7 @@ def built(bundle):
 
 
 def main(full):
+    from AppKit import NSWorkspace
     from looter import config, inputs, mac
     from looter.vision import MoneyReader
     out, money, checks, notes = OUT / ("full" if full else "window"), MoneyReader(), {}, []
@@ -180,10 +181,21 @@ def main(full):
         subprocess.run(["open", "-a", "Calculator"])        # something else in front, like in real life
         if not full and bot():
             minimize(mac, bot().win.pid)
-        window.after(4000, begin)
+        window.after(3000, newer)
 
-    def begin():
+    def in_front():
+        return NSWorkspace.sharedWorkspace().frontmostApplication().localizedName()
+
+    def newer():
+        window.updates.by_hand = "9.9.9"
+        window.after(2000, begin, in_front())
+
+    def begin(before):
         checks["another app is in front"] = mac.front() == 0
+        notes.append(f"in front: {before} before the small window came, {in_front()} after")
+        checks["says that there is a newer version, and that app stays in front"] = \
+            window.news is not None and bool(window.news.winfo_viewable()) and before == in_front()
+        subprocess.run(["screencapture", "-x", str(out / "newer.png")])
         press(mac.F_KEYS["f1"])
         window.after(500, wait, time.monotonic() + SECONDS)
 
@@ -195,6 +207,7 @@ def main(full):
             return
         checks["knows whose window it is"] = b is not None and b.name == ACCOUNT
         checks["F1 starts it"] = window.runner.running
+        checks["says nothing about newer versions while it plays"] = window.news is None
         checks["places two units"] = placed == 2
         checks["upgrades both to level 4"] = upgraded == 6
         subprocess.run(["screencapture", "-x", str(out / "screen.png")])
@@ -224,7 +237,7 @@ def main(full):
     window.after(4000, lambda: threading.Thread(target=look).start())
     window.after(12000, cover)
     window.mainloop()
-    return len(checks) == (14 if full else 15) and all(checks.values())
+    return len(checks) == (16 if full else 17) and all(checks.values())
 
 
 if __name__ == "__main__":

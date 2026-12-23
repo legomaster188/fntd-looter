@@ -203,6 +203,7 @@ class Updates(threading.Thread):
         self.cfg, self.log, self.playing = cfg, log, playing
         self.ready = None                               # (version, file) that can go in
         self.waited = False                             # it was here before the app opened
+        self.coming = None                              # a newer version that isn't here yet
         self.by_hand = None                             # a newer version you have to download yourself
         self.going = self.there = False                 # it is going in, and it is there: now this one has to close
         self.wrong = lambda what, bot=None, more="": None       # gets to know what goes wrong
@@ -213,7 +214,7 @@ class Updates(threading.Thread):
             self.look()
             time.sleep(EVERY_S)
             while self.playing():                       # a download slows the game down
-                time.sleep(60)
+                time.sleep(2)
 
     def look(self):
         if not self.cfg["updates"] or self.ready:
@@ -231,8 +232,7 @@ class Updates(threading.Thread):
                 self.ready = self.get(version, name, *files[name])
             except Exception:                           # no internet any more. The next time it may work
                 pass
-        if not self.ready:
-            self.by_hand = version
+        self.by_hand, self.coming = None if self.ready else version, None
 
     def get(self, version, name, address, checksum):
         """The newer version, ready to go in, or None. Mostly it is there since the last time."""
@@ -242,6 +242,7 @@ class Updates(threading.Thread):
             return version, file
         if version != self.cfg["update_got"] or file.exists():
             self.log("", f"getting version {version}")
+            self.coming = version
             fetch(address, new)
             try:
                 if not same(new, checksum):             # it broke off. The next time it may work

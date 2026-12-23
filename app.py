@@ -22,7 +22,8 @@ from looter.vision import ASSETS, load
 NAME = "FNTD Looter 2"
 F1 = "fn F1" if ui.MAC else "F1"                         # a Mac's F keys need fn held
 UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac you have to download it yourself.") if ui.MAC else
-           ("Automatic updates", "A newer version goes in the next time you open this, or when you press Update."))
+           ("Automatic updates", "Says when there is a newer version. It goes in when you press Update now, or the next time "
+            "you open this."))
 SEND = "Send this log"
 REPORTS = "When something goes wrong, the log and pictures of the game go to the maker of this, without your account names."
 MENU = ("Settings", "Nights", "Log", "Help")
@@ -232,6 +233,54 @@ class Night(tk.Frame):
             self.choice.pack(anchor="w") if night else self.choice.pack_forget()
 
 
+class News(tk.Toplevel):
+    """The small window that says that there is a newer version. It is above all others, as the game often covers this app,
+    and comes without taking the keyboard from what you are doing. That is why there is a new one each time: Tk hands the
+    keyboard to a window that is shown again."""
+
+    WIDE = 288
+
+    def __init__(self, parent, answer):
+        """answer(yes): a button was pressed."""
+        super().__init__(parent, bg=ui.BG)
+        self.withdraw()
+        self.title("Update")
+        self.resizable(False, False)
+        self.attributes("-topmost", True)
+        if not ui.MAC:
+            self.attributes("-toolwindow", True)         # nothing in the title bar but the x
+        self.head = ui.label(self, size=15, bold=True)
+        self.head.pack(anchor="w", padx=px(EDGE), pady=(px(14), px(4)))
+        self.text = ui.label(self, size=12, colour=ui.DIM, wraplength=px(self.WIDE), justify="left")
+        self.text.pack(anchor="w", padx=px(EDGE))
+        tk.Frame(self, bg=ui.BG, width=px(self.WIDE + 2 * EDGE), height=px(EDGE)).pack(side="bottom")     # keeps it as wide
+        self.row = tk.Frame(self, bg=ui.BG)
+        half = (self.WIDE - 8) // 2
+        self.yes = ui.Button(self.row, "", lambda: answer(True), half, 34, look="blue")
+        self.no = ui.Button(self.row, "Later", lambda: answer(False), half, 34)
+        self.no.pack(side="right")
+        self.protocol("WM_DELETE_WINDOW", lambda: answer(False))
+
+    def say(self, head, text, yes="", no=True):
+        """yes: what the blue button says, if there is one. no: whether there is a Later."""
+        if (head, text) != (self.head.cget("text"), self.text.cget("text")):
+            self.head.configure(text=head), self.text.configure(text=text)
+            self.yes.set(text=yes)
+            self.yes.pack(side="left", padx=(0, px(8))) if yes else self.yes.pack_forget()
+            self.row.pack(anchor="w", padx=px(EDGE), pady=(px(14), 0)) if yes or no else self.row.pack_forget()
+
+    def come(self):
+        """Shows it, to the left of where the app is at home. Nothing may be worked out before that (update_idletasks), or Tk
+        takes it for a window that is shown again. It can't be seen until its title bar has the right colour."""
+        left, top, right, bottom = system.work_area()
+        self.geometry(f"+{right - px(WIDE + self.WIDE + 4 * EDGE + 32)}+{top + px(32)}")
+        self.attributes("-alpha", 0)
+        self.deiconify()
+        self.update_idletasks()
+        ui.dress(self)
+        self.attributes("-alpha", 1)
+
+
 class App(tk.Tk):
     def __init__(self, looks=True):
         """looks: False only builds the window, without showing it or doing anything."""
@@ -251,7 +300,8 @@ class App(tk.Tk):
         self.runner = Runner(self.cfg, self.log)
         self.updates = updates.Updates(self.cfg, self.log, lambda: self.runner.running)
         self.runner.wrong = self.updates.wrong = self.reports.wrong
-        self.opened, self.closed = time.monotonic(), False
+        self.news, self.later, self.wanted = None, None, False       # the small window, the version it is quiet about, and
+        self.opened, self.closed = time.monotonic(), False           # whether one goes in as soon as it is here
         self.controls, self.accounts, self.menu = {}, {}, {}
         missing = system.to_allow()
         self.trouble = allow_line(missing) if missing else ""
@@ -261,6 +311,7 @@ class App(tk.Tk):
         self.resizable(False, True)
         self.minsize(1, px(360))
         self.geometry(self.place_for(system.work_area(), (0, 28) if ui.MAC else (px(8), px(31))))
+        ui.dress(self)
         self.protocol("WM_DELETE_WINDOW", self._close)
         if looks:
             self.say_updated()
@@ -563,6 +614,7 @@ class App(tk.Tk):
             self.night.show(bots[self.account].own if self.before == "Account" else self.cfg)
         elif self.page == "Account":
             self._show_account(bots[self.account])
+        self._ask_about_it()
 
     # ---- a newer version
     def say_updated(self):
@@ -573,7 +625,7 @@ class App(tk.Tk):
 
     def _update(self):
         """A newer version that is here since the last time goes in as soon as the app is open. After that you may be picking
-        a night, and it would miss that: then there is a button."""
+        a night, and it would miss that: then it asks you, and there is a button."""
         u = self.updates
         if u.going or not self.cfg["updates"]:
             return
@@ -587,6 +639,44 @@ class App(tk.Tk):
                          "There is a newer version. This opens the page with the download.")
             self.get.pack(side="bottom", after=self.line, padx=px(EDGE), pady=(0, px(4)))
             config.save(self.cfg)                        # what it got, or that it doesn't work here
+
+    def _ask_about_it(self):
+        """The small window. Not while it plays: the clicks for the game would land on it."""
+        u, plays = self.updates, self.runner.running
+        version = u.ready[0] if u.ready else u.by_hand or u.coming
+        self.wanted = self.wanted and not plays and not u.by_hand
+        if self.wanted and u.ready and not u.going:
+            self._put_in()
+        if not version or plays or version == self.later or not self.cfg["updates"] or u.going and not self.news:
+            if self.news:
+                self.news.destroy()
+                self.news = None
+            return
+        new = self.news or News(self, self._answer)
+        if u.going:
+            new.say(f"Updating to {version}", "This opens again by itself in a few seconds.", no=False)
+        elif self.wanted:
+            new.say(f"Downloading {version}", "It goes in as soon as it is here.")
+        elif u.by_hand:
+            new.say(f"FNTD Looter {version} is out", "This opens the page with the download.", "Download")
+        else:
+            new.say(f"FNTD Looter {version} is out", "It takes a few seconds, then this opens again. With Later it goes in "
+                    "the next time you open this.", "Update now")
+        if new is not self.news:
+            self.news = new
+            new.come()
+
+    def _answer(self, yes):
+        """A button of the small window."""
+        u = self.updates
+        if self.runner.running:                          # that click was for the game
+            return
+        if yes and not u.by_hand:
+            self.wanted = True
+        else:
+            self.wanted, self.later = False, u.ready[0] if u.ready else u.by_hand or u.coming
+            if yes:
+                webbrowser.open(updates.PAGE)
 
     def _newer(self):
         """The button."""

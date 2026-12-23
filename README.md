@@ -79,8 +79,10 @@ On a Mac, hold fn with these.
 - If it can't find its way on the page where a night is picked, it says so, and you pick the night yourself.
 - In the lobby it does nothing: walking to an elevator is up to you.
 - Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
-- On Windows it updates itself: a newer version is downloaded from this page, tried out, and goes in the next time you open
-  the app, or when you press **Update**. On a Mac it only tells you that there is one. The switch is in Settings.
+- On Windows it updates itself: a newer version is downloaded from this page and tried out. A small window tells you about it:
+  **Update now** puts it in, with **Later** that happens the next time you open the app. On a Mac you have to download it
+  yourself. That window doesn't take the keyboard from the game, and doesn't come while the macro plays. The switch is in
+  Settings.
 - It asks once whether it may report problems by itself. A report has the log since you opened the app, your settings, one or
   two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, and a
   random number that tells your copy from others.

@@ -105,6 +105,7 @@ def test_the_next_time_it_is_there_already(github, monkeypatch):
     u = _updates(monkeypatch, runs=False)               # that was looked at before
     u.look()
     assert u.ready[0] == "2.0.3" and u.ready[1].read_bytes() == EXE and u.waited and github.asked == ["/latest"]
+    assert u.coming is None                             # or it would ask, for a moment, what it does by itself anyway
 
 
 def test_what_is_there_is_not_taken_on_trust(github, monkeypatch):
@@ -150,7 +151,22 @@ def test_a_download_that_breaks_off_is_tried_again(github, monkeypatch):
     assert u.ready is None and u.by_hand == "2.0.3" and u.cfg["update_tried"] == ""
     github.release("2.0.3")
     u.look()
-    assert u.ready[0] == "2.0.3"
+    assert u.ready[0] == "2.0.3" and u.by_hand is None
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_says_so_as_soon_as_it_knows(github, monkeypatch, works):
+    """The download can take minutes, and by then you have pressed Start."""
+    github.release("2.0.3")
+    u, seen, fetch = _updates(monkeypatch), [], U.fetch
+    assert u.coming is None
+
+    def slow(address, path):
+        seen.append(u.coming)
+        return fetch(address, path) if works else 1 / 0
+    monkeypatch.setattr(U, "fetch", slow)
+    u.look()
+    assert seen == ["2.0.3"] and u.coming is None and bool(u.ready) is works and u.by_hand == (None if works else "2.0.3")
 
 
 def test_never_puts_the_same_version_in_twice(github, monkeypatch):
@@ -246,7 +262,7 @@ def test_looks_every_few_hours_but_not_while_it_plays(monkeypatch):
     monkeypatch.setattr(U.time, "sleep", sleep)
     with pytest.raises(KeyboardInterrupt):
         u.run()
-    assert did == ["clean up", "look", U.EVERY_S, 60, 60, "look", U.EVERY_S]
+    assert did == ["clean up", "look", U.EVERY_S, 2, 2, "look", U.EVERY_S]          # you have just stopped it: tell you now
 
 
 # ---------------------------------------------------------------- taking the old one's place

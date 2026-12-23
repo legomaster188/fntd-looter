@@ -6,6 +6,17 @@ on:
 permissions:
   contents: write                                       # without it a release that isn't public yet can't be seen
 jobs:
+  tests:                                                # all of them. On a Mac they run in mac.yml
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -q -r requirements.txt pytest pytest-xdist
+      - run: python -m pytest -q -n 4 tests
+
   files:                                                # what people get, on PCs that never had any of this
     strategy:
       fail-fast: false

@@ -109,6 +109,7 @@ def desk(monkeypatch, tmp_path):
         make(self, *args, **more)
         self.withdraw()
     monkeypatch.setattr(app.tk.Tk, "__init__", unseen)
+    monkeypatch.setattr(app.tk.Toplevel, "deiconify", lambda self: None)
     monkeypatch.setattr(runmod.Runner, "start", lambda self: None)          # the test turns the loop by hand
     monkeypatch.setattr(updates.Updates, "start", lambda self: None)
     for left in range(4, -1, -1):                       # under pytest, and only there, Tk now and then can't read its files
@@ -487,7 +488,7 @@ def test_one_from_the_last_time_goes_in_as_soon_as_the_app_is_open(newer):
     w = newer.window
     newer.updates.waited = True
     w.refresh(), w.refresh()
-    assert newer.gone == ["9.9.9"] and "9.9.9 goes in now" in w.line.cget("text")
+    assert newer.gone == ["9.9.9"] and "9.9.9 goes in now" in w.line.cget("text") and popup(w) is None
     assert json.loads(config.FILE.read_text())["update_tried"] == "9.9.9"
 
 
@@ -541,6 +542,93 @@ def test_a_newer_version_that_could_not_go_in(newer, monkeypatch):
     assert w.get.winfo_manager() and w.get.text == "Get version 9.9.9"
     w.get.press()
     assert opened == [updates.PAGE] and len(newer.gone) == 1
+
+
+def popup(window):
+    """What the small window about a newer version says, and its buttons. None when there is none."""
+    n = window.news
+    return n and (n.head.cget("text"), [b.text for b in (n.yes, n.no) if b.winfo_manager() and n.row.winfo_manager()])
+
+
+def test_a_small_window_says_that_there_is_a_newer_version(newer):
+    w = newer.window
+    w.refresh(), w.refresh()
+    assert popup(w) == ("FNTD Looter 9.9.9 is out", ["Update now", "Later"]) and newer.gone == []
+    w.news.yes.press(), w.refresh()
+    assert newer.gone == ["9.9.9"] and popup(w) == ("Updating to 9.9.9", [])       # until the new one is there
+
+
+@pytest.mark.parametrize("how", ["the button", "the x of the window"])
+def test_later_means_the_next_time_you_open_it(newer, how):
+    w = newer.window
+    w.refresh()
+    w.news.no.press() if how == "the button" else w.tk.call(w.news.protocol("WM_DELETE_WINDOW"))
+    w.refresh(), w.refresh()
+    assert popup(w) is None and newer.gone == [] and w.get.text == "Update to 9.9.9"
+    newer.updates.ready = "9.9.10", Path("9.9.10 new.exe")
+    w.refresh()
+    assert popup(w)[0] == "FNTD Looter 9.9.10 is out"
+
+
+def test_the_small_window_stays_away_while_it_plays(newer):
+    """It is above all others, so the clicks for the game would land on it."""
+    w = newer.window
+    w.runner.toggle(), w.refresh()
+    assert popup(w) is None
+    w.runner.toggle(), w.refresh()
+    assert popup(w)
+    w.runner.toggle()
+    w.news.yes.press(), w.news.no.press()               # such a click, before it was gone
+    w.refresh()
+    assert popup(w) is None and newer.gone == []
+    w.runner.toggle(), w.refresh()
+    assert popup(w) and newer.gone == []
+
+
+def test_you_can_say_so_while_it_is_still_coming(newer):
+    w, u = newer.window, newer.updates
+    ready, u.ready, u.coming = u.ready, None, "9.9.9"
+    w.refresh()
+    assert popup(w) == ("FNTD Looter 9.9.9 is out", ["Update now", "Later"]) and not w.get.winfo_manager()
+    w.news.yes.press(), w.refresh()
+    assert popup(w) == ("Downloading 9.9.9", ["Later"]) and newer.gone == []
+    u.ready, u.coming = ready, None
+    w.refresh()
+    assert newer.gone == ["9.9.9"]
+
+
+@pytest.mark.parametrize("instead", ["later", "start"])
+def test_you_can_think_again_while_it_is_still_coming(newer, instead):
+    w, u = newer.window, newer.updates
+    ready, u.ready, u.coming = u.ready, None, "9.9.9"
+    w.refresh(), w.news.yes.press(), w.refresh()
+    w.news.no.press() if instead == "later" else w.runner.toggle()
+    w.refresh()
+    u.ready, u.coming = ready, None
+    w.refresh()
+    if instead == "start":
+        w.runner.toggle(), w.refresh()
+        assert popup(w)[0] == "FNTD Looter 9.9.9 is out"
+    assert newer.gone == []
+
+
+def test_the_small_window_when_it_could_not_go_in(newer, monkeypatch):
+    opened = []
+    monkeypatch.setattr(app.webbrowser, "open", opened.append)
+    w, u = newer.window, newer.updates
+    w.refresh(), w.news.yes.press(), w.refresh()
+    u.ready, u.by_hand, u.going = None, "9.9.9", False
+    w.refresh()
+    assert popup(w) == ("FNTD Looter 9.9.9 is out", ["Download", "Later"]) and opened == []
+    w.news.yes.press(), w.refresh()
+    assert opened == [updates.PAGE] and popup(w) is None and newer.gone == ["9.9.9"]
+
+
+def test_no_small_window_once_updates_are_switched_off(newer):
+    w = newer.window
+    w.refresh()
+    w.controls["updates"].press(), w.refresh()
+    assert popup(w) is None
 
 
 def test_a_newer_version_you_have_to_download_yourself(desk):

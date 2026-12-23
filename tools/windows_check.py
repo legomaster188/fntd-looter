@@ -9,8 +9,9 @@ Opens a Roblox in a window of its usual size, then the exe, then a second Roblox
 hand, while for the first one the night is chosen in the app. Then it presses F1 and lets it play both accounts: a night,
 Play Again, an Endless run that ends by selling everything, a lost connection, and the next night.
 Then this version comes out for somebody who has the last one: that has to get it by itself, and to be this one the next time it
-is opened. After it comes a version that doesn't run, which this one has to leave alone and report, and one that does. Then the
-same with the installed app, which is removed again in the end. What happened goes to windows-check/.
+is opened. After it comes a version that doesn't run, which this one has to leave alone and report, and one that does: that goes
+in at the next opening, and another one at a press on Update now. Then the same with the installed app, which is removed again in
+the end. What happened goes to windows-check/.
 It takes the mouse, says it is Roblox and says it is GitHub, so it only runs on GitHub's computers."""
 import ctypes
 import hashlib
@@ -354,6 +355,30 @@ def update(who, exe, name, is_new, version=NEWER):
             app.kill()
 
 
+def update_now(who, exe, is_new):
+    """The same at a press on Update now, in the small window that says so."""
+    SETTINGS.write_text('{"slots": ["2", "4"]}')
+    GitHub.version, GitHub.newer = NEWER, 1
+    app = subprocess.Popen([str(exe)])
+    asks = lambda: u32.FindWindowW("TkTopLevel", "Update")
+    checks[f"{who}: a small window says that there is a newer version"] = wait(asks, 60)
+    time.sleep(1)
+    checks[f"{who}: that doesn't take the keyboard"] = bool(u32.GetForegroundWindow()) and u32.GetForegroundWindow() != asks()
+    shot(f"8 {who} says that there is a newer version")
+    size, at = wintypes.RECT(), wintypes.POINT()
+    u32.GetClientRect(asks(), ctypes.byref(size))
+    at.x, at.y = size.right // 4, size.bottom - 33
+    u32.ClientToScreen(asks(), ctypes.byref(at))
+    click((at.x + 0.5) / u32.GetSystemMetrics(0), (at.y + 0.5) / u32.GetSystemMetrics(1))
+    shot(f"8 {who} after a press on Update now")
+    checks[f"{who}: a press on Update now puts it in"] = wait(lambda: app.poll() is not None, 180) and app.poll() == 0
+    checks[f"{who}: then it is open again as the new one"] = wait(window, 120) and wait(is_new, 30)
+    time.sleep(4)
+    checks[f"{who}: which has nothing more to say, and closes"] = not asks() and close()
+    if app.poll() is None:
+        app.kill()
+
+
 def same(path, content):
     return path.read_bytes() == content
 
@@ -389,6 +414,8 @@ def single(file):
     broken(exe)
     GitHub.files[SINGLE] += bytes(16)                        # so that one can tell whether it was replaced
     update("exe", exe, SINGLE, lambda: same(exe, GitHub.files[SINGLE]))
+    GitHub.files[SINGLE] += bytes(16)
+    update_now("exe", exe, lambda: same(exe, GitHub.files[SINGLE]))
 
 
 def install(setup):
@@ -456,7 +483,7 @@ def main(folder, swapped=False):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 81 and all(checks.values())
+    return len(checks) == 86 and all(checks.values())
 
 
 if __name__ == "__main__":

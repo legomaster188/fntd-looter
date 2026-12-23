@@ -27,7 +27,7 @@ def font(size, bold=False):
 
 
 def start(window):
-    """Fits the sizes, the font and the title bar to this computer."""
+    """Fits the sizes and the font to this computer."""
     global S
     if MAC:
         S, system = 1.0, tkfont.nametofont("TkDefaultFont").actual("family")
@@ -36,6 +36,12 @@ def start(window):
     S, faces = window.winfo_fpixels("1i") / 96, set(tkfont.families())
     if "Segoe UI Variable Text Semibold" in faces:       # Windows 11
         FACES.update({False: ("Segoe UI Variable Text", "normal"), True: ("Segoe UI Variable Text Semibold", "normal")})
+
+
+def dress(window):
+    """A title bar in the window's colour. The window has none until it is shown, and a Mac has its own."""
+    if MAC:
+        return
     import ctypes
     hwnd = ctypes.c_void_p(int(window.wm_frame(), 16))
     b, g, r = (int(v) for v in bgr(BG))
