@@ -64,7 +64,7 @@ On a Mac, hold fn with these.
 ## Good to know
 
 - The screen reading is tested on real pictures of the game, but it has **not played a full live match yet**. The Mac
-  app was tried on a real Mac only with a stand-in for Roblox.
+  app was tried on real Macs (macOS 15 and 26), but only with a stand-in for Roblox.
 - In the lobby it does nothing: walking to an elevator is up to you.
 - Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.
