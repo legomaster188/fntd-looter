@@ -4,7 +4,8 @@
   "compatibility_date": "2026-11-20",
   "workers_dev": true,
   "preview_urls": false,
-  "observability": { "enabled": true },
+  // only what goes wrong is logged, not who sent something
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
   // 5 reports a minute from one place are plenty
   "ratelimits": [{ "name": "LIMIT", "namespace_id": "2202", "simple": { "limit": 5, "period": 60 } }]
 }

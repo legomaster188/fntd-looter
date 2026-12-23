@@ -8,6 +8,7 @@ const line = (text, most) => String(text ?? "").replace(/[`\s]+/g, " ").trim().s
 export default {
   async fetch(request, env) {
     if (request.method !== "POST") return no(405, "FNTD Looter 2 sends its problem reports here.")
+    if (!env.DISCORD) return no(503, "it doesn't know the channel yet")
     const size = Number(request.headers.get("content-length"))
     if (!(size > 0 && size <= MOST)) return no(413, "too big")
     const { success } = await env.LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "" })

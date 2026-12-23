@@ -18,6 +18,9 @@ release/code-screenshots/
 settings.json
 selftest*
 
+# what wrangler writes
+.wrangler/
+
 # what tools/mac_check.py writes
 mac-check/
 windows-check/

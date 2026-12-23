@@ -69,6 +69,13 @@ for (const [why, status, ask] of [
     assert.equal(sent.length, 0)
   })
 
+test("it says so as long as nobody has told it the channel", async () => {
+  delete env.DISCORD
+  assert.equal((await report()).status, 503)
+  env.DISCORD = DISCORD
+  assert.equal(sent.length, 0)
+})
+
 test("it says so when Discord doesn't take it", async () => {
   answer = new Response("no", { status: 404 })
   assert.equal((await report()).status, 502)
