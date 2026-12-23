@@ -50,6 +50,7 @@ YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks
 SPEED_COOL_S = 5.0
 SPEED_TRIES = 3                         # clicks on the speed button that do nothing, before it leaves it alone for this match
 NO_SPEED = "1.5x speed isn't unlocked on this account: that takes a won night and joining the game's group on Roblox"
+NO_NIGHT = "the clicks you picked your last night with don't pick one here"
 OPEN_COOL_S = 30.0                      # between tries to open a minimized window
 SURE = 3                                # looks in a row that must show the same wave
 NO_WAVE_S = 15.0                        # a match whose wave can't be read starts after this long
@@ -152,6 +153,7 @@ class Bot:
         self.clicks, self.clicked_at = [], 0.0     # all clicks on the page for picking a night but VOTE, and when the last was
         self.who = None                            # whose that was: "you", "it", or nobody's yet since the page is there
         self.learned = None                        # how you have just picked a night
+        self.in_vain = 0                           # how often all the clicks it knows by now didn't pick one on this page
         self.next_at = 0.0
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
@@ -186,7 +188,7 @@ class Bot:
                 return "In a match"
             return f"Endless, wave {m.wave}" if m.endless else f"Wave {m.wave} of {m.total}"
         if self.screen == "choose" and (self.picker is not None and self.picker.failed if self.picks_itself() else
-                                        not self.cfg.get("vote_steps")):
+                                        self.in_vain >= 2 * len(self._ways())):
             return "Pick a night"
         if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
             return "Stuck? Have a look"
@@ -268,15 +270,15 @@ class Bot:
     def _see_night(self, img):
         """What came of picking a night. Says which one gets played if it has voted."""
         if self.who == "you" and self.screen in ("votes", "match"):
-            self.learned = self.clicks[:]
+            self.learned, self.in_vain = self.clicks[:], 0
             if self.picker is not None and self.picker.failed:              # it goes by your clicks from now on
                 self.gave_up, self.again_at = self.picker.want, math.inf
         if self.picker is not None:
             self.asked = self.picker.want if self.picker.voted else None
             self.before, self.picker = self.picker, None
-        self.who, vote = None, (self.learned or self.cfg.get("vote_steps") or [])[-1:]
+        self.who, vote = None, (self.learned or self._steps())[-1:]
         if self.screen != "votes":
-            self.before, self.clicks, self.vote_at = None, [], 0.0
+            self.before, self.clicks, self.in_vain, self.vote_at = None, [], 0, 0.0
         while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
             self.clicks.pop()                                  # all but the vote is still picked there
         night = self.asked and self.screen == "votes" and chosen(img)
@@ -507,13 +509,29 @@ class Bot:
             if not self.picker.voted:
                 self.clicks.append([round(at[0] / w, 4), round(at[1] / h, 4), 1.5])
 
+    def _ways(self):
+        """How you picked your last night, and the one before that."""
+        return [steps for steps in (self.cfg.get("vote_steps"), self.cfg.get("steps_before")) if steps]
+
+    def _steps(self):
+        """The clicks to go by. The last ones may not pick a night at all: somebody else could have voted while you were at it,
+        or you had begun before the app was there. So after two tries it is the turn of those from before that."""
+        ways = self._ways()
+        return ways[self.in_vain // 2 % len(ways)] if ways else []
+
     def _vote(self, hands, now):
         """The same clicks you picked your last night with, and as slowly: that is how long the pages take to come up. What is
         done on this page already is left out, when something came in between or the vote was turned down. If all of them
         weren't enough, it does the last one once more, and after that it starts over."""
-        steps, (h, w) = self.cfg["vote_steps"], self.frame.shape[:2]
+        steps, (h, w) = self._steps(), self.frame.shape[:2]
         if self.clicks != steps[:len(self.clicks)]:
-            self.clicks = []
+            if self.clicks[:len(steps)] == steps:
+                self.in_vain += 1
+                if self.in_vain == 2 * len(self._ways()):
+                    self.say_once("pick", NO_NIGHT + ". Pick one yourself once more, from the game to VOTE")
+                elif self.in_vain == 2:
+                    self.log(self.name, NO_NIGHT + ", so it goes by those from before that")
+            self.clicks, steps = [], self._steps()
         left = steps[len(self.clicks):] or steps[-1:]
         for step in left:
             fx, fy, *pause = step
@@ -527,7 +545,7 @@ class Bot:
         time.sleep(0.9)
         self.log(self.name, "pressed VOTE, that night was still picked" if len(left) == 1 < len(steps) else
                  "picked the same night as you did last")
-        self.vote_at = now + 20
+        self.vote_at = max(self.vote_at, now + 20)     # later if you have just clicked there
 
     # ---- the end of an Endless run
     def _sell_points(self):

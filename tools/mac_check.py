@@ -137,7 +137,7 @@ def built(bundle):
 
 
 def main(full):
-    from looter import config, mac
+    from looter import config, inputs, mac
     from looter.vision import MoneyReader
     out, money, checks, notes = OUT / ("full" if full else "window"), MoneyReader(), {}, []
     mac.LOGS = out / "logs"
@@ -210,6 +210,12 @@ def main(full):
         mac.button(True), mac.button(False)
         time.sleep(0.3)
         checks["notices a click, once"] = mac.clicked() and not mac.clicked()
+        hands, taken = inputs.Hands(), []
+        hands.click()
+        for _ in range(60):
+            taken.append(mac.clicked() and not hands.has_clicked())
+            time.sleep(0.02)
+        checks["takes no click of its own for yours"] = not any(taken)
         if not full:
             checks["takes the game out of the Dock"] = "opened the minimized window again" in said
         report(out, checks, *notes, "", "--- the app", said, "", "--- the game", *got)
@@ -218,7 +224,7 @@ def main(full):
     window.after(4000, lambda: threading.Thread(target=look).start())
     window.after(12000, cover)
     window.mainloop()
-    return len(checks) == (13 if full else 14) and all(checks.values())
+    return len(checks) == (14 if full else 15) and all(checks.values())
 
 
 if __name__ == "__main__":

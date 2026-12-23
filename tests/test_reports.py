@@ -97,10 +97,11 @@ def test_a_report_shows_how_the_match_looked_last(receiver):
 
 def test_a_report_has_the_settings_and_which_copy_it_is_from(receiver):
     r = _reports()
-    r.wrong("stuck", _window(slots=["2", "4"], endless_end=95, vote_steps=[[0.5, 0.5]] * 4))
+    r.wrong("stuck", _window(slots=["2", "4"], endless_end=95, vote_steps=[[0.5, 0.5]] * 4, steps_before=[[0.25, 0.5]]))
     r.wrong("step failed")
     one, two = _wait(receiver, 2)
-    assert b'"slots": ["2", "4"]' in one["log"] + two["log"] and b'"endless_end": 95' in one["log"] + two["log"]
+    for setting in (b'"slots": ["2", "4"]', b'"endless_end": 95', b'"steps_before": [[0.25, 0.5]]'):
+        assert setting in one["log"] + two["log"]
     copy = r.cfg["copy"]
     assert re.fullmatch("[0-9a-f]{4}", copy) and copy.encode() in one["about"] and copy.encode() in two["about"]
 

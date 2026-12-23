@@ -32,9 +32,12 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "update_got": "",                # the version that was downloaded last
             "update_tried": "",              # the version that was put in last. If another one runs, that went wrong
             "night": None,                   # the one to pick: {"game": 1, "night": 1, "level": "Easy"}. None: as you did last
-            "vote_steps": [], "maps": [],
+            "vote_steps": [],                # the clicks you picked your last night with
+            "steps_before": [],              # those from before that, in case the last ones don't pick one
+            "maps": [],
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those}
-PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps")     # what those can be
+# what they can be
+PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps", "steps_before")
 
 
 def load():
@@ -46,6 +49,7 @@ def load():
                 if "slots" in one:                       # before 2.0.4 there was one choice for nights and Endless
                     one.setdefault("endless_slots", one["slots"][:])
                     one.setdefault("night", None)
+                    one.setdefault("steps_before", [])
             cfg.update(kept)
         except (OSError, ValueError, TypeError, AttributeError):
             pass

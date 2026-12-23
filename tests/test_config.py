@@ -59,7 +59,7 @@ def test_endless_starts_with_the_slots_you_had_for_everything(monkeypatch, tmp_p
     config.FILE.write_text(json.dumps({"slots": ["2"], "accounts": {"Kiki_77": {"own": True, "slots": ["1", "6"]}, "Momo88": {}}}))
     cfg = config.load()
     assert cfg["endless_slots"] == ["2"] and cfg["accounts"]["Kiki_77"]["endless_slots"] == ["1", "6"]
-    assert "endless_slots" not in cfg["accounts"]["Momo88"]
+    assert "endless_slots" not in cfg["accounts"]["Momo88"] and cfg["accounts"]["Kiki_77"]["steps_before"] == []
     cfg["endless_slots"] = ["5"]
     config.save(cfg)
     assert config.load()["endless_slots"] == ["5"] and config.load()["slots"] == ["2"]

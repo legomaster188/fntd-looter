@@ -1,6 +1,7 @@
 """The rules for the mouse and keyboard, the same on Windows and a Mac. A stand-in for the operating
 system writes down what it is asked to do, so nothing here touches the real mouse."""
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from looter import inputs  # noqa: E402
 
 class FakeSystem:
     def __init__(self):
-        self.at, self.done = (0, 0), []
+        self.at, self.done, self.pressed = (0, 0), [], False
 
     def cursor(self):
         return self.at
@@ -23,6 +24,11 @@ class FakeSystem:
 
     def button(self, down):
         self.done.append(("press" if down else "let go", *self.at))
+        self.pressed = self.pressed or down
+
+    def clicked(self):
+        pressed, self.pressed = self.pressed, False
+        return pressed
 
     def key(self, name, down):
         self.done.append((name, "down" if down else "up"))
@@ -41,6 +47,32 @@ def pc(monkeypatch):
 def test_click_goes_there_first_then_presses_and_lets_go(pc):
     inputs.Hands().click(300, 400)
     assert pc.done == [("move", 300, 400), ("press", 300, 400), ("let go", 300, 400)]
+
+
+def test_its_own_click_is_not_taken_for_yours(pc, monkeypatch):
+    """Whoever asks if there was a click finds only yours, and has to wait while it is making one."""
+    hands, free = inputs.Hands(), []
+
+    def ask(seconds):
+        somebody = threading.Thread(target=lambda: free.append(hands.clicking.acquire(blocking=False)))
+        somebody.start(), somebody.join()
+    monkeypatch.setattr(inputs.time, "sleep", ask)
+    hands.click()
+    assert free == [False] and not pc.clicked()
+
+
+def test_a_click_of_its_own_that_shows_up_late(pc):
+    """On a busy computer it takes a moment until the system knows about it."""
+    hands = inputs.Hands()
+    assert not hands.has_clicked()
+    hands.click(300, 400)
+    pc.clock[0] += 0.9
+    assert hands.has_clicked()
+    pc.at = (350, 400)                              # you have moved the mouse, so that click is yours
+    assert not hands.has_clicked()
+    pc.at = (300, 400)
+    pc.clock[0] += 0.2
+    assert not hands.has_clicked()                  # not after so long
 
 
 def test_a_key_is_pressed_and_let_go(pc):

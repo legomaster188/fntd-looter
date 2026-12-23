@@ -194,11 +194,11 @@ def read(img, title):
 
 
 def _numbered(img, nights):
-    """The boxes of the nights by their number: the one on them if it can be read on all, else in their order."""
+    """(the boxes of the nights by their number, whether that is on all of them). If it isn't, their order has to do."""
     seen = {_number(_glyphs(box.inside(img))): box for box in nights}
     if None not in seen and len(seen) == len(nights):
-        return seen
-    return dict(enumerate(nights, 1))
+        return seen, True
+    return dict(enumerate(nights, 1)), False
 
 
 def _are_nights(img, boxes):
@@ -233,10 +233,10 @@ class Picker:
         """before: the one that was on this page until now. It may know that the difficulty is Nightmare: that is black, so
         it can't be seen."""
         self.want = want
-        self.level = "Nightmare" if before is not None and before.level == "Nightmare" else None
+        self.level = "Nightmare" if before is not None and before.black else None
         self.next_level = None                           # the difficulty the last click leads to
         self.arrows, self.shape = (before.arrows, before.shape) if before is not None else (None, None)
-        self.clean = self.sure = False                   # no night was picked before its click, and now one is
+        self.green = self.clean = self.sure = False      # a night is picked; none was before its click; so this is the one
         self.open_at = None                              # since when the chosen game's half of the page is there
         self.step, self.tries, self.until = (None,), 0, 0.0
         self.spent, self.seen = 0.0, None                # seconds it has been at it, and when it was asked last
@@ -268,12 +268,18 @@ class Picker:
     def clicked(self, now):
         """After every click it waits longer: on a slow computer the last one could just not be there yet."""
         kind = self.step[0]
+        self.clean = kind == "night" and not self.green
         self.tries, self.clicks[kind] = self.tries + 1, self.clicks[kind] + 1
         self.until = now + WAITS[kind] * self.clicks[kind]
 
     @property
     def voted(self):
         return self.step[0] == "vote" and self.tries > 0
+
+    @property
+    def black(self):
+        """Whether the difficulty is Nightmare as long as none can be read: that was so, or its last click leads there."""
+        return self.level == "Nightmare" or self.step[0] == "level" and self.tries > 0 and self.next_level == "Nightmare"
 
     def _towards(self, img, page, now):
         """(what is to be done next, where to click for it or None to wait, what is picked so far)"""
@@ -287,10 +293,10 @@ class Picker:
         self.open_at = now if self.open_at is None else self.open_at
         if page.level:
             self.level, self.arrows = page.level, page.arrows
-        elif self.step[0] == "level" and self.tries and self.next_level == "Nightmare":        # nothing else is black
+        elif self.black or now - self.open_at >= ENDLESS_S and _are_nights(img, page.nights):       # nothing else is black
             self.level = "Nightmare"
         if self.level is None:                           # there is no difficulty on Endless, and no nights
-            endless = page.vote and now - self.open_at >= ENDLESS_S and not _are_nights(img, page.nights)
+            endless = page.vote and now - self.open_at >= ENDLESS_S
             return ("vote", page.vote, "endless") if endless else ("look", None, "game")
         if self.level != want["level"]:
             if self.arrows is None:
@@ -298,13 +304,15 @@ class Picker:
             steps = (LEVELS.index(want["level"]) - LEVELS.index(self.level)) % len(LEVELS)
             self.next_level = LEVELS[(LEVELS.index(self.level) + (1 if steps <= 2 else -1)) % len(LEVELS)]
             return "level", self.arrows[1 if steps <= 2 else 0], "game"
-        green = any(box.colour == "green" for box in page.nights)
-        if not (self.sure and green):
-            box = _numbered(img, page.nights).get(want["night"])
-            if box is None:
-                return "missing" if page.nights else "look", None, "level"
-            if box.colour != "green" and not (self.clean and green):
-                self.clean = not green
-                return "night", box.center, "level"
-            self.sure = True
-        return ("vote" if page.vote else "look"), page.vote, "night"
+        self.green = any(box.colour == "green" for box in page.nights)
+        nights, read = _numbered(img, page.nights)
+        box = nights.get(want["night"])
+        if box is not None and (box.colour == "green" or read):
+            self.sure = box.colour == "green"
+        else:                                            # the green one may not be in its place: there are rewards now, too
+            self.sure = self.green and (self.sure or self.clean)
+        if self.sure:
+            return ("vote" if page.vote else "look"), page.vote, "night"
+        if box is None:
+            return "missing" if page.nights else "look", None, "level"
+        return "night", box.center, "level"

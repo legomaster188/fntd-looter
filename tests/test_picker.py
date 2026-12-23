@@ -89,6 +89,49 @@ def test_a_vote_that_was_turned_down():
     assert page.voted == dict(game=1, night=1, level="Impossible") and did == ["back", "vote"]
 
 
+def _until(page, p, done):
+    """Lets it click until something is the case, and goes no further."""
+    while not done():
+        img = page.image()
+        at = p.next(img, T.find(img, "choose_game"), page.now)
+        if at:
+            page.click(*at), p.clicked(page.now)
+        page.now += 0.1
+        assert page.now < 30 and not p.failed
+
+
+def test_you_choose_another_one_right_after_its_click_on_the_difficulty():
+    """It hasn't seen yet that this click led to Nightmare, which can't be read."""
+    page, p = Night(slow=0.5), picker.Picker(dict(game=2, night=4, level="Nightmare"))
+    _until(page, p, lambda: p.step[0] == "level" and p.tries)
+    page.now += 1
+    again, did = pick(page, before=p, game=1, night=1, level="Medium")
+    assert page.voted == dict(game=1, night=1, level="Medium"), (did, again.failed)
+
+
+@pytest.mark.parametrize("when", [("night", 0), ("night", 1), ("vote", 0)],
+                         ids=["before it does", "right after it did", "before it votes"])
+@pytest.mark.parametrize("look", LOOKS)
+def test_you_click_on_another_night(look, when):
+    page, p = Night(look, lag=0), picker.Picker(dict(game=1, night=1, level="Easy"))
+    _until(page, p, lambda: (p.step[0], p.tries) == when)
+    x0, y0, x1, y1 = page.places["night", 2]
+    page.click((x0 + x1) // 2, (y0 + y1) // 2)
+    _until(page, p, lambda: page.voted)
+    assert page.voted == dict(game=1, night=1, level="Easy")
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_nightmare_is_chosen_already(look):
+    """You did that, and it doesn't know about it: it was started after that."""
+    for size, night in zip(shapes.WINDOWS[::4], (None, 3, 5, None, 3, 5)):
+        page = Night(look, size)
+        page.game, page.night, page.level = 1, night, "Nightmare"
+        p, did = pick(page, game=1, night=3, level="Nightmare")
+        assert page.voted == dict(game=1, night=3, level="Nightmare"), (size, night, did, p.failed)
+        assert did == (["vote"] if night == 3 else [("night", 3), "vote"])
+
+
 @pytest.mark.parametrize("look", LOOKS)
 def test_a_night_you_picked_is_not_endless(look):
     """You have picked one on Nightmare, which is black and can't be read. It wants another one, so it doesn't vote."""

@@ -30,7 +30,6 @@ class Runner(threading.Thread):
         self.names = Names(lambda win: system.log_of(win))
         self.last_act = {}
         self.acting = None             # the window that has the mouse right now
-        self.clicks = threading.Lock()         # while somebody asks who clicked
         self.wrong = lambda what, bot=None, more="": None      # gets to know what goes wrong
         self.failures = {}                     # what failed, and when that was last said
         self.several = None            # may several Roblox windows run? None: that is switched off
@@ -172,9 +171,7 @@ class Runner(threading.Thread):
         except Exception as ex:
             self.failed("step", ex, b)
             b.next_at = time.monotonic() + 2
-        with self.clicks:
-            system.clicked()                           # those were its own
-            self.acting = None
+        self.acting = None
         self.working = time.monotonic() - now
 
     # ---- what goes wrong
@@ -202,10 +199,10 @@ class Runner(threading.Thread):
             time.sleep(0.02)
 
     def watch(self):
-        """Notices where you click. All of it from the first page of the night picker until the votes show up is how a
-        night gets picked, each with the seconds since the one before."""
-        with self.clicks:
-            if not system.clicked() or self.acting is not None:
+        """Notices where you click, also in the middle of a step. All of it from the first page of the night picker until the
+        votes show up is how a night gets picked, each with the seconds since the one before."""
+        with self.hands.clicking:
+            if not system.clicked() or self.hands.has_clicked():
                 return
         b, now = self._fg_bot(), time.monotonic()
         at = b and b.win.hwnd in self.chosen and self._cursor_in(b)
@@ -213,7 +210,8 @@ class Runner(threading.Thread):
             return
         if b.picker is not None and b.picker.voted and not b.picker.failed:
             return                                     # there is nothing left to pick
-        here = "choose" if b.screen == "choose" and "popup" not in b.hits else b.sees()
+        known = b.screen == "choose" and "popup" not in b.hits and self.acting is None       # else that can be seconds old
+        here = "choose" if known else b.sees()
         if here == "choose" or here in ("loading", None) and b.who:
             b.clicks.append([*at, round(now - b.clicked_at, 1) if b.clicks else 0])
             b.clicked_at, b.vote_at, b.who = now, now + 60, "you"      # you are at it, so it leaves this window alone
@@ -223,7 +221,7 @@ class Runner(threading.Thread):
         steps, b.learned = b.learned, None
         cfg = b.own if b.own.get("own") else self.cfg
         if steps and steps != cfg["vote_steps"]:
-            cfg["vote_steps"] = steps
+            cfg["vote_steps"], cfg["steps_before"] = steps, cfg["vote_steps"]
             self.log(b.name, f"after Play Again it picks {name_of(cfg['night'])}" if b.picks_itself() else
                      "remembered the night you picked: after Play Again it picks the same")
             config.save(self.cfg)
@@ -265,7 +263,7 @@ class Runner(threading.Thread):
             self.log(b.name, "cleared the marked spots for this map")
         else:
             own = b is not None and b.own.get("own")
-            (b.own if own else self.cfg)["vote_steps"] = []
+            (b.own if own else self.cfg).update(vote_steps=[], steps_before=[])
             self.log(b.name if own else "", "forgot which night to pick")
         config.save(self.cfg)
 
