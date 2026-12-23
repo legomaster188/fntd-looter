@@ -10,7 +10,7 @@ and uses the mouse and keyboard like a player: no memory reading, no injected sc
 | | |
 |---|---|
 | **Windows** | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe), or a [single exe](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2.exe) that runs without installing |
-| **Mac** (macOS 14 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Mac-Intel.zip) |
+| **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Mac-Intel.zip) |
 
 It isn't signed, so your computer asks once before it runs:
 
@@ -74,8 +74,8 @@ If something is off, run it with `--selftest`: it writes what it sees to `selfte
 
 ## From source
 
-Windows: `pip install -r requirements.txt`, then `python app.py`. Mac, also older ones (macOS 12 or newer): paste this
-line into Terminal. It puts everything in one folder, `FNTD Looter 2`, in your home folder.
+Windows: `pip install -r requirements.txt`, then `python app.py`. Mac: paste this line into Terminal. It puts everything
+in one folder, `FNTD Looter 2`, in your home folder.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.sh | sh

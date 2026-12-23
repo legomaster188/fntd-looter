@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD, DIST, NAME = ROOT / "build", ROOT / "dist", "FNTD Looter 2"
 VERSION = re.search(r'"(.+)"', (ROOT / "looter" / "__init__.py").read_text())[1]
 MAC = sys.platform == "darwin"
+OLDEST = "12.0"                                          # macOS, for the Mac app
 ABOUT = """VSVersionInfo(ffi=FixedFileInfo(filevers=({n}, 0), prodvers=({n}, 0)), kids=[
   StringFileInfo([StringTable("040904B0", [StringStruct("FileDescription", "{name}"), StringStruct("ProductName", "{name}"),
     StringStruct("FileVersion", "{version}"), StringStruct("ProductVersion", "{version}")])]),
@@ -35,7 +36,14 @@ def clean_python():
     python = folder / ("bin/python" if MAC else "Scripts/python.exe")
     if not python.exists():
         venv.create(folder, with_pip=True, symlinks=MAC)
-    run(python, "-m", "pip", "install", "-q", "--disable-pip-version-check", "-r", "requirements.txt", "pyinstaller==6.17.0")
+    pip, needs = [python, "-m", "pip", "--disable-pip-version-check", "-q"], ["-r", "requirements.txt", "pyinstaller==6.17.0"]
+    if MAC:                                                                # by itself pip takes the ones for this macOS
+        wheels = BUILD / "wheels"
+        run(*pip, "download", "-d", wheels, "--only-binary=:all:", "--platform",
+            f"macosx_{OLDEST.replace('.', '_')}_{platform.machine()}", *needs)
+        run(*pip, "install", "--no-index", "--find-links", wheels, *needs)
+    else:
+        run(*pip, "install", *needs)
     for video in folder.rglob("opencv_videoio_ffmpeg*.dll"):               # 28 MB for reading videos
         video.unlink()
     return python
@@ -62,24 +70,24 @@ def windows(python):
     run(inno, "/Q", f"/DVersion={VERSION}", ROOT / "tools" / "setup.iss")
 
 
-def oldest_macos(bundle):
-    """The oldest macOS that every part inside runs on."""
-    needs = [(11, 0)]
+def check_age(bundle):
+    """Every part inside says which macOS it needs. None may need a newer one than the app says it does."""
+    limit = tuple(map(int, OLDEST.split(".")))
     for path in bundle.rglob("*"):
         if path.is_file() and not path.is_symlink() and path.read_bytes()[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
             told = subprocess.run(["otool", "-l", path], capture_output=True, text=True).stdout
-            needs += [tuple(map(int, v.split("."))) for v in
-                      re.findall(r"(?:\bminos|LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version) ([\d.]+)", told)]
-    return ".".join(map(str, max(needs)))
+            for needs in re.findall(r"(?:\bminos|LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version) ([\d.]+)", told):
+                if tuple(map(int, needs.split("."))) > limit:
+                    sys.exit(f"{path.relative_to(bundle)} needs macOS {needs}")
 
 
 def mac(python):
     app(python, "onedir", BUILD / "folder")
     bundle = BUILD / "folder" / f"{NAME}.app"
+    check_age(bundle)
     info = bundle / "Contents" / "Info.plist"
     about = plistlib.loads(info.read_bytes())
-    about.update(CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION, LSMinimumSystemVersion=oldest_macos(bundle))
-    print("needs macOS", about["LSMinimumSystemVersion"])
+    about.update(CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION, LSMinimumSystemVersion=OLDEST)
     info.write_bytes(plistlib.dumps(about))
     run("codesign", "--force", "--deep", "--sign", "-", bundle)
     chip = "Apple-chip" if platform.machine() == "arm64" else "Intel"

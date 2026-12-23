@@ -33,9 +33,13 @@ jobs:
         with:
           name: ${{ matrix.os }}
           path: |
-            dist
-            mac-check
-            !mac-check/*/pictures
+            mac-check/*/*.txt
+            mac-check/*/*.png
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ${{ matrix.os }} app
+          path: dist
       - if: github.ref_type == 'tag' && matrix.os != 'macos-26'       # one for each kind of chip
         run: gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
         env:
