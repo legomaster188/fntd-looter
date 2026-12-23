@@ -63,6 +63,7 @@ RECONNECTS = 3                          # times it presses Reconnect in a row, b
 RECONNECT_S = 20.0                      # between them
 CLOSES = 4                              # clicks on the X of a pop-up in a row
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
+LEFT = "votes", "match", "lobby", "end", "error"        # on these, the page for picking a night is gone
 ELSEWHERE, OUT = (264, 273), (267, 268)  # error numbers: you opened the account on another device, the game threw it out
 MAP_MATCH = 22.0                        # mean grey difference under which two maps count as the same
 
@@ -148,7 +149,9 @@ class Bot:
         self.uncounted = True                      # this match isn't in the stats yet
         self.stats = {"wins": 0, "losses": 0, "runs": 0, "best_wave": 0, "placed": 0, "upgrades": 0, "sold": 0}
         self.todo = None
-        self.picked, self.picked_at = None, 0.0    # the clicks that picked a night, while it is being picked; the last one
+        self.clicks, self.clicked_at = [], 0.0     # all clicks on the page for picking a night but VOTE, and when the last was
+        self.who = None                            # whose that was: "you", "it", or nobody's yet since the page is there
+        self.learned = None                        # how you have just picked a night
         self.next_at = 0.0
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
@@ -158,12 +161,9 @@ class Bot:
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.before = None                         # the picker that was on this page before it
-        self.used = False                          # it has picked something on this page, so your clicks don't fit any more
-        self.halfway = False                       # something came in between while it did your clicks
         self.gave_up, self.again_at = None, 0.0    # the night it couldn't pick, and when it tries that one again
         self.again = False                         # you pressed Start, so it tries that at once
         self.other_nights = 0                      # how often in a row another night got played than the one it voted for
-        self.by_hand = False                       # some of the clicks in `picked` were yours
         self.speed_left = SPEED_TRIES
         self.bare_at = None                        # since when the match has had neither waves, nor money, nor cards
         self.trouble = None                        # what was wrong at the last look
@@ -186,7 +186,7 @@ class Bot:
                 return "In a match"
             return f"Endless, wave {m.wave}" if m.endless else f"Wave {m.wave} of {m.total}"
         if self.screen == "choose" and (self.picker is not None and self.picker.failed if self.picks_itself() else
-                                        self.used or not self.cfg.get("vote_steps")):
+                                        not self.cfg.get("vote_steps")):
             return "Pick a night"
         if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
             return "Stuck? Have a look"
@@ -234,7 +234,7 @@ class Bot:
         if "popup" not in hits:
             self.closes, self.close_at = 0, 0.0
             self.said.discard("popup")
-        if screen == "question":
+        if screen == "question" and time.monotonic() - self.since > 2:         # sooner it could be an error that is just opening
             self.say_once("question", "Roblox asks something in this window, so it waits until you have answered")
         if screen in ("end", "choose", "votes", "lobby"):
             self.last, self.match = self.match or self.last, None
@@ -250,7 +250,7 @@ class Bot:
             self.say_once("lobby", "in the lobby: walk into an elevator and pick a night, it takes over from there")
         if self.screen == "choose" and not self.cfg.get("vote_steps") and not self.cfg.get("night"):
             self.say_once("novote", "pick a night yourself: it remembers it, difficulty too, and picks the same next time")
-        if screen in ("votes", "match", "lobby", "end"):
+        if screen in LEFT:
             self._see_night(img)
         if self.cfg.get("night") != self.gave_up:
             self.gave_up = None                        # you chose another one meanwhile
@@ -267,13 +267,18 @@ class Bot:
 
     def _see_night(self, img):
         """What came of picking a night. Says which one gets played if it has voted."""
+        if self.who == "you" and self.screen in ("votes", "match"):
+            self.learned = self.clicks[:]
+            if self.picker is not None and self.picker.failed:              # it goes by your clicks from now on
+                self.gave_up, self.again_at = self.picker.want, math.inf
         if self.picker is not None:
             self.asked = self.picker.want if self.picker.voted else None
-            if self.picker.failed and self.by_hand:            # you helped out: that is what it goes by from now on
-                self.gave_up, self.again_at = self.picker.want, math.inf
             self.before, self.picker = self.picker, None
-        if self.screen != "votes":                             # a vote that is turned down leads back to the same page
-            self.before, self.used = None, False
+        self.who, vote = None, (self.learned or self.cfg.get("vote_steps") or [])[-1:]
+        if self.screen != "votes":
+            self.before, self.clicks, self.vote_at = None, [], 0.0
+        while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
+            self.clicks.pop()                                  # all but the vote is still picked there
         night = self.asked and self.screen == "votes" and chosen(img)
         if night:
             night["level"] = night["level"] or "Nightmare"
@@ -356,8 +361,8 @@ class Bot:
             todo = self._end
         elif s == "choose" and self.picks_itself():
             todo = self._pick(now) if now >= self.vote_at else None
-        elif ((s == "choose" or s == "loading" and self.picked and not self.picks_itself()) and self.cfg.get("vote_steps")
-                and not self.used and now >= self.vote_at):
+        elif ((s == "choose" or s == "loading" and self.who and not self.picks_itself()) and self.cfg.get("vote_steps")
+                and now >= self.vote_at):
             todo = self._vote                          # a later page of the picker looks like nothing it knows
         elif s == "match" and self.match is not None:
             todo = self._next_in_match(now)
@@ -480,14 +485,12 @@ class Bot:
         """The next click towards the night chosen in the app, or None while there is nothing to click."""
         night = self.cfg["night"]
         if self.picker is None or self.picker.want != night or self.picker.failed:
-            self.used = self.used or bool(self.picked)
-            self.picker, self.picked = Picker(dict(night), self.picker or self.before), None
+            self.picker = Picker(dict(night), self.picker or self.before)
         at = self.picker.next(self.frame, self.hits["choose_game"], now)
         if self.picker.failed:
-            if self.picked:                            # without the ones that did nothing: you go on from there
-                del self.picked[len(self.picked) - self.picker.tries:]
-            self.used = self.used or bool(self.picked)
-            if self.cfg.get("vote_steps") and not self.used:           # they are for a page on which nothing is picked yet
+            if not self.picker.voted:                  # without the ones that did nothing: you go on from there
+                del self.clicks[len(self.clicks) - self.picker.tries:]
+            if self.cfg.get("vote_steps") and not self.clicks:         # they are for a page on which nothing is picked yet
                 self.gave_up, self.again_at = dict(night), now + LATER_S
                 self.log(self.name, self.picker.failed.rstrip(".") + ", so it plays the one you picked last")
             else:
@@ -500,27 +503,30 @@ class Bot:
         if at:
             self._click(hands, *at)
             self.picker.clicked(now)
-            self.picked_at, self.used = now, self.used or self.picker.voted
-            self.picked = None if self.picker.voted else [*(self.picked or []), [round(at[0] / w, 4), round(at[1] / h, 4), 1.5]]
+            self.clicked_at, self.who = now, "it"
+            if not self.picker.voted:
+                self.clicks.append([round(at[0] / w, 4), round(at[1] / h, 4), 1.5])
 
     def _vote(self, hands, now):
-        """The same clicks you picked your last night with, and as slowly: that is how long the pages take to come up. If
-        something comes in between, it goes on from there."""
-        h, w = self.frame.shape[:2]
-        if not self.halfway or self.picked is None or self.by_hand:
-            self.picked = []                           # should they not be enough, what you click next is added to them
-        self.halfway = True
-        for step in self.cfg["vote_steps"][len(self.picked):]:
+        """The same clicks you picked your last night with, and as slowly: that is how long the pages take to come up. What is
+        done on this page already is left out, when something came in between or the vote was turned down. If all of them
+        weren't enough, it does the last one once more, and after that it starts over."""
+        steps, (h, w) = self.cfg["vote_steps"], self.frame.shape[:2]
+        if self.clicks != steps[:len(self.clicks)]:
+            self.clicks = []
+        left = steps[len(self.clicks):] or steps[-1:]
+        for step in left:
             fx, fy, *pause = step
-            if self.picked:
+            if self.clicks:
                 time.sleep(min(3, max([0.9, *pause])))
                 if self.sees() not in ("choose", "loading"):
                     return
             self._click(hands, int(fx * w), int(fy * h))
-            self.picked.append(step)
-        self.halfway = False
+            self.clicks.append(step)                   # what you click next is added to them
+            self.clicked_at, self.who = now, "it"
         time.sleep(0.9)
-        self.log(self.name, "picked the same night as you did last")
+        self.log(self.name, "pressed VOTE, that night was still picked" if len(left) == 1 < len(steps) else
+                 "picked the same night as you did last")
         self.vote_at = now + 20
 
     # ---- the end of an Endless run

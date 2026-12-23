@@ -152,13 +152,39 @@ def error(img, number=278, size=1.0):
     return out
 
 
-def purchase(img, size=1.0):
-    """Roblox's question whether you want to buy something has the same look, and its white button buys it."""
+def purchase(img, size=1.0, old=False):
+    """Roblox's question whether you want to buy something. It has no X, and its white button buys it. old: in the colour of
+    the errors, and not in that of the pop-ups."""
     box = cv2.imread(str(BOXES / "error_529.png"))
     for y0, y1, text in ((12, 40, "Buy Item"), (90, 156, "Would you like to buy this for 199 Robux?")):
         box[y0:y1, 25:375] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
         cv2.putText(box, text, (45, y1 - 12), 0, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+    if not old:
+        box = np.where(box > 200, box, np.maximum(box.astype(int) - (13, 18, 19), 0)).astype(np.uint8)
     out = (img * 0.5).astype(np.uint8)
+    _put(out, _bigger(box, size), 0.5, 0.5)
+    return out
+
+
+def _cross():
+    """The X of the real Join Event pop-up, and how much of each pixel it covers."""
+    part = cv2.imread(str(SCREENS / "match_popup_over_end.jpg"))[186:220, 464:500].min(axis=2)
+    return np.clip((part.astype(np.float32) - 50) / 180, 0, 1)[..., None]
+
+
+def dialog(img, width=480, height=280, size=1.0, x=True, behind=0.25):
+    """Roblox's newer boxes, drawn after their published layout: 320, 480 or 640 pixels wide, nearly black, with a thin line
+    around them and the X on the right. behind: how bright the game still is."""
+    box = np.full((height, width, 3), (31, 26, 25), np.uint8)
+    cv2.rectangle(box, (0, 0), (width - 1, height - 1), (58, 54, 53), 1)
+    if x:
+        part = box[17:51, width - 52:width - 16]
+        part[:] = part + _cross() * (np.array((248, 247, 247)) - part)
+    cv2.putText(box, "Join Community", (24, 44), 0, 0.7, (248, 247, 247), 1, cv2.LINE_AA)
+    cv2.putText(box, "You will be a member of this group", (24, 96), 0, 0.42, (200, 195, 190), 1, cv2.LINE_AA)
+    for x0, colour in ((24, (60, 52, 50)), (width // 2 + 6, (255, 95, 51))):
+        cv2.rectangle(box, (x0, height - 60), (x0 + width // 2 - 30, height - 24), colour, -1)
+    out = (img * behind).astype(np.uint8)
     _put(out, _bigger(box, size), 0.5, 0.5)
     return out
 

@@ -1,4 +1,5 @@
 """The window and the app's own helpers. The window is made for real but never shown."""
+import gc
 import json
 import shutil
 import subprocess
@@ -73,6 +74,13 @@ def test_night_guide():
 
 
 # ---------------------------------------------------------------- the window
+
+@pytest.fixture(scope="module", autouse=True)
+def nothing_left_behind():
+    """What is left of the windows goes away here. In a thread of a later test, each of their pictures would take a second."""
+    yield
+    gc.collect()
+
 
 class Win:
     def __init__(self, hwnd):

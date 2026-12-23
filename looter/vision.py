@@ -306,49 +306,66 @@ def yes_state(img):
     return "dim"
 
 
-BOXES = {"popup": (48, 41, 39), "error": (61, 59, 58)}      # the plain background of Roblox's own boxes, BGR
+# The plain backgrounds of Roblox's own boxes (BGR), how wide they can be, and where the middle of their X can be: from the
+# left or the right edge, and from the top.
+BOXES = [((61, 59, 58), (400,), ()),                     # lost connections, and maybe other questions
+         ((48, 41, 39), (400,), ((42, 24), (-42, 24))),  # pop-ups, and questions such as whether you want to buy something
+         ((31, 26, 25), (320, 480, 640), ((-34, 34),))]  # newer pop-ups. The game's end screen has a panel in this colour
 
 
 def roblox_box(img):
     """A box of Roblox's own in front of the game, or None. ("popup", its X, None), or ("error", its white button, the
-    error's number) when the connection is gone. The button is None where there is only an OK. ("question", None, None)
-    looks like an error but isn't one: it could ask whether you want to buy something. These boxes are in the middle, and
-    400 pixels wide in a window of any size, or more where Windows shows all things bigger."""
+    error's number) when the connection is gone, with None for the button where there is only an OK. ("question", None, None)
+    is any other: its white button could buy something. These boxes are in the middle, and have the same size in every
+    window. Only where Windows shows all things bigger, they are bigger, too."""
     h, w = img.shape[:2]
-    mid, half = h // 2, min(w // 2, 540)
+    mid, half = h // 2, min(w // 2, 840)
     if h < 240:
         return None
-    for kind, colour in BOXES.items():
+    for colour, widths, crosses in BOXES:
         def plain(part, axis):
             """Where a whole line of it has the box's colour."""
             return cv2.inRange(part, tuple(c - 7 for c in colour), tuple(c + 7 for c in colour)).min(axis=axis) > 0
         band = plain(img[mid - 50:mid + 50, w // 2 - half:w // 2 + half], 0)
-        both = band[:half][::-1] & band[half:]           # by how far they are from the middle, on both sides
-        edges = [end for start, end in _runs(both) if end - start >= 12 and 0.97 < end / 200 < 2.6]
-        if not edges:                                    # its left and its right margin
-            continue
-        size = edges[-1] / 200
-        x, x1, a, b = w // 2 - edges[-1], w // 2 + edges[-1], int(8 * size), int(14 * size)
-        rows = plain(img[:, x + a:x + b], 1) & plain(img[:, x1 - b:x1 - a], 1)
-        y, y1 = next((run for run in _runs(rows) if run[1] > mid), (0, 0))
-        if y > mid or y1 - y < 180 * size:
-            continue
-        if kind == "popup":
-            for side in (30, 346):                       # its X is on the left, but others may have it on the right
-                at = Hit(int(x + side * size), int(y + 12 * size), int(24 * size), int(24 * size), 1.0, size)
-                if _is_x(img[at.y:at.y + at.h, at.x:at.x + at.w]):
-                    return kind, at, None
-            continue
-        box = cv2.resize(img[y:y1, x:x1], (400, int((y1 - y) / size)), interpolation=cv2.INTER_AREA)
-        number = error_number(box)
-        if number is None:
-            return "question", None, None
-        white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
-        for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
-            if 120 < wide < 240 and 28 < high < 46:
-                return kind, Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
-        return kind, None, number
+        left, right = band[:half][::-1], band[half:]     # by how far they are from the middle
+        for start, end in reversed(_runs(left & right)):
+            sizes = sorted(2 * end / wide for wide in widths if 0.97 < 2 * end / wide < 2.6)
+            if not sizes or end - start < 12:
+                continue
+            a, b = int(8 * sizes[0]), int(14 * sizes[0])
+            if left[end:end + a].all() or right[end:end + a].all():
+                continue                                 # its two margins end where the box does, give or take a few pixels
+            x, x1 = w // 2 - end, w // 2 + end
+            rows = plain(img[:, x + a:x + b], 1) & plain(img[:, x1 - b:x1 - a], 1)
+            y, y1 = next((run for run in _runs(rows) if run[1] > mid), (0, 0))
+            if y > mid or y1 - y < 110 * sizes[0]:
+                continue
+            if not crosses:
+                return _error(img[y:y1, x:x1], x, y)
+            for size in sizes:
+                for across, down in crosses:
+                    side = int(28 * size)
+                    left_of, above = (x if across > 0 else x1) + across * size - side / 2, y + down * size - side / 2
+                    at = Hit(int(left_of), int(above), side, side, 1.0, size)
+                    if _is_x(img[max(0, at.y):at.y + side, max(0, at.x):at.x + side]):
+                        return "popup", at, None
+            if len(widths) == 1:
+                return "question", None, None
     return None
+
+
+def _error(box, x, y):
+    """What roblox_box says about a box in the colour of the errors, which is at x, y."""
+    size = box.shape[1] / 400
+    box = cv2.resize(box, (400, int(box.shape[0] / size)), interpolation=cv2.INTER_AREA)
+    number = error_number(box)
+    if number is None:
+        return "question", None, None
+    white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
+    for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
+        if 120 < wide < 240 and 28 < high < 46:
+            return "error", Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
+    return "error", None, number
 
 
 CROSS = np.abs(np.subtract.outer(np.arange(15), np.arange(15))) < 2

@@ -239,7 +239,8 @@ class Picker:
         self.clean = self.sure = False                   # no night was picked before its click, and now one is
         self.open_at = None                              # since when the chosen game's half of the page is there
         self.step, self.tries, self.until = (None,), 0, 0.0
-        self.since, self.clicks = None, Counter()        # when it began, and what it has clicked on since then
+        self.spent, self.seen = 0.0, None                # seconds it has been at it, and when it was asked last
+        self.clicks = Counter()                          # what it has clicked on
         self.failed = None                               # why it leaves this night to you
 
     def next(self, img, title, now):
@@ -249,8 +250,9 @@ class Picker:
         page = read(img, title)
         kind, at, there = self._towards(img, page, now)
         step = kind, self.level, there
-        self.since = now if self.since is None else self.since
-        over = now - self.since > LIMIT_S or sum(self.clicks.values()) >= CLICKS
+        self.spent += min(5, now - (self.seen or now))   # there can be minutes in which it isn't asked: you use the mouse
+        self.seen = now
+        over = self.spent > LIMIT_S or sum(self.clicks.values()) >= CLICKS
         if step != self.step:                            # something has changed: on with it
             self.step, self.tries, self.until = step, 0, now + (WAITS["look"] if at is None else SETTLE_S)
         if self.failed or now < self.until and (self.tries or not over):

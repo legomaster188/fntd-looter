@@ -104,12 +104,27 @@ def test_a_title_is_no_x(size):
                 hit = B.classify(shapes.prompt(match, title, size=scale, x="right"), T)[1].get("popup")
                 x, y = _x_of(size, size[1] / 2 - 150 * scale, scale)
                 assert hit and abs(hit.center[0] - x - 316 * scale) < 6 * scale and abs(hit.center[1] - y) < 6 * scale, (scale, title)
-                assert "popup" not in B.classify(shapes.prompt(match, title, size=scale, x="none"), T)[1], (scale, title)
+                assert B.classify(shapes.prompt(match, title, size=scale, x="none"), T) == ("question", {}), (scale, title)
+
+
+@SHAPES
+def test_closes_robloxs_newer_boxes_too(size):
+    """They come in three widths. The game's end screen has a panel in the same colour, so without an X it isn't one."""
+    match = cv2.resize(NIGHT, size)
+    for scale in (1, 1.25, 1.5, 2):
+        for wide, high in ((320, 220), (480, 280), (640, 420)):
+            if wide * scale < size[0] - 8 and high * scale < size[1]:
+                for behind in (0.25, 1):                            # most of them darken the game a lot
+                    hit = B.classify(shapes.dialog(match, wide, high, scale, behind=behind), T)[1].get("popup")
+                    x, y = size[0] / 2 + (wide / 2 - 34) * scale, size[1] / 2 - (high / 2 - 34) * scale
+                    assert hit and abs(hit.center[0] - x) < 6 * scale and abs(hit.center[1] - y) < 6 * scale, (scale, wide, behind)
+                    screen, hits = B.classify(shapes.dialog(match, wide, high, scale, False, behind), T)
+                    assert screen not in ("question", "error") and "popup" not in hits, (scale, wide, behind)
 
 
 def test_a_box_with_narrow_margins():
     """Whatever this is: looking at it is no mistake."""
-    for colour in vision.BOXES.values():
+    for colour, *_ in vision.BOXES:
         for size in (1, 1.5, 2):
             for wide in range(10, 30):
                 img, half = np.zeros((720, 1280, 3), np.uint8), int(200 * size)
@@ -150,13 +165,15 @@ def test_never_presses_the_button_that_buys_something(size):
         if 400 * scale < size[0] and 250 * scale < size[1]:
             for name in ("match_night_15x", "choose_1", "end_lost_1", "lobby_1"):
                 behind = cv2.resize(cv2.imread(str(ROOT / "tests" / "screens" / f"{name}.jpg")), size)
-                assert B.classify(shapes.purchase(behind, scale), T) == ("question", {}), (scale, name)
+                for old in (True, False):
+                    assert B.classify(shapes.purchase(behind, scale, old), T) == ("question", {}), (scale, name, old)
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / "tests" / "screens").glob("*.jpg")), ids=lambda p: p.stem)
 def test_nothing_else_is_taken_for_robloxs_boxes(path):
     img = cv2.imread(str(path))
-    for size in shapes.WINDOWS[::4] + [(1280, 720)]:
+    dark = [(round(1280 * wide / 392), 720) for wide in (320, 400, 480, 640)]       # its end screen's panel is as wide then
+    for size in shapes.WINDOWS[::4] + [(1280, 720)] + dark:
         screen, hits = B.classify(cv2.resize(img, size, interpolation=cv2.INTER_AREA), T)
-        assert screen not in ("error", "question"), size
+        assert screen not in ("error", "question") or path.stem == "match_popup_over_end", size
         assert "popup" not in hits or path.stem == "match_popup_over_end", size

@@ -211,23 +211,22 @@ class Runner(threading.Thread):
         at = b and b.win.hwnd in self.chosen and self._cursor_in(b)
         if not at:
             return
-        voted = b.picker is not None and b.picker.voted and not b.picker.failed         # then there is nothing left to pick
-        if b.picked is None and not voted and (b.screen == "choose" or b.sees() == "choose"):
-            b.picked, b.picked_at = [], now
-        if b.picked is not None:
-            b.picked.append([*at, round(now - b.picked_at, 1)])
-            b.picked_at, b.vote_at, b.by_hand = now, now + 60, True    # you are at it, so it leaves this window alone
+        if b.picker is not None and b.picker.voted and not b.picker.failed:
+            return                                     # there is nothing left to pick
+        here = "choose" if b.screen == "choose" and "popup" not in b.hits else b.sees()
+        if here == "choose" or here in ("loading", None) and b.who:
+            b.clicks.append([*at, round(now - b.clicked_at, 1) if b.clicks else 0])
+            b.clicked_at, b.vote_at, b.who = now, now + 60, "you"      # you are at it, so it leaves this window alone
 
     def _remember(self, b):
-        """Once the votes show up, the clicks that led there are how a night is picked from now on."""
-        if b.screen in ("votes", "match", "lobby", "end"):
-            cfg = b.own if b.own.get("own") else self.cfg
-            if b.picked and b.by_hand and b.screen in ("votes", "match") and b.picked != cfg["vote_steps"]:
-                cfg["vote_steps"] = b.picked
-                self.log(b.name, f"after Play Again it picks {name_of(cfg['night'])}" if b.picks_itself() else
-                         "remembered the night you picked: after Play Again it picks the same")
-                config.save(self.cfg)
-            b.picked, b.by_hand = None, False
+        """How you have just picked a night is how it gets picked from now on."""
+        steps, b.learned = b.learned, None
+        cfg = b.own if b.own.get("own") else self.cfg
+        if steps and steps != cfg["vote_steps"]:
+            cfg["vote_steps"] = steps
+            self.log(b.name, f"after Play Again it picks {name_of(cfg['night'])}" if b.picks_itself() else
+                     "remembered the night you picked: after Play Again it picks the same")
+            config.save(self.cfg)
 
     # ---- F6 / F7: marking
     def _fg_bot(self):

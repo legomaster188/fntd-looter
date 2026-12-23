@@ -1168,6 +1168,164 @@ def test_a_moment_without_a_picture_while_it_picks(desk):
     assert game.plays == [HARD]
 
 
+class Refused(Picked):
+    """The others turn the first vote down. Then the same page comes back, with all that was picked still on it."""
+    refused = 1
+
+    def go(self, screen):
+        back = self.screen == "votes" and screen == "match" and self.refused and self.page
+        super().go("choose" if back else screen)
+        if back:
+            self.refused -= 1
+            self.page, back.voted = back, None
+
+
+def _until(desk, runner, true, seconds=60):
+    end = desk.clock.now + seconds
+    while not true():
+        assert desk.clock.now < end
+        _play(desk, runner, 0.2)
+
+
+def test_the_vote_for_your_night_is_turned_down(desk):
+    """Then only VOTE is missing. All the clicks once more would lead to another difficulty."""
+    game, runner, wrong = _watched(desk, Refused())
+    game.go("choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 1), "next", ("night", 2), "vote")
+    game.refused = 2
+    _play(desk, runner, 200)
+    assert game.runs >= 3 and len(game.plays) >= 4 and all(play == {**OLDER, "level": "Medium"} for play in game.plays)
+
+
+def test_you_vote_again_after_it_was_turned_down(desk):
+    game, runner, wrong = _watched(desk, Refused())
+    game.go("choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 1), ("night", 2), "vote")
+    _until(desk, runner, lambda: game.screen == "choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, "vote")
+    _play(desk, runner, 150)
+    assert len(game.plays) >= 4 and all(play == OLDER for play in game.plays)
+
+
+def test_you_pick_another_one_after_the_vote_was_turned_down(desk):
+    game, runner, wrong = _watched(desk, Refused())
+    game.go("choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 1), ("night", 2), "vote")
+    _until(desk, runner, lambda: game.screen == "choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("night", 3), "vote")
+    _play(desk, runner, 150)
+    assert len(game.plays) >= 4 and all(play == {**OLDER, "night": 3} for play in game.plays[1:])
+
+
+def test_you_help_and_that_vote_is_turned_down(desk):
+    """You are gone by then, so it votes for that night once more."""
+    game, runner, wrong = _watched(desk, Refused(locked=(4,)), night=HARD)
+    game.go("choose")
+    _play(desk, runner, 40)
+    _pick_by_hand(desk, runner, game, ("night", 2), "vote")
+    _play(desk, runner, 200)
+    assert len(game.plays) >= 4 and all(play == {**HARD, "night": 2} for play in game.plays)
+
+
+def test_the_others_want_another_night_and_then_none(desk):
+    game, runner, wrong = _watched(desk, Refused(), night=HARD, vote_steps=OLD)
+    game.refused, game.others = 0, {"game": 2, "night": 1, "level": "Hard"}
+    game.go("choose")
+    _until(desk, runner, lambda: len(game.plays) == 2, 120)
+    game.refused, game.others = 1, None
+    _play(desk, runner, 250)
+    assert len(game.plays) >= 5 and game.plays[-1] == OLDER
+
+
+def test_you_help_after_its_second_try(desk, monkeypatch):
+    game, runner, wrong = _stuck(desk, monkeypatch)
+    _play(desk, runner, 90)
+    _pick_by_hand(desk, runner, game, ("night", 2), "vote")
+    _play(desk, runner, 100)
+    assert len(game.plays) >= 2 and all(play == {**HARD, "night": 2} for play in game.plays)
+
+
+def test_the_others_vote_while_it_clicks(desk):
+    """You had clicked on that page before, but it hasn't picked your night yet."""
+    game, runner, wrong = _watched(desk, Picked(), vote_steps=OLD)
+    runner.toggle()
+    game.go("choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 2))
+    runner.toggle()
+    click, theirs = game.on_click, {"game": 2, "night": 1, "level": "Hard"}
+
+    def on_click(x, y):
+        click(x, y)
+        if len(_clicks(game)) == 2:                          # its first one
+            game.page.voted = theirs
+    game.on_click = on_click
+    _play(desk, runner, 170)
+    assert runner.cfg["vote_steps"] == OLD and game.plays[:2] == [theirs, OLDER]
+
+
+def test_its_click_on_vote_gets_lost(desk):
+    """On a slow computer VOTE isn't there yet, but the rest is picked."""
+    game, runner, wrong = _watched(desk, Picked(), vote_steps=OLD)
+    runner.toggle()
+    game.go("choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 1), "next", ("night", 2), "vote")
+    game.how["mute"] = True
+    runner.toggle()
+    _until(desk, runner, lambda: game.runs == 2 and game.screen == "choose" and game.page.night)
+    _play(desk, runner, 8)
+    game.how["mute"] = game.page.mute = False
+    _play(desk, runner, 25)
+    assert game.plays == [{**OLDER, "level": "Medium"}] * 2
+
+
+@pytest.mark.parametrize("steps", [[], OLD], ids=["no other night", "one from before"])
+@pytest.mark.parametrize("how", ["stopped", "asked", "the mouse"])
+def test_minutes_in_which_it_could_not_do_anything(desk, how, steps):
+    """They say nothing about whether that night can be picked."""
+    game, runner, wrong = _watched(desk, Asked(), night=HARD, vote_steps=steps)
+    game.box = None
+    game.go("choose")
+    _until(desk, runner, lambda: _clicks(game))
+    active = runner.hands.user_active
+    if how == "stopped":
+        runner.toggle()
+    elif how == "asked":
+        game.box = shapes.purchase
+    else:
+        runner.hands.user_active = lambda: True
+    _play(desk, runner, 120)
+    assert len(_clicks(game)) < 3
+    if how == "stopped":
+        runner.toggle()
+    game.box, runner.hands.user_active = None, active
+    _play(desk, runner, 30)
+    assert game.plays[:1] == [HARD] and not [text for _, text in runner.said if "can't" in text]
+
+
+@pytest.mark.parametrize("box", [shapes.popup, shapes.purchase], ids=["a pop-up", "a question"])
+def test_a_click_on_something_in_front_picks_nothing(desk, box):
+    game, runner, wrong = _watched(desk, Asked())
+    runner.toggle()
+    game.box = None
+    game.go("choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 1))
+    game.box = box
+    _play(desk, runner, 1)
+    desk.you_click(runner, 1, 482, 173)
+    game.box = None
+    _pick_by_hand(desk, runner, game, ("night", 2), "vote")
+    _play(desk, runner, 3)
+    assert game.plays == [OLDER] and len(runner.cfg["vote_steps"]) == 3
+
+
 def test_a_click_of_yours_after_its_vote_is_no_night(desk):
     game, runner, wrong = _watched(desk, Picked(), night=HARD)
     game.COUNT_S = 4
@@ -1221,6 +1379,55 @@ def test_stops_when_something_opens_while_it_clicks(desk, box):
     game.box, game.after = box, 1
     _play(desk, runner, 2.5)
     assert _clicks(game)[0][0] == 560 and 640 not in [x for x, _ in _clicks(game)]
+
+
+class Lost(Asked):
+    """The connection is lost after so many clicks. Reconnect leads to another server, and its page is a new one."""
+    box = staticmethod(lambda img: shapes.error(img, 277))
+
+    def on_click(self, x, y):
+        if self.box and len(_clicks(self)) >= self.after:
+            Idle.on_click(self, x, y)
+            self.box = None
+            self.go("choose")
+        else:
+            super().on_click(x, y)
+
+
+@pytest.mark.parametrize("after", [1, 2])
+def test_the_connection_is_lost_between_its_clicks(desk, after):
+    game, runner, wrong = _watched(desk, Lost(), vote_steps=OLD)
+    game.after = after
+    game.go("choose")
+    _play(desk, runner, 14)
+    assert game.plays[:1] == [OLDER] and len(_clicks(game)) == after + 1 + len(OLD)
+
+
+def test_the_connection_is_lost_between_your_clicks(desk):
+    """Then only those on the new page are how a night gets picked."""
+    game, runner, wrong = _watched(desk, Lost())
+    game.after = 1
+    game.go("choose")
+    _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 1))
+    _play(desk, runner, 3)
+    assert not game.box and not game.page.voted
+    _pick_by_hand(desk, runner, game, ("game", 1), ("night", 2), "vote")
+    _play(desk, runner, 3)
+    assert game.plays[:1] == [OLDER] and len(runner.cfg["vote_steps"]) == 3
+
+
+@pytest.mark.parametrize("screen", ["lobby", "end"])
+def test_a_click_of_yours_on_a_page_you_left(desk, monkeypatch, screen):
+    """No night came of it, so there is nothing to go by the next time but the one you chose in the app."""
+    game, runner, wrong = _stuck(desk, monkeypatch)
+    _pick_by_hand(desk, runner, game, ("game", 1))
+    game.go(screen)
+    _play(desk, runner, 1)
+    game.how["locked"] = ()
+    game.go("choose")
+    _play(desk, runner, 30)
+    assert game.plays[:1] == [HARD]
 
 
 def test_a_pop_up_that_does_not_close(desk, monkeypatch):
