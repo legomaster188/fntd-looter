@@ -1,5 +1,5 @@
-# For a new version: make a draft release with the Windows files from tools/build.py, wait until the Mac workflow has
-# passed on that commit, then push the tag. This adds the two Mac apps that were tested there.
+# For a new version: make a draft release with the Windows files from tools/build.py, check them with the Windows workflow and
+# publish it. This waits until the Mac workflow has passed on that commit and adds the two Mac apps that were tested there.
 name: Release
 on:
   push:
@@ -15,6 +15,11 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - run: |
-          run=$(gh run list -w Mac -c "$GITHUB_SHA" -s success -L 1 --json databaseId --jq '.[0].databaseId')
+          for minute in $(seq 120); do
+            run=$(gh run list -w Mac -c "$GITHUB_SHA" -s success -L 1 --json databaseId --jq '.[0].databaseId')
+            if [ "$run" ]; then break; fi
+            sleep 60
+          done
+          [ "$run" ]                                    # without a number it would take the files of any version
           gh run download "$run" -n "macos-15 app" -n "macos-15-intel app" -D dist
           gh release upload "$GITHUB_REF_NAME" dist/*/*.zip --clobber
