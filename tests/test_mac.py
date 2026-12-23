@@ -185,11 +185,13 @@ def test_brings_the_game_to_the_front(mac, monkeypatch, keeps_focus):
 
 @pytest.mark.parametrize("how", ["in the Dock", "hidden"])
 def test_opens_a_window_you_put_away(mac, monkeypatch, how):
+    """And waits until it is there. On its way out of the Dock it has other sizes, and clicks would land beside the spot."""
     looter = mac.load(monkeypatch)
     win, = looter.roblox_windows()
+    before = win.client_rect()
     put_away(mac, how)
     assert looter.focus(10)
-    assert not win.minimized() and mac.active == GAME
+    assert win.client_rect() == before and not win.minimized() and mac.active == GAME
 
 
 def test_takes_the_keys_back_when_only_the_desktop_was_clicked(mac, monkeypatch):

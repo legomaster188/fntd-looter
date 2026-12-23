@@ -28,9 +28,10 @@ class Win:
         self.layer, self.onscreen = layer, onscreen
         self.docked = False                     # minimized to the Dock
         self.closed = False                     # but kept by its app
+        self.on_its_way = []                    # the sizes it is reported in while it comes out of the Dock
 
     def info(self):
-        x, y, w, h = self.frame
+        x, y, w, h = self.on_its_way.pop(0) if self.on_its_way else self.frame
         return {"kCGWindowNumber": self.number, "kCGWindowOwnerPID": self.pid, "kCGWindowLayer": self.layer,
                 "kCGWindowBounds": {"X": float(x), "Y": float(y), "Width": float(w), "Height": float(h)}}
 
@@ -109,7 +110,7 @@ class FakeMac:
             return types.SimpleNamespace(buf=buf, w=w, h=h)
 
         return dict(
-            kCGWindowListOptionOnScreenOnly=1, kCGWindowListOptionIncludingWindow=8,
+            kCGWindowListOptionAll=0, kCGWindowListOptionOnScreenOnly=1, kCGWindowListOptionIncludingWindow=8,
             kCGWindowListExcludeDesktopElements=16, kCGWindowImageBoundsIgnoreFraming=1,
             kCGWindowImageNominalResolution=16, kCGNullWindowID=0, CGRectNull=_rect(0, 0, 0, 0),
             kCGWindowNumber="kCGWindowNumber", kCGWindowOwnerPID="kCGWindowOwnerPID",
@@ -168,7 +169,9 @@ class FakeMac:
                 return -25211                   # kAXErrorAPIDisabled
             if isinstance(what, Win):
                 assert (name, value) == ("AXMinimized", False)
-                what.docked = False
+                if what.docked:
+                    x, y, w, h = what.frame
+                    what.docked, what.on_its_way = False, [(x, y, w + wider, h) for wider in range(300, 0, -30)]
                 return 0
             assert (name, value) == ("AXFrontmost", True)
             self.to_front(what)

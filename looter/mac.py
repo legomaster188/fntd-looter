@@ -57,11 +57,7 @@ class Window:
 
     def frame(self):
         """(x, y, w, h) of the whole window, or None when it is closed, in the Dock or hidden."""
-        info = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionIncludingWindow, self.hwnd)
-        if not info:
-            return None
-        b = info[0][Q.kCGWindowBounds]
-        return int(b["X"]), int(b["Y"]), int(b["Width"]), int(b["Height"])
+        return _frame(Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionIncludingWindow, self.hwnd))
 
     def client_rect(self):
         """(x, y, w, h) of the game itself, without the title bar."""
@@ -73,6 +69,13 @@ class Window:
     def minimized(self) -> bool:
         """Minimized, or on another desktop."""
         return all(int(w[Q.kCGWindowNumber]) != self.hwnd for w in _on_screen())
+
+
+def _frame(info):
+    if not info:
+        return None
+    b = info[0][Q.kCGWindowBounds]
+    return int(b["X"]), int(b["Y"]), int(b["Width"]), int(b["Height"])
 
 
 def _title_bar(y, h):
@@ -123,6 +126,19 @@ def _its_windows(pid):
     return AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute, None)[1] or ()
 
 
+def _bring_back(win):
+    """Takes a window out of the Dock and waits until it is there: on its way it is reported in other sizes, and clicks
+    planned from those would miss."""
+    every = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionAll, Q.kCGNullWindowID) or []
+    place = _frame([w for w in every if w[Q.kCGWindowNumber] == win.hwnd])
+    for one in _its_windows(win.pid):
+        AXUIElementSetAttributeValue(one, kAXMinimizedAttribute, False)
+    for _ in range(100):
+        if win.frame() == place:
+            break
+        time.sleep(0.03)
+
+
 @_pool
 def log_of(win):
     """The log file Roblox writes for this window, or None. It is the first one begun after that Roblox was started,
@@ -171,8 +187,7 @@ def focus(hwnd) -> bool:
     app.activateWithOptions_(NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps)
     AXUIElementSetAttributeValue(AXUIElementCreateApplication(win.pid), kAXFrontmostAttribute, True)
     if win.frame() is None:
-        for one in _its_windows(win.pid):
-            AXUIElementSetAttributeValue(one, kAXMinimizedAttribute, False)         # out of the Dock
+        _bring_back(win)
     for _ in range(50):
         if front() == hwnd:
             time.sleep(0.15)            # let Roblox take the focus before input
