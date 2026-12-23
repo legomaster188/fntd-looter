@@ -220,6 +220,7 @@ def play(exe):
         keys = {line for line in got if line.startswith("key")}
         until = lambda screen: got[:got.index(screen)] if screen in got else got
         night, endless = until("screen early"), got[len(until("screen early")):]
+        endless = endless[:endless.index("screen end")] if "screen end" in endless else endless
         picked = [line for line in got if line.startswith("click") and line.split()[-1] in ("choose", "page")]
         checks[f"{who}: picks the night by itself, with no click too many"] = (
             got.count("screen votes") >= 3 and len(picked) == 4 * got.count("screen votes"))
@@ -376,6 +377,10 @@ def single(file):
     shutil.copy(file.parent / "last" / SINGLE, exe)
     update("last exe", exe, SINGLE, lambda: same(exe, GitHub.files[SINGLE]), __version__)
     checks["the exe says that it runs here"] = subprocess.run([str(exe), "--check"], timeout=120).returncode == 0
+    folder = OUT / "José"                                    # a user with such a name: it unpacks its parts in their folder
+    folder.mkdir()
+    there = {**os.environ, "TEMP": str(folder), "TMP": str(folder)}
+    checks["also for somebody called José"] = subprocess.run([str(exe), "--check"], timeout=120, env=there).returncode == 0
     broken(exe)
     GitHub.files[SINGLE] += bytes(16)                        # so that one can tell whether it was replaced
     update("exe", exe, SINGLE, lambda: same(exe, GitHub.files[SINGLE]))

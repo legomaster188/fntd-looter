@@ -938,9 +938,11 @@ def test_start_says_when_nobody_plays(monkeypatch, tmp_path):
 
 class Picked(Game):
     """Its nights are picked on the whole page. plays: which ones it played."""
+    COUNT_S = 0                 # from the vote until the page goes away
+
     def __init__(self, mode="night", waves=NIGHT, seconds=10, **page):
         super().__init__(mode, waves, seconds)
-        self.how, self.plays, self.others = {"endless": mode == "endless", **page}, [], None
+        self.how, self.plays, self.others, self.voted_at = {"endless": mode == "endless", **page}, [], None, None
 
     def go(self, screen):
         super().go(screen)
@@ -951,8 +953,10 @@ class Picked(Game):
         super().tick()
         if self.screen == "choose":
             self.page.now = self.clock.now
-            if self.page.voted:
+            self.voted_at = self.page.voted and (self.voted_at or self.clock.now)
+            if self.voted_at and self.clock.now - self.voted_at >= self.COUNT_S:
                 self.plays.append(self.others or self.page.voted)       # others: what somebody else voted for
+                self.voted_at = None
                 self.go("votes")
 
     def picture(self):
@@ -971,6 +975,7 @@ class Picked(Game):
 
 
 HARD = {"game": 2, "night": 4, "level": "Nightmare"}
+OLD, OLDER = _steps([(595, 277), (368, 359), (370, 538)]), {"game": 1, "night": 2, "level": "Easy"}      # how you picked that one
 
 
 def test_plays_the_night_you_chose(desk):
@@ -1082,6 +1087,157 @@ def test_says_when_another_night_gets_played(desk):
     assert wrong[0][0] == "another night gets played than the chosen one"
 
 
+def _stuck(desk, monkeypatch, **more):
+    """It has got as far as Nightmare, but can't pick the night: that is locked."""
+    monkeypatch.setattr(B, "LATER_S", 60)
+    game, runner, wrong = _watched(desk, Picked(locked=(4,)), night=HARD, **more)
+    game.go("choose")
+    _play(desk, runner, 35)
+    assert game.plays == [] and runner.bots[1].state() == "Pick a night"
+    return game, runner, wrong
+
+
+def test_the_clicks_you_made_work_on_this_page_too(desk):
+    game, runner, wrong = _watched(desk, Picked(), vote_steps=OLD)
+    _play(desk, runner, 90)
+    assert game.runs >= 2 and all(play == OLDER for play in game.plays) and wrong == []
+
+
+def test_goes_on_from_where_it_got_stuck(desk, monkeypatch):
+    """Nightmare is black, so on that page the next try can't see how far the last one has got."""
+    game, runner, wrong = _stuck(desk, monkeypatch)
+    game.page.locked = ()
+    _play(desk, runner, 80)
+    assert game.plays[:1] == [HARD] and len(wrong) == 1
+
+
+@pytest.mark.parametrize("how", ["start", "settings"])
+def test_tries_again_at_once_when_you_say_so(desk, monkeypatch, how):
+    game, runner, wrong = _stuck(desk, monkeypatch)
+    want = HARD
+    if how == "start":
+        game.page.locked = ()
+        runner.toggle(), runner.toggle()
+    else:
+        want = runner.cfg["night"] = {**HARD, "night": 2, "level": "Hard"}
+    _play(desk, runner, 20)
+    assert game.plays == [want]
+
+
+def test_start_is_pressed_at_any_moment(desk, monkeypatch):
+    """The button belongs to another thread, so that can also be right after it has given up."""
+    game, runner, wrong = _watched(desk, Picked(locked=(4,)), night=HARD)
+    game.go("choose")
+    look, pressed = B.Picker.next, []
+
+    def next_and_press(self, *more):
+        at = look(self, *more)
+        if self.failed and not pressed:
+            game.page.locked = ()
+            pressed.extend([runner.toggle(), runner.toggle()])
+        return at
+    monkeypatch.setattr(B.Picker, "next", next_and_press)
+    _play(desk, runner, 60)
+    assert pressed and game.plays[:1] == [HARD]
+
+
+@pytest.mark.parametrize("page", [dict(locked=(4,)), dict(mute=True)], ids=["a night", "the vote"])
+def test_the_clicks_from_before_are_for_a_new_page(desk, monkeypatch, page):
+    """On one where something is picked already they would lead somewhere else. That is still so at the next try."""
+    monkeypatch.setattr(B, "LATER_S", 40)
+    game, runner, wrong = _watched(desk, Picked(**page), night=HARD, vote_steps=OLD)
+    game.go("choose")
+    _play(desk, runner, 200)
+    assert not [text for _, text in runner.said if "the one you picked last" in text]
+    assert game.plays == [] and game.page.game == 2
+
+
+def test_a_moment_without_a_picture_while_it_picks(desk):
+    """The page is gone for a moment after the first click. That is no reason to click on where things were the last time."""
+    game, runner, wrong = _watched(desk, Picked(), night=HARD, vote_steps=OLD)
+    game.go("choose")
+    whole, begun = game.picture, []
+
+    def picture():
+        img = whole()
+        if game.screen == "choose" and game.page.game:
+            begun.append(desk.clock.now)
+        return np.zeros_like(img) if begun and desk.clock.now - begun[0] < 1 else img
+    game.picture = picture
+    _play(desk, runner, 25)
+    assert game.plays == [HARD]
+
+
+def test_a_click_of_yours_after_its_vote_is_no_night(desk):
+    game, runner, wrong = _watched(desk, Picked(), night=HARD)
+    game.COUNT_S = 4
+    game.go("choose")
+    while not game.page.voted:
+        _play(desk, runner, 0.3)
+    desk.you_click(runner, 1, 900, 600)
+    _play(desk, runner, 10)
+    assert game.plays == [HARD] and runner.cfg["vote_steps"] == []
+
+
+# ---------------------------------------------------------------- Roblox asks something
+
+ASKS = "Roblox asks something in this window, so it waits until you have answered"
+
+
+class Asked(Picked):
+    """Roblox has a question of its own: box puts it in front of the game."""
+    box, after = staticmethod(shapes.purchase), 0        # after so many clicks
+
+    def picture(self):
+        img = super().picture()
+        if not self.box or len(_clicks(self)) < self.after:
+            return img
+        if ("asks", id(img)) not in self.cache:
+            self.cache["asks", id(img)] = img, self.box(img)
+        return self.cache["asks", id(img)][1]
+
+
+@pytest.mark.parametrize("settings", [dict(vote_steps=_steps([(733, 447), (733, 447)])), dict(night=HARD)], ids=["remembered", "chosen"])
+@pytest.mark.parametrize("screen", ["choose", "match", "end"])
+def test_never_answers_when_roblox_asks_something(desk, monkeypatch, settings, screen):
+    """It could be whether you want to buy something, and then the white button is a yes."""
+    monkeypatch.setattr(B, "KEEP_AWAKE_S", 15)
+    game, runner, wrong = _watched(desk, Asked(seconds=60), **settings)
+    if screen != "match":
+        game.go(screen)
+    _play(desk, runner, 70)
+    assert game.events == [] and runner.bots[1].state() == "Roblox asks something"
+    assert [text for _, text in runner.said if text == ASKS] == [ASKS]
+    assert wrong == [("Roblox asks something in front of the game", "Account 1", "")]
+    game.box = None                                          # you have answered
+    _play(desk, runner, 30)
+    assert _clicks(game) or screen == "end"                  # that one is over by now
+
+
+@pytest.mark.parametrize("box", [shapes.purchase, shapes.popup], ids=["a question", "a pop-up"])
+def test_stops_when_something_opens_while_it_clicks(desk, box):
+    game, runner, wrong = _watched(desk, Asked(), vote_steps=_steps([(560, 197), (640, 500), (640, 500)]))
+    game.go("choose")
+    game.box, game.after = box, 1
+    _play(desk, runner, 2.5)
+    assert _clicks(game)[0][0] == 560 and 640 not in [x for x, _ in _clicks(game)]
+
+
+def test_a_pop_up_that_does_not_close(desk, monkeypatch):
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    match, game.image = game.image, shapes.prompt(_shot("match_night_15x"))
+    _play(desk, runner, 60)
+    assert len(_clicks(game)) == B.CLOSES and runner.bots[1].state() == "Roblox asks something"
+    said = [text for _, text in runner.said if "pop-up" in text]
+    assert said == ["closed one of Roblox's pop-ups", "one of Roblox's pop-ups doesn't close, have a look at this window"]
+    assert wrong == [("one of Roblox's pop-ups doesn't close", "Account 1", "")]
+    game.image = match
+    _play(desk, runner, 2)
+    game.image = shapes.popup(match)                         # another one, later on
+    _play(desk, runner, 1)
+    assert len(_clicks(game)) > B.CLOSES and runner.said[-1] == ("Account 1", said[0])
+
+
 # ---------------------------------------------------------------- what goes wrong
 
 def _watched(desk, game, **settings):
@@ -1131,11 +1287,36 @@ def test_goes_on_after_the_connection_was_lost(desk):
     assert ("Account 1", "lost the connection (error 277), pressed Reconnect") in runner.said
     assert wrong == [("lost the connection, error 277", "Account 1", "")]
     game.image = match
-    _play(desk, runner, 5)
+    _play(desk, runner, B.RECONNECT_S)
     game.image = shapes.error(match, 277)                                   # and once more, later on
     _play(desk, runner, 120)
-    assert len(_clicks(game)) == 1 + B.RECONNECTS and runner.bots[1].state() == "Disconnected"
-    assert runner.said[-1] == ("Account 1", "couldn't reconnect, have a look at its window")
+    assert len(_clicks(game)) == 1 + B.RECONNECTS and runner.bots[1].state() == "Reconnecting"
+    assert [text for _, text in runner.said if text == LATER] == [LATER]
+
+
+LATER = "couldn't reconnect, so from now on it tries again every 5 minutes"
+
+
+def test_the_internet_is_gone_for_hours(desk):
+    """After a click the game is there for a moment, and then the message again."""
+    match, game = _shot("match_night_15x"), Idle("match_night_15x")
+    lost = shapes.error(match, 277)
+    game.picture = lambda: match if desk.clock.now - clicked[0] < 1 else lost
+    clicked, note = [-100.0], game.on_click
+    game.on_click = lambda x, y: (clicked.insert(0, desk.clock.now), note(x, y))
+    game, runner, wrong = _watched(desk, game, slots=[])
+    _play(desk, runner, 60)
+    assert len(_clicks(game)) == B.RECONNECTS
+    _play(desk, runner, 340)
+    assert len(_clicks(game)) == B.RECONNECTS + 1 and [text for _, text in runner.said if text == LATER] == [LATER]
+
+
+def test_the_window_can_ask_at_any_moment(desk):
+    """What it shows is read by another thread, also between the two steps of noting a new screen."""
+    _, runner, _ = _watched(desk, Idle("match_night_15x"))
+    b = runner.bots[1]
+    b.screen, b.hits = "error", {}
+    assert b.state() in ("Reconnecting", "Disconnected") and b.problem()
 
 
 @pytest.mark.parametrize("number, says, reported", [

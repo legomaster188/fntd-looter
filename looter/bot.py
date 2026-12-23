@@ -58,9 +58,11 @@ KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no inp
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 SELL_TRIES = 3                          # on one unit that won't sell: it isn't yours
 STUCK_S = 180.0
-PICK_AGAIN_S = 300.0                    # after it couldn't pick the chosen night, and nobody did it by hand
-RECONNECTS = 3                          # times it presses Reconnect in a row, before it leaves that window to you
+LATER_S = 300.0                         # before it tries again what didn't work: picking the chosen night, reconnecting, closing a pop-up
+RECONNECTS = 3                          # times it presses Reconnect in a row, before it only does so every LATER_S
 RECONNECT_S = 20.0                      # between them
+CLOSES = 4                              # clicks on the X of a pop-up in a row
+ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
 ELSEWHERE, OUT = (264, 273), (267, 268)  # error numbers: you opened the account on another device, the game threw it out
 MAP_MATCH = 22.0                        # mean grey difference under which two maps count as the same
 
@@ -152,9 +154,14 @@ class Bot:
         self.touched = time.monotonic()            # the last time this window got any input
         self.speed_at = self.vote_at = self.open_at = 0.0
         self.yes_at = -100.0                       # the last click on YES
-        self.reconnects, self.reconnect_at = RECONNECTS, -100.0
+        self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
+        self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
+        self.before = None                         # the picker that was on this page before it
+        self.used = False                          # it has picked something on this page, so your clicks don't fit any more
+        self.halfway = False                       # something came in between while it did your clicks
         self.gave_up, self.again_at = None, 0.0    # the night it couldn't pick, and when it tries that one again
+        self.again = False                         # you pressed Start, so it tries that at once
         self.other_nights = 0                      # how often in a row another night got played than the one it voted for
         self.by_hand = False                       # some of the clicks in `picked` were yours
         self.speed_left = SPEED_TRIES
@@ -170,6 +177,8 @@ class Bot:
     def state(self):
         """What this window is doing, in a few words."""
         m = self.match
+        if self.screen == "question" or self.closes >= CLOSES:
+            return "Roblox asks something"
         if self.screen == "match" and m is not None:
             if m.to_sell is not None:
                 return "Selling units"
@@ -177,7 +186,7 @@ class Bot:
                 return "In a match"
             return f"Endless, wave {m.wave}" if m.endless else f"Wave {m.wave} of {m.total}"
         if self.screen == "choose" and (self.picker is not None and self.picker.failed if self.picks_itself() else
-                                        not self.cfg.get("vote_steps")):
+                                        self.used or not self.cfg.get("vote_steps")):
             return "Pick a night"
         if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
             return "Stuck? Have a look"
@@ -188,17 +197,22 @@ class Bot:
 
     def problem(self):
         """What is wrong with a window that is played, or None."""
+        now = time.monotonic()
+        if self.screen == "question" and now - self.since > ASKED_S:
+            return "Roblox asks something in front of the game"
+        if self.closes >= CLOSES and now >= self.next_at:
+            return "one of Roblox's pop-ups doesn't close"
         if self.screen == "lobby" and self.last is not None:
             return "back in the lobby after a match"
-        if self.screen == "error" and self.hits["number"] not in ELSEWHERE:
-            return f"lost the connection, error {self.hits['number']}"
+        if self.screen == "error" and self.hits.get("number") not in ELSEWHERE:
+            return f"lost the connection, error {self.hits.get('number')}"
         if self.screen == "choose" and self.picker is not None and self.picker.failed:
             return f"couldn't pick the night: {self.picker.failed}"
         if self.screen == "votes" and self.other_nights:
             return "another night gets played than the chosen one"
         if self.screen == "end" and self.hits.get("strange"):
             return "an end screen it doesn't know"
-        if time.monotonic() - self.since > STUCK_S:
+        if now - self.since > STUCK_S:
             return {"loading": "stuck on a screen it doesn't know",
                     "choose": "picking the night doesn't work" if self.cfg.get("vote_steps") else None}.get(self.screen)
 
@@ -214,8 +228,14 @@ class Bot:
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"yes": yes_place(img), "strange": True}
         self._now_on(screen, hits)
-        if screen not in ("error", "loading"):
-            self.reconnects = RECONNECTS
+        if screen not in ("error", "loading", "question") and time.monotonic() - self.reconnect_at >= RECONNECT_S:
+            self.reconnects = RECONNECTS               # sooner it could be the old picture, before the message comes back
+            self.said.discard("later")
+        if "popup" not in hits:
+            self.closes, self.close_at = 0, 0.0
+            self.said.discard("popup")
+        if screen == "question":
+            self.say_once("question", "Roblox asks something in this window, so it waits until you have answered")
         if screen in ("end", "choose", "votes", "lobby"):
             self.last, self.match = self.match or self.last, None
         elif screen == "match":
@@ -234,6 +254,12 @@ class Bot:
             self._see_night(img)
         if self.cfg.get("night") != self.gave_up:
             self.gave_up = None                        # you chose another one meanwhile
+        failed = self.picker is not None and self.picker.failed
+        if self.again or failed and self.picker.want != self.cfg.get("night"):
+            self.again, self.gave_up = False, None
+            self.said.discard("pick")
+            if failed:
+                self.before, self.picker, self.vote_at = self.picker, None, 0.0
 
     def picks_itself(self):
         """Whether it goes for the night chosen in the app, and not for the one you picked last."""
@@ -245,7 +271,9 @@ class Bot:
             self.asked = self.picker.want if self.picker.voted else None
             if self.picker.failed and self.by_hand:            # you helped out: that is what it goes by from now on
                 self.gave_up, self.again_at = self.picker.want, math.inf
-            self.picker = None
+            self.before, self.picker = self.picker, None
+        if self.screen != "votes":                             # a vote that is turned down leads back to the same page
+            self.before, self.used = None, False
         night = self.asked and self.screen == "votes" and chosen(img)
         if night:
             night["level"] = night["level"] or "Nightmare"
@@ -258,9 +286,10 @@ class Bot:
             self.asked = None
 
     def sees(self):
-        """The screen at this very moment: the last look can be a while ago."""
+        """The screen at this very moment, or "popup" if there is one in front: the last look can be a while ago."""
         img = system.grab(self.win)
-        return img is not None and classify(img, self.T)[0]
+        screen, hits = classify(img, self.T) if img is not None else (None, {})
+        return "popup" if "popup" in hits else screen
 
     def _is_bare(self, img, screen, hits, wave):
         """Whether the match that was being played has lost its waves, its money and its cards, and is back at 1x speed.
@@ -277,7 +306,7 @@ class Bot:
         self.hits = hits
         if screen != self.screen:
             self.screen, self.since = screen, time.monotonic()
-            self.said -= {"lobby", "error"}
+            self.said -= {"lobby", "error", "question", "pick"}
 
     def _see_wave(self, img, got):
         """Follows the wave counter. A match starts when the counter shows up, or when it goes back down."""
@@ -310,18 +339,25 @@ class Bot:
             return self._open if now >= self.open_at else None
         if self.frame is None:
             return None
+        if s == "question":
+            return None                                # it could be whether you want to buy something
         if self.hits.get("popup"):
-            return self._close_popup
+            if self.closes >= CLOSES:
+                self.say_once("popup", "one of Roblox's pop-ups doesn't close, have a look at this window")
+            return self._close_popup if now >= self.close_at else None
         if s == "error":
-            why = self._stays_out()
+            why, waited = self._stays_out(), now - self.reconnect_at
             if why:
                 self.say_once("error", why)
-            return self._reconnect if not why and now - self.reconnect_at >= RECONNECT_S else None
+            elif not self.reconnects and waited >= RECONNECT_S:
+                self.say_once("later", "couldn't reconnect, so from now on it tries again every 5 minutes")
+            return self._reconnect if not why and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
         if s == "end" and now - self.yes_at >= YES_AGAIN_S[yes_state(self.frame)]:
             todo = self._end
         elif s == "choose" and self.picks_itself():
             todo = self._pick(now) if now >= self.vote_at else None
-        elif (s == "choose" or s == "loading" and self.picked) and self.cfg.get("vote_steps") and now >= self.vote_at:
+        elif ((s == "choose" or s == "loading" and self.picked and not self.picks_itself()) and self.cfg.get("vote_steps")
+                and not self.used and now >= self.vote_at):
             todo = self._vote                          # a later page of the picker looks like nothing it knows
         elif s == "match" and self.match is not None:
             todo = self._next_in_match(now)
@@ -400,23 +436,25 @@ class Bot:
 
     def _close_popup(self, hands, now):
         self._click(hands, *self.hits["popup"].center)
-        self.log(self.name, "closed one of Roblox's pop-ups")
+        if not self.closes:
+            self.log(self.name, "closed one of Roblox's pop-ups")
+        self.closes += 1
         self.next_at = now + 1.0
+        self.close_at = now + LATER_S if self.closes >= CLOSES else 0.0
 
     def _stays_out(self):
         """Why it doesn't press Reconnect on Roblox's error message, or None."""
-        number = self.hits["number"]
+        number = self.hits.get("number")
         if number in ELSEWHERE:
             return "this account was opened somewhere else, so it stays out. To let it play again, press Reconnect yourself"
-        if number in OUT or self.hits["button"] is None:
+        if number in OUT or self.hits.get("button") is None:
             return f"the game has thrown this account out (error {number}), have a look at its window"
-        if not self.reconnects and time.monotonic() - self.reconnect_at >= RECONNECT_S:
-            return "couldn't reconnect, have a look at its window"
 
     def _reconnect(self, hands, now):
         self._click(hands, *self.hits["button"].center)
-        self.reconnects, self.reconnect_at = self.reconnects - 1, now
-        self.log(self.name, f"lost the connection (error {self.hits['number']}), pressed Reconnect")
+        if self.reconnects:
+            self.log(self.name, f"lost the connection (error {self.hits['number']}), pressed Reconnect")
+        self.reconnects, self.reconnect_at = max(0, self.reconnects - 1), now
 
     def _end(self, hands, now):
         if self.uncounted:                             # once per match, also when Play Again needs a second click
@@ -442,17 +480,19 @@ class Bot:
         """The next click towards the night chosen in the app, or None while there is nothing to click."""
         night = self.cfg["night"]
         if self.picker is None or self.picker.want != night or self.picker.failed:
-            self.picker, self.picked = Picker(dict(night)), None
+            self.used = self.used or bool(self.picked)
+            self.picker, self.picked = Picker(dict(night), self.picker or self.before), None
         at = self.picker.next(self.frame, self.hits["choose_game"], now)
         if self.picker.failed:
             if self.picked:                            # without the ones that did nothing: you go on from there
                 del self.picked[len(self.picked) - self.picker.tries:]
-            if self.cfg.get("vote_steps") and not self.picked:         # they are for a page on which nothing is picked yet
-                self.gave_up, self.again_at = dict(night), now + PICK_AGAIN_S
+            self.used = self.used or bool(self.picked)
+            if self.cfg.get("vote_steps") and not self.used:           # they are for a page on which nothing is picked yet
+                self.gave_up, self.again_at = dict(night), now + LATER_S
                 self.log(self.name, self.picker.failed.rstrip(".") + ", so it plays the one you picked last")
             else:
-                self.vote_at = now + PICK_AGAIN_S
-                self.log(self.name, self.picker.failed + " Pick a night yourself: it remembers that one, difficulty too")
+                self.vote_at = now + LATER_S
+                self.say_once("pick", self.picker.failed + " Pick a night yourself: it remembers that one, difficulty too")
         return self._click_on_page if at else None
 
     def _click_on_page(self, hands, now):
@@ -460,19 +500,25 @@ class Bot:
         if at:
             self._click(hands, *at)
             self.picker.clicked(now)
-            self.picked_at = now
+            self.picked_at, self.used = now, self.used or self.picker.voted
             self.picked = None if self.picker.voted else [*(self.picked or []), [round(at[0] / w, 4), round(at[1] / h, 4), 1.5]]
 
     def _vote(self, hands, now):
-        """The same clicks you picked your last night with, and as slowly: that is how long the pages take to come up."""
+        """The same clicks you picked your last night with, and as slowly: that is how long the pages take to come up. If
+        something comes in between, it goes on from there."""
         h, w = self.frame.shape[:2]
-        self.picked = []                               # should they not be enough, what you click next is added to them
-        for step in self.cfg["vote_steps"]:
+        if not self.halfway or self.picked is None or self.by_hand:
+            self.picked = []                           # should they not be enough, what you click next is added to them
+        self.halfway = True
+        for step in self.cfg["vote_steps"][len(self.picked):]:
             fx, fy, *pause = step
             if self.picked:
                 time.sleep(min(3, max([0.9, *pause])))
+                if self.sees() not in ("choose", "loading"):
+                    return
             self._click(hands, int(fx * w), int(fy * h))
             self.picked.append(step)
+        self.halfway = False
         time.sleep(0.9)
         self.log(self.name, "picked the same night as you did last")
         self.vote_at = now + 20
@@ -716,6 +762,8 @@ def classify(img, T):
     """(screen, hits): error / end / choose / votes / lobby / match / loading, plus the buttons found. The screens it sees
     the most of come first, so that a look at a match is a quick one."""
     hits, (kind, button, number) = {}, roblox_box(img) or (None, None, None)
+    if kind == "question":
+        return kind, {}
     if kind == "error":
         return kind, {"button": button, "number": number}
     if kind:

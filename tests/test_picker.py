@@ -15,9 +15,9 @@ from night_page import LOOKS, Night, votes  # noqa: E402
 T = Templates()
 
 
-def pick(page, seconds=60, **want):
+def pick(page, seconds=60, before=None, **want):
     """Lets it pick a night. Gives it back, with all it clicked on."""
-    p, did, seen = picker.Picker({"game": 1, "night": 1, "level": "Easy", **want}), [], None
+    p, did, seen = picker.Picker({"game": 1, "night": 1, "level": "Easy", **want}, before), [], None
     while page.now < seconds and not page.voted and not p.failed:
         img = page.image()
         if img is not seen:
@@ -82,8 +82,77 @@ def test_a_vote_that_was_turned_down():
     p, did = pick(page, level="Nightmare")
     page.voted, page.now = None, page.now + 3
     p.next(page.image(), T.find(page.image(), "choose_game"), page.now)
-    again, did = pick(page, seconds=page.now + 30, level="Nightmare")          # by a new one, that knows of nothing
+    again, did = pick(page, seconds=page.now + 30, before=p, level="Nightmare")
     assert page.voted == dict(game=1, night=1, level="Nightmare") and did == ["vote"]
+    page.voted = None
+    again, did = pick(page, seconds=page.now + 30, before=again, level="Impossible")       # it knows where the arrows are
+    assert page.voted == dict(game=1, night=1, level="Impossible") and did == ["back", "vote"]
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_a_night_you_picked_is_not_endless(look):
+    """You have picked one on Nightmare, which is black and can't be read. It wants another one, so it doesn't vote."""
+    for size in shapes.WINDOWS[::5]:
+        page = Night(look, size)
+        page.game, page.night, page.level = 1, 3, "Nightmare"
+        p, did = pick(page, game=1, night=5, level="Hard")
+        assert not page.voted and did == [] and p.failed == "can't read this page.", size
+
+
+@pytest.mark.parametrize("slow", [1.0, 2.0, 3.0])
+@pytest.mark.parametrize("want", WANTED[:3], ids=picker.name_of)
+def test_a_page_that_answers_late(want, slow):
+    """A second click on a game closes it again, and one too many on an arrow is the wrong difficulty."""
+    page = Night(slow=slow)
+    p, did = pick(page, seconds=120, **want)
+    assert page.voted == want and len(did) <= 12, (did, p.failed)
+
+
+def test_never_clicks_on_and_on():
+    """Every click changes something, but it doesn't get anywhere."""
+    page = Night(skips=("Nightmare",))
+    p, did = pick(page, seconds=300, level="Nightmare")
+    assert not page.voted and len(did) <= picker.CLICKS and page.now < 60
+    assert p.failed == "Nightmare can't be picked. Is it unlocked on this account?"
+    page = Night(slow=30.0)
+    p, did = pick(page, seconds=300, game=2, level="Hard")
+    assert p.failed and len(did) <= picker.CLICKS
+
+
+def test_its_time_is_up_right_after_its_vote(monkeypatch):
+    """The page stays for a few seconds then. That is no reason to say that voting doesn't work."""
+    page = Night()
+    pick(page)
+    monkeypatch.setattr(picker, "LIMIT_S", page.now + 1)
+    page = Night(mute=True)
+    p, did = pick(page)
+    assert did.count("vote") == 1 and page.now > picker.LIMIT_S + picker.WAITS["vote"] - 2 and p.failed
+
+
+def test_a_page_that_never_stays_the_same():
+    """After a change it waits a moment before it clicks. It doesn't do only that for the rest of the night."""
+    p, now = picker.Picker({"game": 2, "night": 1, "level": "Easy"}), 0
+    whole = Night(list(LOOKS)[0]).image()
+    title, bare = T.find(whole, "choose_game"), whole.copy()
+    bare[title.y + 2 * title.h:] = 0
+    while now < 200 and not p.failed:
+        assert p.next(whole if round(now / 0.3) % 2 else bare, title, now) is None
+        now += 0.3
+    assert p.failed and now < picker.LIMIT_S + 1
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_presses_no_other_button_instead_of_vote(look):
+    """VOTE can't be seen, but below it there is another button that looks like it."""
+    page = Night(look, dim=True)
+    p, did = pick(page, game=2, night=2, level="Medium")
+    assert p.failed == "can't read this page." and did == [("game", 2), "next", ("night", 2)]
+
+
+def test_a_vote_that_does_nothing():
+    page = Night(mute=True)
+    p, did = pick(page, night=2)
+    assert p.failed == "VOTE doesn't do anything." and did == [("game", 1), ("night", 2)] + ["vote"] * 3 and p.voted
 
 
 @pytest.mark.parametrize("look", LOOKS)
@@ -119,7 +188,7 @@ def test_a_page_it_cannot_read():
     page = Night()
     page.draw = lambda: shapes.choose(1280, 720)                # as if the game's boxes didn't react
     p, did = pick(page)
-    assert p.failed and page.now < 15
+    assert p.failed and page.now < 20
     empty = shapes.choose(1280, 720)
     empty[240:320, 550:720] = 0
     page.draw, page.now, page.drawn = lambda: empty, 0.0, {}

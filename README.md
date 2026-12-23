@@ -34,7 +34,9 @@ It then, every match:
 - reads what each unit costs, so you can leave all of them switched on
 - after 6 units, takes turns placing and upgrading, until every unit is at level 4
 - presses **Play Again? YES** at the end, wins or losses
-- presses **Reconnect** when the connection was lost, unless you opened the account somewhere else
+- presses **Reconnect** when the connection was lost, unless you opened the account somewhere else. If that doesn't help,
+  it tries again every 5 minutes
+- waits when Roblox itself asks something, such as whether you want to buy an item, until you have answered
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (you can change it) it sells
 every unit, the run ends and the next one starts. It never sells at any other time, and never presses Back To Lobby or

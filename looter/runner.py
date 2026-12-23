@@ -116,7 +116,7 @@ class Runner(threading.Thread):
     def toggle(self):
         self.running = not self.running
         for b in list(self.bots.values()):
-            b.gave_up = None                           # so that it tries the chosen night again
+            b.again = True
         self.log("", "stopped" if not self.running else "started" if self.chosen else
                  "started, but no account is switched on")
 
@@ -211,7 +211,8 @@ class Runner(threading.Thread):
         at = b and b.win.hwnd in self.chosen and self._cursor_in(b)
         if not at:
             return
-        if b.picked is None and (b.screen == "choose" or b.sees() == "choose"):
+        voted = b.picker is not None and b.picker.voted and not b.picker.failed         # then there is nothing left to pick
+        if b.picked is None and not voted and (b.screen == "choose" or b.sees() == "choose"):
             b.picked, b.picked_at = [], now
         if b.picked is not None:
             b.picked.append([*at, round(now - b.picked_at, 1)])

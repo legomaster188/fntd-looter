@@ -4,6 +4,7 @@ Only the upper half of that page is on the pictures this was made with. So it go
 each game under the title, further down a box for each night, both green once picked, the difficulty between two arrows,
 all three in the colour of that difficulty, and a wide button to vote, lit once all is picked. After every click it looks
 again, and what doesn't work out after a few tries it leaves to you."""
+from collections import Counter
 from dataclasses import dataclass, field
 
 import cv2
@@ -13,8 +14,9 @@ LEVELS = ("Easy", "Medium", "Hard", "Impossible", "Nightmare")         # the arr
 COLOURS = {"Easy": (79, 255, 66), "Medium": (57, 255, 252), "Hard": (45, 41, 255), "Impossible": (21, 19, 139)}     # BGR
 NIGHTS = 6                              # the most a game has
 CHRISTMAS = {800: 1, 801: 2}            # what its two games are called on the page with the votes
-WAITS = {"game": 1.5, "level": 1.2, "night": 3.0, "vote": 5.0, "look": 8.0}       # seconds for a click to show, or for a page to come
+WAITS = {"game": 2.5, "level": 2.0, "night": 3.0, "vote": 5.0, "look": 8.0}       # seconds for a click to show, or for a page to come
 TRIES = 3
+CLICKS, LIMIT_S = 15, 90.0              # in all. If it isn't done by then, it is going back and forth
 SETTLE_S = 0.5                          # after a change, before the next click
 ENDLESS_S = 2.5                         # a page without a difficulty for this long is one of Endless
 # the digits of the game's two fonts: 8 rows of 8 dots in "Night 1", 5 rows in the boxes of the games
@@ -186,9 +188,8 @@ def read(img, title):
     wide = [box for box in rest if box.w > 1.7 * box.h and box not in page.nights
             and not any(other is not box and box.has(*other.center) for other in rest)
             and not (page.arrows and any(box.y < y < box.y + box.h for _, y in page.arrows))]
-    if wide:                                             # VOTE has four letters, Units has five
-        vote = min(wide, key=lambda box: (len(_glyphs(box.inside(img))) != 4, -box.y))
-        page.vote = vote.center
+    votes = [box.center for box in wide if len(_glyphs(box.inside(img))) == 4]        # VOTE has four letters, Units has five
+    page.vote = max(votes, key=lambda at: at[1], default=None)
     return page
 
 
@@ -198,6 +199,11 @@ def _numbered(img, nights):
     if None not in seen and len(seen) == len(nights):
         return seen
     return dict(enumerate(nights, 1))
+
+
+def _are_nights(img, boxes):
+    """Whether these are the nights, and not rewards: then their numbers go up from 1. Locked ones have none."""
+    return sum(_number(_glyphs(box.inside(img))) == i for i, box in enumerate(boxes, 1)) >= 2
 
 
 def chosen(img):
@@ -223,34 +229,45 @@ def chosen(img):
 class Picker:
     """Picks one night in one window, a click at a time."""
 
-    def __init__(self, want):
+    def __init__(self, want, before=None):
+        """before: the one that was on this page until now. It may know that the difficulty is Nightmare: that is black, so
+        it can't be seen."""
         self.want = want
-        self.level = self.next_level = None              # the difficulty it is on, and the one the last click leads to
-        self.arrows = None
+        self.level = "Nightmare" if before is not None and before.level == "Nightmare" else None
+        self.next_level = None                           # the difficulty the last click leads to
+        self.arrows, self.shape = (before.arrows, before.shape) if before is not None else (None, None)
         self.clean = self.sure = False                   # no night was picked before its click, and now one is
         self.open_at = None                              # since when the chosen game's half of the page is there
         self.step, self.tries, self.until = (None,), 0, 0.0
+        self.since, self.clicks = None, Counter()        # when it began, and what it has clicked on since then
         self.failed = None                               # why it leaves this night to you
 
     def next(self, img, title, now):
         """Where to click now, or None to wait."""
+        if img.shape != self.shape:                      # the window has another size now
+            self.arrows, self.shape = None, img.shape
         page = read(img, title)
         kind, at, there = self._towards(img, page, now)
         step = kind, self.level, there
+        self.since = now if self.since is None else self.since
+        over = now - self.since > LIMIT_S or sum(self.clicks.values()) >= CLICKS
         if step != self.step:                            # something has changed: on with it
             self.step, self.tries, self.until = step, 0, now + (WAITS["look"] if at is None else SETTLE_S)
-        if now < self.until or self.failed:
+        if self.failed or now < self.until and (self.tries or not over):
             return None
-        if at is None or self.tries >= TRIES:
-            self.failed = {"game": f"Game {self.want['game']} can't be picked. Is it unlocked on this account?",
-                           "night": f"Night {self.want['night']} can't be picked. Is it unlocked on this account?",
+        if at is None or self.tries >= TRIES or over:
+            locked = " can't be picked. Is it unlocked on this account?"
+            self.failed = {"game": f"Game {self.want['game']}{locked}", "level": f"{self.want['level']}{locked}",
+                           "night": f"Night {self.want['night']}{locked}", "vote": "VOTE doesn't do anything.",
                            "missing": f"This game has no Night {self.want['night']}."}.get(kind, "can't read this page.")
             return None
         return at
 
     def clicked(self, now):
-        self.tries += 1
-        self.until = now + WAITS[self.step[0]] * self.tries
+        """After every click it waits longer: on a slow computer the last one could just not be there yet."""
+        kind = self.step[0]
+        self.tries, self.clicks[kind] = self.tries + 1, self.clicks[kind] + 1
+        self.until = now + WAITS[kind] * self.clicks[kind]
 
     @property
     def voted(self):
@@ -271,8 +288,11 @@ class Picker:
         elif self.step[0] == "level" and self.tries and self.next_level == "Nightmare":        # nothing else is black
             self.level = "Nightmare"
         if self.level is None:                           # there is no difficulty on Endless, and no nights
-            return ("vote", page.vote, "endless") if page.vote and now - self.open_at >= ENDLESS_S else ("look", None, "game")
+            endless = page.vote and now - self.open_at >= ENDLESS_S and not _are_nights(img, page.nights)
+            return ("vote", page.vote, "endless") if endless else ("look", None, "game")
         if self.level != want["level"]:
+            if self.arrows is None:
+                return "look", None, "game"
             steps = (LEVELS.index(want["level"]) - LEVELS.index(self.level)) % len(LEVELS)
             self.next_level = LEVELS[(LEVELS.index(self.level) + (1 if steps <= 2 else -1)) % len(LEVELS)]
             return "level", self.arrows[1 if steps <= 2 else 0], "game"

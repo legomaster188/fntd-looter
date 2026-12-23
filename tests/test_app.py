@@ -1,5 +1,6 @@
 """The window and the app's own helpers. The window is made for real but never shown."""
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -31,7 +32,7 @@ def test_the_mac_app_is_what_has_to_be_allowed_when_it_runs_as_an_app(monkeypatc
 
 
 def test_selftest_writes_what_it_sees(tmp_path, monkeypatch):
-    home = tmp_path / "not there yet"
+    home = tmp_path / "José 日本" / "not there yet"       # the user's name can be in there
     monkeypatch.setattr(app.config, "HOME", home)
     monkeypatch.setattr(app.system, "roblox_windows", lambda: [SimpleNamespace(hwnd=0xAB)])
     monkeypatch.setattr(app.system, "grab", lambda win: FRAME)
@@ -40,7 +41,7 @@ def test_selftest_writes_what_it_sees(tmp_path, monkeypatch):
         app.selftest()
     text = (home / "selftest.txt").read_text(encoding="utf-8")
     assert "ab 1280x720 match money 2347" in text and "Accessibility" in text
-    assert np.array_equal(cv2.imread(str(home / "selftest_ab.png")), FRAME)
+    assert np.array_equal(cv2.imdecode(np.fromfile(home / "selftest_ab.png", np.uint8), cv2.IMREAD_COLOR), FRAME)
 
 
 def watched(**stats):
@@ -402,6 +403,37 @@ def test_an_account_can_have_its_own_night(desk):
     assert w.page == "Home"
 
 
+@pytest.mark.parametrize("own", [True, False], ids=["with settings", "without"])
+def test_the_name_of_an_account_comes_while_its_night_is_chosen(desk, own):
+    """The settings of that name count from then on, so it has to be those that are changed."""
+    desk.open = [7]
+    desk.look()
+    w = desk.window
+    w.accounts[7].clicked(10)
+    w.own.press(), w.own_options.controls["night to play"].press(), w.night.controls["pick"].press()
+    w.cfg["accounts"]["Kiki_77"] = {**{k: w.cfg[k] for k in config.PER_ACCOUNT}, "own": own, "night": {"game": 2, "night": 5, "level": "Hard"}}
+    desk.sign_in(7, "Kiki_77")
+    desk.look()
+    if not own:
+        assert w.page == "Account" and not w.own.on
+        return
+    assert w.page == "Night to play" and w.night.controls["night 5"].look == "picked"
+    w.night.controls["night 2"].press()
+    assert w.runner.bots[7].cfg["night"] == w.cfg["accounts"]["Kiki_77"]["night"] == {"game": 2, "night": 2, "level": "Hard"}
+    w.back.press()
+    assert w.page == "Account"
+
+
+def test_what_needs_you_is_in_amber(desk):
+    desk.open = [7]
+    desk.look()
+    w, b = desk.window, desk.window.runner.bots[7]
+    for screen, needs in (("question", True), ("lobby", False), ("choose", True)):
+        b.screen = screen
+        w.refresh()
+        assert (w.accounts[7].itemcget(w.accounts[7].second, "fill") == app.ui.AMBER) == needs, screen
+
+
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])
 def test_six_buttons_fit_next_to_each_other(desk, monkeypatch, scale):
     monkeypatch.setattr(app.ui, "S", scale)
@@ -601,13 +633,13 @@ def test_you_can_send_the_log_yourself(receiver, desk, takes, says):
 
 # ---------------------------------------------------------------- the lines that only run when somebody opens the app
 
-def _open(*arguments, before=""):
+def _open(*arguments, before="", folder=ROOT):
     """Runs app.py as a program of its own, up to where its window comes."""
     start = ("import cv2, runpy, sys, tkinter\nsys.path.insert(0, '.')\nfrom looter import system\nused = []\n"
              "cv2.setNumThreads = used.append\n"
              f"sys.argv[1:] = {list(arguments)!r}\n{before}\n"
              "runpy.run_path('app.py', run_name='__main__')")
-    return subprocess.run([sys.executable, "-c", start], cwd=ROOT, text=True, capture_output=True, timeout=60)
+    return subprocess.run([sys.executable, "-c", start], cwd=folder, text=True, capture_output=True, timeout=60)
 
 
 @pytest.mark.parametrize("arguments, waits", [([], 0), (["--updated"], 30)])
@@ -624,3 +656,12 @@ def test_shows_the_version_before_it_that_it_runs_here():
     """--check: everything as when it is opened, but for the window. A mistake in there has to come out as one."""
     assert _open("--check").returncode == 0
     assert _open("--check", before="from looter import vision\nvision.Templates.find = None").returncode == 1
+
+
+def test_runs_for_somebody_with_special_letters_in_their_name(tmp_path):
+    """The app lies in the user's folder, and there OpenCV can't open its pictures by itself."""
+    home = tmp_path / "José 日本"
+    for part in ("looter", "assets", "data"):
+        shutil.copytree(ROOT / part, home / part, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(ROOT / "app.py", home)
+    assert _open("--check", folder=home).returncode == 0

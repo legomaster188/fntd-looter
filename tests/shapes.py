@@ -163,12 +163,18 @@ def purchase(img, size=1.0):
     return out
 
 
-def prompt(img, title="Join Community", height=300, size=1.0):
-    """Another one of Roblox's pop-ups: made like Join Event, but with something else in it."""
+def prompt(img, title="Join Community", height=300, size=1.0, x="left"):
+    """Another one of Roblox's pop-ups: made like Join Event, but with something else in it. x: on which side its X is, or
+    "none". The title is in the middle, or on the left if there is no X."""
     box = np.full((height, 400, 3), (48, 41, 39), np.uint8)
     box[:50] = cv2.imread(str(SCREENS / "match_popup_over_end.jpg"))[178:228, 440:840]
     box[8:42, 140:260] = (48, 41, 39)
-    cv2.putText(box, title, (130, 32), 0, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+    if x != "left":
+        cross = box[8:42, 24:60].copy()
+        box[8:42, 24:60] = (48, 41, 39)
+        if x == "right":
+            box[8:42, 340:376] = cross
+    cv2.putText(box, title, (130 if x == "left" else 24, 32), 0, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
     cv2.rectangle(box, (24, 70), (120, 160), (200, 160, 40), -1)
     cv2.rectangle(box, (24, height - 56), (376, height - 20), (255, 95, 51), -1)
     out = img.copy()

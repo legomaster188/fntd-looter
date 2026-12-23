@@ -17,6 +17,11 @@ REF_W, REF_H = 1280, 720
 GLYPH = (12, 16)            # (w, h) a glyph is compared at
 
 
+def load(path, how=cv2.IMREAD_COLOR):
+    """A picture of the app's. OpenCV itself can't open one if there is a letter like é in the name of the user's folder."""
+    return cv2.imdecode(np.fromfile(path, np.uint8), how)
+
+
 def ui_scale(img) -> float:
     h, w = img.shape[:2]
     return min(w / REF_W, h / REF_H)
@@ -306,8 +311,9 @@ BOXES = {"popup": (48, 41, 39), "error": (61, 59, 58)}      # the plain backgrou
 
 def roblox_box(img):
     """A box of Roblox's own in front of the game, or None. ("popup", its X, None), or ("error", its white button, the
-    error's number) when the connection is gone. The button is None where there is only an OK. These boxes are in the
-    middle, and 400 pixels wide in a window of any size, or more where Windows shows all things bigger."""
+    error's number) when the connection is gone. The button is None where there is only an OK. ("question", None, None)
+    looks like an error but isn't one: it could ask whether you want to buy something. These boxes are in the middle, and
+    400 pixels wide in a window of any size, or more where Windows shows all things bigger."""
     h, w = img.shape[:2]
     mid, half = h // 2, min(w // 2, 540)
     if h < 240:
@@ -324,24 +330,39 @@ def roblox_box(img):
         size = edges[-1] / 200
         x, x1, a, b = w // 2 - edges[-1], w // 2 + edges[-1], int(8 * size), int(14 * size)
         rows = plain(img[:, x + a:x + b], 1) & plain(img[:, x1 - b:x1 - a], 1)
-        y, y1 = next(run for run in _runs(rows) if run[1] > mid)
+        y, y1 = next((run for run in _runs(rows) if run[1] > mid), (0, 0))
         if y > mid or y1 - y < 180 * size:
             continue
         if kind == "popup":
             for side in (30, 346):                       # its X is on the left, but others may have it on the right
                 at = Hit(int(x + side * size), int(y + 12 * size), int(24 * size), int(24 * size), 1.0, size)
-                if img[at.y:at.y + at.h, at.x:at.x + at.w].min(axis=2).max(initial=0) > 170:
+                if _is_x(img[at.y:at.y + at.h, at.x:at.x + at.w]):
                     return kind, at, None
             continue
         box = cv2.resize(img[y:y1, x:x1], (400, int((y1 - y) / size)), interpolation=cv2.INTER_AREA)
         number = error_number(box)
-        if number is not None:
-            white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
-            for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
-                if 120 < wide < 240 and 28 < high < 46:
-                    return kind, Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
-            return kind, None, number
+        if number is None:
+            return "question", None, None
+        white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
+        for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
+            if 120 < wide < 240 and 28 < high < 46:
+                return kind, Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
+        return kind, None, number
     return None
+
+
+CROSS = np.abs(np.subtract.outer(np.arange(15), np.arange(15))) < 2
+CROSS = (CROSS | CROSS[::-1]).astype(np.float32)         # two lines from corner to corner
+
+
+def _is_x(part):
+    """Whether there is an X on this piece of a box, and nothing else: a title could be there, too."""
+    light = part.min(axis=2) if part.size else np.zeros((1, 1))
+    ys, xs = np.nonzero(light > 135)
+    if light.max() < 170 or not 0.4 * len(part) < np.ptp(xs) + 1 < 0.9 * len(part) or abs(np.ptp(xs) - np.ptp(ys)) > 0.15 * len(part):
+        return False
+    shape = (light > 135)[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.float32)
+    return np.corrcoef(cv2.resize(shape, (15, 15), interpolation=cv2.INTER_AREA).ravel(), CROSS.ravel())[0, 1] > 0.7
 
 
 def _runs(flags):
@@ -354,7 +375,7 @@ def error_number(box):
     """The number in the line "(Error Code: 277)" on a box of Roblox's at its normal size, 400 pixels wide. None without
     that line: a box that asks whether you want to buy something looks the same."""
     gray = cv2.cvtColor(box, cv2.COLOR_BGR2GRAY)
-    words, digits = (cv2.imread(str(ASSETS / f"error_{name}.png"), cv2.IMREAD_GRAYSCALE) for name in ("code", "digits"))
+    words, digits = (load(ASSETS / f"error_{name}.png", cv2.IMREAD_GRAYSCALE) for name in ("code", "digits"))
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, words, cv2.TM_CCOEFF_NORMED))
     if score < 0.58:
         return None
@@ -381,15 +402,12 @@ class Templates:
 
     def _tpl(self, name):
         if name not in self.cache:
-            im = cv2.imread(str(self.folder / f"{name}.png"))
-            self.cache[name] = None if im is None else cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+            self.cache[name] = cv2.cvtColor(load(self.folder / f"{name}.png"), cv2.COLOR_BGR2GRAY)
         return self.cache[name]
 
     def find(self, img, name, threshold=None, region=None):
         """Best match of template `name` in its region, or None below the threshold."""
         tpl = self._tpl(name)
-        if tpl is None:
-            return None
         m = self.meta.get(name, {})
         region = region or m.get("region", (0, 0, 1, 1))
         threshold = threshold or m.get("threshold", 0.8)

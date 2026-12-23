@@ -17,7 +17,7 @@ from looter.bot import Bot, classify
 from looter.picker import LEVELS, NIGHTS, name_of
 from looter.runner import LOCKED, Runner
 from looter.ui import px
-from looter.vision import ASSETS
+from looter.vision import ASSETS, load
 
 NAME = "FNTD Looter 2"
 F1 = "fn F1" if ui.MAC else "F1"                         # a Mac's F keys need fn held
@@ -351,7 +351,7 @@ class App(tk.Tk):
         for hwnd, b in bots.items():
             plays, line = hwnd in r.chosen, doing(b)
             self.accounts[hwnd].set(text=b.name, below=line, on=plays, dim=not plays, busy=hwnd == r.acting,
-                                    alarm=plays and (b.screen == "hidden" or line.startswith(("Stuck", "Pick", "Disconnected"))))
+                                    alarm=plays and (b.screen == "hidden" or line.startswith(("Stuck", "Pick", "Disconnected", "Roblox"))))
 
     def _plays(self, hwnd):
         self.runner.play(hwnd, hwnd not in self.runner.chosen)
@@ -533,10 +533,14 @@ class App(tk.Tk):
         with r.lock:
             bots = dict(r.bots)
         self._show_accounts(bots)
+        if "Account" in (self.page, self.before):
+            b = bots.get(self.account)
+            if b is None:
+                self.show("Home")
+            elif self.page == NIGHT and not b.own.get("own"):          # once its name is known, other settings can count
+                self.show("Account")
         if self.page == NIGHT:
-            self.night.show(self.night.cfg)
-        if "Account" in (self.page, self.before) and self.account not in bots:
-            self.show("Home")
+            self.night.show(bots[self.account].own if self.before == "Account" else self.cfg)
         elif self.page == "Account":
             self._show_account(bots[self.account])
 
@@ -603,12 +607,12 @@ def selftest():
     from looter.vision import MoneyReader, Templates
     T, M, lines = Templates(), MoneyReader(), []
     config.HOME.mkdir(parents=True, exist_ok=True)
-    lines.append(f"templates {len(T.meta)}, glyphs {len(M.labels)}, nights file {(ASSETS.parent / 'data' / 'nights.json').exists()}")
+    lines.append(f"templates {len([T._tpl(name) for name in T.meta])}, glyphs {len(M.labels)}, nights file {(ASSETS.parent / 'data' / 'nights.json').exists()}")
     for w in system.roblox_windows():
         img = system.grab(w)
         if img is not None:
             lines.append(f"{w.hwnd:x} {img.shape[1]}x{img.shape[0]} {classify(img, T)[0]} money {M.read(img)}")
-            cv2.imwrite(str(config.HOME / f"selftest_{w.hwnd:x}.png"), img)
+            (config.HOME / f"selftest_{w.hwnd:x}.png").write_bytes(cv2.imencode(".png", img)[1])
     missing = system.to_allow()
     if missing:
         lines.append(allow_line(missing))
@@ -624,7 +628,7 @@ def check():
         window = App(looks=False)
         window.update()
         bot = Bot(None, window.cfg, window.log)
-        good = classify(cv2.imread(str(ASSETS / "icon.png")), bot.T)[0] == "loading"
+        good = classify(load(ASSETS / "icon.png"), bot.T)[0] == "loading"
         system.hotkeys({}), updates.trusted()            # both need parts that come with the app
         window.destroy()
     except Exception:

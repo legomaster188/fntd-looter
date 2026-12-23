@@ -70,12 +70,15 @@ def number(img, n, x, y, high, colour):
 class Night:
     """The page, and what clicks on it do."""
 
-    def __init__(self, look="three in a row", size=(1280, 720), nights=6, locked=(), closed=(), lag=0.7, endless=False, deaf=0):
-        self.look, self.size, self.count, self.lag, self.endless = LOOKS[look], size, nights, lag, endless
+    def __init__(self, look="three in a row", size=(1280, 720), nights=6, locked=(), closed=(), lag=0.7, endless=False, deaf=0,
+                 slow=0.0, skips=(), dim=False, mute=False):
+        self.look, self.size, self.count, self.endless = LOOKS[look], size, nights, endless
         self.locked, self.closed, self.deaf = locked, closed, deaf          # nights, games; and clicks that get lost
+        self.lag, self.slow = lag, slow                  # until a click on a night shows, and one on anything else
+        self.skips, self.dim, self.mute = skips, dim, mute     # difficulties one can't get to; VOTE never lights, or does nothing
         self.game = self.night = None
         self.level, self.voted, self.clicks, self.now = "Easy", None, 0, 0.0
-        self.coming, self.drawn = [], {}                 # clicks on a night, and when the server answers them
+        self.coming, self.drawn = [], {}                 # clicks, and when they show
         self.x, self.y, self.s = shapes.page(*size)
         self.places = {}
 
@@ -103,9 +106,8 @@ class Night:
         img[y:y + high, x:x + lock.shape[1]] = lock
 
     def image(self):
-        while self.coming and self.now >= self.coming[0][1]:
-            n = self.coming.pop(0)[0]
-            self.night = None if self.night == n else n
+        while self.coming and self.now >= self.coming[0][0]:
+            self.happens(self.coming.pop(0)[1])
         state = self.game, self.night, self.level
         if state not in self.drawn:
             self.drawn = {state: (self.draw(), self.places)}
@@ -159,10 +161,13 @@ class Night:
                 d = 9 * self.s
                 cv2.fillPoly(img, [np.array([(ax + side * d, ay), (ax - side * d, ay - d), (ax - side * d, ay + d)], np.int32)], colour)
                 self.places[name] = ax - 1.6 * d, ay - 1.6 * d, ax + 1.6 * d, ay + 1.6 * d
-            light = 1.0 if self.night else 0.4
+            light = 1.0 if self.night and not self.dim else 0.4
             x, y, bw, bh = look["vote"]
-            self.box(img, "vote" if self.night else "dim vote", x, y, bw, bh, WHITE, light)
+            self.box(img, "vote" if light == 1 else "dim vote", x, y, bw, bh, WHITE, light)
             self.text(img, "Vote", x + bw / 2, y + bh / 2, 18, [int(255 * light)] * 3)
+            if self.dim:
+                self.box(img, "units", x, y + bh + 8, bw, bh)
+                self.text(img, "UNITS", x + bw / 2, y + 1.5 * bh + 8, 16)
             if self.night:
                 x, y, side, _ = look["info"]
                 for i in range(4):
@@ -177,16 +182,22 @@ class Night:
         if self.clicks <= self.deaf:
             return None
         name = next((name for name, (x0, y0, x1, y1) in self.places.items() if x0 <= x < x1 and y0 <= y < y1), "nothing")
-        if isinstance(name, tuple) and name[0] == "game" and name[1] not in self.closed:
-            self.game, self.night, self.coming = None if self.game == name[1] else name[1], None, []
-        elif isinstance(name, tuple) and name[0] == "night" and name[1] not in self.locked:
-            self.coming.append((name[1], self.now + self.lag))
-        elif name in ("back", "next"):
-            i = picker.LEVELS.index(self.level) + (1 if name == "next" else -1)
-            self.level = picker.LEVELS[i % 5]
-        elif name == "vote":
+        if name == "vote" and not self.mute:
             self.voted = {"game": self.game, "night": self.night, "level": self.level}
+        elif name in ("back", "next") or isinstance(name, tuple) and name[1] not in (self.closed if name[0] == "game" else self.locked):
+            self.coming.append((self.now + (self.lag if name[0] == "night" else self.slow), name))
+            self.coming.sort(key=lambda click: click[0])
         return name
+
+    def happens(self, name):
+        if name in ("back", "next"):
+            ways = [level for level in picker.LEVELS if level not in self.skips or level == self.level]
+            self.level = ways[(ways.index(self.level) + (1 if name == "next" else -1)) % len(ways)]
+        elif name[0] == "game":
+            self.game, self.night = None if self.game == name[1] else name[1], None
+            self.coming = [click for click in self.coming if click[1][0] != "night"]
+        else:
+            self.night = None if self.night == name[1] else name[1]
 
 
 def votes(game, night, level):

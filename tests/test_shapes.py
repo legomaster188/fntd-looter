@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
-from looter import bot as B  # noqa: E402
+from looter import bot as B, vision  # noqa: E402
 from looter.vision import Templates, yes_state  # noqa: E402
 
 T = Templates()
@@ -91,6 +91,33 @@ def test_robloxs_popups_have_the_same_size_in_every_window(size):
                 assert hit and abs(hit.center[0] - x) < 5 * scale and abs(hit.center[1] - y) < 6 * scale, (scale, height)
 
 
+TITLES = "Join Community", "Buy Item", "Xbox Friends", "Kick", "Moments", "| | | |"
+
+
+@SHAPES
+def test_a_title_is_no_x(size):
+    """On some of Roblox's pop-ups the title is where others have their X, and that is on the right."""
+    match = cv2.resize(NIGHT, size)
+    for scale in (1, 1.25, 1.5, 2):
+        if 300 * scale < size[1] and 400 * scale < size[0]:
+            for title in TITLES:
+                hit = B.classify(shapes.prompt(match, title, size=scale, x="right"), T)[1].get("popup")
+                x, y = _x_of(size, size[1] / 2 - 150 * scale, scale)
+                assert hit and abs(hit.center[0] - x - 316 * scale) < 6 * scale and abs(hit.center[1] - y) < 6 * scale, (scale, title)
+                assert "popup" not in B.classify(shapes.prompt(match, title, size=scale, x="none"), T)[1], (scale, title)
+
+
+def test_a_box_with_narrow_margins():
+    """Whatever this is: looking at it is no mistake."""
+    for colour in vision.BOXES.values():
+        for size in (1, 1.5, 2):
+            for wide in range(10, 30):
+                img, half = np.zeros((720, 1280, 3), np.uint8), int(200 * size)
+                for x in (640 - half, 640 + half - wide):
+                    img[250:480, x:x + wide] = colour
+                assert vision.roblox_box(img) in (None, ("question", None, None))
+
+
 @pytest.mark.parametrize("path", sorted((ROOT / "tests" / "frames").glob("*.png")), ids=lambda p: p.stem)
 def test_the_popup_in_real_windows(path):
     """Most of them had Roblox's Join Event in front, one of them in a window of 800 x 599."""
@@ -121,8 +148,9 @@ def test_robloxs_error_box(size, number):
 def test_never_presses_the_button_that_buys_something(size):
     for scale in (1, 1.25, 1.5, 2):
         if 400 * scale < size[0] and 250 * scale < size[1]:
-            screen, hits = B.classify(shapes.purchase(cv2.resize(NIGHT, size), scale), T)
-            assert screen != "error" and "popup" not in hits and "button" not in hits
+            for name in ("match_night_15x", "choose_1", "end_lost_1", "lobby_1"):
+                behind = cv2.resize(cv2.imread(str(ROOT / "tests" / "screens" / f"{name}.jpg")), size)
+                assert B.classify(shapes.purchase(behind, scale), T) == ("question", {}), (scale, name)
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / "tests" / "screens").glob("*.jpg")), ids=lambda p: p.stem)
@@ -130,5 +158,5 @@ def test_nothing_else_is_taken_for_robloxs_boxes(path):
     img = cv2.imread(str(path))
     for size in shapes.WINDOWS[::4] + [(1280, 720)]:
         screen, hits = B.classify(cv2.resize(img, size, interpolation=cv2.INTER_AREA), T)
-        assert screen != "error", size
+        assert screen not in ("error", "question"), size
         assert "popup" not in hits or path.stem == "match_popup_over_end", size

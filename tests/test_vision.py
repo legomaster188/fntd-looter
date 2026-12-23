@@ -1,5 +1,6 @@
 """Vision checks on real FNTD Legacy frames (tests/frames, tests/money). Run: python -m pytest tests"""
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from looter import vision  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
                            preview_verdict, sell_button, white_text)
 
@@ -26,6 +28,18 @@ def _read_crop(path):
     lines = [ln for ln in _lines(_glyph_boxes(mask, 1.0)) if len(ln) >= 2]
     line = max(lines, key=len)
     return "".join(reader.classify(mask, b)[0] for b in line)
+
+
+def test_opens_its_pictures_wherever_they_are(tmp_path, monkeypatch):
+    """Also below the folder of a user whose name has letters like these. A picture that is missing is a mistake."""
+    home = shutil.copytree(ROOT / "assets", tmp_path / "José 日本" / "assets")
+    monkeypatch.setattr(vision, "ASSETS", home)
+    there, here = vision.Templates(home / "templates"), vision.Templates()
+    assert here.meta and all(np.array_equal(there._tpl(name), here._tpl(name)) for name in here.meta)
+    box = cv2.imread(str(ROOT / "tests" / "boxes" / "error_529.png"))
+    assert vision.error_number(box) == 529
+    with pytest.raises(FileNotFoundError):
+        there._tpl("not there")
 
 
 @pytest.mark.parametrize("path", MONEY[1::2], ids=lambda p: p.stem)
