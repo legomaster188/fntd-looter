@@ -339,9 +339,11 @@ def test_every_page_opens(desk):
 
 
 def test_starts():
-    """The lines that only run when somebody opens the app, up to where its window comes."""
-    start = ("import runpy, sys, tkinter\nsys.path.insert(0, '.')\nfrom looter import system\n"
-             "system.already_running = lambda name: False\ntkinter.Tk.__init__ = lambda *a, **k: sys.exit(7)\n"
+    """The lines that only run when somebody opens the app, up to where its window comes. By then it is to use only one
+    processor core for its pictures: more cost half as much again and aren't faster."""
+    start = ("import cv2, runpy, sys, tkinter\nsys.path.insert(0, '.')\nfrom looter import system\n"
+             "system.already_running = lambda name: False\n"
+             "tkinter.Tk.__init__ = lambda *a, **k: sys.exit(f'{cv2.getNumThreads()} thread')\n"
              "runpy.run_path('app.py', run_name='__main__')")
     done = subprocess.run([sys.executable, "-c", start], cwd=ROOT, text=True, capture_output=True)
-    assert done.returncode == 7, done.stderr
+    assert done.stderr.strip() == "1 thread"

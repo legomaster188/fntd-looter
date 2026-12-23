@@ -441,4 +441,5 @@ if __name__ == "__main__":
         selftest()
     if not system.already_running(NAME):
         system.let_the_game_go_first()
+        cv2.setNumThreads(1)                             # more take half as much again of the processor and aren't faster
         App().mainloop()
