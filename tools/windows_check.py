@@ -337,7 +337,9 @@ def update(who, exe, name, is_new, version=NEWER):
     second = subprocess.Popen([str(exe)])
     checks[f"{who}: the next time it goes in"] = wait(window, 60) and wait(lambda: second.poll() is not None, 120) and (
         second.poll() == 0)
-    checks[f"{who}: opens again as the new one"] = wait(window, 120) and is_new() and Path(owner().exe()) == exe
+    there, began = wait(window, 120), time.time()            # the installer opens it, and then it removes the old one's parts
+    checks[f"{who}: opens again as the new one"] = there and wait(is_new, 30) and Path(owner().exe()) == exe
+    print(f"{who}: only the new one is left {time.time() - began:.1f} s after it opened")
     time.sleep(10)
     shot(f"7 {who} is the new version")
     checks[f"{who}: the old one is gone, and nothing was downloaded twice"] = (
