@@ -80,7 +80,7 @@ class Game : Form
         foreach (string file in Directory.GetFiles(a[0], "*.png"))
             using (Image image = Image.FromFile(file))
             {
-                bool card = Path.GetFileName(file) == "card.png";
+                bool card = Path.GetFileName(file) == "card.png" || Path.GetFileName(file) == "price.png";
                 pictures[Path.GetFileNameWithoutExtension(file)] = card
                     ? Resized(image, (int)(image.Width * scale * 1.4f), (int)(image.Height * scale * 1.4f))
                     : Resized(image, ClientSize.Width, ClientSize.Height);
@@ -141,9 +141,14 @@ class Game : Form
         timer.Start();
     }
 
+    string CardName()                               // with what the next upgrade costs, or MAX
+    {
+        return screen == "match" && chosen.Level < 4 ? "price" : "card";
+    }
+
     Rectangle Card()
     {
-        Size size = pictures["card"].Size;
+        Size size = pictures[CardName()].Size;
         return new Rectangle(chosen.At.X - size.Width / 2, chosen.At.Y - size.Height - (int)(12 * scale), size.Width, size.Height);
     }
 
@@ -157,8 +162,8 @@ class Game : Form
                 int r = (int)(80 * scale);
                 e.Graphics.FillEllipse(tint, mouse.X - r, mouse.Y - r, 2 * r, 2 * r);
             }
-        if (screen == "late" && chosen != null)
-            e.Graphics.DrawImageUnscaled(pictures["card"], Card().Location);
+        if ((screen == "late" || screen == "match") && chosen != null)
+            e.Graphics.DrawImageUnscaled(pictures[CardName()], Card().Location);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

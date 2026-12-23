@@ -6,6 +6,8 @@ import math
 import cv2
 import numpy as np
 
+from looter.vision import Card
+
 W, H = 1280, 720
 LENS = H / 2 / math.tan(math.radians(35))
 EYES = 4.5                                              # the camera turns round your head
@@ -30,7 +32,9 @@ class Practice:
     PRICES, UPGRADES = {"1": 200, "2": 800}, (300, 500, 700)
     last_ones = None                                    # the background is the same for all of them
 
-    def __init__(self, paths, money=600, income=25.0, slip=0.0, turns=True, strong=True, caps=(4, 9), down=24, back=16.0):
+    def __init__(self, paths, money=600, income=25.0, slip=0.0, turns=True, strong=True, caps=(4, 9), down=24, back=16.0,
+                 hidden=None):
+        self.hidden = hidden                            # between these two angles the money can't be read
         self.down, self.back = math.radians(down), back                     # how far the camera looks down, and is behind you
         self.paths, self.money, self.income = [np.array(p, float) for p in paths], money, income
         self.slip = iter(slip) if isinstance(slip, (list, tuple)) else iter(lambda: slip, None)       # how wrong each turn is
@@ -42,6 +46,11 @@ class Practice:
             rng = np.random.default_rng(8)
             Practice.last_ones = _noise(rng, 1024, 1024) + 120, _noise(rng, 256, 2048) + 90, {}
         self.floor, self.wall, self.seen = Practice.last_ones
+
+    def purse(self):
+        """The money, as far as it can be read."""
+        looks = (self.yaw + 180) % 360 - 180
+        return None if self.hidden and self.hidden[0] <= looks <= self.hidden[1] else int(self.money)
 
     # ---- time
     def advance(self, seconds):
@@ -190,6 +199,11 @@ class Practice:
             if self.money >= price:
                 self.money -= price
                 self.selected["level"] += 1
+
+    def card(self):
+        """The card of the unit that is open."""
+        level = self.selected and self.selected["level"]
+        return Card(self.button(), level == 4, 0 if level == 4 else 10 ** (len(str(self.UPGRADES[level - 1])) - 1)) if self.button() else None
 
     def button(self):
         """Where the Sell button is on the card of the unit that is open."""

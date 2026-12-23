@@ -110,8 +110,9 @@ class MoneyReader:
         i = int(d.argmin())
         return self.labels[i], float(d[i])
 
-    def find_line(self, img, region=(0.25, 0.0, 0.75, 0.40), exact=False):
-        """(mask, boxes, offset) of the money line: the green line that starts with '$'."""
+    def find_line(self, img, region=(0.25, 0.0, 0.75, 0.40), exact=False, behind=False):
+        """(mask, boxes, offset) of the money line: the green line that starts with '$'. behind: there may be something green
+        to the left of that as well."""
         h, w = img.shape[:2]
         x0, y0, x1, y1 = int(region[0] * w), int(region[1] * h), int(region[2] * w), int(region[3] * h)
         crop = img[y0:y1, x0:x1]
@@ -119,32 +120,38 @@ class MoneyReader:
         s = ui_scale(img)
         best = None
         for ln in _lines(_glyph_boxes(mask, s)):
-            c, d = self.classify(mask, ln[0])
-            if c == "$" and d <= 0.35 and (best is None or len(ln) > len(best)):
-                best = ln
+            for i, box in enumerate(ln if behind else ln[:1]):
+                c, d = self.classify(mask, box)
+                if c == "$" and d <= 0.35 and (best is None or len(ln) - i > len(best)):
+                    best = ln[i:]
         return mask, best, (x0, y0)
 
     def read(self, img):
         """The money on screen, or None when it can't be read. Every letter of the font is equally wide, so a digit that
         got lost leaves a hole. That is None as well: a part of the number must not pass for all of it."""
-        for exact in (True, False):                  # a screen with other colours can make it another green
-            mask, line, _ = self.find_line(img, exact=exact)
-            number = self.number(mask, line) if line else None
-            if number is not None:
-                return number
+        for behind in (False, True):                 # with something green behind it: a fir tree, or a wall of light
+            for exact in (True, False):              # a screen with other colours can make it another green
+                mask, line, (x0, _) = self.find_line(img, exact=exact, behind=behind)
+                number = self.number(mask, line, middle=img.shape[1] / 2 - x0 if behind else None) if line else None
+                if number is not None:
+                    return number
         return None
 
-    def number(self, mask, line, comma=True):
-        """The number on a line that starts with $, with a comma in front of every three digits or without any."""
+    def number(self, mask, line, comma=True, middle=None):
+        """The number on a line that starts with $, with a comma in front of every three digits or without any. middle: where
+        the middle of that text has to be. Then what doesn't look a lot like a digit doesn't matter: if it was one, the rest
+        is too far left."""
         x, _, w, _ = line[0]
         step, end, place, digits, commas = w * 13 / 12, x + w, 0, {}, set()
-        for box in self._after(mask, line[0], step):
+        for box in self._after(mask, line[0], step, middle is not None):
             if box[3] < 0.7 * line[0][3]:
                 commas.add(place + 1)
                 continue
             right = box[0] + box[2]
-            place, end = place + round((right - end) / step), right
             c, d = self.classify(mask, box)
+            if middle is not None and (d > 0.28 or not c.isdigit()):
+                continue
+            place, end = place + round((right - end) / step), right
             if d > 0.35 or not c.isdigit() or place in digits:
                 return None
             digits[place] = c
@@ -152,15 +159,20 @@ class MoneyReader:
         due = {p for p in range(1, last + 1) if comma and (last - p) % 4 == 3}          # $1,234,567
         if not last or 1 in due or digits.keys() | due != set(range(1, last + 1)) or digits.keys() & due or commas - due:
             return None
+        if middle is not None and abs((x + end) / 2 - middle) > 0.3 * step:
+            return None
         return int("".join(digits[p] for p in sorted(digits)))
 
     @staticmethod
-    def _after(mask, dollar, step):
-        """The boxes of what follows the $ on its line, from left to right. Digits that touch are cut apart."""
+    def _after(mask, dollar, step, behind=False):
+        """The boxes of what follows the $ on its line, from left to right. Digits that touch are cut apart. behind: what
+        goes on above or below the line is behind it. The letters have a black edge, so they don't touch that."""
         x0, y0, w0, h0 = dollar
-        end, top = x0 + w0, max(0, y0 - h0 // 4)
-        n, _, stats, _ = cv2.connectedComponentsWithStats(mask[top:y0 + h0 + h0 // 2, end:end + int(13 * step)], connectivity=8)
+        end, top, low = x0 + w0, max(0, y0 - h0 // 4), y0 + h0 + h0 // 2
+        n, _, stats, _ = cv2.connectedComponentsWithStats(mask[top:low, end:end + int(13 * step)], connectivity=8)
         for x, y, w, h, _ in sorted((x + x0 + w0, y + top, w, h, area) for x, y, w, h, area in stats[1:n].tolist()):
+            if behind and (y <= top or y + h >= low):
+                continue
             comma = 0.3 * h0 <= h < 0.7 * h0 and w <= 0.7 * w0 and y > y0 + 0.5 * h0
             if h < 0.7 * h0 and not comma:               # something else that is green
                 continue
@@ -547,9 +559,17 @@ def _mostly(one, others, low, high):
     return mask
 
 
-def sell_button(img):
-    """The middle of the Sell button on an open unit card (x, y), or None when no card is open. The card has three
-    outlined buttons side by side, all the same size: green to upgrade, blue for the target, red to sell."""
+@dataclass(frozen=True)
+class Card:
+    """What an open unit card says."""
+    sell: tuple                # the middle of its Sell button (x, y). None if that is out of the picture
+    most: bool                 # MAX: there are no more upgrades for this unit
+    price: int                 # the next one costs at least that much, going by how many digits it has. 0 if that can't be told
+
+
+def unit_card(img):
+    """The open unit card, or None. It has three outlined buttons side by side, all the same size: green to upgrade, blue for
+    the target, red to sell."""
     b, g, r = cv2.split(img)
     slack = max(3, img.shape[1] // 180)
 
@@ -561,17 +581,33 @@ def sell_button(img):
                 return ox, oy, ow, oh
         return None
 
-    green = _outlines(_mostly(g, (r, b), 34, 110), slack)
+    mask = _mostly(g, (r, b), 34, 255)
+    green = _outlines(mask, slack)
     if not green:
         return None
-    teal = _mostly(b, (r,), 34, 120) & cv2.compare(cv2.add(g, g), b, cv2.CMP_GT) & cv2.compare(b, g, cv2.CMP_GT)
-    blue, red = _outlines(teal, slack), _outlines(_mostly(r, (g, b), 34, 110), slack)
+    teal = _mostly(b, (r,), 34, 255) & cv2.compare(cv2.add(g, g), b, cv2.CMP_GT) & cv2.compare(b, g, cv2.CMP_GT)
+    blue, red = _outlines(teal, slack), _outlines(_mostly(r, (g, b), 34, 255), slack)
     for one in green:
         target = beside(one, blue)
-        sell = target and beside(target, red)
-        if sell:
-            return sell[0] + sell[2] // 2, sell[1] + sell[3] // 2
+        if not target:
+            continue
+        (x, y, w, h), sell = one, beside(target, red)
+        framed = all(mask[row:row + 2, x:x + w].any(axis=0).mean() > 0.8 for row in (y, y + h - 2))        # and no glitter
+        if sell or framed and target[0] + 2.1 * target[2] > img.shape[1]:
+            wide = _text_width(img[y:y + h, x:x + w])
+            digits = next((n for n, least in ((6, 0.81), (5, 0.67), (4, 0.53), (3, 0.42)) if wide >= least), 0)
+            return Card(sell and (sell[0] + sell[2] // 2, sell[1] + sell[3] // 2), bool(0.2 < wide < 0.42), 10 ** (digits - 1) if digits else 0)
     return None
+
+
+def _text_width(button):
+    """How much of the width of a green button is written on. On small ones no letter can be read, but MAX takes up a third,
+    and with every digit of a price it is more."""
+    edge = max(2, round(button.shape[0] / 7))
+    b, g, r = cv2.split(button[edge:-edge, edge:-edge])
+    lit = (g > g.max() // 2) & (g > cv2.add(r, r)) & (g > cv2.add(b, b))
+    at = np.flatnonzero(lit.any(axis=0))
+    return (at[-1] - at[0] + 1) / button.shape[1] if len(at) else 0.0
 
 
 # ---------------------------------------------------------------- the enemy path, learned from motion

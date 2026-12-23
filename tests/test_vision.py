@@ -13,10 +13,11 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import camera, vision  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
-                           preview_verdict, sell_button, ui_scale, white_text)
+                           preview_verdict, ui_scale, unit_card, white_text)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
-TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. That fir tree is on the maps of Christmas
+TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. On the maps of Christmas there are a fir tree
+#                                                                 and a wall of light, both green
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
 SCREENS = ROOT / "tests" / "screens"
 WAVES = json.loads((ROOT / "tests" / "frames" / "waves.json").read_text(encoding="utf-8"))      # read by eye
@@ -161,6 +162,34 @@ def test_money_in_front_of_a_green_tree(path, size):
     assert (waves.read(img), reader.read(img)) == ((wave, 15), money)
 
 
+@pytest.mark.parametrize("path", TREE, ids=lambda p: p.stem)
+def test_money_in_front_of_a_green_tree_in_other_colours(path):
+    """The green isn't exactly the same everywhere."""
+    img = np.zeros((720, 1280, 3), np.uint8)
+    img[70:190, 380:900] = cv2.imread(str(path))
+    for quality in (70, 80, 90):
+        assert reader.read(cv2.imdecode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])[1], 1)) == int(path.stem.split("_")[1])
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1017), (816, 638)], ids=str)
+def test_money_in_front_of_all_kinds_of_green_things(size):
+    """Mostly it can be read, and it never becomes another number."""
+    rng, read = np.random.default_rng(3), []
+    for path in MONEY:
+        text, img = cv2.imread(str(path)), np.zeros((720, 1280, 3), np.uint8)
+        for _ in range(4):
+            img[:] = (200, 210, 215)
+            for x, y in rng.integers((470, 100), (770, 200), (5, 2)):        # like branches, blades of grass, a wall
+                corners = (rng.integers(-60, 60, (3, 2)) * (1, rng.choice([0.3, 3])) + (x, y)).astype(np.int32)
+                cv2.fillPoly(img, [corners], [int(c) for c in rng.integers((0, 160, 0), (60, 255, 60))])
+            letters = cv2.dilate(green_text(text), np.ones((5, 5), np.uint8)) > 0
+            img[140:190, 510:770][letters] = text[letters]
+            seen = shapes.match(img, *size, (slice(140, 190), slice(510, 770)))
+            read.append((int(path.stem.split("_")[0]), reader.read(seen)))
+    assert [r for r in read if r[1] not in (None, r[0])] == []
+    assert sum(right == got for right, got in read) >= 0.8 * len(read)
+
+
 def test_money_none_on_black():
     assert reader.read(np.zeros((720, 1280, 3), np.uint8)) is None
 
@@ -195,31 +224,63 @@ CARDS = {"17609d4": (911, 205), "950882": (916, 205), "1cd053a": (845, 161), "2d
 
 
 @pytest.mark.parametrize("path", FRAMES, ids=lambda p: p.stem)
-def test_sell_button_of_an_open_unit_card(path):
-    """Eight of the saved frames have a unit's card open."""
-    got, want = sell_button(cv2.imread(str(path))), CARDS.get(path.stem.split("_")[1])
+def test_reads_an_open_unit_card(path):
+    """Eight of the saved frames have a unit's card open. All of them are at their highest level."""
+    got, want = unit_card(cv2.imread(str(path))), CARDS.get(path.stem.split("_")[1])
     if want is None:
         assert got is None
     else:
-        assert abs(got[0] - want[0]) <= 3 and abs(got[1] - want[1]) <= 2
+        assert abs(got.sell[0] - want[0]) <= 3 and abs(got.sell[1] - want[1]) <= 2 and got.most and got.price == 0
 
 
 @pytest.mark.parametrize("path", sorted(SCREENS.glob("*.jpg")), ids=lambda p: p.stem)
-def test_no_sell_button_on_other_screens(path):
-    assert sell_button(cv2.imread(str(path))) is None
+def test_no_unit_card_on_other_screens(path):
+    assert unit_card(cv2.imread(str(path))) is None
 
 
 @pytest.mark.parametrize("size", [0.75, 1.5, 3])
 @pytest.mark.parametrize("name", sorted(set(CARDS) - {"2dd06fa"}))
-def test_sell_button_at_other_sizes(name, size):
+def test_reads_unit_cards_at_other_sizes(name, size):
     """The card is bigger the closer the camera is."""
     x, y = CARDS[name]
     img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))[y - 40:y + 10, x - 75:x + 25]
     scene = np.full((720, 1280, 3), 70, np.uint8)
     card = cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_LINEAR)
     scene[100:100 + card.shape[0], 300:300 + card.shape[1]] = card
-    x, y = sell_button(scene)
-    assert abs(x - (300 + 75 * size)) <= 3 * size and abs(y - (100 + 40 * size)) <= 2 * size
+    got = unit_card(scene)
+    x, y = got.sell
+    assert abs(x - (300 + 75 * size)) <= 3 * size and abs(y - (100 + 40 * size)) <= 2 * size and got.most
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / "tests" / "unit_cards").glob("*.png")), ids=lambda p: p.stem)
+@pytest.mark.parametrize("size", [0.8, 1, 1.7])
+def test_tells_from_a_unit_card_whether_there_is_an_upgrade_and_how_long_its_price_is(path, size):
+    """The bottom of real cards, seen from near and far. With the last digit wiped out it is a shorter price."""
+    card, price = cv2.imread(str(path)), path.stem.split("_")[0]
+    pictures = [(card, 0 if price == "max" else 10 ** (len(price) - 1))]
+    if price == "1200":
+        shorter = card.copy()
+        shorter[14:31, 55:73] = shorter[15, 60]
+        pictures.append((shorter, 100))
+    for picture, least in pictures:
+        picture = cv2.resize(picture, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_CUBIC)
+        h, w = picture.shape[:2]
+        scene = np.full((720, 1280, 3), 70, np.uint8)
+        scene[200:200 + h, 400:400 + w] = picture
+        got = unit_card(scene)
+        assert (got.most, got.price) == (price == "max", least)
+        assert got.sell[0] == pytest.approx(400 + 0.79 * w, abs=0.05 * w) and got.sell[1] == pytest.approx(200 + 0.58 * h, abs=0.1 * h)
+
+
+@pytest.mark.parametrize("name", ["1200", "1800", "10000", "max"])
+def test_reads_a_unit_card_that_the_picture_cuts_off(name):
+    """Next to the right edge its Sell button is outside."""
+    card = cv2.imread(str(ROOT / "tests" / "unit_cards" / f"{name}.png"))
+    w = round(0.8 * card.shape[1])
+    scene = np.full((720, 1280, 3), 70, np.uint8)
+    scene[200:200 + card.shape[0], 1280 - w:] = card[:, :w]
+    got = unit_card(scene)
+    assert (got.sell, got.most, got.price) == (None, name == "max", 0 if name == "max" else 10 ** (len(name) - 1))
 
 
 # ---------------------------------------------------------------- the base's health, enemies, and which way the camera looks

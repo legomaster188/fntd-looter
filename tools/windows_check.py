@@ -72,6 +72,7 @@ def pictures(folder, w, h, won, chosen):
         save(name, shapes.match(shot, w, h, (slice(72, 100), slice(500, 780)), (slice(140, 190), slice(510, 770))))
     end, places = shapes.end(w, h, won=won), {}
     save("end", end), save("popup", shapes.popup(end)), save("card", cv2.imread(str(frames / "match_17609d4.png"))[174:216, 850:930])
+    save("price", cv2.imread(str(ROOT / "tests" / "unit_cards" / "1200.png")))
     if chosen:
         page = night_page.Night(size=(w, h))
         for i, name in enumerate((("game", chosen["game"]), "back", ("night", chosen["night"]), "vote")):

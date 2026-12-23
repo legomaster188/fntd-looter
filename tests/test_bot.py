@@ -1,5 +1,6 @@
 """Screen classification on real frames, and the match logic against a fake window and fake hands."""
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -10,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import bot as B  # noqa: E402
-from looter.vision import Hit, Templates, sell_button  # noqa: E402
+from looter.vision import Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
@@ -267,7 +268,7 @@ def test_upgrade_counts_only_when_money_drops(sim):
     assert u.level == 2 and u.last_cost == 300
     world.money = 50
     bot._upgrade(hands, u, 50, now=1.0)
-    assert u.level == 2 and u.short_at == 50
+    assert u.level == 2 and u.needs == 57
 
 
 def test_end_screen_presses_yes_and_counts_the_match_once(sim):
@@ -339,9 +340,10 @@ class Placed(World):
             self.levels[i] += 1
 
 
-def _upgrade_run(monkeypatch, bodies, plays, money=50000):
+def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=None, costs=None):
     """Plays `plays` turns with units placed at (768, 288), (960, 288)...; `bodies` is where each can be clicked."""
-    world = Placed(money, bodies)
+    world = (world or Placed)(money, bodies)
+    world.levels, world.COSTS = levels or world.levels, costs or world.COSTS
     monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
     monkeypatch.setattr(B.time, "sleep", lambda s: None)
     bot = B.Bot(FakeWin(), {"slots": [], "upgrade": True, "speed": True, "maps": []}, lambda *a: None)
@@ -379,14 +381,57 @@ def test_a_unit_that_never_opens_is_tried_less_and_less(monkeypatch):
 
 
 class Carded(Placed):
-    """The same, and you see the card of the unit that is open."""
+    """The same, and you see the card of the unit that is open, with what its next upgrade costs."""
+    CARDS = {name: cv2.imread(str(ROOT / "tests" / "unit_cards" / f"{name}.png")) for name in ("1800", "10000", "max")}
 
     def frame(self):
         img = self.base.copy()
         if self.open is not None:
-            x, y = self.bodies[self.open]
-            img[y - 70:y - 28, x - 40:x + 40] = EndlessWorld.CARD
+            (x, y), level = self.bodies[self.open], self.levels[self.open]
+            card = self.CARDS["max" if level == 4 else "10000" if self.COSTS[level - 1] >= 10000 else "1800"]
+            h, w = card.shape[:2]
+            img[y - 30 - h:y - 30, x - w // 2:x - w // 2 + w] = card
         return img
+
+
+class Hidden(Carded):
+    """The second unit stands behind the first one: only its head sticks out, below that you click the first one."""
+
+    def on_click(self):
+        x, y = self.cursor
+        self.open = 0 if abs(x - 768) < 14 or y > 270 else 1
+
+
+def _e(hands):
+    return hands.events.count(("key", "E"))
+
+
+def test_a_unit_at_its_highest_level_is_left_alone(monkeypatch):
+    """It got there without the bot noticing: E would be in vain, and so would be all the clicks."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=300, world=Carded, levels=[4])
+    assert _e(hands) == 0 and hands.focused <= len(B.AIMS) and bot.match.units[0].maxed
+
+
+def test_waits_for_the_money_an_upgrade_costs_at_least(monkeypatch):
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=100, world=Carded, costs=(12000, 14000, 16000), money=5000)
+    assert _e(hands) == 0 and hands.focused == 1 and bot.match.units[0].needs == 10000
+    world.money = 13000
+    for i in range(20):
+        turn(bot, hands, 300.0 + 2 * i)
+    assert world.levels == [2] and _e(hands) == 1
+
+
+def test_a_unit_behind_another_one_is_upgraded_as_well(monkeypatch):
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 258)], plays=60, world=Hidden)
+    assert world.levels == [4, 4] and _e(hands) == 6 and all(u.maxed for u in bot.match.units)
+    assert hands.focused <= 6 + 2 * len(B.AIMS)
+
+
+def test_a_card_whose_price_cannot_be_read_changes_nothing(monkeypatch):
+    real = B.unit_card
+    monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), most=False, price=0))
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=Carded)
+    assert world.levels == [4] and _e(hands) == 3 and hands.focused == 3 and bot.match.units[0].maxed
 
 
 @pytest.mark.parametrize("seen", [True, False], ids=["cards can be seen", "cards can't be seen"])
@@ -406,7 +451,7 @@ def test_a_click_beside_a_unit_is_not_taken_for_too_little_money(monkeypatch, se
         world.money = 1300
         bot._upgrade(hands, second, 1300, 1.0 + t)
     assert world.levels == ([2, 2] if seen else [2, 1])
-    assert second.short_at == (0 if seen else 1300)
+    assert second.needs == (1000 if seen else 1495)              # four digits, says the card
 
 
 # ---------------------------------------------------------------- only taking the mouse when there is something to do
@@ -627,7 +672,7 @@ class EndlessWorld(World):
 def _endless(monkeypatch, once, world, known, wave=150, total=None, end=150):
     """A bot in the middle of a match that placed the units at `known` itself."""
     said = []
-    once(B, "sell_button")
+    once(B, "unit_card")
     monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
     monkeypatch.setattr(B.time, "sleep", lambda s: None)
     bot = B.Bot(FakeWin(), {"slots": ["1"], "upgrade": True, "speed": True, "maps": [], "endless_end": end},

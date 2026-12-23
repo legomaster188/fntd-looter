@@ -21,16 +21,21 @@ def play(monkeypatch, world, seconds, until=lambda: False, **settings):
     monkeypatch.setattr(B.time, "sleep", world.advance)
     monkeypatch.setattr(B.time, "monotonic", lambda: world.now)
     monkeypatch.setattr(B, "classify", lambda img, T: ("match", {"speed": ("1.5x", None)}))
-    monkeypatch.setattr(B, "sell_button", lambda img: world.button())
+    monkeypatch.setattr(B, "unit_card", lambda img: world.card())
     said = world.said = getattr(world, "said", [])
     bot = B.Bot(FakeWin(), {"slots": ["1", "2"], "maps": [], **settings}, lambda who, text: said.append((round(world.now, 1), text)))
-    bot.money.read, bot.waves.read = lambda img: int(world.money), lambda img: (world.wave, world.waves)
+    bot.money.read, bot.waves.read = lambda img: world.purse(), lambda img: (world.wave, world.waves)
     bot.prices.read = lambda img: dict(world.PRICES)
     world.bot, world.hands = bot, FakeHands(world)
-    while world.now < seconds and not until():
+    return go_on(world, seconds - world.now, until)
+
+
+def go_on(world, seconds, until=lambda: False):
+    end = world.now + seconds
+    while world.now < end and not until():
         world.advance(0.2)
-        bot.observe()
-        turn(bot, world.hands, world.now)
+        world.bot.observe()
+        turn(world.bot, world.hands, world.now)
     return world
 
 
@@ -67,11 +72,7 @@ def test_a_single_enemy_that_got_through_is_no_reason_to_look_round(monkeypatch)
     play(monkeypatch, world, 20)
     world.lives -= 3
     world.advance(1)
-    before = world.now
-    while world.now < before + 30:
-        world.advance(0.2)
-        world.bot.observe()
-        turn(world.bot, world.hands, world.now)
+    go_on(world, 30)
     assert turned(world) == []
 
 
@@ -215,3 +216,27 @@ def test_finds_a_place_on_the_floor_again():
         nx, ny = camera.Change(before, after).place(sx / 1280, sy / 720)
         wx, wy, _ = world.to_screen(x, 0, z)
         assert abs(nx * 1280 - wx) < 9 and abs(ny * 720 - wy) < 9
+
+
+# ---------------------------------------------------------------- the money can't be read
+
+@pytest.mark.parametrize("hidden, times", [((-10, 10), 1), ((-10, 84), 6)], ids=["a tree", "something huge"])
+def test_turns_the_camera_a_little_when_the_money_cannot_be_read(monkeypatch, hidden, times):
+    """Something green right behind it. Without knowing the money it does nothing at all, and the night is lost in no time."""
+    world = play(monkeypatch, Practice([FRONT, RIGHT], money=900, income=40, hidden=hidden), 100)
+    assert world.covered(0) and world.covered(1) and world.lives > 50, (world.lives, world.said)
+    assert turned(world)[:times] == ["RIGHT"] * times and sum("the money" in text for _, text in world.said) == 1
+
+
+def test_knows_where_its_units_are_after_that(monkeypatch):
+    world = play(monkeypatch, Practice([FRONT], money=900, income=20, caps=(3, 0)), 40)
+    assert len(world.units) == 3 and any(u["level"] < 4 for u in world.units)
+    world.hidden, world.income = (-10, 10), 80
+    go_on(world, 60)
+    assert [u["level"] for u in world.units] == [4, 4, 4] and len(turned(world)) == 1, (world.units, world.said)
+
+
+def test_does_not_turn_on_and_on_when_it_cannot_be_read_anywhere(monkeypatch):
+    world = play(monkeypatch, Practice([FRONT], money=900, income=40, hidden=(-180, 180)), 120)
+    assert 3 <= len(turned(world)) <= 6 and len(set(turned(world))) == 1 and world.units == []
+    assert world.bot.problem() == "can't read the money"

@@ -140,7 +140,7 @@ def test_a_version_that_does_not_run_here_stays_out(github, monkeypatch):
     u = _updates(monkeypatch, runs=False)
     u.look()
     assert u.ready is None and u.by_hand == "2.0.3" and not list(U.FOLDER.iterdir())
-    assert u.cfg["update_tried"] == "2.0.3"             # so it isn't downloaded again every few hours
+    assert u.cfg["update_tried"] == "2.0.3"             # so it isn't downloaded again every hour
 
 
 def test_a_download_that_breaks_off_is_tried_again(github, monkeypatch):
@@ -188,7 +188,7 @@ def test_without_internet_nothing_happens(monkeypatch):
                                     b"HTTP/1.1 200 OK\r\n\r\n<html>Sign in to use this wifi</html>",
                                     b"HTTP/1.1 200 OK\r\n\r\n[]", b'HTTP/1.1 200 OK\r\n\r\n{"tag_name": null}'])
 def test_an_answer_it_cannot_use(monkeypatch, answer):
-    """It looks again in a few hours, so nothing in there may end that."""
+    """It looks again in an hour, so nothing in there may end that."""
     with socket.create_server(("127.0.0.1", 0)) as server:
         def give():
             line = server.accept()[0]

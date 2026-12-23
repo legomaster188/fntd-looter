@@ -151,7 +151,9 @@ class Game(Idle):
     AT_LIMIT = "green"          # the preview of a unit too many: "green", "red" or "none"
     TOO_DEAR = "green"          # and of one you can't pay for
     PAYS = 150                  # money every second
-    CARD, SELL = _shot("match_17609d4")[174:216, 850:930], (61, 31)      # a real unit card, and where Sell is on it
+    CARD = cv2.imread(str(ROOT / "tests" / "unit_cards" / "2000.png"))       # a real unit card, and where Sell is on it
+    CARD[14:21, 31:38] = CARD[14, 22]                                    # these cost three digits
+    FULL, SELL = _shot("match_17609d4")[174:216, 850:930], {3: (91, 17), 4: (61, 31)}
     COUNTER = (slice(72, 100), slice(500, 780))                          # where the wave stands on the screen
     # the vote needs two clicks on two pages: a night, then Play
     VOTES = [(595, 197), (640, 500)]
@@ -222,8 +224,8 @@ class Game(Idle):
                               "choose": "choose_1", "votes": "votes_endless"}[self.screen])
         ok = self.holding and self.fits(*self.cursor) and "red" not in (
             self.full(self.holding) and self.AT_LIMIT, self.dear(self.holding) and self.TOO_DEAR)
-        key = (self.wave, tuple(self.units and [tuple(u[:2]) for u in self.units]), self.card and tuple(self.card[:2]),
-               self.holding and (self.holding, self.cursor, ok))
+        key = (self.wave, tuple(self.units and [tuple(u[:2]) for u in self.units]),
+               self.card and (*self.card[:2], self.card[3] == 4), self.holding and (self.holding, self.cursor, ok))
         if key not in self.cache:
             img = self.image.copy()
             img[self.COUNTER] = self.waves[self.wave][1]
@@ -231,7 +233,8 @@ class Game(Idle):
                 cv2.rectangle(img, (x - 14, y - 22), (x + 14, y + 22), (60, 90, 130), -1)
             if self.card:
                 x, y = self.corner()
-                img[y:y + 42, x:x + 80] = self.CARD
+                card = self.FULL if self.card[3] == 4 else self.CARD
+                img[y:y + card.shape[0], x:x + card.shape[1]] = card
             if self.holding:
                 x, y = self.cursor
                 spot = img[max(0, y - 60):y + 60, max(0, x - 60):x + 60, 1 if ok else 2]
@@ -263,7 +266,7 @@ class Game(Idle):
         return out
 
     def corner(self):
-        return min(1200, max(0, self.card[0] - 40)), max(0, self.card[1] - 72)
+        return min(1160, max(0, self.card[0] - 40)), max(0, self.card[1] - 72)
 
     def fits(self, x, y):
         return y > 215 and all(abs(x - u[0]) > 34 or abs(y - u[1]) > 50 for u in self.units)
@@ -303,7 +306,8 @@ class Game(Idle):
             return
         if self.card:
             cx, cy = self.corner()
-            if abs(x - cx - self.SELL[0]) <= 10 and abs(y - cy - self.SELL[1]) <= 3:
+            sx, sy = self.SELL[max(3, self.card[3])]
+            if abs(x - cx - sx) <= 10 and abs(y - cy - sy) <= 3:
                 self.units.remove(self.card)
                 self.card, self.sold = None, self.sold + 1
                 return
@@ -332,7 +336,7 @@ def desk(monkeypatch, once, tmp_path):
     for module in (B, R, inputs):
         monkeypatch.setattr(module, "system", desk)
         monkeypatch.setattr(module, "time", clock)
-    once(B, "classify"), once(B, "sell_button"), once(B.WaveReader, "read")
+    once(B, "classify"), once(B, "unit_card"), once(B.WaveReader, "read")
     monkeypatch.setattr(B.MoneyReader, "read", lambda self, img: int.from_bytes(img[0, :3].tobytes(), "little") or None)
     monkeypatch.setattr(config, "save", lambda cfg: None)
     return desk

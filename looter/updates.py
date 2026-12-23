@@ -1,4 +1,4 @@
-"""Keeps the app up to date. It asks GitHub for the newest release when it opens and every few hours. On Windows a newer one
+"""Keeps the app up to date. It asks GitHub for the newest release when it opens and every hour. On Windows a newer one
 is downloaded, compared with the checksum GitHub lists for it and tried out. It takes the place of this one the next time the
 app opens, or at the press of a button, and this one closes only when the new one says that it is there. A Mac only says that
 there is a newer one: an app without a signature from Apple loses its permissions there with every new version."""
@@ -29,7 +29,7 @@ SINGLE, SETUP = "FNTD-Looter-2.exe", "FNTD-Looter-2-Setup.exe"
 FOLDER = config.HOME / "update"         # in here: the newer version until it goes in, and before that while it is downloaded
 PART, HERE = "FNTD-Looter-2.part.exe", "here"           # and with HERE the new one says that it is there
 OLD, NEW = ".before-update.exe", ".new-version"         # what is next to the exe while that is replaced
-EVERY_S = 6 * 3600
+EVERY_S = 3600
 RUNS_S = 300                            # how long a new version may take to show that it runs here. A slow computer whose
                                         # virus scanner looks at it for the first time can need more than a minute
 
