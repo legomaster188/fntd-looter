@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 import cv2
@@ -179,9 +180,11 @@ def play(exe):
     before = inputs()
     time.sleep(6)
     checks["F1 stops it at once"] = inputs() == before
-    wait(lambda: two.got()[-1] in ("screen slow", "screen match"), 10)
-    u32.SetCursorPos(u32.GetSystemMetrics(0) * 3 // 4, u32.GetSystemMetrics(1) // 2)
-    time.sleep(3)
+    time.sleep(12)                                    # by then both are in a match, and it has seen that
+    front = wintypes.RECT()                           # either of them can be the one in front
+    u32.GetWindowRect(u32.GetForegroundWindow(), ctypes.byref(front))
+    u32.SetCursorPos((front.left + front.right) // 2, (front.top + front.bottom) // 2)
+    time.sleep(1)
     press(F6)
 
     for r, who in zip(both, ("window", "full screen")):
