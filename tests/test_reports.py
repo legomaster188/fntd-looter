@@ -1,0 +1,166 @@
+"""Problem reports, sent to a pretend receiver on this computer. Nothing here reaches the real one."""
+import http.server
+import re
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from looter import config, reports as R  # noqa: E402
+
+FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # 1280x720
+
+
+@pytest.fixture
+def receiver(monkeypatch):
+    """receiver.got: the reports that came in, each as {part: bytes}. receiver.answers: what it says to them."""
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            edge = b"--" + re.search(r"boundary=(\S+)", self.headers["Content-Type"])[1].encode()
+            parts = {}
+            for part in body.split(edge)[1:-1]:
+                head, content = part[2:-2].split(b"\r\n\r\n", 1)
+                parts[re.search(rb'name="(\w+)"', head)[1].decode()] = content
+            assert body.endswith(edge + b"--\r\n")
+            receiver.got.append(parts)
+            self.send_response(receiver.answers)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    receiver.got, receiver.answers = [], 204
+    monkeypatch.setattr(R, "ADDRESS", f"http://127.0.0.1:{receiver.server_port}/")
+    threading.Thread(target=receiver.serve_forever, daemon=True).start()
+    yield receiver
+    receiver.shutdown(), receiver.server_close()
+
+
+def _reports(yes=True, **settings):
+    return R.Reports({**config.DEFAULTS, "accounts": {}, "reports": yes, **settings})
+
+
+def _window(name="Account 1", frame=FRAME):
+    return SimpleNamespace(name=name, frame=frame, state=lambda: "Wave 4 of 15")
+
+
+def _wait(receiver, n=1):
+    until = time.monotonic() + 5
+    while len(receiver.got) < n and time.monotonic() < until:
+        time.sleep(0.01)
+    return receiver.got
+
+
+def test_a_report_has_the_log_the_versions_and_a_picture(receiver):
+    r = _reports()
+    r.heard("", "started")
+    r.heard("Account 1", "match started, window 816 x 638")
+    r.wrong("back in the lobby after a match", _window())
+    got, = _wait(receiver)
+    assert got["what"] == b"back in the lobby after a match"
+    assert R.__version__.encode() in got["about"] and b"1280 x 720" in got["about"] and b"Wave 4 of 15" in got["about"]
+    assert re.search(rb"\d\d:\d\d:\d\d  started\n\d\d:\d\d:\d\d  Account 1: match started, window 816 x 638", got["log"])
+    picture = cv2.imdecode(np.frombuffer(got["picture"], np.uint8), 1)
+    assert picture.shape[1] == R.WIDE and len(got["picture"]) < 200_000
+
+
+def test_what_went_wrong_in_the_app_itself_has_no_picture(receiver):
+    _reports().wrong("step failed", more="Traceback: line 5")
+    got, = _wait(receiver)
+    assert "picture" not in got and b"Traceback: line 5" in got["log"]
+
+
+@pytest.mark.parametrize("yes", [None, False])
+def test_nothing_is_sent_without_a_yes(receiver, yes):
+    _reports(yes).wrong("step failed", _window())
+    time.sleep(0.3)
+    assert not receiver.got
+
+
+def test_nothing_is_sent_when_there_is_no_receiver(receiver, monkeypatch):
+    asked = []
+    monkeypatch.setattr(R, "ADDRESS", "")
+    monkeypatch.setattr(R.urllib.request, "urlopen", lambda *a, **k: asked.append(a))
+    _reports().wrong("step failed", _window())
+    time.sleep(0.3)
+    assert not asked
+
+
+def test_the_same_problem_is_not_reported_again_and_again(receiver, monkeypatch):
+    r, now = _reports(), [1000.0]
+    monkeypatch.setattr(R, "time", SimpleNamespace(monotonic=lambda: now[0], strftime=time.strftime))
+    for _ in range(3):
+        r.wrong("step failed", _window())
+    r.wrong("stuck", _window())
+    now[0] += R.AGAIN_S + 1
+    r.wrong("step failed", _window())
+    _wait(receiver, 3)
+    time.sleep(0.3)
+    assert sorted(g["what"] for g in receiver.got) == [b"step failed", b"step failed", b"stuck"]
+
+
+def test_it_never_floods(receiver, monkeypatch):
+    r = _reports()
+    for n in range(R.MOST + 10):
+        r.wrong(f"problem {n}")
+    _wait(receiver, R.MOST)
+    time.sleep(0.3)
+    assert len(receiver.got) == R.MOST
+
+
+def test_the_names_of_the_accounts_stay_here(receiver):
+    r = _reports(accounts={"SomebodyElse": {}, "Some": {}})
+    r.heard("Somebody_12", "won, playing again")
+    r.heard("", "SomebodyElse: window closed, C:\\Users\\Realname\\file")
+    r.wrong("step failed in Somebody_12", _window("Somebody_12"), more=f'File "{Path.home()}\\x.py"')
+    got, = _wait(receiver)
+    everything = b"".join(got[k] for k in ("what", "about", "log"))
+    assert b"Some" not in everything and b"Realname" not in everything and str(Path.home()).encode() not in everything
+    assert b"Account A: won, playing again" in got["log"]
+
+
+def test_nobody_can_read_the_chat_or_the_list_of_players(receiver):
+    frame = np.full((638, 816, 3), 40, np.uint8)
+    for y in range(30, 340, 18):                                                # a chat full of text
+        cv2.putText(frame, "Somebody: hello there", (10, y), 0, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(frame, "Somebody_12", (700, y), 0, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(frame, "YES", (330, 540), 0, 0.8, (0, 255, 0), 2)
+    before = frame.copy()
+    picture = cv2.imdecode(np.frombuffer(R.picture(frame), np.uint8), 1)
+    sharp = lambda img, x0, y0, x1, y1: cv2.Laplacian(img[y0:y1, x0:x1], cv2.CV_64F).std()
+    assert sharp(picture, 0, 0, 180, 330) < 0.15 * sharp(frame, 0, 0, 180, 330)
+    assert sharp(picture, 690, 0, 816, 330) < 0.15 * sharp(frame, 690, 0, 816, 330)
+    assert sharp(picture, 320, 510, 400, 550) > 0.7 * sharp(frame, 320, 510, 400, 550)
+    assert np.array_equal(frame, before)                                        # the bot still looks at this one
+
+
+@pytest.mark.parametrize("answers, went", [(204, True), (429, False), (502, False)])
+def test_sending_it_yourself(receiver, answers, went):
+    receiver.answers = answers
+    r = _reports(yes=False)
+    r.heard("", "started")
+    assert r.send("sent by hand", _window()) is went
+    assert receiver.got[0]["what"] == b"sent by hand"
+
+
+def test_no_internet_is_no_problem(monkeypatch):
+    monkeypatch.setattr(R, "ADDRESS", "http://127.0.0.1:9/")
+    assert _reports().send("sent by hand") is False
+
+
+def test_a_very_long_log_is_cut(receiver):
+    r = _reports()
+    for n in range(5000):
+        r.heard("Account 1", f"line {n} " + "x" * 200)
+    r.wrong("step failed")
+    got, = _wait(receiver)
+    assert b"line 4999" in got["log"] and b"line 100 " not in got["log"] and len(got["log"]) < 200_000

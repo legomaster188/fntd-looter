@@ -27,6 +27,7 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "upgrade": True, "speed": True,
             "several": True,                 # keep Roblox's one-window lock open
             "all_windows": False,            # windows opened later play too
             "updates": True,                 # look for a newer version, and put it in where that can be done
+            "reports": None,                 # tell the maker of this what goes wrong. None: nobody was asked yet
             "update_got": "",                # the version that was downloaded last
             "update_tried": "",              # the version that was put in last. If another one runs, that went wrong
             "vote_steps": [], "maps": [],

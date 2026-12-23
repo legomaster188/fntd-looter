@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, runner as runmod, updates  # noqa: E402
+from looter import bot as botmod, config, reports, runner as runmod, updates  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -429,6 +429,67 @@ def test_says_that_it_is_the_new_version(desk):
     w.cfg["update_tried"] = app.__version__
     w.say_updated(), w.refresh()
     assert f"this is version {app.__version__} now" in w.log_box.get("1.0", "end") and w.cfg["update_tried"] == ""
+
+
+# ---------------------------------------------------------------- problem reports
+
+@pytest.fixture
+def receiver(monkeypatch):
+    """There is somebody to report to. receiver.got: what would have been sent. Has to come before desk."""
+    r = SimpleNamespace(got=[], takes=True)
+    monkeypatch.setattr(reports, "ADDRESS", "http://127.0.0.1:9/")
+    monkeypatch.setattr(reports.Reports, "_send", lambda self, parts: r.got.append(parts) or r.takes)
+    return r
+
+
+def test_without_a_receiver_nothing_is_said_about_reports(desk):
+    w = desk.window
+    assert "reports" not in w.controls and "send" not in w.controls and not w.ask.winfo_manager()
+
+
+@pytest.mark.parametrize("answer, kept", [("Yes", True), ("No", False)])
+def test_asks_once_whether_problems_may_be_reported(receiver, desk, answer, kept):
+    w = desk.window
+    assert w.ask.winfo_manager() and w.cfg["reports"] is None
+    w.controls[answer].press()
+    assert not w.ask.winfo_manager() and json.loads(config.FILE.read_text())["reports"] is kept
+    assert w.controls["reports"].on is kept
+    w.controls["reports"].press()
+    assert json.loads(config.FILE.read_text())["reports"] is not kept
+    w.refresh()
+    assert not w.ask.winfo_manager()
+
+
+def test_what_goes_wrong_is_reported_with_the_log(receiver, desk):
+    w = desk.window
+    w.controls["Yes"].press()
+    w.log("Somebody", "won, playing again")
+    for part in (w.runner, w.updates):
+        part.wrong(f"trouble in {type(part).__name__}")
+    for _ in range(100):
+        if len(receiver.got) == 2:
+            break
+        app.time.sleep(0.02)
+    assert {r["what"] for r in receiver.got} == {"trouble in Runner", "trouble in Updates"}
+    assert all("Somebody: won, playing again" in r["log"] for r in receiver.got)
+
+
+@pytest.mark.parametrize("takes, says", [(True, "Sent"), (False, "Couldn't send it")])
+def test_you_can_send_the_log_yourself(receiver, desk, takes, says):
+    w, receiver.takes = desk.window, takes
+    desk.open = [1, 2]
+    desk.look()
+    w.controls["No"].press()
+    w.show("Log")
+    w.controls["send"].press()
+    for _ in range(100):
+        if w.mail != "Sending":
+            break
+        app.time.sleep(0.02)
+    w.refresh()
+    assert w.controls["send"].text == says and receiver.got[0]["picture"] is not None
+    w.show("Home"), w.show("Log"), w.refresh()
+    assert w.controls["send"].text == "Send this log"
 
 
 # ---------------------------------------------------------------- the lines that only run when somebody opens the app

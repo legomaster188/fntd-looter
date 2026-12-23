@@ -54,6 +54,18 @@ def github(monkeypatch, tmp_path):
     github.shutdown(), github.server_close()
 
 
+def test_says_what_went_wrong(github, monkeypatch):
+    """A version that doesn't open on somebody's computer: that is worth a report."""
+    github.release("2.0.3")
+    u, wrong = _updates(monkeypatch, runs=False), []
+    u.wrong = lambda what, bot=None, more="": wrong.append(what)
+    u.look()
+    u.ready = "2.0.3", Path("2.0.3 new.exe")
+    monkeypatch.setattr(U, "put_in", lambda file: 1 / 0)
+    u._go()
+    assert wrong == ["version 2.0.3 doesn't run", "version 2.0.3 could not go in"]
+
+
 def _updates(monkeypatch, mine=U.SINGLE, runs=True, **settings):
     monkeypatch.setattr(U, "mine", lambda: mine)
     monkeypatch.setattr(U, "runs", lambda exe: runs)

@@ -5,13 +5,14 @@ import json
 import os
 import queue
 import sys
+import threading
 import time
 import tkinter as tk
 import webbrowser
 
 import cv2
 
-from looter import __version__, config, system, ui, updates
+from looter import __version__, config, reports, system, ui, updates
 from looter.bot import Bot, classify
 from looter.runner import LOCKED, Runner
 from looter.ui import px
@@ -21,6 +22,8 @@ NAME = "FNTD Looter 2"
 F1 = "fn F1" if ui.MAC else "F1"                         # a Mac's F keys need fn held
 UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac you have to download it yourself.") if ui.MAC else
            ("Automatic updates", "A newer version goes in the next time you open this, or when you press Update."))
+SEND = "Send this log"
+REPORTS = "When something goes wrong, the log and a picture of the game go to the maker of this, without your account names."
 MENU = ("Settings", "Nights", "Log", "Help")
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
@@ -176,9 +179,10 @@ class App(tk.Tk):
         self.cfg = config.load()
         self.said, self.last, self.last_at, self.note = queue.Queue(), "", -100.0, None
         self.logged = self.account = None                # who and when the log's last heading says; the page's window
-        self.log = lambda who, text: self.said.put((who, text))
+        self.reports, self.mail = reports.Reports(self.cfg), ""         # and how sending the log yourself is going
         self.runner = Runner(self.cfg, self.log)
         self.updates = updates.Updates(self.cfg, self.log, lambda: self.runner.running)
+        self.runner.wrong = self.updates.wrong = self.reports.wrong
         self.opened, self.closed = time.monotonic(), False
         self.controls, self.accounts, self.menu = {}, {}, {}
         missing = system.to_allow()
@@ -209,11 +213,32 @@ class App(tk.Tk):
         self.line = ui.label(self, size=12, wraplength=px(WIDE), justify="left", anchor="w")
         self.line.pack(side="bottom", fill="x", padx=px(EDGE), pady=px(10))
         self.get = ui.Button(self, "", self._newer, WIDE, 34, tell=self.tell)
+        self.ask = self._question()
         self.back = ui.Button(self, "", lambda: self.show("Home"), WIDE + 16, 34, "quiet", 15, left=8)
         self.body = tk.Frame(self, bg=ui.BG)
         self.body.pack(fill="both", expand=True)
         self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(),
                       "Nights": self._nights(), "Log": self._log(), "Help": self._help()}
+
+    def log(self, who, text):
+        self.said.put((who, text))
+        self.reports.heard(who, text)
+
+    def _question(self):
+        """Asked once, above the last line: may it report what goes wrong?"""
+        ask = tk.Frame(self, bg=ui.BG)
+        ui.label(ask, "Report problems by itself? That sends the log and a picture of the game, without your account names.",
+                 size=12, wraplength=px(WIDE), justify="left").pack(anchor="w", pady=(0, px(8)))
+        for name, yes in (("Yes", True), ("No", False)):
+            self.controls[name] = ui.Button(ask, name, lambda yes=yes: self._may_report(yes), (WIDE - 8) // 2, 30, tell=self.tell)
+            self.controls[name].pack(side="left", padx=(0, px(8) if yes else 0))
+        if reports.ADDRESS and self.cfg["reports"] is None:
+            ask.pack(side="bottom", after=self.line, padx=px(EDGE), pady=(0, px(4)))
+        return ask
+
+    def _may_report(self, yes):
+        self.ask.pack_forget()
+        self.options._set("reports", yes)
 
     def place_for(self, area, frame):
         """Along the right edge of the screen, from the top down. frame: how thick the window's border and title are."""
@@ -229,7 +254,7 @@ class App(tk.Tk):
                                          (self.winfo_rootx() - self.winfo_x(), self.winfo_rooty() - self.winfo_y())))
 
     def show(self, name):
-        self.page = name
+        self.page, self.mail = name, ""
         for page in self.pages.values():
             page.pack_forget()
         self.pages[name].pack(fill="both", expand=True)
@@ -324,7 +349,9 @@ class App(tk.Tk):
                  "Lets more than one Roblox run at a time, one for each account."),
                 ("all_windows", "New windows play too", lambda: self.runner.play_all(not self.cfg["all_windows"]) or
                  self.refresh(), "Every Roblox window plays, also those you open later."),
-                ("updates", UPDATES[0], lambda: self.options._set("updates", not self.cfg["updates"]), UPDATES[1])):
+                ("updates", UPDATES[0], lambda: self.options._set("updates", not self.cfg["updates"]), UPDATES[1]),
+                *([("reports", "Report problems", lambda: self._may_report(not self.cfg["reports"]), REPORTS)]
+                  if reports.ADDRESS else [])):
             self.controls[name] = ui.Switch(side, text, command, WIDE, h=36, note=note, tell=self.tell)
             self.controls[name].pack(anchor="w")
         ui.label(side, f"Version {__version__}", colour=ui.DIM).pack(anchor="w", pady=px(10))
@@ -383,7 +410,24 @@ class App(tk.Tk):
     def _log(self):
         page, self.log_box = self._text(state="disabled")
         self.log_box.tag_configure("who", foreground=ui.DIM, font=ui.font(12), spacing1=px(10))
+        if reports.ADDRESS:
+            send = ui.Button(page, SEND, self._send, WIDE, 34, tell=self.tell,
+                             note="Sends the log and a picture of the game to the maker of this, without your account names.")
+            send.pack(side="bottom", before=self.log_box, pady=(px(8), 0))
+            self.controls["send"] = send
         return page
+
+    def _send(self):
+        """The button under the log."""
+        if self.mail != "Sending":
+            self.mail = "Sending"
+            threading.Thread(target=self._sending, daemon=True).start()
+
+    def _sending(self):
+        with self.runner.lock:
+            bots = list(self.runner.bots.values())
+        bots.sort(key=lambda b: b.win.hwnd not in self.runner.chosen)          # rather one that plays
+        self.mail = "Sent" if self.reports.send("sent by hand", bots[0] if bots else None) else "Couldn't send it"
 
     def _help(self):
         page, text = self._text()
@@ -415,8 +459,11 @@ class App(tk.Tk):
         self._say()
         on["start"].set(text="Stop" if r.running else "Start", look="red" if r.running else "blue")
         self.options.show(self.cfg)
-        for name in ("several", "all_windows", "updates"):
-            on[name].set(on=bool(self.cfg[name]))
+        for name in ("several", "all_windows", "updates", "reports"):
+            if name in on:
+                on[name].set(on=bool(self.cfg[name]))
+        if "send" in on:
+            on["send"].set(text=self.mail or SEND)
         on["several"].set(alarm=r.several is False)
         with r.lock:
             bots = dict(r.bots)

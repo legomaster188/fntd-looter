@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 from pathlib import Path
 
@@ -204,6 +205,7 @@ class Updates(threading.Thread):
         self.waited = False                             # it was here before the app opened
         self.by_hand = None                             # a newer version you have to download yourself
         self.going = self.there = False                 # it is going in, and it is there: now this one has to close
+        self.wrong = lambda what, bot=None, more="": None       # gets to know what goes wrong
 
     def run(self):
         clean_up()
@@ -252,7 +254,8 @@ class Updates(threading.Thread):
             except OSError:                             # a virus scanner took it away
                 pass
         self.cfg["update_tried"] = version              # it doesn't work on this computer, or it was here and is gone. Once is
-        return None                                     # enough, or there might be a virus warning every time
+        self.wrong(f"version {version} doesn't run")    # enough, or there might be a virus warning every time
+        return None
 
     def go(self):
         """Puts it in, while the window goes on."""
@@ -266,4 +269,5 @@ class Updates(threading.Thread):
             self.there = True
         except Exception as ex:
             self.log("", f"version {version} could not go in: {getattr(ex, 'strerror', None) or ex}")
+            self.wrong(f"version {version} could not go in", more=traceback.format_exc())
             self.ready, self.by_hand, self.going = None, version, False

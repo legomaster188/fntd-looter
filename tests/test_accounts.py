@@ -846,3 +846,68 @@ def test_start_says_when_nobody_plays(monkeypatch, tmp_path):
     r.chosen.add(1)
     r.toggle()
     assert said[-1] == "started"
+
+
+# ---------------------------------------------------------------- what goes wrong
+
+def _watched(desk, game, **settings):
+    """A runner that plays it, and the problems it reports."""
+    game, runner, wrong = desk.open(1, game), _runner(**settings), []
+    runner.wrong = lambda what, bot=None, more="": wrong.append((what, bot.name, more))
+    runner.refresh(), runner.toggle()
+    return game, runner, wrong
+
+
+def test_a_night_that_goes_well_is_no_problem(desk):
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    _play(desk, runner, 170)
+    assert game.runs >= 3 and wrong == []
+
+
+def test_the_lobby_after_a_match_is_a_problem(desk):
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    _play(desk, runner, 10)
+    game.image = _shot("lobby_1")
+    _play(desk, runner, 60)
+    assert wrong == [("back in the lobby after a match", "Account 1", "")]
+
+
+def test_the_lobby_is_no_problem_when_you_went_there(desk):
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    _play(desk, runner, 10)
+    runner.toggle()
+    game.image = _shot("lobby_1")
+    _play(desk, runner, 5)
+    runner.toggle()
+    _play(desk, runner, 30)
+    assert wrong == []
+
+
+@pytest.mark.parametrize("shot, what", [("loading_waiting", "stuck on a screen it doesn't know"),
+                                        ("choose_1", "picking the night doesn't work")])
+def test_a_screen_that_stays_is_a_problem(desk, shot, what):
+    _, runner, wrong = _watched(desk, Idle(shot), vote_steps=_steps())
+    _play(desk, runner, B.STUCK_S - 20)
+    assert wrong == []
+    _play(desk, runner, 60)
+    assert wrong == [(what, "Account 1", "")]
+
+
+def test_an_end_screen_it_cannot_read_is_a_problem(desk, monkeypatch):
+    monkeypatch.setattr(Game, "END", {"shown": ()})
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    _play(desk, runner, 80)
+    assert game.runs == 2 and wrong == [("an end screen it doesn't know", "Account 1", "")]
+
+
+@pytest.mark.parametrize("part, what", [("observe", "look failed: ZeroDivisionError"), ("_speed_up", "step failed: ZeroDivisionError")])
+def test_a_mistake_in_the_app_is_a_problem(desk, monkeypatch, part, what):
+    def broken(self, *args):
+        raise ZeroDivisionError("nobody thought of this")
+    _, runner, wrong = _watched(desk, Idle("match_night_1x"))
+    _play(desk, runner, 2)
+    monkeypatch.setattr(B.Bot, part, broken)
+    if part == "_speed_up":
+        runner.bots[1].speed_at = 0
+    _play(desk, runner, 8)
+    assert wrong and wrong[0][:2] == (what, "Account 1") and "in broken" in wrong[0][2]

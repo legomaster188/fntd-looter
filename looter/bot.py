@@ -143,6 +143,7 @@ class Bot:
         self.touched = time.monotonic()            # the last time this window got any input
         self.end_at = self.speed_at = self.vote_at = self.open_at = 0.0
         self.bare_at = None                        # since when the match has had neither waves, nor money, nor cards
+        self.trouble = None                        # what was wrong at the last look
 
     def say_once(self, key, text):
         if key not in self.said:
@@ -164,6 +165,16 @@ class Bot:
             return "Stuck? Have a look"
         return {"hidden": "Minimized", "lobby": "In the lobby", "choose": "Picking a night", "votes": "About to start",
                 "end": "Match over", "none": "Looking"}.get(self.screen, "Loading")
+
+    def problem(self):
+        """What is wrong with a window that is played, or None."""
+        if self.screen == "lobby" and self.last is not None:
+            return "back in the lobby after a match"
+        if self.screen == "end" and self.hits.get("strange"):
+            return "an end screen it doesn't know"
+        if time.monotonic() - self.since > STUCK_S:
+            return {"loading": "stuck on a screen it doesn't know",
+                    "choose": "picking the night doesn't work" if self.cfg.get("vote_steps") else None}.get(self.screen)
 
     # ------------------------------------------------------------ looking (no input)
     def observe(self):
