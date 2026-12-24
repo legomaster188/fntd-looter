@@ -816,7 +816,7 @@ class Bot:
         this = self.christmas, *(self.plays or [(m.night or {}).get(part) for part in ("game", "night")])
         tilt = camera.tilt(sum(m.upright.values())) if m.upright else None
         first = [m.map] if m.map else [one for one in MAPS if this in one.nights]
-        found = maps.find(self.frame, first, tilt)
+        found = maps.find(self.frame, first, tilt, maps.SAID if self.plays else maps.SURE)
         if not found and not m.map and not self.plays:
             found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER)
         if not found:
@@ -836,8 +836,12 @@ class Bot:
             m.view.turn)
         m.proven = float(np.median([m.map.away(*p) for p in zip(x, z)])) < OFF_MAP
         if not m.proven:
-            self.log(self.name, "the enemies walk somewhere else, so it goes by that")
-            m.map, m.view, m.view_at = None, None, math.inf
+            self._not_this_map("the enemies walk somewhere else, so it goes by that")
+
+    def _not_this_map(self, why):
+        """It goes on like on a map that it doesn't know."""
+        self.log(self.name, why)
+        self.match.map, self.match.view, self.match.view_at = None, None, math.inf
 
     def _see_map(self, now):
         """On Endless, and on the maps of nights that it knows: where the camera stands. Whether it can go on: not while that changes,
@@ -1019,9 +1023,12 @@ class Bot:
             if angle != 0:                             # watching where the enemies walk
                 return angle and (lambda hands, now: self._turn(hands, angle, now))
         self._read_prices(now)
-        if not m.units and not m.view and m.turns < TURNS and sum(s.refused + m.side.tries[k].vain for k, s in m.slots.items()
-                                                                  if 0 < s.price <= money) >= NO_PLACE:
-            return lambda hands, now: self._turn(hands, camera.SIDE, now, "found no place for a unit, so it turned the camera")
+        if not m.units and not (m.view and m.map is endless) and sum(s.refused + m.side.tries[k].vain for k, s in m.slots.items()
+                                                                     if 0 < s.price <= money) >= NO_PLACE:
+            if m.view:
+                self._not_this_map("nothing fits where this map has room, so it must be another one")
+            if m.turns < TURNS:
+                return lambda hands, now: self._turn(hands, camera.SIDE, now, "found no place for a unit, so it turned the camera")
         to = self._where(money, now) if m.units and not m.stuck and not m.view else m.at
         if to is None:
             return None
@@ -1049,9 +1056,11 @@ class Bot:
         first unit can go down, None to go on watching."""
         m, side, shape = self.match, self.match.side, self.frame.shape
         if m.view:
-            here, there = self._in_sight()[3], m.map.places()[2]
+            there, which = m.map.places()[2], self._in_sight()[3]
+            here = there[which]
             if m.turns >= TURNS or m.stuck or (2 * endless.good(here) >= endless.good(there) if m.map is endless else
-                                               3 * endless.good(here) >= endless.good(there) and here.max(initial=0) >= BEST):
+                                               3 * endless.good(here) >= endless.good(there) and here.max(initial=0) >= BEST and
+                                               m.map.shares()[:, which].max(axis=1).min() >= endless.GOOD):          # of every way
                 return 0
             angle = m.view.to(*m.map.middle)
             return angle - math.copysign(math.degrees(math.atan((2 * TO - 1) * camera.HALF_HIGH * shape[1] / shape[0])), angle)
@@ -1782,7 +1791,9 @@ class Bot:
         m, side = self.match, self.match.side
         tried, path = side.tries[slot.key].spots, side.path()
         if m.view:
-            near = [one for one in zip(*(some.tolist() for some in self._in_sight())) if one[2] < m.within]
+            x, y, away, which = self._in_sight()
+            best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in m.units if u.stands])
+            near = [one for one in zip(x.tolist(), y.tolist(), away.tolist(), best[which].tolist()) if one[2] < m.within]
             most = max((best for *_, best in near), default=1)
             worth = {(x, y): (round(5 * best / most), -away, 0) for x, y, away, best in near}     # as good ones: the nearest first
             worth, path = {p: worth[p] for p in _free(worth)}, [None] * TRAIL
@@ -1833,13 +1844,13 @@ class Bot:
         return found.tolist()
 
     def _in_sight(self):
-        """The places on the map where a unit can stand, those in the picture: x and y there, how far away each is, and what it is
-        worth."""
-        x, z, worth = self.match.map.places()
+        """The places on the map where a unit can stand, those in the picture: x and y there, how far away each is, and which of all
+        of them it is."""
+        x, z, _ = self.match.map.places()
         x, y, away = self.match.view.on_screen(x, z, self.frame.shape)
         x0, y0, x1, y1 = PLAY_AREA
         fine = (away > 1) & (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
-        return x[fine], y[fine], away[fine], worth[fine]
+        return x[fine], y[fine], away[fine], np.flatnonzero(fine)
 
     def _worth(self, spots, path):
         """What each of these spots is good for: how much of the enemies' path a unit there would reach, in fifths of the most,

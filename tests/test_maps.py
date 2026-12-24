@@ -26,7 +26,8 @@ def colours(one):
     rest = bright - blue / 3
     return dict(drawn=tuple(int(v) for v in 2 ** np.array([bright + 2 * blue / 3, rest - red / 2, rest + red / 2]) - 3), on=floor)
 START = {"Game 1, Night 1": 45, "Game 1, Night 2": 342, "Game 1, Night 3": 32, "Game 2, Night 1": 25, "Game 2, Night 2": 26,
-         "Game 2, Night 4": 8, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 2-3": 120}                   # where the game makes you look
+         "Game 2, Night 4": 8, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 1-5": 7,
+         "Christmas 2-3": 120}                          # where the game makes you look
 EACH = pytest.mark.parametrize("one", MAPS, ids=lambda one: one.name)
 
 
@@ -38,14 +39,12 @@ class Night(Practice):
         self.one = one
         super().__init__([[(x, -z) for x, z in way] for way in one.ways], **{**colours(one), **more})
         self.yaw = START[one.name] + beside
-        for path in self.paths:                         # the game's pieces have square ends
-            for a, b in zip(path, path[1:]):
-                x, z = (np.array([min(a[i], b[i]), max(a[i], b[i])]) + (-one.half, one.half) for i in (0, 1))
-                corners = [(x[0], z[0]), (x[1], z[0]), (x[1], z[1]), (x[0], z[1])]
-                cv2.fillPoly(self.ground, [np.int32([[(v / self.WALL + 1) * 511 for v in c] for c in corners])], self.drawn)
+        for piece in one.pieces:                        # the game's pieces have square ends or pointed ones, and no round ones
+            cv2.fillPoly(self.ground, [np.int32((piece * (1, -1) / self.WALL + 1) * 511)], self.drawn)
 
     def free(self, spot):
-        return super().free(spot) and self.one.away(spot[0], -spot[1]) > self.one.half + 0.8
+        return (super().free(spot) and self.one.away(spot[0], -spot[1]) > self.one.half + 0.8
+                and not self.one.is_path(spot[0], -spot[1]).any())
 
     def off(self, view):
         """How far most of the path is from where that view has it in the picture, as a fraction of its height."""
@@ -129,6 +128,20 @@ def test_the_best_places_are_next_to_the_path(one):
         assert all(any(x0 <= a <= x1 and z0 <= b <= z1 for x0, z0, x1, z1 in one.floor) for a, b in zip(x, z))
 
 
+def test_a_way_can_turn_by_more_or_less_than_90_degrees():
+    """The edges on both sides of such a corner go on until they meet. The other corners and the ends are square."""
+    one = maps.Map("", ways=(((-20, 30), (-20, 0), (20, 0), (0, 20)),), looks=(1, 1, 1), half=2)
+    tip = 20 + 2 * (1 + math.sqrt(2))                   # as far out as that, and inside it is as far from the corner
+    on = [(-21.9, -1.9), (-21.9, 31.9), (tip - 0.1, -1.95), (15, 1.9), (0, 22.7), (-2.7, 20)]
+    beside = [(-22.1, 0), (-20, 32.1), (tip + 0.1, -1.95), (tip - 0.3, -1.6), (14.9, 2.2), (14, 2.1), (0, 22.9), (-2.9, 20)]
+    assert one.is_path(*np.transpose(on)).all() and not one.is_path(*np.transpose(beside)).any()
+    within, beside = one.edges(0.5)
+    assert np.allclose(np.hypot(*(within - beside)), 1) and one.is_path(*within).all() and not one.is_path(*beside).any()
+    x, z, worth = one.places()
+    away = np.abs(x + z - 20) / math.sqrt(2) - 2        # how far they are from the edges of the slanted piece
+    assert maps.BESIDE <= away[(x > 4) & (x < 16) & (z > 4)].min() < maps.BESIDE + 1.5 and len(x) > 100
+
+
 # ---- playing on it
 @EACH
 @pytest.mark.parametrize("size", [(801, 599), (1280, 720)], ids=["small", "medium"])
@@ -139,13 +152,32 @@ def test_the_first_unit_is_down_early_and_next_to_the_path(monkeypatch, one, siz
     assert len(turned(world)) <= 1 and any("knows this map" in text for _, text in world.said), world.said
 
 
+def reached(one, units):
+    """How much of each way these units at (x, z) reach together."""
+    x, z, _ = one.places()
+    return one.shares()[:, [int(np.hypot(x - a, z - b).argmin()) for a, b in units]].sum(axis=1)
+
+
+@EACH
+def test_the_next_unit_is_for_the_way_that_needs_it_most(one):
+    """With two ways apart all units went to the nearer one, and whatever came the other way got through."""
+    (x, z, _), units = one.places(), []
+    for n in range(1, 9):
+        i = int(np.argmax(np.where([all(np.hypot(a - c, b - d) > 4 for c, d, _ in units) for a, b in zip(x, z)], one.worth(units), 0)))
+        units.append((float(x[i]), float(z[i]), 1))
+        have = reached(one, [unit[:2] for unit in units])
+        assert n % len(one.ways) or have.min() > 0.6 * have.max(), (n, have)
+    assert have.min() > 3
+
+
 @EACH
 @pytest.mark.parametrize("beside", [-12, 5])
 def test_all_units_reach_the_path(monkeypatch, one, beside):
     world = play(monkeypatch, Night(one, beside, money=600, income=60, caps=(8, 4), reach=11), 70)
     away = [round(one.away(u["x"], -u["z"]), 1) for u in world.units]
     assert len(world.units) >= 8 and max(away) < 11 and np.median(away) < 8, (away, world.said)
-    assert world.lives > 90, (world.lives, world.said)
+    have = reached(one, [(u["x"], -u["z"]) for u in world.units])
+    assert world.lives > 90 and have.min() > 0.5 * have.max(), (world.lives, have, world.said)
 
 
 @EACH

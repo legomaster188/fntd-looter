@@ -21,9 +21,9 @@ FAR = 75.0                              # edges further away than that don't cou
 DOWN, BACK, HEADS = (17.5, 30.5), (12.0, 20.5), (4.0, 5.8)     # how the camera can stand: degrees, and studs from and up to your head
 MOVED = 2.5                             # you can be so far beside the place where you begin
 LITTLE = 0.15                           # with so much of all edges in sight half of what they say counts
-SURE, SURER, CLEARLY = 0.45, 0.5, 1.3   # it is that map if so much of its edges is where it should be, or so much if nobody knows which
-#                                         night it is, and so many times more than on any other map. On 139 pictures that was so for the
-#                                         right one of nine on 130, and never for a wrong one
+SAID, SURE, SURER, CLEARLY = 0.4, 0.45, 0.5, 1.3     # it is that map if so much of its edges is where it should be: when the page with the
+#                                         votes said so, when only that night was chosen, and when nobody knows. Then also so many times more
+#                                         than on any other map. On 190 pictures that was so for the right one of ten on 168, never for a wrong one
 KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if it is so much of what it was before. Else it has turned if
 #                                         another direction is that good, and so many times better than this one
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
@@ -73,31 +73,45 @@ class Map:
 
     @cached_property
     def pieces(self):
-        """The straight pieces of the path: x and z of two corners of each."""
+        """The straight pieces of the path: the four corners of each, one after the other. They have square ends, but where the way turns
+        by anything else than 90 degrees both go on until their edges meet: that makes a pointed corner."""
         out = set()
         for way in self.ways:
-            for a, b in zip(way, way[1:]):
-                (x0, x1), (z0, z1) = sorted((a[0], b[0])), sorted((a[1], b[1]))
-                out.add((x0 - self.half, z0 - self.half, x1 + self.half, z1 + self.half))
+            way = np.array(way, float)
+            go = np.diff(way, axis=0)
+            go /= np.hypot(*go.T)[:, None]
+            for a, b, before, along, after in zip(way, way[1:], (go[0], *go), go, (*go[1:], go[-1])):
+                piece, across = [], np.array([-along[1], along[0]])
+                for at, end, other, side in (a, -1, before, -1), (b, 1, after, -1), (b, 1, after, 1), (a, -1, before, 1):
+                    turns, same = other[0] * along[1] - other[1] * along[0], other @ along      # the turn's sine and cosine
+                    more = side * turns / (1 + same) if abs(turns * same) > 0.01 else end       # so far this edge goes on, in halves
+                    piece.append(tuple(at + self.half * (side * across + more * along)))
+                first = piece.index(min(piece))                                 # so a piece that two ways share is there once
+                out.add(tuple(piece[first:] + piece[:first]))
         return np.array(sorted(out))
 
+    def _beyond(self, x, z):
+        """How far those places are beyond each of the four sides of each piece, less than 0 on the piece's side of it."""
+        go = np.roll(self.pieces, -1, axis=1) - self.pieces
+        go /= np.linalg.norm(go, axis=2, keepdims=True)
+        return go[..., 1:] * (x - self.pieces[..., :1]) - go[..., :1] * (z - self.pieces[..., 1:])
+
     def is_path(self, x, z):
-        x0, z0, x1, z1 = self.pieces.T[:, :, None]
-        return ((x >= x0) & (x <= x1) & (z >= z0) & (z <= z1)).any(axis=0)
+        return (self._beyond(x, z) <= 0).all(axis=1).any(axis=0)
 
     @cache
     def edges(self, away):
         """Places along the edges of the path, so far from them on it and beside it: (x, z) of each, twice."""
         within, beside = [], []
-        for x0, z0, x1, z1 in self.pieces:
-            along, across = np.arange(x0 + EVERY / 2, x1, EVERY), np.arange(z0 + EVERY / 2, z1, EVERY)
-            for z, way in (z0, -1), (z1, 1):
-                within.append((along, np.full(len(along), z - way * away)))
-                beside.append((along, np.full(len(along), z + way * away)))
-            for x, way in (x0, -1), (x1, 1):
-                within.append((np.full(len(across), x - way * away), across))
-                beside.append((np.full(len(across), x + way * away), across))
-        within, beside = np.hstack(within), np.hstack(beside)
+        for piece in self.pieces.tolist():
+            for side in zip(piece, piece[1:] + piece[:1]):
+                a, b = np.array(sorted(side))
+                long = np.hypot(*(b - a))
+                go = (b - a) / long
+                at, out = a + np.arange(EVERY / 2, long, EVERY)[:, None] * go, away * np.array([go[1], -go[0]])
+                within += [at - out, at + out]                                  # only one of the two has the path on the right side
+                beside += [at + out, at - out]
+        within, beside = np.vstack(within).T, np.vstack(beside).T
         fine = self.is_path(*within) & ~self.is_path(*beside)
         _, one = np.unique(np.round(np.vstack([within, beside])[:, fine] * 4), axis=1, return_index=True)                 # pieces overlap
         one = one[::max(1, round(len(one) / MANY))]
@@ -111,29 +125,55 @@ class Map:
         other = np.sqrt(np.maximum(0, (apart ** 2).sum(axis=-1) - same ** 2))
         return (np.clip((2 * same - other) / size, 0, 1) * there).sum(axis=1) / (there.sum(axis=1) + LITTLE * there.shape[1])
 
+    @cached_property
+    def _steps(self):
+        """Places along each way, a stud apart: x and z, and how much each counts."""
+        out = []
+        for way in self.ways:
+            corners = np.array(way, float)
+            long = np.append(0, np.cumsum(np.hypot(*np.diff(corners, axis=0).T)))
+            at = np.arange(0.5, long[-1])
+            out.append((np.interp(at, long, corners[:, 0]), np.interp(at, long, corners[:, 1]), 1 + LATER * at / long[-1]))
+        return out
+
+    def _reached(self, x, z):
+        """How much of each way units at these places reach, one row for each way."""
+        return np.stack([(np.clip((REACH[1] - np.hypot(x[:, None] - a, z[:, None] - b)) / (REACH[1] - REACH[0]), 0, 1) * many).sum(axis=1)
+                         for a, b, many in self._steps])
+
     @cache
     def places(self):
         """(x, z, worth) of the places where units can stand. What each is worth is how much of the enemies' ways a unit there reaches,
         and a little more for the end of them."""
-        steps, many = [], []
-        for way in self.ways:
-            corners = np.array(way, float)
-            long = np.append(0, np.cumsum(np.abs(np.diff(corners, axis=0)).sum(axis=1)))
-            at = np.arange(0.5, long[-1])
-            steps.append(np.stack([np.interp(at, long, corners[:, 0]), np.interp(at, long, corners[:, 1])]))
-            many.append(1 + LATER * at / long[-1])
-        (a, b), many = np.hstack(steps), np.concatenate(many)
+        a, b, _ = np.hstack(self._steps)
         x, z = (v.ravel() for v in np.meshgrid(np.arange(a.min() - REACH[1], a.max() + REACH[1], APART),
                                                np.arange(b.min() - REACH[1], b.max() + REACH[1], APART)))
-        x0, z0, x1, z1 = self.pieces.T[:, :, None]
-        fine = (np.hypot(np.maximum(0, np.maximum(x0 - x, x - x1)), np.maximum(0, np.maximum(z0 - z, z - z1))) >= BESIDE).all(axis=0)
+        out = np.maximum(0, self._beyond(x, z))                                 # beyond the tip of a pointed corner it is even further
+        fine = (np.hypot(out[:, ::2].max(axis=1), out[:, 1::2].max(axis=1)) >= BESIDE).all(axis=0)
         if self.floor:
             fine &= np.any([(x >= x0) & (x <= x1) & (z >= z0) & (z <= z1) for x0, z0, x1, z1 in self.floor], axis=0)
         x, z = x[fine], z[fine]
-        far = np.hypot(x[:, None] - a, z[:, None] - b)
-        worth = (np.clip((REACH[1] - far) / (REACH[1] - REACH[0]), 0, 1) * many).sum(axis=1)
+        worth = self._reached(x, z).sum(axis=0)
         fine = worth > 0
         return x[fine], z[fine], worth[fine] / worth.max()
+
+    @cache
+    def shares(self):
+        """How much of each way a unit at each of those places reaches, one row for each way: 1 at the best place there is for it."""
+        x, z, _ = self.places()
+        out = self._reached(x, z)
+        return out / out.max(axis=1, keepdims=True)
+
+    def worth(self, units):
+        """What each of those places is worth when these units stand there already, as (x, z, level). They have to stop the enemies on every
+        way, so the one that they reach least counts most."""
+        if len(self.ways) < 2 or not units:
+            return self.places()[2]
+        x, z, level = np.array(units, float).T
+        near = np.hypot(self.places()[0][:, None] - x, self.places()[1][:, None] - z).argmin(axis=0)
+        have = self.shares()[:, near] @ level
+        out = (1 / (1 + have)) @ self.shares()
+        return out / out.max()
 
     @cached_property
     def middle(self):

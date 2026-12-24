@@ -53,12 +53,12 @@ or it can't see or click anything. On Windows it keeps them awake while it plays
 In every match it then:
 - closes Roblox's pop-ups and turns on 1.5x speed, if your account has unlocked that
 - reads from the picture how far down the camera looks, because that is different in every match
-- knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3 and 2-3: there it sees how the
-  camera stands, and so where the whole path is, before anybody walks on it
-- on other maps it finds the path by its floor, watches where the enemies walk on it, and places units on the free spots next to it from which
-  they reach most of it. It only clicks where the unit's range preview turns green. The end of the path counts more than the
-  entrance, which the first enemies have already passed by then. On Endless it knows the map and places them near the exit,
-  because every enemy comes by there
+- knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3, 1-5 and 2-3: there it sees how
+  the camera stands, and so where the whole path is, before anybody walks on it. If there are several paths, it covers all
+- on other maps it finds the path by its floor and watches where the enemies walk on it
+- places units on the free spots next to the path from which they reach most of it. It only clicks where the unit's range
+  preview turns green. The end of the path counts more than the entrance, which the first enemies have already passed by
+  then. On Endless it knows the map and places them near the exit, because every enemy comes by there
 - turns the camera towards the path at the beginning, and later only when enemies get through: to look at the other sides
   if the base keeps losing health or no more units fit on this one. Where it finds enemies it places units as well, and in the
   next match it looks there early on. If it finds none on the two nearest sides, it first spends its money and then looks at

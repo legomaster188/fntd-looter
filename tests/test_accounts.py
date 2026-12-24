@@ -1478,6 +1478,7 @@ def test_looks_somewhere_else_when_nothing_fits_there(desk):
     _play(desk, runner, 45)
     assert game.turned == 1 and len(game.units) >= 2
     assert [text for _, text in runner.said if "camera" in text] == ["found no place for a unit, so it turned the camera"]
+    assert "nothing fits where this map has room, so it must be another one" in [text for _, text in runner.said]
 
 
 # ---------------------------------------------------------------- the person takes over in the middle of a step
@@ -2877,6 +2878,7 @@ def test_a_mistake_in_one_account_does_not_stop_the_others(desk, monkeypatch, pa
             raise ZeroDivisionError("nobody thought of this")
         return real(self, *args)
     monkeypatch.setattr(B.Bot, part, broken)
+    monkeypatch.setattr(B, "HURRY_S", 0.3)               # so it asks for the others at every unit, and not only if that takes long
     games, runner = _rich(desk, windows=2, CAP=9)
     wrong = []
     runner.wrong = lambda what, bot=None, more="": wrong.append((bot.name, "in broken" in more))
