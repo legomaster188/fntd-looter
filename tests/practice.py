@@ -29,6 +29,7 @@ class Practice:
     WALL = 75.0                                         # how far away the wall is
     PRICES, UPGRADES = {"1": 200, "2": 800}, (300, 500, 700)
     last_ones = None                                    # the background is the same for all of them
+    doors = 18
 
     def __init__(self, paths, money=600, income=25.0, slip=0.0, turns=True, strong=True, caps=(4, 9), down=24, back=16.0,
                  hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=(), drawn=None, tough=None, flies=(), late=0.0,
@@ -205,7 +206,18 @@ class Practice:
                 near = cv2.resize((down < out).astype(np.uint8), (self.w, self.h), interpolation=cv2.INTER_NEAREST) > 0
                 self.seen[key][near] = cv2.resize(ground, (self.w, self.h), interpolation=cv2.INTER_LINEAR)[near]
             self._paint(self.seen[key], x, z, down < out)
+            self._doors(self.seen[key])
         return self.seen[key].copy()
+
+    def _doors(self, img):
+        """Something upright all round, along the wall: that shows how far the camera looks down."""
+        for i in range(self.doors):
+            a, colour = math.radians(360 / self.doors * i + 7), (70, 62, 58) if i % 2 else (168, 160, 150)
+            x, z = at(math.degrees(a), self.WALL - 3)
+            corners = [self.to_screen(x + side * 2.5 * math.cos(a), y, z - side * 2.5 * math.sin(a))
+                       for side, y in ((-1, 0), (1, 0), (1, 16), (-1, 16))]
+            if all(corners):
+                cv2.fillPoly(img, [np.int32([c[:2] for c in corners])], colour)
 
     def _paint(self, img, x, z, floor):
         """What else is on the ground. x and z are the places in the picture at half its size."""

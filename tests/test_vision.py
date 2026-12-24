@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import camera, vision  # noqa: E402
+from practice import Practice, at  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
                            in_hand, is_there, no_more, preview_verdict, ui_scale, unit_card)
 
@@ -684,6 +685,31 @@ def test_path_heat_prefers_motion():
     assert heat.score(0.5, 0.72) > heat.score(0.5, 0.2)
 
 
+# ---------------------------------------------------------------- how far the camera looks down
+@pytest.mark.parametrize("size", [(1280, 720), (801, 599), (1920, 1009), (3440, 1369)], ids=str)
+@pytest.mark.parametrize("down, back", [(18, 19), (21, 13), (24, 16), (27, 19), (30, 13)], ids=lambda v: str(v))
+def test_reads_how_far_the_camera_looks_down(size, down, back):
+    """The game picks that anew for every match. What stands upright shows it."""
+    world = Practice([[at(-45, 45), at(-15, 20), at(40, 24)]], size=size, down=down, back=back)
+    for world.yaw in -14, 0, 100:
+        read = camera.tilt(camera.upright(world.frame()))
+        assert read is not None and abs(read - down) <= 1, (world.yaw, read)
+
+
+def test_several_looks_at_it_count_together():
+    world = Practice([[at(-45, 45), at(-15, 20), at(40, 24)]], down=19)
+    looks = [camera.upright(world.frame()) for world.yaw in (0, 72)]
+    assert abs(camera.tilt(sum(looks)) - 19) <= 1
+
+
+@pytest.mark.parametrize("what", ["nothing", "noise", "a page"])
+def test_does_not_guess_how_far_it_looks_down(what):
+    img = {"nothing": lambda: np.full((720, 1280, 3), 60, np.uint8),
+           "noise": lambda: np.random.default_rng(3).integers(0, 255, (720, 1280, 3)).astype(np.uint8),
+           "a page": lambda: cv2.imread(str(SCREENS / "choose_1.jpg"))}[what]()
+    assert camera.tilt(camera.upright(img)) is None
+
+
 # ---------------------------------------------------------------- the path on the maps of Christmas
 MIDDLE = {"red": (0.72, 0.37), "orange": (0.80, 0.42), "blue": (0.81, 0.52), "pale": (0.35, 0.43), "glow": (0.23, 0.46), "presents": None,
           "door": None}
@@ -698,7 +724,7 @@ def test_sees_where_the_path_is_drawn_on_the_floor(path, size):
     right, ahead, sure = vision.drawn_path(cv2.resize(img, size, interpolation=cv2.INTER_CUBIC))
     assert sure.any() == (MIDDLE[what] is not None)
     if sure.any():
-        assert np.allclose(camera.on_screen(right[sure].mean(), ahead[sure].mean(), img.shape), MIDDLE[what], atol=0.03)
+        assert np.allclose(camera.Eye().on_screen(right[sure].mean(), ahead[sure].mean(), img.shape), MIDDLE[what], atol=0.03)
 
 
 # ---------------------------------------------------------------- and on the other maps
@@ -713,9 +739,9 @@ def test_sees_a_dark_carpet_on_a_dark_floor(name, size):
     img = cv2.resize(cv2.imread(str(ROOT / "tests" / name)), size, interpolation=cv2.INTER_AREA)
     right, ahead, sure = vision.carpet(img)
     for place in CARPETS[name]:
-        x, z = camera.ground(*place, img.shape)
+        x, z = camera.Eye().ground(*place, img.shape)
         assert np.hypot(right[sure] - x, ahead[sure] - z).min(initial=99) < 3, place
-    x, y = camera.on_screen(right, ahead, img.shape)
+    x, y = camera.Eye().on_screen(right, ahead, img.shape)
     assert ((x > 0.58) & (y > 0.33)).mean() < 0.16 and x.max() < 0.71, (x.max(), ((x > 0.58) & (y > 0.33)).mean())
 
 
@@ -727,7 +753,7 @@ def test_neither_a_window_of_the_game_nor_a_beam_of_light_is_a_path(path):
     """There is a window in the middle of all of these. And some of the units shoot with light."""
     img = cv2.imread(str(path))
     right, ahead, sure = vision.carpet(img)
-    x, y = camera.on_screen(right[sure], ahead[sure], img.shape)
+    x, y = camera.Eye().on_screen(right[sure], ahead[sure], img.shape)
     assert not ((abs(x - 0.5) < 0.15) & (y > 0.3) & (y < 0.8)).any()
     colours = img[(y * img.shape[0]).astype(int), np.clip(x * img.shape[1], 0, img.shape[1] - 1).astype(int)]
     assert len(colours) == 0 or np.median(colours.max(axis=1)) < 160, np.median(colours, axis=0)

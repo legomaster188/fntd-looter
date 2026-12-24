@@ -1,4 +1,5 @@
 """Enemies that come from several sides. Played on the small 3D map in practice.py, with a camera that turns like the real one."""
+import math
 import re
 import sys
 from collections import Counter
@@ -61,6 +62,30 @@ def test_does_so_however_the_camera_stands(monkeypatch, down, back):
     """The game picks that anew for every match: how far it looks down, and how far it is behind you."""
     world = play(monkeypatch, Practice([FRONT, RIGHT], money=900, income=40, down=down, back=back), 75)
     assert world.covered(0) and world.covered(1) and world.lives > 75, (world.lives, world.lost_at, world.said)
+
+
+# a corner like in Game 1, Night 1, and the one on the snow of Christmas
+CORNERS = {"carpet": ([(30, 50), (-13, 25), (-36, 52)], dict(drawn=(14, 10, 30), on=(30, 21, 17))),
+           "snow": ([(32, 54), (32, 16), (10, 16), (10, 39), (48, 39), (48, -1)], dict(drawn=(29, 23, 158)))}
+
+
+@pytest.mark.parametrize("size", [(801, 599), (1280, 720)], ids=["small", "medium"])
+@pytest.mark.parametrize("floor", CORNERS)
+@pytest.mark.parametrize("down, back", [(18, 16), (21, 16), (27, 16), (30, 16)], ids=lambda v: str(v))
+def test_sees_the_path_however_the_camera_stands(monkeypatch, down, back, floor, size):
+    """It always took the usual 24 degrees. At 18 or 30 the path was twice as wide further away, or half, and it didn't find it."""
+    path, look = CORNERS[floor]
+    world = Practice([path], money=600, reach=12, begins=14, down=down, back=back, size=size, **look)
+    play(monkeypatch, world, 0)
+    world.bot.christmas = floor == "snow"
+    go_on(world, 10)
+    side = world.bot.match.side
+    assert side.middle and abs(world.bot.match.eye.down - down) <= 1, (side.middle, world.bot.match.eye, world.said)
+    off = [min(math.dist((x * B.CELL, z * B.CELL - world.bot.match.eye.behind), world.along(world.paths[0], s))
+               for s in np.arange(0, world.length(world.paths[0]), 0.5)) for x, z in side.drawn]
+    assert np.median(off) < 2 and not turned(world), (off, world.said)
+    go_on(world, 12, lambda: world.units)
+    assert world.away(world.units[0]) < 9, (world.away(world.units[0]), world.said)
 
 
 # ---- where the units stand
@@ -292,13 +317,14 @@ def test_you_can_change_the_size_of_the_window_in_the_middle_of_a_match(monkeypa
 
 def test_tells_what_it_knew_about_a_match(monkeypatch):
     """For the report of a lost night: every side with what walks and stands there, and a picture of those it has left."""
-    world = Practice([FRONT, BACK], money=900, income=40)
+    world = Practice([FRONT, BACK], money=900, income=40, down=28)
     play(monkeypatch, world, 90, until=lambda: world.covered(1))
     text, pictures = world.bot.story()
     walked = [s for s, side in world.bot.match.sides.items() if side.walked]
     assert len(walked) >= 2 and all(f"side {s}: enemies" in text for s in walked)
     assert text.count("slot ") == len(world.bot.match.units) + 2 and "health" in text
     assert "slot 1: $200" in text and "slot 2: $800" in text and "money $924 after 0 s, " in text and world.bot.match.money > 0
+    assert abs(float(re.search(r"\nthe camera looks down ([\d.]+) degrees\n", text)[1]) - 28) <= 1
     studs = [int(n) for n in re.findall(r"(\d+) studs from the path", text)]
     assert len(studs) == len(world.bot.match.units) and max(studs) <= 16, text
     assert "cards of units: none seen" in text
@@ -336,7 +362,7 @@ def test_a_side_where_nothing_can_stand_does_not_cost_the_nights(monkeypatch, lo
     first, down = night()
     assert "enemies come from another side" in str(first.said) and down[2] >= 6, (down, first.said)
     second, down = night(first.bot.match)
-    assert down[0] >= 2 and down[1] >= 6, (down, second.said)
+    assert down[0] >= 2 and down[1] >= 5 and down[2] >= 7, (down, second.said)
 
 
 def test_a_side_with_few_places_is_not_given_up(monkeypatch):

@@ -990,14 +990,14 @@ BOTH, BESIDE, GAP = 0.5, 2.5, 8         # so much of a path has ground on both s
 #                                         can be gaps in that of so many studs, at a corner or where somebody stands
 CARPET_WIDE = 3.8, 10.0                 # the camera can stand higher or lower than it does most of the time
 SQUARES, CHEQUERED = 4.4, 0.5           # studs: two squares of a chequered floor. So much of the floor nearby has to look like one
-_places = {}                            # where all of that is in a picture of some shape
 
 
-def drawn_path(img):
+def drawn_path(img, eye=camera.Eye()):
     """(right, ahead, sure) for places along the middle of the path where it is drawn on the floor, the first two in studs. On the
     Christmas maps it is: a band in a strong colour on white ground. From above it is equally wide everywhere, unlike walls, doors
     and trees. Whatever else has that colour may be part of the path as well, but isn't sure to be."""
-    hue, strong, light = (one.astype(np.int16) for one in cv2.split(cv2.cvtColor(_from_above(camera.small(img)), cv2.COLOR_BGR2HSV)))
+    top = _from_above(camera.small(img), eye)
+    hue, strong, light = (one.astype(np.int16) for one in cv2.split(cv2.cvtColor(top, cv2.COLOR_BGR2HSV)))
     much, places = PATH_LEAST * ABOVE ** 2, np.zeros(hue.shape, bool)
     path = places
     for least, most in STRONG:
@@ -1017,11 +1017,11 @@ def drawn_path(img):
     return columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE, path[rows, columns]
 
 
-def carpet(img):
+def carpet(img, eye=camera.Eye()):
     """The same for the other maps. There it is a carpet on a floor that is just as dark, only redder, greener or bluer than the
     ground around it. Or the floor is chequered, and the path a plain dark one: from far away the squares are grey. A path has
     ground on both sides. A wall, or the red edge along its foot, only has some on one."""
-    top = _from_above(camera.small(img))
+    top = _from_above(camera.small(img), eye)
     path, places = _other_ground(top, ((0, 1), (0, -1), (1, 1), (1, -1)))
     if not path.any() and _chequered(top) >= CHEQUERED:
         path, places = _other_ground(cv2.blur(top, (round(SQUARES * ABOVE),) * 2), ((2, -1),))
@@ -1080,13 +1080,15 @@ def _chequered(top):
     return squares[near][known].mean() if known.any() else 0.0
 
 
-def _from_above(img):
-    h, w = img.shape[:2]
-    if (h, w) not in _places:
-        right, ahead = np.meshgrid(np.arange(-SIDEWAYS, SIDEWAYS, 1 / ABOVE), np.arange(AHEAD, 4, -1 / ABOVE))
-        x, y = camera.on_screen(right, ahead, img.shape)
-        _places[h, w] = (x * w).astype(np.float32), (y * h).astype(np.float32)
-    return cv2.remap(img, *_places[h, w], cv2.INTER_LINEAR)
+@functools.lru_cache(16)
+def _places(h, w, eye):
+    right, ahead = np.meshgrid(np.arange(-SIDEWAYS, SIDEWAYS, 1 / ABOVE), np.arange(AHEAD, 4, -1 / ABOVE))
+    x, y = eye.on_screen(right, ahead, (h, w))
+    return (x * w).astype(np.float32), (y * h).astype(np.float32)
+
+
+def _from_above(img, eye):
+    return cv2.remap(img, *_places(*img.shape[:2], eye), cv2.INTER_LINEAR)
 
 
 def _round(studs):

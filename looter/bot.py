@@ -281,6 +281,8 @@ class Match:
     looked: int = 0            # how often it was turned before that, to find the path,
     turns: int = 0             # and after it, before the first unit was down
     facing: float = 0.0        # how far it has turned until then
+    eye: object = camera.Eye()                             # how the camera stands,
+    upright: dict = field(default_factory=dict)            # and what each view until then said about how far it looks down
     view: object = None        # where the camera stands on the map of Endless,
     view_at: float = 0.0       # when it may look for that again,
     seen_at: float = 0.0       # when it was sure about it last,
@@ -446,6 +448,9 @@ class Bot:
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
         lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
                   + (f", missed {u.misses}" if u.misses else "") for u in m.units]
+        if m.upright:
+            sure = camera.tilt(sum(m.upright.values()))
+            lines.append(f"the camera looks down {m.eye.down:g} degrees" + ("" if sure else ", but that is a guess"))
         lines.append("cards of units: " + ("none seen" if not self.cards else "at the side of the screen" if self.aside else "above the unit")
                      + (", one said MAX by mistake" if self.misread else ""))
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
@@ -466,7 +471,7 @@ class Bot:
         path = m.sides[u.side].path() if u.side in m.sides else ()
         if not path or not m.shape:
             return ""
-        right, ahead = camera.ground(u.fx, u.fy, m.shape)
+        right, ahead = m.eye.ground(u.fx, u.fy, m.shape)
         return f", {min(math.hypot(x * CELL - right, y * CELL - ahead) for x, y in path):.0f} studs from the path"
 
     def problem(self):
@@ -540,6 +545,7 @@ class Bot:
                 self.match.side.heat.add(img)
                 self._see_health(img)
                 if not self.match.units and not self.match.view:
+                    self._see_tilt(img)
                     self._see_path(img)
                 if self.match.side.walked is None or self._left():
                     self._see_enemies(img)
@@ -774,9 +780,18 @@ class Bot:
                         u.side = m.at
         return m.still
 
+    def _see_tilt(self, img):
+        """How far the camera looks down. The game picks that anew for every match, and turning it doesn't change it."""
+        m = self.match
+        m.upright[round(m.facing)] = camera.upright(img)
+        down = camera.tilt(sum(m.upright.values()))
+        if down and abs(down - m.eye.down) >= 1:       # so all it knew about the floor was somewhere else
+            m.eye, side = camera.Eye(down), m.side
+            side.trail, side.leaving, side.drawn, side.middle, side.new = {}, [], set(), None, set()
+
     def _see_path(self, img):
         """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it."""
-        side, (right, ahead, sure) = self.match.side, (drawn_path if self.christmas else carpet)(img)
+        side, (right, ahead, sure) = self.match.side, (drawn_path if self.christmas else carpet)(img, self.match.eye)
         if self.match.came is None or sure.any():
             side.drawn = set(zip(np.rint(right / CELL).astype(int).tolist(), np.rint(ahead / CELL).astype(int).tolist()))
             side.middle = (float(right[sure].mean()), float(ahead[sure].mean())) if sure.any() else None
@@ -789,11 +804,11 @@ class Bot:
             for x, y, _ in bars:
                 if any(abs(x - a) + abs(y - b) <= 0.003 for a, b, _ in side.bars):
                     continue
-                right, ahead = camera.ground(x, y, img.shape)
+                right, ahead = m.eye.ground(x, y, img.shape)
                 piece = round(float(right) / CELL), round(float(ahead) / CELL)
                 side.trail.setdefault(piece, now)
                 walking.append((x, y, piece))
-                if not any(0.05 < (camera.from_side(x, y, img.shape, steps) or 0) < 0.95 for steps in others):
+                if not any(0.05 < (m.eye.from_side(x, y, img.shape, steps) or 0) < 0.95 for steps in others):
                     side.new.add(piece)
         if side.trail:
             when = [side.when(p) for p in side.trail]
@@ -921,7 +936,7 @@ class Bot:
             angle = m.view.to_last()
             return angle - math.copysign(math.degrees(math.atan((2 * TO - 1) * camera.HALF_HIGH * shape[1] / shape[0])), angle)
         beside = lambda x: not 0.2 < x < 0.8
-        in_view = side.middle and not beside(camera.on_screen(*side.middle, shape)[0])
+        in_view = side.middle and not beside(m.eye.on_screen(*side.middle, shape)[0])
         if m.came is None:                             # nobody is out yet: time to find the path
             if now - m.started >= LONGEST_S:
                 return 0
@@ -929,10 +944,10 @@ class Bot:
                 return None                            # it goes on by where they walk, so that can't be a wall or a shadow
             if not m.looked and (now - m.started < LANDED_S or not side.heat.still):
                 return None                            # on a slow computer it takes longer
-            return camera.direction(*side.middle) if side.middle else camera.SIDE
+            return m.eye.direction(*side.middle) if side.middle else camera.SIDE
         path, (x, y) = side.path() if side.trail else (), max(_grid(0.5, 0.5), key=lambda p: side.heat.score(*p))
         if len(path) >= TRAIL:
-            x, y = camera.on_screen(*np.mean(list(path), axis=0) * CELL, shape)
+            x, y = m.eye.on_screen(*np.mean(list(path), axis=0) * CELL, shape)
         if len(path) >= TRAIL or self.christmas and side.heat.score(x, y) >= CLEAR:        # turns to them if they are close and
             angle = math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW))))             # about to leave it
             return float(angle) if y > 0.5 and beside(x) and m.turns < TURNS else 0
@@ -1331,7 +1346,7 @@ class Bot:
 
     def _piece(self, p):
         """Which piece of the floor that place is on. No unit can stand where enemies walk."""
-        right, ahead = camera.ground(*p, self.frame.shape)
+        right, ahead = self.match.eye.ground(*p, self.frame.shape)
         return round(float(right) / CELL), round(float(ahead) / CELL)
 
     def _sell(self, hands, now):
@@ -1522,7 +1537,7 @@ class Bot:
             worth = {(x, y): (round(5 * best / most), -away, 0) for x, y, away, best in near}     # as good ones: the nearest first
             worth, path = {p: worth[p] for p in _free(worth)}, [None] * TRAIL
         else:
-            worth = self._worth(_free(camera.on_floor(PLAY_AREA, self.frame.shape, APART, LEAST)), path)
+            worth = self._worth(_free(m.eye.on_floor(PLAY_AREA, self.frame.shape, APART, LEAST)), path)
         close = dict(zip(worth, self._close(list(worth))))
         worth.update({p: (math.inf, -i, 0) for i, p in enumerate(marked)})     # in the order you marked them, and only gone when
         close.update({p: 2 * self._taken(p) for p in marked})                  # a unit stands right there
@@ -1535,18 +1550,18 @@ class Bot:
 
     def _taken(self, p):
         """Whether a unit stands there already."""
-        at = lambda x, y: np.array(camera.ground(x, y, self.frame.shape))
+        at = lambda x, y: np.array(self.match.eye.ground(x, y, self.frame.shape))
         return any(np.hypot(*at(*p) - at(u.fx, u.fy)) < APART_LEAST for u in self.match.units if u.side == self.match.at)
 
     def _close(self, places):
         """For each of these places: 2 if a unit is in the way there, 1 if one of the two would hide the other from a click, 0 if
         it is clear. All of them at once, because it is asked for hundreds at every look."""
-        (h, w), (x, y) = self.frame.shape[:2], np.array(places, float).reshape(-1, 2).T
-        found, here, floor = np.zeros(len(x), int), camera.stud(y), np.stack(camera.ground(x, y, self.frame.shape))
+        (h, w), (x, y), eye = self.frame.shape[:2], np.array(places, float).reshape(-1, 2).T, self.match.eye
+        found, here, floor = np.zeros(len(x), int), eye.stud(y), np.stack(eye.ground(x, y, self.frame.shape))
         for u in self.match.units:
             if u.side != self.match.at:
                 continue
-            there, at = camera.stud(u.fy), camera.ground(u.fx, u.fy, self.frame.shape)
+            there, at = eye.stud(u.fy), eye.ground(u.fx, u.fy, self.frame.shape)
             off, behind = abs(x - u.fx), u.fy - y
             beside, (across, down) = off * w / h, (gap * min(1, far / at[1]) for gap, far in zip(GAP, SMALLER))
             hides = (off <= across) & (abs(behind) <= down) | (beside < WIDE * here) & (behind <= 0) & (-behind < TALL * here)
@@ -1573,7 +1588,7 @@ class Bot:
             when = [(side.when(p) if p in side.trail else began + WALK_S) - began for p in path]       # what is only drawn is further on
             count = np.array([1 + LATER * t / WALK_S if t <= WALK_S else late for t in when])
             path = np.array(list(path)) * CELL
-            there = np.stack(camera.ground(*np.array(spots).T, self.frame.shape), axis=1)
+            there = np.stack(self.match.eye.ground(*np.array(spots).T, self.frame.shape), axis=1)
             far = np.linalg.norm(path[None] - there[:, None], axis=2)
             reached = (np.clip((REACH[1] - far) / (REACH[1] - REACH[0]), 0, 1) * count).sum(axis=1)
             near = far.min(axis=1)                     # nothing can stand on the path itself, and not every unit reaches far
