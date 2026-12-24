@@ -37,6 +37,7 @@ INFINITY = 16, (0x383C, 0x7EE6, 0xC783, 0xC383, 0xC383, 0xC6C6, 0x7C7E, 0x0038)
 ENDLESS = 0                             # what this app calls the game that has it
 GAMES = 0.22, 0.1, 0.9                  # where the boxes of the games can be on a page that is known by nothing else: this far
 #                                         from the left and the right, and between these heights
+TOP = 0.15                              # above this height are the buttons of Roblox and of the game
 THIN = 90                               # what is brighter is an outline: in a small window a thin one isn't white, but grey
 
 
@@ -317,6 +318,16 @@ def read(img, title=None, known=()):
         votes = [box.center for box in buttons if box.y > last.y + last.h and first.x < box.center[0] < first.x + first.w]
     page.vote = max(votes, key=lambda at: at[1], default=None)
     return page
+
+
+def is_beside(img, title, known, x, y):
+    """Whether a click there picks nothing for sure. Where the page can't be read well enough for that, it is no."""
+    page, aside = read(img, title, known), lambda box: abs(x - box.center[0]) > 0.6 * box.w
+    if not page.games or y < TOP * img.shape[0] or not all(aside(box) or abs(y - box.center[1]) > 0.6 * box.h for box in page.games):
+        return False
+    if page.nights:                                      # below them are the difficulty and VOTE
+        return aside(page.nights[0])
+    return all(box.colour != "green" for box in page.games)
 
 
 def _numbered(img, nights):

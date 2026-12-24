@@ -46,13 +46,13 @@ OUT = ROOT / "windows-check"
 NAME = "FNTD Looter 2"
 SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / NAME / "settings.json"
 CSC = Path(os.environ.get("windir", "")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
-F1, F6, CLOSE = 0x70, 0x75, 0x10
+F1, F6, W, CLOSE = 0x70, 0x75, 0x57, 0x10
 SMALL = (816, 638)                                       # Roblox's window when nobody has changed it
 NEWER, BROKEN = "9.9.9", "9.9.8"
 TAKES_REPORTS = ADDRESS.split("/")[2]
 HOSTS = Path(os.environ.get("windir", "")) / "System32" / "drivers" / "etc" / "hosts"
 CHOSEN = {"game": 2, "night": 4, "level": "Nightmare"}   # the night that one account has chosen in the app
-NIGHT = ((0.44, 0.35), (0.50, 0.45), (0.62, 0.50), (0.50, 0.62))      # the game, a night, its difficulty, Play
+NIGHT = ((0.465, 0.42), (0.50, 0.45), (0.62, 0.50), (0.50, 0.62))     # the game, a night, its difficulty, Play
 u32 = ctypes.windll.user32
 checks = {}
 
@@ -132,10 +132,11 @@ def wait(until, seconds):
     return True
 
 
-def press(key):
-    for up in (0, 2):
-        u32.keybd_event(key, u32.MapVirtualKeyW(key, 0), up, 0)
-        time.sleep(0.05)
+def press(key, seconds=0.05, held=()):
+    """held: a key that the person holds down meanwhile."""
+    for one, up in [(k, 0) for k in held] + [(key, 0), (key, 2)] + [(k, 2) for k in held]:
+        u32.keybd_event(one, u32.MapVirtualKeyW(one, 0), up, 0)
+        time.sleep(seconds)
     time.sleep(0.7)
 
 
@@ -195,7 +196,7 @@ def play(exe):
         click(x, y)
     checks["the night picked by hand starts"] = wait(lambda: two.count("screen slow"), 15)
     began, used = time.monotonic(), busy(program)
-    press(F1)
+    press(F1, seconds=0)                              # as quick as can be
     for name, until, seconds in (("2 night", lambda: any(r.count("upgraded") >= 3 for r in both), 90),
                                  ("3 endless", lambda: any(r.count("sold") for r in both), 150),
                                  ("4 connection lost", lambda: any(r.count("screen error") for r in both), 90),
@@ -207,7 +208,7 @@ def play(exe):
     played = time.monotonic() - began
     print(f"played for {played:.0f} s and used {100 * (busy(program) - used) / played:.0f}% of one processor core")
     inputs = lambda: [[line for line in r.got() if line.startswith(("key", "click"))] for r in both]
-    press(F1)
+    press(F1, held=[W])                               # and while walking
     before = inputs()
     time.sleep(6)
     checks["F1 stops it at once"] = inputs() == before
@@ -241,7 +242,7 @@ def play(exe):
         checks[f"{who}: never clicks on red"] = "placed" in got and "clicked on red" not in got
         checks[f"{who}: only clicks with the main button"] = "placed" in got and "clicked with the other button" not in got
         checks[f"{who}: presses only 1 to 5, E and Q, nothing held"] = bool(keys) and keys <= {
-            f"key {k} 0" for k in (2, 3, 4, 5, 6, 0x10, 0x12, 0x3B, 0x40)}              # and what was pressed here: F1, F6
+            f"key {k} 0" for k in (2, 3, 4, 5, 6, 0x10, 0x12, 0x3B, 0x40, 0x11)}        # and what was pressed here: F1, F6, W
     saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
     checks["remembers the four clicks"] = len(saved["vote_steps"]) == 4 and all(
         abs(a - b) < 0.002 for got, right in zip(saved["vote_steps"], NIGHT) for a, b in zip(got, right))

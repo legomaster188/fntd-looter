@@ -7,6 +7,7 @@ from . import system
 
 
 COVERED = "another window is in front of this one, so it waits until it can go on here"
+YOURS = "The mouse is yours, so it waits until you leave it alone for 5 seconds."
 
 
 class HandsOff(Exception):
@@ -26,15 +27,24 @@ class Hands:
         self.window = None           # the one that all of it is for
         self.left_at = ()            # where the macro last sent the cursor, and where it was right after
         self.user_at = -self.PAUSE_S
+        self.why = YOURS             # it waits after that
         self.clicking = threading.RLock()        # held while it clicks, so that nobody takes that for a click of yours
         self.last_click = -1.0, (0, 0)           # when that was, and where
+
+    def begin(self):
+        """You have pressed Start: it goes on right away, wherever you have put the mouse until now."""
+        self.left_at, self.user_at = (), -self.PAUSE_S
+
+    def waits(self):
+        """Why it does nothing for these few seconds, or None."""
+        return self.why if time.monotonic() - self.user_at < self.PAUSE_S else None
 
     def user_active(self) -> bool:
         now = time.monotonic()
         if self.left_at:
             x, y = system.cursor()
             if all(abs(x - a) > 3 or abs(y - b) > 3 for a, b in self.left_at):
-                self.user_at = now
+                self.user_at, self.why = now, YOURS
                 self.left_at = ()
         return now - self.user_at < self.PAUSE_S
 
@@ -46,7 +56,7 @@ class Hands:
         """The same, and what it does now gets to its window: that is still in front, and nothing is on top of it there."""
         self._may()
         if self.window is not None and (system.front() != self.window or at and system.covered(self.window, *at)):
-            self.user_at = time.monotonic()
+            self.user_at, self.why = time.monotonic(), COVERED[0].upper() + COVERED[1:] + "."
             raise HandsOff(COVERED)
 
     def focus(self, hwnd) -> bool:

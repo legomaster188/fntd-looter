@@ -64,7 +64,7 @@ It only clicks and types while Roblox is in front, never into another window. **
 
 ## Keys
 
-On a Mac, hold fn with these.
+On a Mac and on some laptops, hold fn with these.
 
 | key | does |
 |---|---|

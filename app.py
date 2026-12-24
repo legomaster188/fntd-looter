@@ -27,7 +27,8 @@ UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac yo
 SEND = "Send this log"
 REPORTS = "When something goes wrong, the log and pictures of the game go to the maker of this, without your account names."
 MENU = ("Settings", "Nights", "Log", "Help")
-NEEDS_YOU = ("Stuck", "Pick", "Walk", "Disconnected", "Roblox")            # how the lines begin that ask you for something
+NOBODY = "No account is switched on. Click on the switch beside its name."
+NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox")            # how the lines begin that ask you for something
 NIGHT = "Night to play"
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
@@ -47,7 +48,7 @@ HELP = (
      "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "
      "same after Play Again."),
     ("Keys that work in the game" + (" (hold fn)" if ui.MAC else ""),
-     ("F1", "Start or stop."),
+     ("F1", "Start or stop." + ("" if ui.MAC else " Some laptops need fn held, too.")),
      ("F6 in a match", "Mark the spot under the cursor for this map. Marked spots are used first."),
      ("F7", "Forget the marked spots of this map. While you pick a night: forget the last one you picked.")),
     ("Endless",
@@ -318,7 +319,8 @@ class App(tk.Tk):
             self.say_updated()
             self.after(50, self._dock)
             self.runner.start(), self.updates.start()
-            system.hotkeys({"f1": self.runner.toggle, "f6": self.runner.mark, "f7": self.runner.clear})
+            system.hotkeys({name: lambda does=does: self._key(does) for name, does in
+                            (("f1", self.runner.toggle), ("f6", self.runner.mark), ("f7", self.runner.clear))})
             self.after(100, self._tick)
 
     def _build(self):
@@ -339,6 +341,13 @@ class App(tk.Tk):
         self.body.pack(fill="both", expand=True)
         self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(), NIGHT: self._night(),
                       "Nights": self._nights(), "Log": self._log(), "Help": self._help()}
+
+    def _key(self, does):
+        """What an F key does. That comes from another thread, and a mistake would be the end of it."""
+        try:
+            does()
+        except Exception as ex:
+            self.runner.failed("key", ex)
 
     def log(self, who, text):
         self.said.put((who, text))
@@ -503,10 +512,13 @@ class App(tk.Tk):
         self._say()
 
     def _say(self):
-        """The text at the bottom: that, or what needs you, or for a few seconds what just happened."""
-        news = self.last if time.monotonic() - self.last_at < 10 else ""
-        trouble = self.trouble or (LOCKED if self.runner.several is False else "")
-        text, colour = (self.note, ui.TEXT) if self.note else (trouble, ui.AMBER) if trouble else (news, ui.DIM)
+        """The text at the bottom: that, or what needs you, or why it waits, or for a few seconds what just happened."""
+        r, news = self.runner, self.last if time.monotonic() - self.last_at < 10 else ""
+        trouble = (self.trouble or (LOCKED if r.several is False else "")
+                   or (NOBODY if r.running and r.bots and not r.chosen else ""))
+        waits = r.running and r.hands.waits()
+        text, colour = ((self.note, ui.TEXT) if self.note else (trouble, ui.AMBER) if trouble else
+                        (waits, ui.TEXT) if waits else (news, ui.DIM))
         if (text, colour) != (self.line["text"], self.line["fg"]):
             self.line.configure(text=text, fg=colour)
 
@@ -742,7 +754,7 @@ def check():
         window.update()
         bot = Bot(None, window.cfg, window.log)
         good = classify(load(ASSETS / "icon.png"), bot.T)[0] == "loading"
-        system.hotkeys({}), updates.trusted()            # both need parts that come with the app
+        system.hotkeys({}), updates.trusted()            # these need parts that come with the app
         window.destroy()
     except Exception:
         good = False

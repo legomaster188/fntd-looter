@@ -178,6 +178,39 @@ def test_start_and_stop(desk):
     assert not w.runner.running and w.controls["start"].text == "Start"
 
 
+def test_a_key_that_goes_wrong_is_in_the_log(desk, monkeypatch):
+    """The keys belong to another thread. It would end there, and from then on no key would do anything."""
+    def gone(b):
+        raise OSError("that window has just closed")
+    monkeypatch.setattr(desk.window.runner, "_fg_bot", lambda: gone(None))
+    desk.hotkeys["f6"](), desk.window.refresh()
+    assert "key failed: OSError: that window has just closed" in desk.window.log_box.get("1.0", "end")
+
+
+def test_says_why_nothing_happens(desk, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(app.time, "monotonic", lambda: now[0])
+    w, r = desk.window, desk.window.runner
+    line = lambda: (w.refresh(), w.line["text"], w.line["fg"])[1:]
+    desk.open = [7, 8]
+    desk.look()
+    r.toggle(), w.refresh()
+    now[0] += 60
+    assert line() == ("No account is switched on. Click on the switch beside its name.", app.ui.AMBER)
+    r.play(7, True)
+    assert line()[0] == ""
+    r.hands.left_at = ((5, 5),)                                     # it has put the mouse there, and you have moved it
+    monkeypatch.setattr(app.system, "cursor", lambda: (300, 200), raising=False)
+    r.hands.user_active()                                           # the loop asks that every time
+    assert line() == ("The mouse is yours, so it waits until you leave it alone for 5 seconds.", app.ui.TEXT)
+    now[0] += 6
+    assert line()[0] == ""
+    r.toggle(), w.refresh()
+    now[0] += 60
+    r.play(7, False)
+    assert line()[0] == ""                                          # it is stopped
+
+
 def test_one_row_for_each_roblox_window(desk):
     w = desk.window
     assert not w.accounts and w.nobody.winfo_manager()
@@ -266,6 +299,11 @@ def test_a_row_shows_who_has_the_mouse_and_who_needs_you(desk, monkeypatch):
     monkeypatch.setattr(botmod.Bot, "state", lambda b: "Disconnected" if b.number == 1 else "In a match")
     w.refresh()
     assert w.accounts[7].alarm
+    for state, alarm in (("Pick a night", True), ("Picking a night", False), ("Waits while you pick", False)):
+        monkeypatch.setattr(botmod.Bot, "state", lambda b, state=state: state)
+        w.refresh()
+        assert w.accounts[7].alarm == alarm
+    monkeypatch.setattr(botmod.Bot, "state", lambda b: "Disconnected" if b.number == 1 else "In a match")
     w.runner.chosen = {8}                                       # one that doesn't play needs nobody
     w.refresh()
     assert not w.accounts[7].alarm
@@ -444,7 +482,7 @@ def test_what_needs_you_is_in_amber(desk):
     desk.open = [7]
     desk.look()
     w, b = desk.window, desk.window.runner.bots[7]
-    b.cfg["night"] = False
+    b.cfg["night"], b.hits = False, {"choose_game": None}           # that title is on the page where you pick one
     for running, screen, needs in ((False, "question", True), (False, "lobby", False), (True, "lobby", True), (False, "choose", True)):
         w.runner.running, b.screen = running, screen
         w.refresh()

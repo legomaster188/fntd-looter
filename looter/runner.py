@@ -14,6 +14,7 @@ from .bot import Bot, same_map, MAP_MATCH
 from .inputs import Hands, HandsOff
 from .picker import name_of
 
+BEGIN_S = 5.0                          # so long after Start it doesn't rest on a slow computer
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 
 
@@ -33,7 +34,7 @@ class Runner(threading.Thread):
         self.wrong = lambda what, bot=None, more="": None      # gets to know what goes wrong
         self.failures = {}                     # what failed, and when that was last said
         self.several = None            # may several Roblox windows run? None: that is switched off
-        self.found_at = -100.0
+        self.found_at = self.begun = -100.0    # when it last looked which windows are open, and when you pressed Start
         self.glances = itertools.count()
         self.looking = self.working = 0.0      # seconds the last turn took for its looks, and for a step
 
@@ -114,9 +115,16 @@ class Runner(threading.Thread):
         config.save(self.cfg)
 
     def toggle(self):
+        """Start or stop. It starts right away, whatever you have done with the mouse before."""
+        bots = list(self.bots.values())
+        if not self.running:
+            self.hands.begin()
+            self.begun = time.monotonic()
+            if not self.chosen and len(bots) == 1 and bots[0].own.get("plays") is not False:
+                self.chosen.add(bots[0].win.hwnd)      # there is no other one that you could mean
         self.running = not self.running
-        for b in list(self.bots.values()):
-            b.again = True
+        for b in bots:
+            b.again = time.monotonic()
         self.log("", "stopped" if not self.running else "started" if self.chosen else
                  "started, but no account is switched on")
 
@@ -129,11 +137,19 @@ class Runner(threading.Thread):
             except Exception as ex:                    # without this thread nothing plays any more
                 self.failed("round", ex)
                 time.sleep(1)
-            time.sleep(self.pause())
+            self._rest()
+
+    def _rest(self):
+        """The break until the next turn. Start ends it."""
+        began, pause = time.monotonic(), self.pause()
+        while (left := began + pause - time.monotonic()) > 0 and self.begun <= began:
+            time.sleep(min(0.1, left))
 
     def pause(self):
         """The break until the next turn. Looking may take up a quarter of a processor core at most, so on a slow
-        computer the breaks are longer. A step is mostly waiting and counts as a break."""
+        computer the breaks are longer, but not right after Start. A step is mostly waiting and counts as a break."""
+        if self.running and time.monotonic() - self.begun < BEGIN_S:
+            return 0.15
         return max(0.15 if self.running else 0.5, 3 * self.looking - self.working)
 
     def turn(self):
@@ -216,7 +232,7 @@ class Runner(threading.Thread):
             return
         if b.picker is not None and b.picker.voted and not b.picker.failed:
             return                                     # there is nothing left to pick
-        if b.picking():
+        if b.picking() and not b.is_beside(*at):
             b.clicks.append([*at, round(now - b.clicked_at, 1) if b.clicks else 0])
             b.clicked_at, b.vote_at, b.who = now, now + 60, "you"      # you are at it, so it leaves this window alone
 

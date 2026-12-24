@@ -32,7 +32,7 @@ import numpy as np
 
 from . import camera, system
 from .config import night_of
-from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_christmas, name_of, two_games
+from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, name_of, two_games
 from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, enemies, health, preview_verdict,
                      roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
@@ -283,7 +283,7 @@ class Bot:
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.before = None                         # the picker that was on this page before it
         self.gave_up, self.again_at = None, 0.0    # the night it couldn't pick, and when it tries that one again
-        self.again = False                         # you pressed Start, so it tries that at once
+        self.again = None                          # when you pressed Start, so it tries that at once
         self.other_nights = 0                      # how often in a row another night got played than the one it voted for
         self.speed_left = SPEED_TRIES
         self.bare_at = None                        # since when the match has had neither waves, nor money, nor cards
@@ -309,6 +309,8 @@ class Bot:
         if self.screen == "choose" and self._knows_page() and (
                 self.picker is not None and self.picker.failed if self.picks_itself() else self.in_vain >= 2 * len(self._ways())):
             return "Pick a night"
+        if self.screen == "choose" and self.who == "you" and time.monotonic() < self.vote_at:
+            return "Waits while you pick"
         if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
             return "Stuck? Have a look"
         if self.screen == "error":
@@ -412,8 +414,10 @@ class Bot:
             self.gave_up = None                        # you chose another one meanwhile
         failed = self.picker is not None and self.picker.failed
         if self.again or failed and self.picker.want != self.wanted():
-            self.again, self.gave_up = False, None
+            begun, self.again, self.gave_up = self.again, None, None
             self.said.discard("pick")
+            if begun and self.clicked_at < begun and self.picks_itself():      # so you are done with your own clicks there
+                self.vote_at = 0.0
             if failed:
                 self.before, self.picker, self.vote_at = self.picker, None, 0.0
 
@@ -510,6 +514,14 @@ class Bot:
             self.fresh = False                         # that one was for the box, and it may be gone for your next one
             return False
         return self.fresh and self.screen in pages or self.sees() in pages
+
+    def is_beside(self, x, y):
+        """Whether a click there was beside all there is to pick: then you only wanted the window. After one that wasn't, you are
+        picking, and all of them count."""
+        if self.screen != "choose" or self.who == "you" or self.picker is not None and self.picker.failed:
+            return False
+        looks = self.frame, system.grab(self.win)      # it may have picked something here itself since the last one
+        return all(img is not None and is_beside(img, self._title(), self.games, x * img.shape[1], y * img.shape[0]) for img in looks)
 
     def sees(self):
         """The screen at this very moment, or "popup" if there is one in front: the last look can be a while ago."""

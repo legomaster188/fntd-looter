@@ -159,7 +159,7 @@ class Game(Idle):
     FULL, SELL = _shot("match_17609d4")[174:216, 850:930], {3: (91, 17), 4: (61, 31)}
     COUNTER = (slice(72, 100), slice(500, 780))                          # where the wave stands on the screen
     # the vote needs two clicks on two pages: a night, then Play
-    VOTES = [(595, 197), (640, 500)]
+    VOTES = [(669, 277), (640, 500)]
     PAGE_S = 0                  # how long the second page takes to come up
     WON = False                 # how its nights end
     END = {}                    # what else is special about its end screen
@@ -610,12 +610,12 @@ def test_the_night_you_pick_belongs_to_the_account_if_it_has_its_own_settings(de
     desk.sign_in(11, "Kiki_77"), desk.sign_in(12, "Momo88")
     _, runner = _picking(desk, 11, 12)
     runner.own(11, True)
-    for x, y in [(200, 400), *Game.VOTES]:
+    for x, y in [(595, 277), *Game.VOTES]:
         desk.you_click(runner, 11, x, y)
     for x, y in Game.VOTES:
         desk.you_click(runner, 12, x, y)
     _play(desk, runner, 3)
-    assert _where(runner.bots[11].cfg) == _steps([(200, 400), *Game.VOTES])
+    assert _where(runner.bots[11].cfg) == _steps([(595, 277), *Game.VOTES])
     assert _where(runner.cfg) == _where(runner.bots[12].cfg) == _steps()
     desk.games[11].go("choose"), _play(desk, runner, 1)
     desk.in_front = 11
@@ -635,6 +635,7 @@ def test_a_slow_computer_gets_longer_breaks(desk, monkeypatch):
     desk.open(1, Idle("lobby_1")), desk.open(2, Idle("lobby_1"))
     runner = _runner(all_windows=True)
     runner.refresh(), runner.toggle()
+    desk.clock.sleep(5)                                      # not in the first moments after Start
     runner.turn()
     assert runner.pause() == 0.15
     monkeypatch.setattr(B.Bot, "observe", lambda self: desk.clock.sleep(0.2))
@@ -701,6 +702,8 @@ def test_plays_the_night_again_in_a_window_of_any_shape(desk, monkeypatch, size,
     """The first tester had a small window: the end screen was taken for a match there, and they ended up in the lobby."""
     monkeypatch.setattr(Game, "SIZE", size)
     monkeypatch.setattr(Game, "WON", won)
+    x, y, s = shapes.page(*size)                             # the box of the second game isn't at the same place in all of them
+    monkeypatch.setattr(Game, "VOTES", [((x + 29.5 * s) * 1280 / size[0], (y - 83.5 * s) * 720 / size[1]), Game.VOTES[1]])
     (game,), runner = _picking(desk, 1)
     runner.toggle()
     for x, y in Game.VOTES:
@@ -1038,6 +1041,23 @@ def test_start_says_when_nobody_plays(monkeypatch, tmp_path):
     assert said[-1] == "started"
 
 
+def test_start_switches_the_only_window_on(desk):
+    """That one was found while the one from before was still open, so nobody knew which of them should play."""
+    desk.open(11, Idle("lobby_1")), desk.open(12, Idle("lobby_1"))
+    runner = _runner()
+    runner.refresh(), desk.games.pop(11), runner.refresh()
+    assert runner.chosen == set()
+    runner.toggle()
+    assert runner.chosen == {12} and runner.said[-1] == ("", "started")
+
+
+def test_start_leaves_off_what_you_switched_off(desk):
+    desk.open(11, Idle("lobby_1"))
+    runner = _runner()
+    runner.refresh(), runner.play(11, False), runner.toggle()
+    assert runner.chosen == set() and "no account is switched on" in runner.said[-1][1]
+
+
 # ---------------------------------------------------------------- a night chosen in the app
 
 class Picked(Game):
@@ -1097,6 +1117,120 @@ def test_what_you_picked_in_the_game_before_start_counts(desk):
     runner.toggle()
     _play(desk, runner, 130)
     assert len(game.plays) >= 2 and all(play == OLDER for play in game.plays)
+
+
+YOURS = dict(night=False, vote_steps=OLD)           # it goes by how you picked one before
+
+
+def _waiting(desk, **settings):
+    """The page for picking is there, and it hasn't begun."""
+    game, runner, wrong = _watched(desk, Picked(), **(settings or dict(night=HARD)))
+    runner.toggle()
+    game.go("choose"), _play(desk, runner, 1)
+    return game, runner
+
+
+def _until_it_clicks(desk, runner, game, seconds=70):
+    """How long it takes from now on."""
+    began, n = desk.clock.now, len(_clicks(game))
+    _until(desk, runner, lambda: len(_clicks(game)) > n, seconds)
+    return desk.clock.now - began
+
+
+@pytest.mark.parametrize("at, settings, plays", [((640, 650), {}, HARD), ((595, 277), {}, HARD), ((640, 650), YOURS, OLDER)],
+                         ids=["beside everything", "on a game", "beside everything, and it goes by your clicks"])
+def test_start_goes_first_after_you_clicked_there(desk, at, settings, plays):
+    """You click on the game so that it has the keyboard, and then you press F1."""
+    game, runner = _waiting(desk, **settings)
+    desk.you_click(runner, 1, *at), _play(desk, runner, 1)
+    runner.toggle()
+    assert _until_it_clicks(desk, runner, game) < 2
+    _play(desk, runner, 40)
+    assert game.plays[:1] == [plays]
+
+
+def test_start_does_not_mind_that_you_moved_the_mouse_before(desk):
+    """It has played already, and while it was stopped the mouse was yours."""
+    game, runner = _waiting(desk)
+    runner.toggle()
+    _until_it_clicks(desk, runner, game)
+    runner.toggle()
+    desk.at = 900, 650
+    _play(desk, runner, 10)
+    runner.toggle()
+    assert _until_it_clicks(desk, runner, game) < 2
+
+
+def test_a_click_beside_everything_is_not_for_picking(desk):
+    """You press Start, and then you click on the game to see what it does."""
+    game, runner = _waiting(desk)
+    runner.toggle()
+    desk.you_click(runner, 1, 640, 650)
+    assert _until_it_clicks(desk, runner, game) < 2
+    desk.you_click(runner, 1, 300, 600)                              # now that a game is picked, too
+    assert _until_it_clicks(desk, runner, game) < 8                  # the mouse was yours, so that takes 5 seconds
+    _play(desk, runner, 40)
+    assert game.plays[:1] == [HARD]
+
+
+def test_nothing_is_missing_when_you_pick_quickly(desk, monkeypatch):
+    """Your second click can come before it has looked at the page that the first one led to."""
+    game, runner = _waiting(desk)
+    look = runner.bots[1].frame
+    for name in (("game", 2), ("night", 3), "vote"):
+        x0, y0, x1, y1 = game.page.places[name]
+        desk.you_click(runner, 1, (x0 + x1) // 2, (y0 + y1) // 2)
+        desk.clock.sleep(1), game.picture()
+        assert runner.bots[1].frame is look
+    _play(desk, runner, 3)
+    assert [round(y * 720) for _, y, _ in runner.cfg["vote_steps"]][0] == 277 and len(runner.cfg["vote_steps"]) == 3
+
+
+def test_goes_on_from_its_own_click_with_yours(desk):
+    """It has just picked the game, and before it looks at that you pick a night there."""
+    game, runner = _waiting(desk, **YOURS)
+    runner.toggle()
+    while not _clicks(game):
+        desk.clock.sleep(0.15), runner.turn()
+    desk.clock.sleep(0.5), game.picture()
+    for name in (("night", 3), "vote"):
+        x0, y0, x1, y1 = game.page.places[name]
+        desk.you_click(runner, 1, (x0 + x1) // 2, (y0 + y1) // 2)
+        desk.clock.sleep(1), game.picture()
+    _play(desk, runner, 3)
+    assert game.plays == [{**OLDER, "night": 3}]
+    assert [round(y * 720) for _, y, *_ in runner.cfg["vote_steps"]] == [277, 318, 511]
+
+
+def test_says_that_it_waits_while_you_pick(desk):
+    game, runner = _waiting(desk)
+    runner.toggle()
+    desk.you_click(runner, 1, 595, 277)
+    n = len(_clicks(game))
+    _play(desk, runner, 50)
+    assert len(_clicks(game)) == n and runner.bots[1].state() == "Waits while you pick"
+    _play(desk, runner, 12)
+    assert len(_clicks(game)) > n and runner.bots[1].state() == "Picking a night"
+
+
+def test_start_is_quick_on_a_slow_computer_too(desk, monkeypatch):
+    """A look takes a second there, and after each it rests for three."""
+    game, runner = _waiting(desk)
+    look, wait, began, pressed = desk.grab, desk.clock.sleep, desk.clock.now, []
+
+    def grab(win):
+        wait(1)
+        return look(win)
+
+    def sleep(seconds):
+        wait(seconds)
+        if not pressed and desk.clock.now > began + 2:               # it is resting
+            pressed.append(desk.clock.now), runner.toggle()
+        runner.stop_flag = bool(_clicks(game)) or desk.clock.now > began + 30
+    monkeypatch.setattr(desk, "grab", grab), monkeypatch.setattr(desk.clock, "sleep", sleep)
+    monkeypatch.setattr(runner, "_watch", lambda: None)
+    runner.run()
+    assert _clicks(game) and desk.clock.now - pressed[0] < 4
 
 
 def test_plays_the_night_you_chose(desk):
@@ -1231,7 +1365,7 @@ def test_you_pick_another_one_just_once(desk):
 
 def test_then_the_one_you_picked_last_is_played(desk):
     """It can't read the page, but it knows the clicks from before."""
-    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=10), night=HARD, vote_steps=_steps())
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=10), night={**HARD, "game": 1}, vote_steps=_steps())
     _play(desk, runner, 150)
     assert game.runs >= 3 and len(wrong) == 1 and wrong[0][0].startswith("couldn't pick the night: ")
     assert sum("so it plays the one you picked last" in text for _, text in runner.said) == 1

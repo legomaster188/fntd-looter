@@ -1,7 +1,6 @@
 opencv-python-headless>=4.9
 numpy>=1.26
 certifi>=2024.8
-keyboard>=0.13; sys_platform == "win32"
 pyobjc-framework-Quartz>=11; sys_platform == "darwin"
 pyobjc-framework-ApplicationServices>=11; sys_platform == "darwin"
 pyobjc-framework-ScreenCaptureKit>=11; sys_platform == "darwin"

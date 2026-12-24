@@ -1,8 +1,9 @@
 """Freeing Roblox's one-window lock on Windows. A small program stands in for Roblox and the lock gets a
 made-up name, so no real Roblox window is ever touched."""
 import subprocess
-import threading
 import sys
+import threading
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -134,6 +135,93 @@ def test_the_left_button_can_be_the_right_one(monkeypatch):
                                                         GetSystemMetrics=lambda n: int(n == 23)))
     windows.clicked()
     assert asked == [2]
+
+
+class Keyboard:
+    """What Windows answers when it is asked for a key. It also tells whether that one was pressed since the last time."""
+
+    def __init__(self):
+        self.down, self.since = set(), set()
+
+    def press(self, key):
+        """Also what a key does again and again while it is held."""
+        self.down.add(key), self.since.add(key)
+
+    def tap(self, key):
+        self.press(key), self.down.discard(key)
+
+    def GetAsyncKeyState(self, key):
+        since = key in self.since
+        self.since.discard(key)
+        return (-0x8000 if key in self.down else 0) | since
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    """keys.look() is what the app does all the time; it returns what came of it."""
+    keyboard, did = Keyboard(), []
+    monkeypatch.setattr(windows, "u32", keyboard)
+    keyboard.tap(0x70)                                              # from before the app was there
+    listener = windows.Keys({name: lambda name=name: did.append(name) for name in ("f1", "f6", "f7")})
+
+    def look():
+        listener.look()
+        now, did[:] = did[:], []
+        return now
+    keyboard.look = look
+    assert look() == []
+    return keyboard
+
+
+def test_a_quick_press_of_f1_counts(keys):
+    """It is over before the app gets to look: that happens on a busy computer."""
+    keys.tap(0x70)
+    assert keys.look() == ["f1"] and keys.look() == []
+    keys.tap(0x76)
+    assert keys.look() == ["f7"]
+
+
+def test_f1_counts_while_you_walk(keys):
+    keys.press(ord("W")), keys.press(0x10)
+    keys.press(0x70)
+    assert keys.look() == ["f1"]
+
+
+def test_f1_counts_once_until_you_let_go(keys):
+    did = []
+    for _ in range(9):
+        keys.press(0x70)
+        did += keys.look()
+    keys.press(0x70), keys.down.clear()
+    assert did + keys.look() + keys.look() == ["f1"]
+    keys.tap(0x70)
+    assert keys.look() == ["f1"]
+
+
+@pytest.mark.parametrize("other", [0x11, 0x12, 0x5B, 0x5C], ids=["Ctrl", "Alt", "Windows", "Windows on the right"])
+def test_f1_with_ctrl_or_alt_is_for_somebody_else(keys, other):
+    """Alt F1 takes a picture of the screen, for example."""
+    keys.press(other), keys.press(0x70)
+    assert keys.look() == []
+    keys.down.discard(other)                                        # you let go of that one first
+    keys.press(0x70)
+    assert keys.look() == []
+    keys.down.clear(), keys.look()
+    keys.tap(0x70)
+    assert keys.look() == ["f1"]
+
+
+def test_listens_to_the_keys_all_the_time(monkeypatch):
+    keyboard, did = Keyboard(), []
+    monkeypatch.setattr(windows, "u32", keyboard)
+    windows.hotkeys({"f1": lambda: did.append("f1")})
+    for n in (1, 2):
+        time.sleep(0.1)
+        keyboard.tap(0x70)
+        until = time.monotonic() + 5
+        while len(did) < n and time.monotonic() < until:
+            time.sleep(0.01)
+    assert did == ["f1", "f1"]
 
 
 @pytest.mark.parametrize("swapped, right", [(0, [0x2, 0x4]), (1, [0x8, 0x10])], ids=["as usual", "for the left hand"])

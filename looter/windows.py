@@ -7,6 +7,7 @@ keys as scan codes."""
 import ctypes
 import os
 import re
+import threading
 import time
 from ctypes import wintypes as wt
 from dataclasses import dataclass
@@ -323,11 +324,16 @@ _was_down = False
 u32.GetAsyncKeyState.restype = ctypes.c_short
 
 
+def _state(key):
+    """Whether a key or a button is down now, and whether it went down since the last time this was asked."""
+    state = u32.GetAsyncKeyState(key)
+    return bool(state & 0x8000), bool(state & 1)
+
+
 def clicked() -> bool:
     """Whether the main mouse button went down since the last time this was asked."""
     global _was_down
-    state = u32.GetAsyncKeyState(2 if swapped() else 1)
-    down, since = bool(state & 0x8000), bool(state & 1)
+    down, since = _state(2 if swapped() else 1)
     went_down, _was_down = since or down and not _was_down, down
     return went_down
 
@@ -380,11 +386,35 @@ def key(name, down):
 
 # ---------------------------------------------------------------- the app
 
+F_KEYS = {"f1": 0x70, "f6": 0x75, "f7": 0x76}
+WITH = 0x11, 0x12, 0x5B, 0x5C                        # Ctrl, Alt and both Windows keys: with one of them it is another shortcut
+
+
+class Keys:
+    """Notices the F keys, every press once. It asks for each of them, like for your clicks: so a quick press also counts when
+    the computer is busy and this comes late, and it doesn't matter which other keys you hold down to walk."""
+
+    def __init__(self, actions):
+        self.actions = actions
+        self.held = {name: _state(F_KEYS[name])[0] for name in actions}      # what was pressed before this doesn't count
+
+    def look(self):
+        for name, action in self.actions.items():
+            down, since = _state(F_KEYS[name])
+            pressed, self.held[name] = (down or since) and not self.held[name], down
+            if pressed and not any(_state(key)[0] for key in WITH):
+                action()
+
+
 def hotkeys(actions):
     """F keys that work in every program: {"f1": function, ...}."""
-    import keyboard
-    for name, action in actions.items():
-        keyboard.add_hotkey(name, action)
+    keys = Keys(actions)
+
+    def listen():
+        while True:
+            keys.look()
+            time.sleep(0.02)
+    threading.Thread(target=listen, daemon=True).start()
 
 
 def to_allow():
