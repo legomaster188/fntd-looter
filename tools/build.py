@@ -1,6 +1,7 @@
 """Builds what people download, into dist/.
 
   python tools/build.py
+  python tools/build.py older     on a Mac, with Python 3.12: the app for macOS 10.15 (Intel) and 11 (Apple chip)
 
 On Windows that is FNTD-Looter-2-Setup.exe, which installs it (needs Inno Setup 6.7 and Microsoft's C++ build tools). On a Mac
 it is a zip with the app, for the kind of chip that Mac has. Everything is made in a clean Python environment of its own in
@@ -19,7 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD, DIST, NAME = ROOT / "build", ROOT / "dist", "FNTD Looter 2"
 VERSION = re.search(r'"(.+)"', (ROOT / "looter" / "__init__.py").read_text())[1]
 MAC = sys.platform == "darwin"
-OLDEST = "12.0"                                          # macOS, for the Mac app
+OLDER = "older" in sys.argv[1:]                          # made of older parts, for Macs that can't get macOS 12
+OLDEST = "12.0" if not OLDER else "11.0" if platform.machine() == "arm64" else "10.15"            # macOS, for the Mac app
+NEEDS = "tools/older-macs.txt" if OLDER else "requirements.txt"
 ABOUT = """VSVersionInfo(ffi=FixedFileInfo(filevers=({n}, 0), prodvers=({n}, 0)), kids=[
   StringFileInfo([StringTable("040904B0", [StringStruct("FileDescription", "{name}"), StringStruct("ProductName", "{name}"),
     StringStruct("CompanyName", "legomaster188"), StringStruct("Comments", "https://github.com/legomaster188/fntd-looter"),
@@ -38,7 +41,7 @@ def clean_python():
     python = folder / ("bin/python" if MAC else "Scripts/python.exe")
     if not python.exists():
         venv.create(folder, with_pip=True, symlinks=MAC)
-    pip, needs = [python, "-m", "pip", "--disable-pip-version-check", "-q"], ["-r", "requirements.txt", "pyinstaller==6.17.0"]
+    pip, needs = [python, "-m", "pip", "--disable-pip-version-check", "-q"], ["-r", NEEDS, "pyinstaller==6.17.0"]
     if MAC:                                                                # by itself pip takes the ones for this macOS
         wheels = BUILD / "wheels"
         run(*pip, "download", "-d", wheels, "--only-binary=:all:", "--platform",
@@ -74,13 +77,15 @@ def windows(python):
 
 def check_age(bundle):
     """Every part inside says which macOS it needs. None may need a newer one than the app says it does."""
-    limit = tuple(map(int, OLDEST.split(".")))
+    limit, wrong = tuple(map(int, OLDEST.split("."))), []
     for path in bundle.rglob("*"):
         if path.is_file() and not path.is_symlink() and path.read_bytes()[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
             told = subprocess.run(["otool", "-l", path], capture_output=True, text=True).stdout
             for needs in re.findall(r"(?:\bminos|LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version) ([\d.]+)", told):
                 if tuple(map(int, needs.split("."))) > limit:
-                    sys.exit(f"{path.relative_to(bundle)} needs macOS {needs}")
+                    wrong.append(f"{path.relative_to(bundle)} needs macOS {needs}")
+    if wrong:
+        sys.exit("\n".join(wrong))
 
 
 def mac(python):
@@ -93,7 +98,7 @@ def mac(python):
     info.write_bytes(plistlib.dumps(about))
     run("codesign", "--force", "--deep", "--sign", "-", bundle)
     chip = "Apple-chip" if platform.machine() == "arm64" else "Intel"
-    run("ditto", "-c", "-k", "--keepParent", bundle, DIST / f"FNTD-Looter-2-Mac-{chip}.zip")
+    run("ditto", "-c", "-k", "--keepParent", bundle, DIST / f"FNTD-Looter-2-{'Older-' if OLDER else ''}Mac-{chip}.zip")
 
 
 if __name__ == "__main__":

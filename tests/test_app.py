@@ -26,6 +26,12 @@ def test_says_what_the_mac_still_has_to_allow():
     assert "Privacy & Security > Screen Recording and Accessibility" in line and "Terminal" in line
 
 
+@pytest.mark.parametrize("version", ["10.15.7", "11.7.10", "12.7.6"])
+def test_names_the_settings_the_way_an_older_mac_does(version):
+    line = app.allow_line(["Accessibility"], version)
+    assert "System Preferences > Security & Privacy > Privacy > Accessibility" in line and "System Settings" not in line
+
+
 def test_the_mac_app_is_what_has_to_be_allowed_when_it_runs_as_an_app(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     line = app.allow_line(["Accessibility"])

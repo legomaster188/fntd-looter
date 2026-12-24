@@ -1,0 +1,103 @@
+# The app for Macs that can't get macOS 12, made of older parts (tools/older-macs.txt). GitHub has no Mac that old, so it is tried
+# out on newer ones, and the build stops when a part inside needs a newer macOS than it says.
+name: Older Macs
+on:
+  push:
+    branches: [older-macs]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUN: .mac/uv run --no-project --managed-python --python 3.12 --no-build --with-requirements tools/older-macs.txt --with pytest-xdist python
+  APP: unpacked/FNTD Looter 2.app
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]                  # one for each kind of chip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -fsSL https://astral.sh/uv/0.14.0/install.sh | UV_UNMANAGED_INSTALL="$PWD/.mac" sh
+      - run: $RUN tools/build.py older
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ${{ matrix.os }} older app
+          path: dist
+      - run: |
+          ditto -x -k dist/*.zip unpacked
+          codesign --verify --deep --strict "$APP"
+          $RUN tools/mac_check.py "$APP"
+      - if: always()
+        run: $RUN tools/mac_check.py
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ${{ matrix.os }} older check
+          path: |
+            mac-check/*/*.txt
+            mac-check/*/*.png
+
+  tests:                                                # with the older parts, in three pieces side by side
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+        part:
+          - tests/test_accounts.py
+          - tests/test_bot.py tests/test_sides.py
+          - tests --ignore=tests/test_accounts.py --ignore=tests/test_bot.py --ignore=tests/test_sides.py
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -fsSL https://astral.sh/uv/0.14.0/install.sh | UV_UNMANAGED_INSTALL="$PWD/.mac" sh
+      - run: $RUN -m pytest -q -n 4 ${{ matrix.part }}
+
+  parts:                                                # which macOS each part was made for
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: |
+          curl -fsSL https://astral.sh/uv/0.14.0/install.sh | UV_UNMANAGED_INSTALL="$PWD/.mac" sh
+          mkdir -p parts && cd parts
+          UV_PYTHON_INSTALL_DIR="$PWD/uv312" ../.mac/uv python install --no-bin 3.12
+          cp -R "$(python -c 'import sys; print(sys.base_prefix)')" org312
+          for cv in 4.6.0.66 4.7.0.68 4.7.0.72 4.9.0.80; do
+            for mac in macosx_10_16_x86_64 macosx_11_0_arm64; do
+              pip download -q --no-deps --only-binary=:all: --python-version 3.12 --platform $mac -d w opencv-python-headless==$cv && mkdir -p cv-$cv-$mac && unzip -q -o w/opencv*$cv*.whl -d cv-$cv-$mac && rm -rf w
+            done
+          done
+          pip download -q --no-deps --only-binary=:all: --platform macosx_10_13_universal2 --python-version 3.12 -d w pyobjc-core pyobjc-framework-Quartz pyobjc-framework-Cocoa pyobjc-framework-ApplicationServices pyobjc-framework-CoreText
+          for f in w/*.whl; do unzip -q -o "$f" -d pyobjc; done; rm -rf w
+          pip download -q --no-deps --only-binary=:all: --platform macosx_10_9_x86_64 --python-version 3.12 -d w numpy==1.26.4 && unzip -q -o w/*.whl -d numpy; rm -rf w
+          pip download -q --no-deps --only-binary=:all: --platform macosx_10_13_universal2 -d w pyinstaller==6.17.0 && unzip -q -o w/*.whl -d pyinstaller; rm -rf w
+          python - <<'EOF'
+          import collections, re, subprocess
+          from pathlib import Path
+          for part in sorted(Path(".").iterdir()):
+              ages, needs = collections.defaultdict(list), collections.defaultdict(set)
+              for p in part.rglob("*"):
+                  if p.is_file() and not p.is_symlink() and p.read_bytes()[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+                      for arch in ("x86_64", "arm64"):
+                          told = subprocess.run(["otool", "-arch", arch, "-l", str(p)], capture_output=True, text=True).stdout
+                          for age in set(re.findall(r"(?:\bminos|LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version) ([\d.]+)", told)):
+                              ages[arch, age].append(p.name)
+                          kinds = re.findall(r"cmd (LC_LOAD_DYLIB|LC_LOAD_WEAK_DYLIB)\s+cmdsize \d+\s+name (/System/Library/\S+)", told)
+                          for kind, name in kinds:
+                              needs[arch, "weak" if "WEAK" in kind else "always"].add(name.split("/")[-1])
+              print("=====", part)
+              for (arch, age), names in sorted(ages.items()):
+                  print(f"  {arch} macOS {age}: {len(names)} files, such as {sorted(names)[:4]}")
+              for (arch, kind), names in sorted(needs.items()):
+                  print(f"  {arch} {kind}: {' '.join(sorted(names))}")
+          EOF
+          ./org312/bin/python3.12 -c "import tkinter; print('python.org Tk', tkinter.Tcl().eval('info patchlevel'))" || true
+          $(find uv312 -name python3.12 -path "*bin*" | head -1) -c "import tkinter; print('uv Tk', tkinter.Tcl().eval('info patchlevel'))"

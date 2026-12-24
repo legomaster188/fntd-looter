@@ -1,0 +1,8 @@
+# What the app needs on Macs before macOS 12, instead of requirements.txt: the newest versions that still run there.
+# These need Python 3.12. Apple's newer way to take pictures doesn't exist there, so it is left out.
+opencv-python-headless==4.6.0.66
+numpy==1.26.4
+certifi>=2024.8
+pyobjc-framework-Quartz>=11
+pyobjc-framework-ApplicationServices>=11
+quickmachotkey>=2025.7

@@ -3,6 +3,7 @@ spots or the night. This file is the window, a sidebar at the edge of the screen
 and looter/bot.py."""
 import json
 import os
+import platform
 import queue
 import sys
 import threading
@@ -69,11 +70,12 @@ HELP = (
 )
 
 
-def allow_line(missing):
+def allow_line(missing, version=platform.mac_ver()[0]):
     """What to switch on before a Mac lets this see the game and use the mouse."""
     who = NAME if getattr(sys, "frozen", False) else "Terminal"
-    return (f"Allow {who} under System Settings > Privacy & Security > {' and '.join(missing)}, "
-            f"then quit {who} and open this again.")
+    older = version and int(version.split(".")[0]) < 13
+    where = "System Preferences > Security & Privacy > Privacy" if older else "System Settings > Privacy & Security"
+    return f"Allow {who} under {where} > {' and '.join(missing)}, then quit {who} and open this again."
 
 
 # ---------------------------------------------------------------- what the pages say

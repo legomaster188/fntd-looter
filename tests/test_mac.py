@@ -275,6 +275,26 @@ def test_lists_what_still_has_to_be_allowed_and_asks_for_it(mac, monkeypatch):
     assert mac.asked == ["screen", "accessibility"]
 
 
+def test_finds_that_out_before_macos_11_too(mac, monkeypatch):
+    """There is no function to ask. But the titles of other programs' windows are missing when pictures aren't allowed."""
+    looter = mac.load(monkeypatch, before_11=True)
+    assert looter.to_allow() == [] and mac.asked == []
+    mac.screen_ok = False
+    assert looter.to_allow() == ["Screen Recording"] and mac.asked == ["screen"]
+
+
+def test_a_mac_without_the_new_way_to_take_pictures(mac, monkeypatch):
+    """Apple's ScreenCaptureKit isn't there at all before macOS 12.3, and what comes instead of an ImportError depends."""
+    real = __import__
+
+    def missing(name, *args, **more):
+        if name == "ScreenCaptureKit":
+            raise ValueError("dylib /System/Library/Frameworks/ScreenCaptureKit.framework could not be found")
+        return real(name, *args, **more)
+    monkeypatch.setattr("builtins.__import__", missing)
+    assert mac.load(monkeypatch, before_11=True).SCScreenshotManager is None
+
+
 # ---------------------------------------------------------------- all of it together
 
 def test_places_units_in_a_retina_window(mac, monkeypatch):
