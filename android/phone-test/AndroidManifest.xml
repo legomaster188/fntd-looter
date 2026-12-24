@@ -2,8 +2,8 @@
 <!-- No internet permission, on purpose: the pictures only leave the phone when the tester sends them. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="fntd.looter.phonetest"
-    android:versionCode="1"
-    android:versionName="1">
+    android:versionCode="3"
+    android:versionName="3">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36" />
 

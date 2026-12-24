@@ -34,15 +34,17 @@ import java.util.zip.ZipOutputStream;
 /** The pictures and the log. They are in the app's own folder until the tester makes one file of them. */
 final class Store {
     private static final long ROOM = 9_400_000;     // Discord takes files up to 10 MB
-    private static final int WIDE = 1600;           // pictures are made that wide, except for a few
+    private static final int WIDE = 1600;           // pictures are made that wide
+    private static final int WHOLE = 4;             // except for so many: the one at the start and those before the first three taps
     private static final double SAME = 2;           // one that only came with time and is that close to the last one shows nothing new
-    private static final int MOST = 900;            // no more than so many, so that they don't fill the phone
+    private static final int MOST = 900;            // no more than so many of the night, so that they don't fill the phone
     private static Store only;
 
     private final Context app;
     private final File dir, log;
-    private long began = SystemClock.elapsedRealtime();
-    private int number;
+    private volatile long began = SystemClock.elapsedRealtime();
+    private int number, whole;
+    private boolean enough;
     private int[] last;
 
     static synchronized Store of(Context c) {
@@ -65,16 +67,24 @@ final class Store {
         return found;
     }
 
+    /** Nothing to send. A log alone is worth sending too: it says why there are no pictures. */
+    boolean empty() {
+        return log.length() == 0;
+    }
+
     long seconds() {
         return (SystemClock.elapsedRealtime() - began) / 1000;
     }
 
-    synchronized void log(String line) {
+    /** It doesn't wait until a picture is saved: a tap would come too late. */
+    void log(String line) {
         String at = String.format(Locale.ROOT, "%7.1f  ", (SystemClock.elapsedRealtime() - began) / 1000.0);
-        try (OutputStream s = new FileOutputStream(log, true)) {
-            s.write((at + line + "\n").getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            android.util.Log.w("phonetest", line, e);
+        synchronized (log) {
+            try (OutputStream s = new FileOutputStream(log, true)) {
+                s.write((at + line + "\n").getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                android.util.Log.w("phonetest", line, e);
+            }
         }
     }
 
@@ -88,7 +98,7 @@ final class Store {
         DisplayCutout hole = d.getCutout();
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         c.getSystemService(ActivityManager.class).getMemoryInfo(memory);
-        log("==== recording, version 1 of the test");
+        log("==== recording, version 3 of the test");
         log("phone: " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (" + Build.VERSION.SDK_INT + "), "
                 + Build.SUPPORTED_ABIS[0] + ", " + memory.totalMem / 1_000_000 + " MB, " + memory.availMem / 1_000_000 + " MB free");
         log(String.format(Locale.ROOT, "screen: %d x %d, density %d, turned %d, %.0f Hz, hole %s", size.x, size.y,
@@ -104,20 +114,29 @@ final class Store {
         }
     }
 
-    synchronized void save(Bitmap img, String why, boolean full, long ms) {
+    /** Keeps a picture that was asked for at that time and took so many milliseconds. */
+    synchronized void save(Bitmap img, String why, boolean full, long at, long ms) {
+        if (number >= MOST && (why.equals("time") || why.equals("touch"))) {
+            if (!enough) log(MOST + " pictures are enough: from now on only those of the tapping are kept");
+            enough = true;
+            return;
+        }
         int[] small = small(img);
-        if (number >= MOST || why.equals("time") && last != null && apart(small, last) < SAME) return;
+        if (why.equals("time") && last != null && apart(small, last) < SAME) return;
         last = small;
+        if (full && ++whole > WHOLE) full = false;
         int w = img.getWidth(), h = img.getHeight(), wide = Math.max(w, h);
         Bitmap out = full || wide <= WIDE ? img : Bitmap.createScaledBitmap(img, w * WIDE / wide, h * WIDE / wide, true);
-        String name = String.format(Locale.ROOT, "%04d_%05ds_%s.webp", ++number, seconds(), why);
-        try (OutputStream s = new FileOutputStream(new File(dir, name))) {
-            out.compress(Bitmap.CompressFormat.WEBP_LOSSY, full ? 90 : 80, s);
+        String name = String.format(Locale.ROOT, "%04d_%05ds_%s.webp", ++number, (at - began) / 1000, why);
+        File file = new File(dir, name);
+        try (OutputStream s = new FileOutputStream(file)) {
+            if (!out.compress(Bitmap.CompressFormat.WEBP_LOSSY, full ? 90 : 80, s)) throw new IOException("no room?");
         } catch (IOException e) {
+            file.delete();
             log("could not keep " + name + ": " + e);
             return;
         }
-        log(name + "  " + w + " x " + h + ", came after " + ms + " ms, " + img.getColorSpace());
+        log(String.format(Locale.ROOT, "%s  taken at %.1f, %d x %d, came after %d ms, %s", name, (at - began) / 1000.0, w, h, ms, img.getColorSpace()));
     }
 
     /** The picture as 32 x 18 grey values, to see whether two show about the same. */
@@ -134,17 +153,22 @@ final class Store {
         return sum / a.length;
     }
 
-    /** All of it as one file in Downloads. If it gets too big, some of the pictures that only came with time are left out. */
+    /** All of it as one file in Downloads. If it gets too big, some pictures of the night are left out, and the last ones of the tapping. */
     synchronized Uri zip() throws IOException {
-        List<File> tests = new ArrayList<>(), others = new ArrayList<>();
+        List<File> files = new ArrayList<>(), tests = new ArrayList<>(), others = new ArrayList<>();
         long room = ROOM - log.length(), wanted = 0;
         for (File f : pictures()) {
             boolean test = !f.getName().endsWith("_time.webp") && !f.getName().endsWith("_touch.webp");
             (test ? tests : others).add(f);
-            if (test) room -= f.length();
-            else wanted += f.length();
+            if (!test) wanted += f.length();
         }
-        List<File> files = new ArrayList<>(tests);
+        long taps = Math.max(room / 2, room - wanted);      // however often TAP was pressed, the night gets half of the room if it needs that
+        for (File f : tests) {
+            if (f.length() > taps) continue;
+            taps -= f.length();
+            room -= f.length();
+            files.add(f);
+        }
         double share = wanted == 0 ? 1 : Math.max(0, Math.min(1, (double) room / wanted)), due = 0;
         for (File f : others) {
             due += share;
@@ -193,7 +217,8 @@ final class Store {
     synchronized void forget() {
         for (File f : pictures()) f.delete();
         log.delete();
-        number = 0;
+        number = whole = 0;
+        enough = false;
         last = null;
     }
 }

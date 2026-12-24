@@ -25,8 +25,9 @@ public class MainActivity extends Activity {
         int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : light, light);      // or the clock can't be read
         findViewById(R.id.allow).setOnClickListener(v -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        // without the uId Android 13 doesn't show "Allow restricted settings" on that page
         findViewById(R.id.restricted).setOnClickListener(v -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", getPackageName(), null))));
+                Uri.fromParts("package", getPackageName(), null)).putExtra("uId", getApplicationInfo().uid)));
         findViewById(R.id.play).setOnClickListener(v -> play());
         findViewById(R.id.send).setOnClickListener(v -> send());
         findViewById(R.id.forget).setOnClickListener(v -> {
@@ -47,7 +48,7 @@ public class MainActivity extends Activity {
         for (int id : new int[] {R.id.allow, R.id.restricted_text, R.id.restricted}) findViewById(id).setVisibility(on ? View.GONE : View.VISIBLE);
         int n = Store.of(this).pictures().size();
         ((TextView) findViewById(R.id.send_state)).setText(n == 0 ? getString(R.string.send_none) : getString(R.string.send_some, n));
-        findViewById(R.id.send).setEnabled(n > 0);
+        findViewById(R.id.send).setEnabled(!Store.of(this).empty());
         findViewById(R.id.forget).setEnabled(n > 0);
     }
 

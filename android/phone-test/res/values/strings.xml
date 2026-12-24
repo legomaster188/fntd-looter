@@ -3,13 +3,13 @@
     <string name="app">Looter phone test</string>
     <string name="service_about">Takes pictures of Five Nights TD Legacy while you play one night, and tries whether it can tap. It only does that while Roblox is in front, and it can\'t send anything by itself.</string>
 
-    <string name="intro">This isn\'t the macro yet. It takes pictures of Five Nights TD Legacy while you play one night, and tries whether it can tap. With them the macro can be made for phones.\n\nIt only does that while Roblox is in front. The pictures show your name in the game, the chat, and any message that pops up over the game. They stay on this phone until you send them.</string>
+    <string name="intro">This isn\'t the macro yet. It takes pictures of Five Nights TD Legacy while you play one night, and tries whether it can tap. With them the macro can be made for phones.\n\nIt only does that while Roblox is in front. The pictures show your name in the game, the chat, and anything else that is on the screen then, like a message that pops up or a second app beside the game. They stay on this phone until you send them.</string>
 
     <string name="allow_title">1. Allow it</string>
     <string name="allow_text">Switch on \"Looter phone test\" under Accessibility. It is often one page further, in Installed apps or Downloaded apps.</string>
     <string name="allow_button">Open Accessibility</string>
     <string name="allow_done">It is switched on.</string>
-    <string name="restricted_text">Does your phone say that this is a restricted setting? Then open App info, tap the three dots at the top, choose Allow restricted settings and try again.</string>
+    <string name="restricted_text">Does your phone say \"Restricted setting\" or \"App was denied access\"? Then open App info, tap the three dots at the top, choose Allow restricted settings and try again.</string>
     <string name="restricted_button">Open App info</string>
 
     <string name="play_title">2. Play one night</string>
@@ -18,12 +18,12 @@
     <string name="play_missing">Roblox isn\'t installed on this phone.</string>
 
     <string name="tap_title">3. Try the tapping</string>
-    <string name="tap_text">Do this while the night is running:\n\u2022 Drag the yellow ring onto a unit at the bottom of the screen and press TAP.\n\u2022 Drag the ring onto a free place on the floor and press TAP again.\n\u2022 Press SWIPE. The camera should turn.</string>
+    <string name="tap_text">Do this while the night is running:\n\u2022 Drag the yellow ring onto a unit at the bottom of the screen and press TAP.\n\u2022 Drag the ring onto a free place on the floor and press TAP again.\n\u2022 Press SWIPE. The camera should turn.\n\nAfter each press take your hands off the screen until the bar is back. A finger on it stops the tapping.</string>
 
     <string name="send_title">4. Send the file</string>
-    <string name="send_text">Press STOP on the bar when the night is over. Then send the file to the person who gave you this app, and tell them if anything went wrong. After that you can delete this app.</string>
-    <string name="send_none">There are no pictures yet.</string>
-    <string name="send_some">%1$d pictures are ready. The file goes into your Downloads as well.</string>
+    <string name="send_text">Press STOP on the bar when the night is over, and come back to this app. Then send the file to the person who gave you this app, and tell them if anything went wrong. After that you can delete this app.</string>
+    <string name="send_none">There are no pictures yet. If there are none after playing, send the file anyway: it says what went wrong.</string>
+    <string name="send_some">%1$d pictures are ready. The file goes into your Downloads as well, and stays there until you delete it.</string>
     <string name="send_button">Send the file</string>
     <string name="send_failed">The file could not be made: %1$s</string>
     <string name="forget_button">Delete the pictures</string>
