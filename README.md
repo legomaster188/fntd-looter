@@ -70,8 +70,9 @@ In every match it then:
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (**Endless until** in Settings
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,
-also with **Pick it for me** switched off. If others play with you, the run goes on until their units are gone, too. It never
-sells at any other time, and never presses Back To Lobby or Notify Me.
+also with **Pick it for me** switched off. Each account sells its own units and leaves those of others alone. If others play
+with you, the run goes on until their units are gone, too. It never sells at any other time, and never presses Back To Lobby
+or Notify Me.
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it, and the macro waits until you have
 left it alone for 5 seconds. While **Play Again?** is on the screen it only waits 1, because that is gone after 10.

@@ -237,6 +237,18 @@ def test_listens_to_the_keys_all_the_time(monkeypatch):
     assert did == ["f1", "f1"]
 
 
+def test_x_is_a_function_of_its_own(monkeypatch):
+    """The keys it may press at any time are in a list, and X isn't there."""
+    sent = []
+    monkeypatch.setattr(windows, "_send", lambda *items: sent.extend((i.type, i.u.ki.wScan, i.u.ki.dwFlags) for i in items))
+    with pytest.raises(KeyError):
+        windows.key("X", True)
+    assert sent == [] and 0x2D not in windows.SCAN.values()
+    windows.sell(True)
+    windows.sell(False)
+    assert sent == [(1, 0x2D, windows.K_SCAN), (1, 0x2D, windows.K_SCAN | windows.K_UP)]
+
+
 @pytest.mark.parametrize("swapped, right", [(0, [0x2, 0x4]), (1, [0x8, 0x10])], ids=["as usual", "for the left hand"])
 def test_clicks_with_the_main_button(monkeypatch, swapped, right):
     """What is sent is a button of the mouse itself. Where left and right are swapped, the main one is on the right."""

@@ -411,7 +411,7 @@ def _roblox_processes():
 
 # ---------------------------------------------------------------- mouse and keys
 
-# keys the macro may press. X (sell) is deliberately missing.
+# keys the macro may press. X (sell) is deliberately missing: that is sell(), and only Hands.sell() uses it
 SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0x12, "Q": 0x10, "LEFT": 0x4B, "RIGHT": 0x4D}
 
 
@@ -529,6 +529,11 @@ def key(name, down):
     """A key, down or up. KeyError for anything not allowed (X)."""
     how = K_SCAN | (0 if down else K_UP) | (K_ARROW if len(name) > 1 else 0)
     _send(INPUT(1, _U(ki=KEYBDINPUT(0, SCAN[name], how, 0, 0))))
+
+
+def sell(down):
+    """The key X, down or up. It sells the unit whose card is open."""
+    _send(INPUT(1, _U(ki=KEYBDINPUT(0, 0x2D, K_SCAN | (0 if down else K_UP), 0, 0))))
 
 
 # ---------------------------------------------------------------- the app

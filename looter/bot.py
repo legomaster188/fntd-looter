@@ -20,7 +20,9 @@ Match policy (this is how 3,700+ logged nights were won):
   - then the night chosen in the app (picker.py), or the clicks you picked your last one with
   - Endless pays nothing special after wave 150 and only ends by losing: at that wave (you can change it)
     every unit is sold, so the run ends and the next one starts
-Never: a sale at any other time, the X key, Back To Lobby, Notify Me, anything in a shop."""
+  - a click also opens units of other players. Whose it is stands above the card, so those are left alone. A unit counts as sold
+    when it is gone
+Never: a sale at any other time, the X key anywhere else, Back To Lobby, Notify Me, anything in a shop."""
 import itertools
 import math
 import time
@@ -35,7 +37,7 @@ from .config import night_of
 from .inputs import YOURS
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, two_games
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
-                     is_there, no_more, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
+                     is_name, is_there, name_in, no_more, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -116,6 +118,8 @@ NEXT_PRICE = 2.5                        # no upgrade costs more than this many t
 AIMS = tuple((0, -up / REF_H) for up in (0, 28, 48))       # where to click a unit whose body it hasn't seen: its spot, then higher
 #                                         up. How far away from the spot that is, as fractions of the picture
 BODY = 0.5, 0.12, 0.88                  # else in the middle of its body, near its head, which others don't hide, and at its feet
+HALF = 0.8                              # and then the same places turned round, the usual ones, and so many studs to the left and to the
+#                                         right: that may stick out behind another one
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
 MISSED_COOL_MAX_S = 300.0
 BEHIND = 0.08                           # so near in the picture somebody can stand whose click opens another unit instead
@@ -136,8 +140,10 @@ KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no inp
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
 SOLD_S = 1.0                            # how long the card of a sold unit may take to close
+VANISH_S = 0.4                          # it closes at once, also when the game then refuses. A sold unit is gone so much later
 SLIDES = 8                              # so many pictures more for a card that is still on its way to the side of the screen
-SELL_TRIES = 3                          # on one unit that won't sell: it isn't yours
+SELL_TRIES = 3                          # on one unit of its own that won't sell
+SAME = 4                                # pixels: a card above a unit that opens so close to where one was belongs to the same one
 SEARCH_S, SEARCH_MAX_S = 60.0, 480.0    # until it looks for units that weren't sold again, then twice as long each time
 STUCK_S = 180.0
 LATER_S = 300.0                         # before it tries again what didn't work: picking the chosen night, reconnecting, closing a pop-up
@@ -186,6 +192,7 @@ class Unit:
     aims: tuple = AIMS         # where to click it,
     aim: int = 0               # and which of these is next
     misses: int = 0            # times in a row no card opened
+    vain: int = 0              # so much money there was when E did nothing on a card with the name of another player
     most: int = 0              # tries since a card there said MAX, without finding one that doesn't
     sure: bool = False         # nothing else can be opened there
     again_at: float = 0.0
@@ -194,10 +201,18 @@ class Unit:
     def maxed(self):
         return self.level >= MAX_LEVEL
 
-    def aimed(self, i, way):
+    @property
+    def ways(self):
+        """Which ways to aim at it there are. For a unit whose body it hasn't seen some of them would be the same."""
+        return (0, 3, 4) if self.aims == AIMS else (0, 1, 2, 3, 4)
+
+    def aimed(self, i, way, stud):
         """How far away from its spot to click next, or i clicks after that. It turns to the enemies, so it can lean the other way
-        by now (1). And if that wasn't its body (2), where units usually are."""
+        by now (1). And if that wasn't its body (2), where units usually are. Or somebody else's stands in front of it, and only its left
+        (3) or its right half (4) can be seen. stud: how large one is where it stands, as a fraction of the picture's width."""
         right, down = (AIMS if way == 2 else self.aims)[(self.aim + i) % len(AIMS)]
+        if way > 2:
+            right += (HALF if way == 4 else -HALF) * stud
         return -right if way == 1 else right, down
 
     @property
@@ -327,8 +342,11 @@ class Match:
     had: int = 0               # how many were sold before the last time,
     sell_at: float = 0.0       # and when it does so again,
     pause: float = 0.0         # that long after the last time
-    others: list = field(default_factory=list)             # where the Sell buttons are that do nothing
-    tries: int = 0
+    others: list = field(default_factory=list)             # where the cards are that belong to somebody else, or do nothing
+    theirs: int = 0            # so many cards belonged to other players,
+    deaf: int = 0              # and so many units of its own didn't sell
+    told: int = None           # how many were sold when it last said so
+    doubted: set = field(default_factory=set)              # what stood on cards of others that it has tried to sell all the same
     blind: float = None        # since when its money can't be read
     aside: float = 0.0         # how far it has turned because of that,
     aside_at: float = 0.0      # and when it may do so again
@@ -351,6 +369,7 @@ class Bot:
     def __init__(self, win, cfg, log, number=1):
         self.win, self.cfg, self.log, self.number = win, cfg, log, number
         self.name, self.own = f"Account {number}", {}      # its real name once that is known, and what you chose for it
+        self.mine, self.paid = None, Counter()     # what stands on the cards of its own units, once that is proven, and where it has paid
         self.T = Templates()
         self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader()
         self.tints = self.cards = False            # a green preview, or a unit's card, was seen here before: so they can be
@@ -455,6 +474,9 @@ class Bot:
                      + (", one said MAX by mistake" if self.misread else ""))
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   for s in m.slots.values()]
+        if m.to_sell is not None:
+            lines.append(f"selling: {m.sold} sold, {m.theirs} cards of other players, {m.deaf} didn't react, "
+                         f"its own name is {'known' if self.mine else 'not known yet'}")
         lines.append("money " + (", ".join(f"${much:,} after {after:.0f} s" for after, much in m.cash) or "never seen"))
         lines.append("health " + (", ".join(f"{left:.2f} after {after:.0f} s" for after, left in m.hurt[-20:]) or "never lost"))
         lines += [f"{much:.0f} s lost {why}" for why, much in m.waited.items()]
@@ -1328,12 +1350,13 @@ class Bot:
     # ---- the end of an Endless run
     def _sell_points(self):
         """What to click to find every unit: (side, unit, how far from its spot, how long to wait for its card). First the
-        ones placed there, side by side and twice over. Then the floor for those put down by hand: all over it the first time,
+        ones placed there, side by side and several times over. Then the floor for those put down by hand: all over it the first time,
         and after that on one side at a time, with half as many places."""
-        m = self.match
+        m, points = self.match, []
         sides = [m.at] + [s for s in m.sides if s != m.at and any(u.side == s for u in m.units)]
-        points = [(s, u, u.aimed(i, way), CARD_S) for way in (0, 1) for s in sides for i in range(len(AIMS))
-                  for u in m.units if u.side == s]
+        for ways in (0,), (1, 3, 4):
+            for s, way, i in itertools.product(sides, ways, range(len(AIMS))):
+                points += [(s, u, u.aimed(i, way, self._stud(u)), CARD_S) for u in m.units if u.side == s and way in u.ways]
         shifts = ((0.5, 0.5), (0.0, 0.0), (0.5, 0.0), (0.0, 0.5))
         if m.searches:
             sides, shifts = [m.at if m.stuck else (m.searches - 1) % camera.SIDES], shifts[m.searches % 2 * 2:][:2]
@@ -1350,7 +1373,7 @@ class Bot:
         return round(float(right) / CELL), round(float(ahead) / CELL)
 
     def _sell(self, hands, now):
-        """Clicks one place after the other for a moment, and wherever a unit's card opens, the Sell button on it."""
+        """Clicks one place after the other for a moment, and sells the unit wherever a card opens, unless that is somebody else's."""
         m, began, quick = self.match, time.monotonic(), []
         h, w = self.frame.shape[:2]
         while m.to_sell and time.monotonic() - began < HURRY_S:
@@ -1362,47 +1385,166 @@ class Bot:
             if side != m.at or not _in_reach(u) or self._in_the_way(hands, *at):
                 m.to_sell.pop(0)
                 continue
+            if not u.slot and m.told is None and (m.units or m.sold):       # those were all it has placed itself
+                again = m.units and m.theirs + m.deaf  # what stood in front of the ones that are left may be gone by now
+                self._tell_sold("Now it tries those once more" if again else "Now it looks for more all over the floor")
+                if again:
+                    m.to_sell = self._sell_points()
+                    continue
             self._click(hands, *at)
             last = len(m.to_sell) == 1 or time.monotonic() - began >= HURRY_S - QUICK_S
             slow = self.aside or m.searches and not self.cards         # then the next click would close it before it was seen
-            card = self._card(True, CARD_S if last or slow else seconds)[0]
+            seconds = CARD_S if last or slow else seconds
+            card, img = self._card(True, seconds)
             if card is None:
-                quick = [*quick, m.to_sell.pop(0)][-3:]
+                place = m.to_sell.pop(0)
+                quick = [*quick, place][-3:] if seconds < CARD_S else []
                 continue
-            if seconds < CARD_S:                       # it may have opened late, and belong to one of the places before
-                m.to_sell[:1] = [(*point[:3], CARD_S) for point in (*quick, m.to_sell[0])]
-            quick = []
-            self._sell_it(hands, card)
+            letters, sold = owner(img, card), m.sold
+            mine, name = self._whose(letters, bool(m.searches)), name_in(letters)
+            met = not mine and not card.aside and any(math.dist(_place(card), place) < SAME for place in m.others)
+            # some of its own are left after all that. Maybe it is wrong about what it is called, so each other name gets one try
+            doubt = mine is False and m.told is not None and m.units and name not in m.doubted
+            if (mine is False or met) and not doubt:   # that costs one click, and no more
+                m.theirs += not met
+                self._leave(hands, card, met)
+            elif quick:                                # it may have opened late, and belong to one of the places before
+                m.to_sell[:1], quick = [(*point[:3], CARD_S) for point in (*quick, m.to_sell[0])], []
+                hands.key("Q")
+            else:
+                self._sell_it(hands, card, img, mine or None, at)
+                if doubt and m.sold == sold:
+                    m.doubted.add(name)
         if not m.to_sell:
             found, m.others = m.sold - m.had, []
             m.pause = SEARCH_S if found or not m.pause else min(SEARCH_MAX_S, 2 * m.pause)
             m.searches, m.had, m.sell_at = m.searches + 1, m.sold, now + m.pause
-            if found or m.searches == 1:
-                self.log(self.name, f"sold {m.sold} units in this run. If it goes on, units of other players hold it, "
-                                    "and it looks again later")
+            if m.searches == 1 or m.sold != m.told:
+                self._tell_sold("If it goes on, units of other players hold it, and it looks again later")
         self.next_at = now + 0.2
 
-    def _sell_it(self, hands, card):
-        """Sells the unit whose card is open. The place it clicked for that is the next one again, because units stand behind
-        each other, unless the unit there belongs to somebody else. Where Sell is tells which unit that was, but not at the side of
-        the screen: there it is the same place for all of them."""
-        m, (_, u, _, _) = self.match, self.match.to_sell[0]
-        theirs = card.sell is None or not card.aside and any(math.dist(card.sell, at) < 4 for at in m.others)
-        if not theirs:
-            self._click(hands, *card.sell)
-            if self._card(False, SOLD_S)[0] is None:
-                m.sold, m.tries, self.stats["sold"] = m.sold + 1, 0, self.stats["sold"] + 1
-                if u in m.units:                       # no need to look for that one any more
-                    m.units = [other for other in m.units if other is not u]
-                    m.to_sell[1:] = [point for point in m.to_sell[1:] if point[1] is not u]
+    def _tell_sold(self, then):
+        m = self.match
+        m.told = m.sold
+        self.log(self.name, f"sold {m.sold} units in this run, {len(m.units)} of those it has placed are left. {m.theirs} cards belonged "
+                            f"to other players, {m.deaf} didn't react. {then}")
+
+    def _sell_it(self, hands, card, img, mine, at):
+        """Sells the unit whose card is open. The card closes at once, also when the game then refuses, so that proves nothing: the unit
+        is gone when a click there doesn't open the same card again. mine: whether it surely is its own."""
+        m, u = self.match, self.match.to_sell[0][1]
+        for _ in range(SELL_TRIES if mine else 1):
+            closed = self._closes(hands, card)
+            if not closed:
+                break
+            time.sleep(VANISH_S)
+            again = self._opens_again(hands, card, img, mine, at)
+            if not again:
+                name = self.mine or self.name
+                self._is_own(owner(img, card))
+                self._sold(at)
+                if (self.mine or self.name) != name:   # so what is left of its own may have seemed to be somebody else's
+                    m.to_sell = self._sell_points()
+                elif again is None:                    # else the place is the next one again, because units stand behind each other
+                    m.to_sell.pop(0)
                 return
-            m.tries += 1
+        m.theirs, m.deaf = m.theirs + (closed and not mine), m.deaf + (not closed or bool(mine))
+        self._leave(hands, card, mine)
+        if mine:                                       # it isn't sold with a click somewhere else on it either
+            m.to_sell = [point for point in m.to_sell if point[1] is not u]
+
+    def _closes(self, hands, card):
+        """Asks the game to sell the unit with this card, which closes it. Whether it did."""
+        if hands.sell(lambda: self._is_open(card)) and self._card(False)[0] is None:
+            return True
+        if card.sell and self._is_open(card):          # that key did nothing, but maybe a click on the button does
+            self._click(hands, *card.sell)
+            return self._card(False, SOLD_S)[0] is None
+        return False
+
+    def _is_open(self, card):
+        """Whether that card is still there."""
+        img = system.grab(self.win)
+        now = unit_card(img) if img is not None else None
+        return now is not None and math.dist(_place(now), _place(card)) < SAME
+
+    def _leave(self, hands, card, known):
+        """Closes the card of a unit that can't be sold, and goes on with the next place. known: there is no need to remember that one."""
+        m = self.match
+        if not known and not card.aside:
+            m.others.append(_place(card))
+        m.to_sell.pop(0)
         hands.key("Q")
-        if theirs or m.tries >= SELL_TRIES:
-            if card.sell and not theirs and not card.aside:
-                m.others.append(card.sell)
-            m.to_sell.pop(0)
-            m.tries = 0
+        if card.aside:
+            self._card(False)                          # the next click has to reach the map
+
+    def _opens_again(self, hands, card, img, mine, at):
+        """Whether a click there opens that card once more: True, False if it is the one of another unit now, or None if there is none. If
+        it may be somebody else's, it clicks twice, because units turn, and a click can go past one that is still there."""
+        for _ in range(1 if mine else 2):
+            self._click(hands, *at)
+            other, now = self._card(True)
+            if other is not None and not self._is_another(other, now, card, img, mine, at):
+                return True
+            if other is not None:
+                hands.key("Q")
+                self._card(False)
+        return None if other is None else False
+
+    def _is_another(self, card, img, was, before, mine, at):
+        """Whether this card belongs to another unit than the one before it. Above a unit its place tells. At the side of the screen it is
+        the same one for all of them, but there what stands on it does. Only two of its own that stand there can be alike in that, too."""
+        if not card.aside or not was.aside:
+            return math.dist(_place(card), _place(was)) >= SAME
+        return not same_card(before, img, card) or mine and (len(self._there(at)) > 1 or self._whose(owner(img, card)) is False)
+
+    def _stud(self, u):
+        """How large a stud is where that unit stands, as a fraction of the picture's width."""
+        h, w = self.frame.shape[:2]
+        return float(self.match.eye.stud(u.fy)) * h / w
+
+    def _there(self, at):
+        """The units it has placed that a click there can open, the nearest one first."""
+        h, w = self.frame.shape[:2]
+        x, y = at[0] / w, at[1] / h
+        stud = self.match.eye.stud(y)
+        there = [u for u in self.match.units if u.side == self.match.at and abs(u.fx - x) * w / h < WIDE * stud and
+                 -2 < (u.fy - y) / stud < TALL]
+        return sorted(there, key=lambda u: math.hypot(u.fx - x, u.fy - y))
+
+    def _sold(self, at):
+        """The unit there is gone, so there is no need to look for it any more. If that was already so, this was another one that stood in
+        front of it or behind it."""
+        m, u = self.match, self.match.to_sell[0][1]
+        m.sold, self.stats["sold"] = m.sold + 1, self.stats["sold"] + 1
+        if any(u is other for other in m.units):
+            m.to_sell[1:] = [point for point in m.to_sell[1:] if point[1] is not u]
+        else:
+            u = next(iter(self._there(at)), None)
+        m.units = [other for other in m.units if other is not u]
+
+    def _whose(self, letters, sure=True):
+        """Whose unit a card belongs to, by what owner() has read there: True if it is its own, False if it is somebody else's, None if
+        it can't tell. The name in Roblox's log might be wrong. So as long as nothing has proven it, it can't tell either if it has to be
+        sure."""
+        mine = is_name(letters, self.mine or self.name)
+        return None if mine is False and sure and not self.mine else mine
+
+    def _is_own(self, letters):
+        """The money went down for E on a card with that name, or its unit is gone after X, so it is its own. Another name than the one in
+        the log has to be there twice. When it isn't the one that seemed to be proven, one of them was read wrong, and it begins anew."""
+        if self._whose(letters) is False:
+            self.mine = None
+            self.paid.clear()
+            self.say_once("name", "one of its units seemed to belong to another player, so it learns again what stands on its cards")
+        name = self.mine or self.name
+        known, new = is_name(letters, name), name_in(letters)
+        if known:
+            self.mine = name
+        elif new and (known is False or " " in name):  # it is still called Account 1, say
+            self.paid[new] += 1
+            if self.paid[new] > 1:
+                self.mine = new
 
     def _read_card(self, img):
         """The open card of a unit, or None. What is written on it doesn't count any more once that was wrong."""
@@ -1719,7 +1861,7 @@ class Bot:
         level for as long as the card tells what that costs and there is enough for it."""
         self.match.turn = "place"
         h, w = self.frame.shape[:2]
-        aimed = u.aimed(0, 2 if u.most >= len(AIMS) else u.misses // len(AIMS) % 3)
+        aimed = u.aimed(0, 2 if u.most >= len(AIMS) else u.ways[u.misses // len(AIMS) % len(u.ways)], self._stud(u))
         at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
         if self._in_the_way(hands, *at):
             u.again_at = now + MISSED_COOL_S             # the others don't wait for that
@@ -1728,7 +1870,9 @@ class Bot:
         card, img = self._card(True)
         fresh = self.money.read(img) if img is not None else None
         money, cost, ups = money if fresh is None else fresh, 0, 0
-        more = not (u.most if card is None else card.most and u.most or card.price > money)
+        letters = owner(img, card) if card is not None else None
+        theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
+        more = not (u.most if card is None else card.most and u.most or card.price > money) and not (theirs and money < 2 * u.vain)
         while more:
             hands.key("E")                               # at first also without a card: it may have come up late, or not be readable,
             cost = self._paid(money, 0.6)                # and once when it says MAX: that may be read wrong
@@ -1736,8 +1880,11 @@ class Bot:
                 self.misread = True
                 self.log(self.name, "a unit's card said MAX, but it could go up, so from now on it doesn't go by the cards")
             if cost:
+                self._is_own(letters)
                 card, money = self._went_up(u, cost)
-                ups += 1
+                letters, theirs, ups = None, False, ups + 1
+            elif theirs:
+                u.vain = money
             more = (cost and card is not None and card.price and money is not None
                     and u.next_cost <= self._spare(money, time.monotonic()))
         hands.key("Q")
@@ -1746,7 +1893,7 @@ class Bot:
         self.next_at = now + 0.4
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return
-        other = card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0           # its own can't be so dear
+        other = theirs or card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0      # its own can't be so dear
         if card is not None and money < 10 * card.price and not other:
             u.needs = card.price if money < card.price else min(10 * card.price, round(money * MORE_MONEY))
             u.most = 0
@@ -1754,14 +1901,16 @@ class Bot:
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
             if u.most == len(AIMS) * (1 if u.aims == AIMS else 2):       # the usual places, too
                 self._levels_went_there(u, h / w)
-        elif money < u.last_cost * NEXT_PRICE and (card or not self.cards):
+        elif not theirs and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
             u.needs = round(money * MORE_MONEY)          # may just be too dear yet
         else:                                            # there is enough or no card, so the click missed or opened another one
             u.aim = (u.aim + 1) % len(AIMS)
             u.misses += 1
-            if u.misses % len(AIMS) == 0:
-                u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** (u.misses // len(AIMS) - 1))
-                self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units, trying it again later")
+            if u.misses % len(AIMS) == 0:                # with somebody else's in front of it, it tries all the other places first
+                rounds = u.misses // len(AIMS) - (len(u.ways) if theirs else 1)
+                u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** max(0, rounds))
+                why = ", one of another player is in front of it" if theirs else ""
+                self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.
@@ -1774,7 +1923,7 @@ class Bot:
 
     def _went_up(self, u, cost):
         """Notes the new level of a unit. What its card says now, and the money that is left."""
-        u.last_cost, u.level, u.needs, u.misses, u.most = cost, u.level + 1, 0, 0, 0
+        u.last_cost, u.level, u.needs, u.misses, u.vain, u.most = cost, u.level + 1, 0, 0, 0, 0
         self.match.spent += cost
         self.stats["upgrades"] += 1
         self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
@@ -1818,6 +1967,21 @@ def has_turned(before, after):
     """Whether these are two directions. Where there is hardly anything to be seen, the pictures as a whole have to tell."""
     angle = camera.Change(camera.small(before), camera.small(after)).angle
     return bool(angle) if angle is not None else same_map(map_signature(before), map_signature(after)) >= 2
+
+
+def same_card(before, after, card):
+    """Whether the same stands on a card at the side of the screen as before: its unit, level, damage and range. That looks exactly the
+    same every time, but it may have been a pixel away from its place yet."""
+    upgrade, _, sell, y, w, h = card.buttons
+    x0, y0, x1, y1 = max(1, round(upgrade)), max(1, round(y - 3.8 * h)), round(sell + w), round(y + h)
+    now = after[y0:y1, x0:x1].astype(np.int16)
+    was = (before[y0 + down:y1 + down, x0 + right:x1 + right] for down, right in itertools.product((0, -1, 1), repeat=2))
+    return any(img.shape == now.shape and (np.abs(now - img).max(axis=2) > 60).mean() < 0.0002 for img in was)
+
+
+def _place(card):
+    """Where a card is. Its Sell button can be out of the picture."""
+    return card.sell or card.buttons[:4:3]
 
 
 def _aims(body, x, y, w, h):

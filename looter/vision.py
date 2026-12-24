@@ -7,7 +7,7 @@ a text or an icon keeps its proportions and gets as big as one side allows: at 8
 import functools
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -804,6 +804,7 @@ class Card:
     most: bool                 # MAX: there are no more upgrades for this unit
     price: int                 # the next one costs at least that much, going by how many digits it has. 0 if that can't be told
     aside: bool = False        # it is at the side of the screen, not above the unit: a setting of the game
+    buttons: tuple = field(default=(), compare=False)      # where the three begin on the left, and their top, width and height
 
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
@@ -856,14 +857,14 @@ def unit_card(img):
         like, sell = _beside(red, x, y, w, h, 1)
         if like >= FRAMED:
             also, upgrade = _beside(green, x, y, w, h, -1)
-            found.append((min(like, also), upgrade, sell, y, w, h))
+            found.append((min(like, also), upgrade, sell, y, w, h, x))
     if max(found, default=(0,))[0] < FRAMED:
         return None
-    _, upgrade, sell, y, w, h = max(found)
-    aside = w < SQUARE * h
+    _, upgrade, sell, y, w, h, x = max(found)
+    aside, buttons = w < SQUARE * h, (upgrade, x, sell, y, w, h)
     most, digits = (_says_aside if aside else _says)(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside)
+    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside, buttons)
 
 
 def _lit(button):
@@ -902,6 +903,126 @@ def _says_aside(button):
         return False, max(1, round((wide * 14.2 / (words[-1][0] - words[0][0]) + 1) / 8))
     letters = round((wide * 7 / len(line) + 1) / 8)
     return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else 0
+
+
+# ---------------------------------------------------------------- whose unit it is
+
+# What the name of an account is made of. These letters of the game's font, and then ":", "@" and a space, have 8 rows of 8 dots each
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+DOTS = np.unpackbits(np.frombuffer(bytes.fromhex(
+    "386cc6c6fec6c600fcc6c6fcc6c6fc003c66c0c0c0663c00f8ccc6c6c6ccf800fec0c0fcc0c0fe00fec0c0fcc0c0c0003e60c0cec6663e00"
+    "c6c6c6fec6c6c6007e18181818187e000606060606c67c00c6ccd8f0f8dcce006060606060607e00c6eefefed6c6c600c6e6f6fedecec600"
+    "7cc6c6c6c6c67c00fcc6c6c6fcc0c0007cc6c6c6decc7a00fcc6c6cef8dcce0078ccc07c06c67c007e18181818181800c6c6c6c6c6c67c00"
+    "c6c6c6ee7c381000c6c6d6fefeeec600c6ee7c387ceec6006666663c18181800fe0e1c3870e0fe0000007c067ec67e00c0c0fcc6c6c67c00"
+    "00007ec0c0c07e0006067ec6c6c67e0000007cc6fec07c000e187e181818180000007ec6c67e067cc0c0fcc6c6c6c6001800381818187e00"
+    "0c001c0c0c0c0c78c0c0cefcf8dcce003818181818187e000000fcb6b6b6b6000000fcc6c6c6c60000007cc6c6c67c000000fcc6c6fcc0c0"
+    "00007ec6c67e060600006e706060600000007cc07c06fc0018187e18181818000000c6c6c6c67e0000006666663c18000000b6b6b6b67e00"
+    "0000c6fe38fec6000000c6c6c67e067c0000fe1c3870fe00384cc6c6c66438001838181818187e007cc60e3c78e0fe007e0c183c06c67c00"
+    "1c3c6cccfe0c0c00fcc0fc0606c67c003c60c0fcc6c67c00fec60c183030300078c4e4789e867c007cc6c67e060c780000000000000000fe"
+    "00303000303000007c82baaabe807c000000000000000000"), np.uint8)).reshape(-1, 8, 8).astype(np.float32)
+OWNER = np.hstack([DOTS[(LETTERS + ":@ ").index(letter)] for letter in "Owner: @"])
+HALF, ROOM = 14, 5                      # so many letters that line has at most on each side of its middle: a name has 3 to 20. And it can
+#                                         be so many dots higher or lower than it should be
+NARROW = 5.0                            # pixels: narrower letters can't be read
+HIDES = (0.29, 0, 0.71, 0.22), (0.4, 0, 0.6, 0.27)         # the wave, the base's health and the money are in front of it
+GONE = -4000.0                          # what is out of the picture, or behind those. The rest is 0 to 255
+CLEAR, UNLIKE, ANOTHER = 0.75, 0.25, 0.4      # a letter can be read if it looks that much like one of the font. Two of them that look so
+#                                         much less like the ones of a name, or one that does even less, make it another name
+
+
+def owner(img, card):
+    """Whose unit an open card belongs to. "Owner: @name" stands above the card, in white with a dark edge. Returns how much each letter
+    of the name looks like each of LETTERS, 0 to 1, or None if that line can't be read. The larger the card, the larger it is, but at the
+    side of the screen it also has to fit in there."""
+    if not card.buttons:
+        return None
+    upgrade, middle, sell, y, w, h = card.buttons
+    high, wide = img.shape[:2]
+    between = sell - middle if upgrade < 0 else middle - upgrade if sell + w > wide else (sell - upgrade) / 2    # one can be cut off
+    x, size = middle + w / 2, between / 8 if not card.aside else 0.36 * w
+    y += h / 2 - (12.95 * size if not card.aside else 5.36 * h)
+    if size < NARROW:
+        return None
+    x0, x1, y0, y1 = (max(0, round(v)) for v in (x - (HALF + 1) * size, x + (HALF + 1) * size, y - 2 * size, y + 2 * size))
+    light = img[y0:y1, x0:x1].min(axis=2).astype(np.float32) if y1 > y0 else np.zeros((0, 0), np.float32)
+    if min(light.shape) < size:
+        return None
+    for a, b, c, d in HIDES:
+        light[max(0, round(b * high) - y0):max(0, round(d * high) - y0), max(0, round(a * wide) - x0):max(0, round(c * wide) - x0)] = GONE
+    if card.aside:
+        size = max(size * np.geomspace(0.35, 1, 36), key=lambda size: _owner_line(light, x - x0, y - y0, size)[0])
+    lines = [_owner_line(light, x - x0, y - y0 + down * size / 8, size * more)          # between two dots nothing is white
+             for more in (0.985, 0.9925, 1, 1.0075, 1.015) for down in (0, 0.5)]
+    names = [_letters(*line[1:]) for line in lines if line[0] >= 0.45 and line[-1] >= NARROW]
+    return max((name for name in names if name is not None), key=lambda name: name.max(axis=1).mean(), default=None)
+
+
+def _soft(dots, size):
+    """Dots as they look in letters that are so many pixels wide."""
+    return cv2.GaussianBlur(dots, (0, 0), 0.35 * 8 / size) if size < 12 else dots
+
+
+def _owner_line(light, x, y, size):
+    """That line, taken apart into dots: 8 of them are as wide as a letter, that is `size` pixels. (how much it looks like it begins
+    with "Owner: @", the dots, the column and the row where the name begins, size). The middle of it is about at (x, y)."""
+    dot, wide, high = size / 8, 16 * HALF, 8 + 2 * ROOM
+    several = max(1, round(dot))
+    way = np.array([[dot, 0, x - (wide / 2 - 1) * dot - 0.5], [0, dot, y - (high - 1) / 2 * dot - 0.5]])
+    dots = cv2.warpAffine(cv2.blur(light, (several, several), borderType=cv2.BORDER_REPLICATE), way, (wide, high),
+                          flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=GONE)
+    likes = cv2.matchTemplate(np.maximum(dots, 0)[:, :8 * (HALF + 3)], _soft(np.pad(OWNER, 1), size), cv2.TM_CCOEFF_NORMED)
+    _, like, _, (column, row) = cv2.minMaxLoc(likes)
+    return like, dots, column + 1 + OWNER.shape[1], row + 1, size
+
+
+@functools.lru_cache(100)
+def _font(size):
+    """The letters a name can have, each as one row of numbers with a length of 1."""
+    font = np.stack([_soft(np.pad(dots, 1), size)[1:-1, 1:-1] for dots in DOTS[:len(LETTERS)]]).reshape(len(LETTERS), -1)
+    font -= font.mean(axis=1, keepdims=True)
+    return font / np.linalg.norm(font, axis=1, keepdims=True)
+
+
+def _letters(dots, column, row, size):
+    """How much each letter of the name looks like each of the font. How many there are, tells the place where it begins, because
+    the line has its middle where the card has it. None if that is between two numbers, or if there is one more letter after that."""
+    many = 2 * (8 * HALF - column) / 8 + 8
+    if abs(many - round(many)) > 0.3 or not 3 <= round(many) <= 20:
+        return None
+    many, dots = round(many) + 1, np.pad(dots, ((0, 0), (0, 24)))
+    slack = [(up, left) for up in (-1, 0, 1) for left in (-1, 0, 1)]       # it can be a dot beside its place
+    each = np.stack([[dots[row + up:row + up + 8, at + left:at + left + 8] for up, left in slack]
+                     for at in range(column, column + 8 * many, 8)]).reshape(many, len(slack), 64)
+    there = np.sort(each[:, len(slack) // 2], axis=1)
+    white = (there[:, 0] >= 0) & (there[:, -6:].mean(axis=1) >= 170) & (there[:, -6:].mean(axis=1) - there[:, :12].mean(axis=1) >= 100)
+    each -= each.mean(axis=2, keepdims=True)
+    each /= np.maximum(1e-3, np.linalg.norm(each, axis=2, keepdims=True))
+    likes = (each @ _font(round(2 * min(size, 12)) / 2).T).max(axis=1) * white[:, None]
+    return likes[:-1] if likes[-1].max() < CLEAR else None
+
+
+def is_name(letters, name):
+    """Whether what owner() has read is that name: True, False, or None if it can't tell. Some letters look nearly the same, like l and
+    1, and names can differ in a single one, so all of it has to be there for a yes, and a letter has to be clearly another one for a no.
+    That there are more or fewer letters is no reason for one: how many there are is only reckoned from where the line begins."""
+    if letters is None or not name or not set(name) <= set(LETTERS):
+        return None
+    many = min(len(name), len(letters))
+    best = letters[:many].max(axis=1)
+    less, clear = best - letters[range(many), [LETTERS.index(letter) for letter in name[:many]]], best >= CLEAR
+    if clear.mean() < 0.6:
+        return None                                    # it could be anything
+    if (less[clear] > UNLIKE).sum() > 1 or (less[clear] > ANOTHER).any():
+        return False
+    return True if len(name) == len(letters) and best.min() >= 0.65 and less.max() <= 0.1 else None
+
+
+def name_in(letters):
+    """The name that owner() has read, or None if one of its letters isn't clear, or could just as well be another one."""
+    if letters is not None:
+        second, best = np.sort(letters, axis=1)[:, -2:].T
+        if best.min() >= CLEAR and (best - second).min() >= 0.04:
+            return "".join(LETTERS[i] for i in letters.argmax(axis=1))
 
 
 # ---------------------------------------------------------------- the enemy path, learned from motion

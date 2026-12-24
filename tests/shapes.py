@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from looter import vision
 from looter.vision import DIGITS, DOLLAR
 
 SCREENS = Path(__file__).parent / "screens"
@@ -359,3 +360,34 @@ def side_card(w, h, price="$ 2200", left=False, many=None):
             part[:] = np.maximum(part, (letters[..., None] * colour).astype(np.uint8))
     x0, y0 = (round(0.008 * w) if left else w - wide - round(0.008 * w)), round(0.275 * h)
     return out, (x0, y0), (x0 + round(0.671 * wide) + bw // 2, y0 + top + bh // 2)
+
+
+def owner(img, name, x, y, size):
+    """Writes whose unit it is above its card, with the middle of that line at (x, y): in white with a dark edge, `size` pixels a letter."""
+    dots = np.hstack([vision.DOTS[(vision.LETTERS + ":@ ").index(letter)] for letter in f"Owner: @{name}"])
+    edge, shape = max(1, round(size / 12)), (round(size * dots.shape[1] / 8), round(size))
+    white = np.pad(cv2.resize(np.kron(dots, np.ones((8, 8), np.float32)), shape, interpolation=cv2.INTER_AREA), edge + 1)
+    dark = cv2.dilate(white, np.ones((2 * edge + 1, 2 * edge + 1), np.uint8))
+    x0, y0 = round(x - white.shape[1] / 2), round(y - white.shape[0] / 2)
+    place = img[max(0, y0):max(0, y0 + white.shape[0]), max(0, x0):max(0, x0 + white.shape[1])]
+    white, dark = (part[max(0, -y0):, max(0, -x0):][:place.shape[0], :place.shape[1], None] for part in (white, dark))
+    place[:] = (place * (1 - dark) + 255 * white).astype(np.uint8)
+
+
+def owned_above(img, name, card, x, y, size=1):
+    """Puts a card on a picture as it is above a unit, with its owner above it: in the middle over the blue button, and all of it grows
+    with the card."""
+    card = cv2.resize(card, None, fx=size, fy=size, interpolation=cv2.INTER_CUBIC if size > 1 else cv2.INTER_AREA)
+    h, w = card.shape[:2]
+    part = img[max(0, y):max(0, y + h), max(0, x):max(0, x + w)]
+    part[:] = card[max(0, -y):, max(0, -x):][:part.shape[0], :part.shape[1]]
+    owner(img, name, x + 0.483 * w, y - 0.13 * h, 0.0351 * w)
+
+
+def owned(img, name, price="$ 2200", left=False):
+    """Puts side_card() on a picture, with its owner above it. That line is as large as it can be there: hardly wider than the card."""
+    card, (x, y), sell = side_card(*img.shape[1::-1], price, left)
+    img[y:y + card.shape[0], x:x + card.shape[1]] = card
+    bw, bh = 0.275 * card.shape[1], 0.171 * card.shape[0]
+    owner(img, name, sell[0] - 0.3085 * card.shape[1], sell[1] - 5.36 * bh, min(0.41 * bh, 3.78 * bw / len(f"Owner: @{name}")))
+    return card, (x, y), sell

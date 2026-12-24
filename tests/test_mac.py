@@ -253,6 +253,13 @@ def test_only_the_same_keys_as_on_windows_and_never_x(mac, monkeypatch):
     assert mac.posted == []
 
 
+def test_x_is_a_function_of_its_own(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    looter.sell(True)
+    looter.sell(False)
+    assert mac.posted == [{"key": 7, "down": True, "flags": 0}, {"key": 7, "down": False, "flags": 0}]
+
+
 def test_f_keys_run_their_action(mac, monkeypatch):
     class Runner:
         done = []

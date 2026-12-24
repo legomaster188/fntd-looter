@@ -1,4 +1,5 @@
 """Screen classification on real frames, and the match logic against a fake window and fake hands."""
+import ast
 import sys
 import time
 from dataclasses import replace
@@ -99,6 +100,13 @@ class FakeHands:
         self.events.append(("key", k))
         self.world.held = hold
         self.world.on_key(k)
+
+    def sell(self, is_open):
+        """X. Without a card nothing may press it."""
+        if is_open():
+            self.events.append(("key", "X"))
+            self.world.on_key("X")
+            return True
 
 
 class World:
@@ -581,6 +589,73 @@ def test_a_unit_behind_one_of_another_player_is_upgraded_as_well(monkeypatch):
     assert world.levels == [1, 4] and bot.match.units[0].maxed, (world.levels, bot.match.units)
 
 
+class Owned(Placed):
+    """The cards are at the side of the screen, and above them stands whose unit it is. The last one belongs to somebody else, and stands
+    in front of the others: E does nothing on its card."""
+
+    def __init__(self, money, bodies):
+        super().__init__(money, bodies)
+        self.pictures, self.wasted, self.theirs = {}, 0, len(bodies) - 1
+
+    def on_click(self):
+        super().on_click()
+        x, y = self.bodies[self.theirs]
+        if abs(self.cursor[0] - x) < 14 and abs(self.cursor[1] - y) < 30:
+            self.open = self.theirs
+
+    def on_key(self, k):
+        if k == "E" and self.open == self.theirs:
+            self.wasted += 1
+        else:
+            super().on_key(k)
+
+    def frame(self):
+        if self.open is None:
+            return self.base.copy()
+        what = self.open == self.theirs, self.levels[self.open]
+        if what not in self.pictures:
+            img = self.pictures[what] = self.base.copy()
+            shapes.owned(img, "SomebodyElse" if what[0] else "TestFox_12", "MAX" if what[1] == 4 else f"$ {self.COSTS[what[1] - 1]}")
+        return self.pictures[what]
+
+
+@pytest.mark.parametrize("name", ["TestFox_12", "Account 1", "OtherFox_7"], ids=["known", "unknown", "wrong in the log"])
+def test_a_unit_beside_one_of_another_player_is_upgraded_as_well(monkeypatch, name):
+    """On a card with another name E is only pressed once. Two units that it has paid for tell what its own name is, if the log doesn't."""
+    places = [(0.3, 0.4), (0.45, 0.4), (0.75, 0.4), (0.76, 0.4)]
+    world, bot, hands = _upgrade_run(monkeypatch, [(384, 288), (576, 288), (944, 288), (971, 288)], plays=0, world=Owned, places=places)
+    said, bot.name, bot.log = [], name, lambda who, text: said.append(text)
+    del bot.match.units[-1]
+    for i in range(150):
+        bot.frame = world.frame()
+        turn(bot, hands, 2.0 * i)
+    assert world.levels == [4, 4, 4, 1] and world.wasted == 1 and bot.mine == "TestFox_12"
+    assert any("can't open one of the slot 1 units" in line for line in said) and len([e for e in hands.events if e[0] == "click"]) <= 24
+    world.open = 3                                       # and it knows from now on whose that one is
+    assert bot._whose(B.owner(world.frame(), B.unit_card(world.frame()))) is False
+
+
+@pytest.mark.parametrize("always", [False, True], ids=["until it learns that name", "whatever it learns"])
+def test_a_name_that_is_read_wrong_does_not_stop_the_upgrades(monkeypatch, always):
+    """All of its own cards seem to belong to somebody else. In one version a price was taken for MAX on every card, and a match was
+    lost with $42,000 left and all units at level 1."""
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    shapes.owned(img, "SomebodyElse")
+    letters, said = B.owner(img, B.unit_card(img)), []
+    monkeypatch.setattr(B, "owner", lambda img, card: letters)
+    if always:
+        monkeypatch.setattr(B, "is_name", lambda letters, name: letters is not None and False)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288), (1152, 288)], plays=0, world=AtTheSide, money=1300)
+    bot.name = bot.mine = "TestFox_12"
+    bot.log = lambda who, text: said.append(text)
+    for i in range(250):
+        world.money += 150
+        bot.frame = world.frame()
+        turn(bot, hands, 2.0 * i)
+    assert world.levels == [4, 4, 4] and bot.stats["upgrades"] == 9 and all(u.maxed for u in bot.match.units)
+    assert len([line for line in said if "seemed to belong to another player" in line]) == 1
+
+
 class Close(Carded):
     """Two units, and one of them hides the other one up to its head."""
     near = 0
@@ -883,19 +958,24 @@ def test_a_unit_that_has_turned_round_leans_the_other_way(sim):
     beside = [round(at[0] / w - 0.5, 2) for what, at in hands.events if what == "click"]
     assert beside == [.02, .03, .01, -.02, -.03, -.01] and unit.misses == 6
     bot.match.units = [unit]
-    assert [round(right, 2) for _, u, (right, _), _ in bot._sell_points() if u is unit] == beside       # it sells like that, too
+    sells = [round(right, 2) for _, u, (right, _), _ in bot._sell_points() if u is unit]
+    assert sells[:6] == beside and len(sells) == 12                  # it sells like that, too, and then tries its left and right half
 
 
 def test_a_unit_that_is_not_where_it_was_seen_is_clicked_where_units_usually_are(sim):
-    """Something else green can have been taken for its body. It would never have been upgraded then."""
+    """Something else green can have been taken for its body. It would never have been upgraded then. After that it clicks its left and
+    its right half: somebody else's unit may stand in front of it."""
     bot, world, hands = sim
     world.on_click = lambda: None                        # no card opens
     h, w = bot.frame.shape[:2]
     unit = B.Unit(0.5, 0.5, "1", last_cost=100, aims=((.02, -.1), (.03, -.15), (.01, -.02)))
-    for now in range(0, 1200, 100):
+    for now in range(0, 1800, 100):
         bot._upgrade(hands, unit, 1000, float(now))
     clicks = [(at[0] - w // 2, at[1] - h // 2) for what, at in hands.events if what == "click"]
-    assert clicks[6:9] == [(0, 0), (0, -28), (0, -48)] and clicks[9:] == clicks[:3] and clicks[0][0] == 25
+    assert clicks[6:9] == [(0, 0), (0, -28), (0, -48)] and clicks[15:] == clicks[:3] and clicks[0][0] == 25
+    for halves, way in (clicks[9:12], -1), (clicks[12:15], 1):
+        assert [y for _, y in halves] == [y for _, y in clicks[:3]]
+        assert all(8 <= way * (x - was) <= 24 for (x, _), (was, _) in zip(halves, clicks))
 
 
 def test_an_endless_run_is_counted_with_its_wave(watch):
@@ -931,43 +1011,65 @@ def test_who_picks_the_night(watch, night, words):
 # ---------------------------------------------------------------- Endless: sell everything at wave 150, then play again
 
 class EndlessWorld(World):
-    """Units with their real card: it opens above the unit you click, and its Sell button sells the unit if it's yours."""
+    """Units with their real card: it opens above the unit you click. Its Sell button and X close it at once, whoever's it is, but only
+    a unit of yours is gone then."""
     CARD = cv2.imread(str(ROOT / "tests" / "frames" / "match_17609d4.png"))[174:216, 850:930]
     SELL = (61, 31)                     # where the card's Sell button is on that picture
 
     def __init__(self, units, theirs=()):
         super().__init__(money=500000)
         self.units, self.theirs, self.open = list(units), list(theirs), None
-        self.pictures = {None: self.base}
+        self.pictures = {}
+        self.reacts = "X", "Sell"
 
     def corner(self):
         return self.open[0] - 40, self.open[1] - 70
 
+    def drawn(self, *more):
+        """The picture with all units, and whether that is a new one: then a card has to be put on it."""
+        what = *more, self.open, *self.units, None, *self.theirs
+        new = what not in self.pictures
+        if new:
+            img = self.pictures[what] = self.base.copy()
+            for x, y in sorted(self.units + self.theirs, key=lambda u: u[1]):          # each looks different
+                img[y - 22:y + 22, x - 14:x + 14] = np.random.default_rng(x * y).integers(0, 255, (11, 7, 3)).repeat(4, 0).repeat(4, 1)
+        return self.pictures[what], new
+
     def frame(self):
-        if self.open not in self.pictures:
-            img = self.pictures[self.open] = self.base.copy()
+        img, new = self.drawn()
+        if new and self.open:
             x, y = self.corner()
             img[y:y + 42, x:x + 80] = self.CARD
-        return self.pictures[self.open]
+        return img
+
+    def unit_at(self, x, y):
+        return next((u for u in self.units + self.theirs if abs(x - u[0]) <= 18 and abs(y - u[1]) <= 24), None)
+
+    def sell(self, how):
+        if how in self.reacts:
+            if self.open in self.units:
+                self.units.remove(self.open)
+            self.open = None
 
     def on_click(self):
         x, y = self.cursor
         if self.open:
             cx, cy = self.corner()
             if abs(x - cx - self.SELL[0]) <= 10 and abs(y - cy - self.SELL[1]) <= 3:
-                if self.open in self.units:
-                    self.units.remove(self.open)
-                    self.open = None
-                return
-        self.open = next((u for u in self.units + self.theirs if abs(x - u[0]) <= 18 and abs(y - u[1]) <= 24), None)
+                return self.sell("Sell")
+        self.open = self.unit_at(x, y)
 
     def on_key(self, k):
-        assert k == "Q", f"pressed {k} while selling"
-        self.open = None
+        assert k in "QX", f"pressed {k} while selling"
+        if k == "Q":
+            self.open = None
+        else:
+            self.sell("X")
 
 
 class Sideways(EndlessWorld):
-    """The card is at the side of the screen, and slides in there. When it is still on its way its buttons are somewhere else."""
+    """The card is at the side of the screen, with its owner above it, and slides in there. When it is still on its way its buttons are
+    somewhere else."""
     CARD, (LEFT, TOP), SELL = shapes.side_card(1280, 720)
     WAY = 330, 200, 60                  # so many pixels to the right of its place in the first pictures
 
@@ -981,22 +1083,21 @@ class Sideways(EndlessWorld):
     def frame(self):
         off = self.off()
         self.seen += 1
-        if self.open is None or self.LEFT + off >= 1280:
-            return self.base
-        if off not in self.pictures:
-            img = self.pictures[off] = self.base.copy()
+        img, new = self.drawn(off)
+        if new and self.open and not off:
+            shapes.owned(img, "TestFox_12" if self.open in self.units else "SomebodyElse")
+        elif new and self.open and self.LEFT + off < 1280:
             part = img[self.TOP:self.TOP + self.CARD.shape[0], self.LEFT + off:self.LEFT + off + self.CARD.shape[1]]
             part[:] = self.CARD[:, :part.shape[1]]
-        return self.pictures[off]
+        return img
 
     def on_click(self):
         (x, y), sell = self.cursor, (self.SELL[0] + self.off(), self.SELL[1])
         if self.open and x >= self.LEFT + self.off() and self.TOP <= y < self.TOP + self.CARD.shape[0]:
-            if abs(x - sell[0]) <= 40 and abs(y - sell[1]) <= 25 and self.open in self.units:
-                self.units.remove(self.open)
-                self.open = None
+            if abs(x - sell[0]) <= 40 and abs(y - sell[1]) <= 25:
+                self.sell("Sell")
             return
-        was, self.open = self.open, next((u for u in self.units + self.theirs if abs(x - u[0]) <= 18 and abs(y - u[1]) <= 24), None)
+        was, self.open = self.open, self.unit_at(x, y)
         self.seen = self.seen if was else 0
 
 
@@ -1008,14 +1109,19 @@ def _endless(monkeypatch, once, world, known, wave=150, total=None, end=150):
     monkeypatch.setattr(B.time, "sleep", lambda s: None)
     bot = B.Bot(FakeWin(), {"slots": ["1"], "upgrade": True, "speed": True, "maps": [], "endless_end": end},
                 lambda who, text: said.append(text))
-    bot.money.read = lambda img: world.money
+    bot.name, bot.money.read = "TestFox_12", lambda img: world.money
     bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)), wave=wave, total=total)
     bot.match.units = [B.Unit(x / 1280, y / 720, "1", level=4) for x, y in known]
     bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
     return bot, FakeHands(world), said
 
 
-UNITS = [(400, 300), (560, 260), (560, 262), (900, 380)]        # two of them stand in the same place
+UNITS = [(400, 300), (560, 260), (560, 246), (900, 380)]        # one of them stands right behind another one
+
+
+def _told(said):
+    """What it has said about what became of its units: once when it has been at all it has placed, and again after all the floor."""
+    return [line for line in said if "units in this run" in line]
 
 
 @pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
@@ -1023,12 +1129,97 @@ def test_sells_every_unit_at_wave_150(monkeypatch, once, world):
     world = world(UNITS)
     bot, hands, said = _endless(monkeypatch, once, world, UNITS)
     turns = 0
-    while world.units:
+    while not _told(said):
         assert turn(bot, hands, float(turns)) and turns < 40
         turns += 1
-    assert bot.stats["sold"] == 4
-    assert not [e for e in hands.events if e[0] == "key" and e[1] != "Q"]          # nothing placed or upgraded
-    assert any("150" in line for line in said)
+    assert world.units == [] and bot.stats["sold"] == 4 and bot.match.units == []
+    assert not [e for e in hands.events if e[0] == "key" and e[1] not in "QX"]     # nothing placed or upgraded
+    assert any("150" in line for line in said) and any("sold 4 units in this run, 0 of" in line for line in said)
+
+
+@pytest.mark.parametrize("reacts", [("X",), ("Sell",), ()], ids=["only X", "only the button", "nothing"])
+@pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
+def test_says_what_became_of_its_units_whatever_works(monkeypatch, once, world, reacts):
+    """There was a night on which no click on Sell did anything. It has to say so, and not wait there for ever."""
+    world = world(UNITS)
+    world.reacts = reacts
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    for t in range(60):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    sold = 4 if reacts else 0
+    assert len(world.units) == len(bot.match.units) == 4 - sold and bot.stats["sold"] == bot.match.sold == sold
+    line = next(line for line in said if "units in this run" in line)
+    assert f"sold {sold} units" in line and f"{4 - sold} of those it has placed are left" in line
+    assert (" 0 didn't react" in line) == bool(reacts)
+    assert f"selling: {sold} sold, 0 cards of other players, {bot.match.deaf} didn't react" in bot.story()[0]
+
+
+@pytest.mark.parametrize("world, name, tries", [(EndlessWorld, "TestFox_12", 2), (Sideways, "TestFox_12", 1), (Sideways, "Account 1", 99)],
+                         ids=["above the unit", "at the side", "at the side, its name unknown"])
+def test_a_unit_that_was_refused_is_not_sold(monkeypatch, once, world, name, tries):
+    """It is somebody else's, and stands where one of its own was a moment ago. The card closes just the same. tries: how often it may ask
+    for that in the whole search. With the name on the card it is once for everything of that player, just in case."""
+    world = world([(700, 300)], theirs=[(400, 300), (560, 260)])
+    bot, hands, said = _endless(monkeypatch, once, world, [(400, 300), (560, 260), (700, 300)])
+    bot.name = name
+    for t in range(60):
+        if len(_told(said)) > 1:
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and len(world.theirs) == 2 and bot.stats["sold"] == 1
+    assert hands.events.count(("key", "X")) <= 1 + tries, hands.events.count(("key", "X"))
+    assert [round(u.fx * 1280) for u in bot.match.units] == [400, 560]
+    assert "sold 1 units in this run, 2 of those it has placed are left" in _told(said)[1] and bot.match.theirs >= 2
+
+
+@pytest.mark.parametrize("proven", [False, True], ids=["wrong in the log", "learned wrong"])
+def test_a_wrong_name_only_delays_the_sale(monkeypatch, once, proven):
+    """All of its own seem to belong to another player, and that one's to it. So after the first round it tries one of them all the same,
+    and what is left right after that."""
+    mine, theirs = [(400, 300), (560, 260), (900, 380)], (210, 420)
+    world = Sideways(mine, [theirs])
+    bot, hands, said = _endless(monkeypatch, once, world, [*mine, theirs])
+    bot.name, bot.mine = "SomebodyElse", "SomebodyElse" if proven else None
+    t = 0
+    while len(_told(said)) < 2:
+        turn(bot, hands, float(t))
+        t += 1
+        assert t < 90, (world.units, said)
+    first, then = _told(said)
+    assert "sold 0 units in this run, 4 of those it has placed are left" in first and "1 didn't react" in first, first
+    assert "sold 3 units in this run, 1 of those it has placed are left" in then and bot.mine == "TestFox_12", then
+    assert world.units == [] and world.theirs == [theirs] and len(bot.match.units) == 1
+
+
+def test_x_is_only_pressed_with_the_card_still_open(monkeypatch, once):
+    """You press Q yourself, or the unit's owner has just sold it."""
+    world = EndlessWorld(UNITS[:1])
+    bot, hands, _ = _endless(monkeypatch, once, world, UNITS[:1])
+    real, looks = bot._is_open, []
+
+    def closes(card):
+        if not looks:
+            world.open = None
+        looks.append(card)
+        return real(card)
+    monkeypatch.setattr(bot, "_is_open", closes)
+    assert turn(bot, hands, 0.0) and looks
+    before = hands.events[:hands.events.index(("key", "Q"))]
+    assert ("key", "X") not in before
+
+
+def test_nothing_else_can_press_x():
+    """Only the step that sells asks for it, and that one only comes at the wave you chose."""
+    def uses(*names):
+        for path in sorted((ROOT / "looter").glob("*.py")):
+            for part in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(part, ast.FunctionDef):
+                    yield from ((path.stem, part.name) for it in ast.walk(part) if ast.unparse(it) in names)
+    assert list(uses("hands.sell", "self.hands.sell", "system.sell")) == [("bot", "_closes")] + 2 * [("inputs", "sell")]
+    for name, by in ("_closes", "_sell_it"), ("_sell_it", "_sell"), ("_sell", "_next_in_match"):
+        assert list(uses("self." + name)) == [("bot", by)]
 
 
 @pytest.mark.parametrize("wave, total, end", [(149, None, 150), (150, None, 0), (150, 150, 150), (None, None, 150)],

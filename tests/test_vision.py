@@ -448,6 +448,83 @@ def test_reads_real_letters_in_one_line_on_a_button_at_the_side(name, digits, si
     assert vision._says_aside(button) == (not digits, digits)
 
 
+# ---------------------------------------------------------------- whose unit it is
+
+OWNERS = "TestFox_12", "TestFox_21", "SomebodyElse", "Nobody_7", "abc", "AVeryLongName_123456"        # nobody is one of them
+ABOVE = cv2.imread(str(ROOT / "tests" / "frames" / "match_17609d4.png"))[174:216, 850:930]
+
+
+def _owned(img, name, near=0, left=False):
+    """That picture with the card of a unit of theirs: above it if near tells how near the camera is, else at the side of the screen."""
+    img, (h, w) = img.copy(), img.shape[:2]
+    if near:
+        shapes.owned_above(img, name, ABOVE, round(0.45 * w), round(0.5 * h), near * h / 720)
+    else:
+        shapes.owned(img, name, left=left)
+    return img
+
+
+def _whose(img):
+    return vision.owner(img, unit_card(img))
+
+
+@pytest.mark.parametrize("size, near, left", [
+    (size, near, left) for size in [(640, 360), (801, 599), (958, 599), (1280, 720), (1366, 705), (1920, 1080), (2560, 1440), (3440, 1440)]
+    for near, left in ((0, False), (0, True), (2, False), (2.6, False)) if not near or 2 <= near * size[1] / 720 <= 3.5], ids=str)
+def test_reads_whose_unit_it_is(size, near, left):
+    """Names can differ in a single letter. Some of those look so much alike that it doesn't say for sure that it is another one."""
+    for name in OWNERS[:4]:
+        letters = _whose(_owned(np.full((*size[::-1], 3), 70, np.uint8), name, near, left))
+        assert vision.is_name(letters, name) is True and vision.name_in(letters) in (name, None), name
+        for other in *OWNERS[:4], name[:-1] + "_", "_" + name[1:]:
+            assert other == name or vision.is_name(letters, other) is False, (name, other)
+        for other in name[:-1] + "z", name[:-1] + "8", name + "1", name[:-1]:
+            assert not vision.is_name(letters, other), (name, other)
+
+
+@pytest.mark.parametrize("near", [0, 1, 1.5, 2, 3], ids=["at the side", "far away", "nearer", "near", "very near"])
+@pytest.mark.parametrize("size", [(800, 450), (958, 599), (1280, 720), (1920, 1080)], ids=str)
+def test_never_takes_its_own_unit_for_one_of_another_player(size, near):
+    """Behind that line can be anything, and the wave and the money in front of it. When that makes it hard to read, it can't tell."""
+    for i, path in enumerate(FRAMES[::4]):
+        img = cv2.resize(cv2.imread(str(path)), size, interpolation=cv2.INTER_AREA)
+        name = OWNERS[i % len(OWNERS)]
+        letters = _whose(_owned(img, name, near, i % 2))
+        assert vision.is_name(letters, name) is not False and vision.name_in(letters) in (name, None), path.stem
+        assert not any(vision.is_name(letters, other) for other in OWNERS if other != name), path.stem
+
+
+@pytest.mark.parametrize("colour", [(255, 255, 255), (60, 200, 40), (40, 40, 200), (0, 0, 0)], ids=["snow", "a tree", "red", "black"])
+@pytest.mark.parametrize("near", [0, 3], ids=["at the side", "above the unit"])
+def test_cannot_tell_whose_unit_it_is_when_something_is_in_front_of_the_name(near, colour):
+    """Not of all of it, so some letters are still there."""
+    plain = np.full((720, 1280, 3), 70, np.uint8)
+    img = _owned(plain, "TestFox_12", near)
+    y0, y1 = np.flatnonzero((img != plain).any(axis=(1, 2)))[[0, 0]] + (0, 24)
+    x0, x1 = np.flatnonzero((img[y0:y1] != plain[y0:y1]).any(axis=(0, 2)))[[0, -1]]
+    for begins, ends in ((0.55, 0.8), (0.75, 1), (0.45, 1), (0, 0.5)):          # of the whole line, and the name is the second half
+        hidden = img.copy()
+        hidden[y0 - 4:y1, round(x0 + begins * (x1 - x0)):round(x0 + ends * (x1 - x0)) + 1] = colour
+        letters = _whose(hidden)
+        assert vision.is_name(letters, "TestFox_12") is None and vision.name_in(letters) is None
+        assert not vision.is_name(letters, "SomebodyElse")
+
+
+@pytest.mark.parametrize("x", [-50, 1100, 1150])
+def test_cannot_tell_whose_unit_it_is_when_the_name_is_cut_off(x):
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    shapes.owned_above(img, "TestFox_12", ABOVE, x, 300, 3)
+    letters = _whose(img)
+    assert vision.is_name(letters, "TestFox_12") is not False and not vision.is_name(letters, "TestFox_1")
+
+
+def test_a_name_that_is_not_known_yet_tells_nothing():
+    letters = _whose(_owned(np.full((720, 1280, 3), 70, np.uint8), "TestFox_12"))
+    assert vision.is_name(letters, "Account 1") is None and vision.is_name(letters, "") is None
+    assert vision.is_name(None, "TestFox_12") is None and vision.name_in(None) is None
+    assert vision.is_name(letters, "TestFox_l2") is not False           # an l looks nearly like a 1
+
+
 # ---------------------------------------------------------------- the base's health, enemies, and which way the camera looks
 
 LEFT = {1.0: "121017e 21d051a 2900a70 2f70978 35208b0 5f0708 6b09e8 950882 df0bd0", 0.9: "4740aac", 0.8: "23f0704",
