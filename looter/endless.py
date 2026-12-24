@@ -15,8 +15,8 @@ DOORS = (106.1, -1), (86.6, 1), (64.7, -1), (45.4, 1)     # where four more join
 ASIDE = 50.5                            # how long those are
 FLOOR = ((-34, 10, -4, 61), (-40, 69, -4, 102), (-18, 110, -4, 132), (4, 11, 14, 41), (14, 29, 39, 41), (9, 11, 39, 18),
          (4, 50, 39, 83), (4, 91, 37, 111), (4, 111, 22, 132))         # where units can stand: x and z of two corners
-LAST = 0.0, 22.0                        # the middle of the last stretch, where all of them come by
-NEAR, FAR = 8.0, 15.0                   # a unit reaches all that is this close, and maybe nothing further away than that
+middle = 0.0, 22.0                      # the middle of the last stretch, where all of them come by
+REACH = NEAR, FAR = 8.0, 15.0                   # a unit reaches all that is this close, and maybe nothing further away than that
 APART = 3.0                             # places for units are so many studs apart
 SURE = 0.75                             # so well the path has to be where it should
 CHANGED, MOVING = 0.1, 0.02             # and when it fits so much worse than before, the camera may stand somewhere else. Less is
@@ -71,9 +71,9 @@ class View:
         """How far away the floor is at that place in the picture, in studs along it."""
         return float(np.hypot(*np.subtract(self.on_map(x, y, shape), (self.x, self.z))))
 
-    def to_last(self):
-        """How far the camera would have to turn to the right to have the last stretch in the middle, in degrees."""
-        return float(np.degrees(np.arctan2(LAST[0] - self.x, self.z - LAST[1]) - self.turn))
+    def to(self, x, z):
+        """How far the camera would have to turn to the right to have that place in the middle, in degrees."""
+        return float((np.degrees(np.arctan2(x - self.x, self.z - z) - self.turn) + 180) % 360 - 180)
 
 
 def _on_map(view, x, y, wide):

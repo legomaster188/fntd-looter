@@ -32,10 +32,11 @@ from dataclasses import dataclass, field, replace
 import cv2
 import numpy as np
 
-from . import camera, endless, system
+from . import camera, endless, maps, system
 from .config import night_of
 from .inputs import YOURS
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, two_games
+from .plans import MAPS
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
                      is_name, is_there, name_in, no_more, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
@@ -56,11 +57,17 @@ LANDED_S = 1.0                          # after a match has begun it takes at le
 #                                         above, and see no path until then
 NOTHING_S, TURNS = 4.0, camera.SIDES    # how long without anybody before it turns the camera, and how often: once round
 VIEW = 51.0                             # degrees from the middle of the picture to its edge
-# On Endless it knows the map.
-TO = 0.74                               # there it wants the last stretch before the exit in the picture, if most of it is beside it.
+# On Endless it knows the map, and those of some nights.
+TO = 0.74                               # there it wants the best places in the picture, if most of them are beside it.
 #                                         Not in the middle, where the money is in front of it
 MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in sight again, and between tries to find it
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
+MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so soon which map that is, and so often if it is none it
+#                                         knows, each time so much later
+BEST = 0.9                              # some places that are worth so much have to be in sight,
+SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
+#                                         them may be next to it as well
+OFF_MAP, SEEN_ON_MAP = 7.0, 8           # it was the wrong map if most enemies walk so many studs beside the path, at so many pieces
 LOSSES = 2                              # so often the base loses health before it looks at the other sides: the very first
 #                                         enemy may just have been past the first unit already
 WATCH_S, WATCH, ENOUGH_S = 3.0, 6, 8.0  # so long, and for so many looks, it looks for enemies there, but on a slow computer no longer
@@ -300,7 +307,9 @@ class Match:
     facing: float = 0.0        # how far it has turned until then
     eye: object = camera.Eye()                             # how the camera stands,
     upright: dict = field(default_factory=dict)            # and what each view until then said about how far it looks down
-    view: object = None        # where the camera stands on the map of Endless,
+    map: object = None         # the map of Endless, or of the night if it knows that one,
+    proven: bool = False       # whether enemies walk where the path is on it,
+    view: object = None        # where the camera stands on it,
     view_at: float = 0.0       # when it may look for that again,
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
@@ -469,6 +478,8 @@ class Bot:
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
         lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
                   + (f", missed {u.misses}" if u.misses else "") for u in m.units]
+        if m.map and m.map is not endless:
+            lines.append(f"knows the map: {m.map.name}" + (f", fits {m.view.fits:.1f}" if m.view else ", but can't see it"))
         if m.upright:
             sure = camera.tilt(sum(m.upright.values()))
             lines.append(f"the camera looks down {m.eye.down:g} degrees" + ("" if sure else ", but that is a guess"))
@@ -492,6 +503,8 @@ class Bot:
     @staticmethod
     def _how_far(m, u):
         """How far that unit stands from where the enemies walk, as far as it knows."""
+        if u.stands and m.map and m.map is not endless:
+            return f", {m.map.away(*u.stands):.0f} studs from the path"
         path = m.sides[u.side].path() if u.side in m.sides else ()
         if not path or not m.shape:
             return ""
@@ -573,6 +586,7 @@ class Bot:
                     self._see_path(img)
                 if self.match.side.walked is None or self._left():
                     self._see_enemies(img)
+                    self._check_map()
         if screen == "votes":
             self.christmas = self.christmas or is_christmas(img)
         elif screen in ("choose", "lobby"):
@@ -780,17 +794,49 @@ class Bot:
             m.health = left
         m.glance = left
 
-    def _see_map(self, now):
-        """On Endless: where the camera stands. Whether it can go on: not while that changes, or while something is in front of the
-        map. When it has changed, the units are somewhere else in the picture."""
+    def _which_map(self):
+        """Where the camera stands on the map of this night, if that is one it knows. The chosen night comes first: most of the time
+        that is the one that gets played."""
+        m, night = self.match, self.match.night or {}
+        this = self.christmas, night.get("game"), night.get("night")
+        tilt = camera.tilt(sum(m.upright.values())) if m.upright else None
+        chosen, others = [one for one in MAPS if this in one.nights], [one for one in MAPS if this not in one.nights]
+        found = maps.find(self.frame, chosen, tilt, m.facing) or maps.find(self.frame, others, tilt, m.facing)
+        if not found:
+            return None
+        m.map, view = found
+        m.eye = camera.Eye(math.degrees(view.down), math.hypot(view.x, view.z) / math.cos(view.down))
+        self.log(self.name, f"knows this map: {m.map.name}")
+        return view
+
+    def _check_map(self):
+        """Gives up the map if the enemies walk somewhere else."""
         m = self.match
+        if m.proven or not m.view or m.map is endless or len(m.side.trail) < SEEN_ON_MAP:
+            return
+        right, ahead = np.array(list(m.side.trail)).T * CELL
+        x, z = m.view.x + ahead * math.sin(m.view.turn) + right * math.cos(m.view.turn), m.view.z - ahead * math.cos(m.view.turn) + right * math.sin(
+            m.view.turn)
+        m.proven = float(np.median([m.map.away(*p) for p in zip(x, z)])) < OFF_MAP
+        if not m.proven:
+            self.log(self.name, "the enemies walk somewhere else, so it goes by that")
+            m.map, m.view, m.view_at = None, None, math.inf
+
+    def _see_map(self, now):
+        """On Endless, and on the maps of nights that it knows: where the camera stands. Whether it can go on: not while that changes,
+        or while something is in front of the map. When it has changed, the units are somewhere else in the picture."""
+        m = self.match
+        if m.endless and m.map is not endless:
+            m.map, m.view, m.view_at, m.missed = endless, None, 0.0, 0
         if self.looks == m.map_in or now < m.view_at:
             return m.view is None or m.still
+        if m.map is None and (m.wave is None or m.units or m.missed >= MAP_TRIES):
+            return True
         m.map_in = self.looks
-        before, view = m.view, endless.find(self.frame, m.view, m.still)
+        before, view = m.view, m.map.find(self.frame, m.view, m.still) if m.map else self._which_map()
         if view is None:
             m.still, m.missed = False, m.missed + 1
-            m.view_at = now + MAP_AGAIN_S * (1 if before else min(8, m.missed))
+            m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
             if before and now - m.seen_at > MAP_S:     # you have turned the camera somewhere else, or walked away
                 m.view = None
             return m.view is None
@@ -907,7 +953,7 @@ class Bot:
             self.say_once("speed", NO_SPEED)
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
-        if m.endless and not self._see_map(now):
+        if not self._see_map(now):
             return None
         if self._time_to_sell(now):
             return self._sell if m.to_sell else None
@@ -961,9 +1007,11 @@ class Bot:
         first unit can go down, None to go on watching."""
         m, side, shape = self.match, self.match.side, self.frame.shape
         if m.view:
-            if m.turns >= TURNS or m.stuck or 2 * endless.good(self._in_sight()[3]) >= endless.good(endless.places()[2]):
+            here, there = self._in_sight()[3], m.map.places()[2]
+            if m.turns >= TURNS or m.stuck or (2 * endless.good(here) >= endless.good(there) if m.map is endless else
+                                               3 * endless.good(here) >= endless.good(there) and here.max(initial=0) >= BEST):
                 return 0
-            angle = m.view.to_last()
+            angle = m.view.to(*m.map.middle)
             return angle - math.copysign(math.degrees(math.atan((2 * TO - 1) * camera.HALF_HIGH * shape[1] / shape[0])), angle)
         beside = lambda x: not 0.2 < x < 0.8
         in_view = side.middle and not beside(m.eye.on_screen(*side.middle, shape)[0])
@@ -1696,7 +1744,18 @@ class Bot:
         places = [p for p in worth if worth[p][2] <= FURTHEST and close[p] < 2 and not self._covered(p)]
         places.sort(key=lambda p: (seen(p), poor(p), close[p], -worth[p][0], poor(p) and worth[p][2], -worth[p][1],
                                    abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
-        return places, sum(not seen(p) and not poor(p) for p in places)
+        good = sum(not seen(p) and not poor(p) for p in places)
+        return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
+
+    def _spread(self, places):
+        """The same places, but the first ones are further apart: what is in the way at one of them may be next to it as well."""
+        if not places:
+            return places
+        at, first = np.stack(self.match.view.on_map(*np.array(places).T, self.frame.shape), axis=1), []
+        for i in range(len(places)):
+            if len(first) < SPOTS and all(np.hypot(*(at[i] - at[j])) >= SPREAD for j in first):
+                first.append(i)
+        return [places[i] for i in first] + [p for i, p in enumerate(places) if i not in set(first)]
 
     def _taken(self, p):
         """Whether a unit stands there already."""
@@ -1721,9 +1780,9 @@ class Bot:
         return found.tolist()
 
     def _in_sight(self):
-        """The places on the map of Endless where a unit can stand, those in the picture: x and y there, how far away each is, and
-        what it is worth."""
-        x, z, worth = endless.places()
+        """The places on the map where a unit can stand, those in the picture: x and y there, how far away each is, and what it is
+        worth."""
+        x, z, worth = self.match.map.places()
         x, y, away = self.match.view.on_screen(x, z, self.frame.shape)
         x0, y0, x1, y1 = PLAY_AREA
         fine = (away > 1) & (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
@@ -1826,7 +1885,7 @@ class Bot:
         now += time.monotonic() - began
         slot.floor, slot.tried_at = max(slot.floor, money), now
         self.next_at = now + 0.4
-        if m.view and not m.units:                       # maybe that is too far away. Then it tries nearer places right away
+        if m.view and m.map is endless and not m.units:  # maybe that is too far away. Then it tries nearer places right away
             m.within = NEARER * min(m.view.away(*p, img.shape) for p in tries.spots if tries.spots[p])
             if m.within < TOO_NEAR:
                 m.view, m.view_at = None, math.inf       # that isn't it either, so it goes on as on any other map

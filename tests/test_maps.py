@@ -1,0 +1,183 @@
+"""The maps of the nights that it knows: finding out which one it is and how the camera stands, and what it does with that."""
+import math
+import sys
+from collections import Counter
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+from looter import camera, endless, maps  # noqa: E402
+from looter.plans import MAPS  # noqa: E402
+from practice import Endless, Practice  # noqa: E402
+from test_sides import go_on, play, turned  # noqa: E402
+
+RED = dict(drawn=(24, 16, 52), on=(46, 34, 28))
+SIZES = pytest.mark.parametrize("size", [(801, 599), (958, 599), (1280, 720), (1920, 1009)], ids=["small", "half a screen", "medium", "large"])
+EACH = pytest.mark.parametrize("one", MAPS, ids=lambda one: one.name)
+
+
+class Night(Practice):
+    """One of those maps. You look about where the game makes you look."""
+    WALL = 110.0
+
+    def __init__(self, one, beside=7.0, **more):
+        self.one = one
+        super().__init__([[(x, -z) for x, z in way] for way in one.ways], **{**RED, **more})
+        self.yaw = (one.faces[0] + one.faces[1]) / 2 + beside
+        for path in self.paths:                         # the game's pieces have square ends
+            for a, b in zip(path, path[1:]):
+                x, z = (np.array([min(a[i], b[i]), max(a[i], b[i])]) + (-one.half, one.half) for i in (0, 1))
+                corners = [(x[0], z[0]), (x[1], z[0]), (x[1], z[1]), (x[0], z[1])]
+                cv2.fillPoly(self.ground, [np.int32([[(v / self.WALL + 1) * 511 for v in c] for c in corners])], self.drawn)
+
+    def free(self, spot):
+        return super().free(spot) and self.one.away(spot[0], -spot[1]) > self.one.half + 0.8
+
+    def off(self, view):
+        """How far the path is from where that view has it in the picture, as a fraction of its height."""
+        out = []
+        for way in self.one.ways:
+            for a, b in zip(way, way[1:]):
+                for t in np.linspace(0, 1, 9):
+                    x, z = np.array(a) + (np.array(b) - a) * t
+                    real = self.to_screen(x, 0, -z)
+                    if real and real[2] < 60 and 0 < real[0] < self.w and 0.2 * self.h < real[1] < self.h:
+                        at = view.on_screen(x, z, (self.h, self.w))
+                        out.append(math.hypot(at[0] * self.w - real[0], at[1] * self.h - real[1]) / self.h)
+        assert len(out) >= 5
+        return max(out)
+
+
+def look(world, **more):
+    img = world.frame()
+    return maps.find(img, MAPS, camera.tilt(camera.upright(img)), **more)
+
+
+# ---- finding it
+@SIZES
+@EACH
+@pytest.mark.parametrize("beside, down, back", [(-13, 19, 18), (-5, 24, 16), (6, 28, 13), (13, 22, 19)])
+def test_finds_the_map_and_how_the_camera_stands(one, size, beside, down, back):
+    world = Night(one, beside, size=size, down=down, back=back)
+    found = look(world)
+    assert found and found[0] is one and world.off(found[1]) < 0.02, (found, found and world.off(found[1]))
+
+
+@EACH
+def test_does_so_with_units_and_enemies_in_front(one):
+    world = Night(one, 8)
+    x, z, worth = one.places()
+    world.units = [{"x": x[i], "z": -z[i], "slot": "1", "level": 1} for i in np.argsort(-worth)[::9][:8]]
+    world.advance(25)
+    found = look(world)
+    assert found and found[0] is one and world.off(found[1]) < 0.025, (found, found and world.off(found[1]))
+
+
+@pytest.mark.parametrize("name", ["frames/match_5f0708.png", "screens/match_night_1x.jpg", "screens/match_night_15x.jpg"])
+def test_finds_it_on_real_pictures(name):
+    """Game 1, Night 1 at its start and with units and enemies on it. The corner of the path is where it was seen by eye."""
+    img = cv2.imread(str(ROOT / "tests" / name))
+    one, view = maps.find(img, MAPS, camera.tilt(camera.upright(img)))
+    corner = {"match_night_15x.jpg": (0.262, 0.462)}.get(Path(name).name, (0.352, 0.402))
+    x, y, _ = view.on_screen(*one.ways[0][2], img.shape)
+    assert (False, 1, 1) in one.nights and math.hypot(x - corner[0], y - corner[1]) < 0.03, (one.name, x, y, view)
+
+
+def test_does_not_find_one_where_there_is_none():
+    """Other maps, the lobby, the page for picking a night, and a black picture."""
+    for world in (Practice([[(-40, 45), (-15, 20), (40, 24)]]), Practice([[(-32, 50), (-32, 16), (10, 16), (10, 39)]], **RED), Endless(-42)):
+        assert look(world) is None
+    night_1 = "match_night_1x", "match_night_15x", "end_lost_1", "end_lost_2"             # it is behind the end screen, too
+    for img in [cv2.imread(str(p)) for p in sorted((ROOT / "tests" / "screens").glob("*.jpg")) if p.stem not in night_1]:
+        found = maps.find(img, MAPS, camera.tilt(camera.upright(img)))
+        assert found is None, found
+    assert maps.find(np.zeros((720, 1280, 3), np.uint8), MAPS) is None
+
+
+@EACH
+def test_finds_it_again_after_the_camera_has_turned(one):
+    world = Night(one)
+    view = look(world)[1]
+    assert one.find(world.frame(), view) is view
+    world.yaw += 40
+    again = one.find(world.frame(), view)
+    assert again is not view and world.off(again) < 0.025, world.off(again)
+    world.yaw += 180
+    assert one.find(np.zeros((720, 1280, 3), np.uint8), view) is None
+
+
+@EACH
+def test_the_best_places_are_next_to_the_path(one):
+    x, z, worth = one.places()
+    away = np.array([one.away(*p) for p in zip(x, z)])
+    assert away.min() >= one.half + 1 and np.median(away[worth >= 0.9]) < 9 and len(x) > 100
+    if one.floor:
+        assert all(any(x0 <= a <= x1 and z0 <= b <= z1 for x0, z0, x1, z1 in one.floor) for a, b in zip(x, z))
+
+
+# ---- playing on it
+@SIZES
+@EACH
+def test_the_first_unit_is_down_early_and_next_to_the_path(monkeypatch, one, size):
+    """Before anybody comes out, and without looking round."""
+    world = play(monkeypatch, Night(one, money=600, size=size), 7)
+    assert world.units and one.away(world.units[0]["x"], -world.units[0]["z"]) < 10, world.said
+    assert len(turned(world)) <= 1 and any("knows this map" in text for _, text in world.said), world.said
+
+
+@EACH
+@pytest.mark.parametrize("beside", [-12, 5])
+def test_all_units_reach_the_path(monkeypatch, one, beside):
+    world = play(monkeypatch, Night(one, beside, money=600, income=60, caps=(8, 4), reach=11), 70)
+    away = [round(one.away(u["x"], -u["z"]), 1) for u in world.units]
+    assert len(world.units) >= 8 and max(away) < 11 and np.median(away) < 8, (away, world.said)
+    assert world.lives > 90, (world.lives, world.said)
+
+
+@EACH
+def test_goes_on_when_you_turn_the_camera(monkeypatch, one):
+    """It knows where its units are all the same."""
+    world = play(monkeypatch, Night(one, money=700, income=40, caps=(4, 2)), 30)
+    before = sum(u["level"] for u in world.units)
+    world.yaw += 25
+    world.income = 200
+    go_on(world, 40)
+    assert sum(u["level"] for u in world.units) >= before + 6, (before, world.said)
+
+
+def test_goes_by_the_enemies_if_they_walk_somewhere_else(monkeypatch):
+    """The floor looks like a map that it knows, but it isn't that one."""
+    one = MAPS[0]
+    world = Night(one, money=600, income=40, begins=3)
+    world.paths = [np.array([(-30.0, 40.0), (-18.0, 12.0), (25.0, 12.0), (60.0, 14.0)])]
+    play(monkeypatch, world, 60)
+    assert any("somewhere else" in text for _, text in world.said) and world.bot.match.view is None, world.said
+
+
+def test_an_unknown_map_costs_little(monkeypatch):
+    """It gives up after a few looks, and goes by what it sees."""
+    calls, find = Counter(), maps.find
+    monkeypatch.setattr(maps, "find", lambda img, *a: calls.update([id(img)]) or find(img, *a))
+    world = play(monkeypatch, Practice([[(-40, 45), (-15, 20), (40, 24)]], money=600, income=40), 40)
+    assert world.units and 3 <= len(calls) <= 8 and world.bot.match.view is None, (len(calls), world.said)
+
+
+def test_knows_the_chosen_night_first(monkeypatch):
+    """Without looking at all the others."""
+    calls, find = [], maps.find
+    monkeypatch.setattr(maps, "find", lambda img, which, *a: calls.append(len(which)) or find(img, which, *a))
+    one = MAPS[0]
+    event, game, night = one.nights[0]
+    world = play(monkeypatch, Night(one, money=600), 6, night={"game": game, "night": night, "level": "Easy"})
+    assert set(calls) == {1} and world.bot.match.map is one, (calls, world.said)
+
+
+def test_the_report_says_so(monkeypatch):
+    world = play(monkeypatch, Night(MAPS[0], money=600), 8)
+    text = world.bot.story()[0]
+    assert f"knows the map: {MAPS[0].name}" in text and " studs from the path" in text, text
+    assert endless.middle and world.bot.match.eye.down == pytest.approx(24, abs=1)
