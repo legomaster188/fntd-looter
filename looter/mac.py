@@ -179,6 +179,11 @@ def front():
     return next((win.hwnd for win in list(_known.values()) if win.pid == top), 0)
 
 
+def covered(hwnd, x, y) -> bool:
+    """Whether another program is on top of that window there. On a Mac the app in front is on top with all of its windows."""
+    return False
+
+
 @_pool
 def focus(hwnd) -> bool:
     """Bring the game to the front. Since macOS 14 an app in the background can't do that just by asking, so

@@ -83,6 +83,9 @@ class Desk:
     def front(self):
         return self.in_front
 
+    def covered(self, hwnd, x, y):
+        return False
+
     def cursor(self):
         return self.at
 
@@ -788,6 +791,27 @@ def test_three_accounts_on_endless_and_a_night(desk):
     assert first["upgrades"] >= 18 and second["upgrades"] >= 18                   # six units, three upgrades each
     assert lobby.events == [] and yours.events == []
     assert not [text for _, text in runner.said if "failed" in text]
+
+
+def test_a_folder_that_opens_in_the_middle_of_a_step_gets_nothing(desk):
+    """Or you switch to another program with the keyboard. The rest of the step would go there, as if you had done it."""
+    game, opened = desk.open(1, Game("night", NIGHT, seconds=45)), []
+    runner, pressed = _runner(), game.on_key
+
+    def on_key(name):
+        pressed(name)
+        if name in Game.PRICES and not opened:
+            opened.append(desk.clock.now)
+            desk.in_front = 99
+    game.on_key = on_key
+    runner.refresh(), runner.play(1, True), runner.toggle()
+    while not opened:
+        _play(desk, runner, 1)
+    done = len(game.events)
+    _play(desk, runner, 3)
+    assert desk.in_front == 99 and len(game.events) == done and game.units == []
+    _play(desk, runner, 20)
+    assert game.units and not [text for _, text in runner.said if "failed" in text]
 
 
 def _speed_clicks(game):

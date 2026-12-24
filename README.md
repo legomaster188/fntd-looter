@@ -47,7 +47,8 @@ It then, every match:
 every unit, the run ends and the next one starts: after Play Again it picks the same game and votes, also with
 **Pick it for me** switched off. It never sells at any other time, and never presses Back To Lobby or Notify Me.
 
-Your mouse wins: move it and the macro waits 5 seconds.
+It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it and the macro waits 5 seconds.
+It only clicks and types while Roblox is in front, never into another window. **F1** stops it.
 
 ## Several accounts
 

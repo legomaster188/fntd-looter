@@ -34,6 +34,7 @@ for fn, res, args in (
     (u32.GetDC, _vp, [wt.HWND]),
     (u32.ReleaseDC, ctypes.c_int, [wt.HWND, _vp]),
     (u32.PrintWindow, wt.BOOL, [wt.HWND, _vp, wt.UINT]),
+    (u32.WindowFromPoint, wt.HWND, [wt.POINT]),
     (g32.CreateCompatibleDC, _vp, [_vp]),
     (g32.CreateCompatibleBitmap, _vp, [_vp, ctypes.c_int, ctypes.c_int]),
     (g32.SelectObject, _vp, [_vp, _vp]),
@@ -188,6 +189,14 @@ def undisturbed() -> bool:
 def front():
     """The window in front."""
     return u32.GetForegroundWindow()
+
+
+def covered(hwnd, x, y) -> bool:
+    """Whether a click there would go to another program, because a window of that one is on top."""
+    ours, there = wt.DWORD(), wt.DWORD()
+    u32.GetWindowThreadProcessId(hwnd, ctypes.byref(ours))
+    u32.GetWindowThreadProcessId(u32.WindowFromPoint(wt.POINT(int(x), int(y))), ctypes.byref(there))
+    return there.value not in (0, ours.value)
 
 
 # ---------------------------------------------------------------- several Roblox windows

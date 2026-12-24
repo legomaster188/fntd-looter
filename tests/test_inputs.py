@@ -14,6 +14,17 @@ from looter import inputs  # noqa: E402
 class FakeSystem:
     def __init__(self):
         self.at, self.done, self.pressed = (0, 0), [], False
+        self.in_front, self.over = None, []         # which window is in front, and the spots with something else on top of it
+
+    def front(self):
+        return self.in_front
+
+    def focus(self, hwnd):
+        self.in_front = hwnd
+        return True
+
+    def covered(self, hwnd, x, y):
+        return (x, y) in self.over
 
     def cursor(self):
         return self.at
@@ -118,6 +129,43 @@ def test_a_cursor_that_stops_at_the_edge_of_the_screen_is_not_you(pc, monkeypatc
     hands.move(1200, 400)
     hands.click()
     assert pc.done == [("press", 1000, 400), ("let go", 1000, 400)] and not hands.user_active()
+
+
+STEPS = {"move": lambda hands: hands.move(300, 400), "click": lambda hands: hands.click(300, 400),
+         "click where it is": lambda hands: hands.click(), "key": lambda hands: hands.key("E")}
+
+
+@pytest.mark.parametrize("step", STEPS.values(), ids=STEPS)
+def test_a_window_that_comes_to_the_front_gets_nothing(pc, step):
+    """You switch to another program with the keyboard, or a folder opens, in the middle of a step."""
+    hands = inputs.Hands()
+    hands.focus(7)
+    pc.in_front = 8
+    with pytest.raises(inputs.HandsOff):
+        step(hands)
+    assert pc.done == [] and hands.user_active()    # it waits like after a move of your mouse
+    pc.clock[0] += 5.1
+    hands.focus(7)
+    step(hands)
+    assert pc.done
+
+
+def test_never_clicks_on_what_is_on_top_of_the_game(pc):
+    """A window that always stays on top, or a message from Windows in the corner."""
+    hands = inputs.Hands()
+    hands.focus(7)
+    pc.over = [(300, 400)]
+    with pytest.raises(inputs.HandsOff):
+        hands.click(300, 400)
+    assert pc.done == []
+    pc.clock[0] += 5.1
+    hands.click(500, 400)
+    assert ("press", 500, 400) in pc.done
+    pc.over = [(500, 400)]                          # it comes up under the cursor
+    del pc.done[:]
+    with pytest.raises(inputs.HandsOff):
+        hands.click()
+    assert pc.done == []
 
 
 def test_waits_five_seconds_after_you_move_the_mouse(pc):

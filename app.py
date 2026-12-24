@@ -41,7 +41,8 @@ HELP = (
      "take, upgrades them to level 4, sets 1.5x speed and presses Play Again.",
      "When the base loses health, it turns the camera to look at the other sides, and puts units there as well if enemies "
      "come from there.",
-     "Move the mouse yourself and it waits 5 seconds. With several accounts, the switches say which of them play, and a "
+     "It uses your mouse and brings Roblox to the front while it plays. Move the mouse yourself and it waits 5 seconds, "
+     "and F1 stops it. With several accounts, the switches say which of them play, and a "
      "click on a name opens that account's own settings.",
      "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "
      "same after Play Again."),

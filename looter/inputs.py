@@ -1,24 +1,29 @@
 """The macro's hands: moves, clicks and the few keys it may press. Also notices when the person at the
-computer takes the mouse, so the macro can back off."""
+computer takes the mouse, so the macro can back off, and that nothing goes into a window of another program."""
 import threading
 import time
 
 from . import system
 
 
+COVERED = "another window is in front of this one, so it waits until it can go on here"
+
+
 class HandsOff(Exception):
-    """It was stopped, or the person took the mouse, in the middle of a step."""
+    """It was stopped, the person took the mouse, or another window came to the front, in the middle of a step."""
 
 
 class Hands:
     """Input for one window at a time. `user_active()` is True for a few seconds after the
     cursor moved somewhere the macro didn't put it. From then on, and once `go()` says no, every
-    move, click and key is refused with HandsOff."""
+    move, click and key is refused with HandsOff. So is what would go into another window than the
+    one that focus() brought to the front."""
 
     PAUSE_S = 5.0
 
     def __init__(self, go=lambda: True):
         self.go = go
+        self.window = None           # the one that all of it is for
         self.left_at = ()            # where the macro last sent the cursor, and where it was right after
         self.user_at = -self.PAUSE_S
         self.clicking = threading.RLock()        # held while it clicks, so that nobody takes that for a click of yours
@@ -37,13 +42,21 @@ class Hands:
         if not self.go() or self.user_active():
             raise HandsOff
 
-    def focus(self, hwnd) -> bool:
-        """Bring the window in front."""
+    def _reaches(self, *at):
+        """The same, and what it does now gets to its window: that is still in front, and nothing is on top of it there."""
         self._may()
-        return system.focus(hwnd)
+        if self.window is not None and (system.front() != self.window or at and system.covered(self.window, *at)):
+            self.user_at = time.monotonic()
+            raise HandsOff(COVERED)
+
+    def focus(self, hwnd) -> bool:
+        """Bring the window in front. All that comes next is for that one."""
+        self._may()
+        self.window = hwnd if system.focus(hwnd) else None
+        return self.window is not None
 
     def move(self, x, y):
-        self._may()
+        self._reaches(x, y)
         system.move(x, y)
         self.left_at = (x, y), system.cursor()
 
@@ -51,7 +64,7 @@ class Hands:
         if x is not None:
             self.move(x, y)
             time.sleep(0.06)
-        self._may()
+        self._reaches(*system.cursor())
         with self.clicking:
             system.button(True)
             time.sleep(hold)
@@ -67,7 +80,7 @@ class Hands:
 
     def key(self, name, hold=0.05):
         """Only the keys the system files list: X (sell) isn't one of them."""
-        self._may()
+        self._reaches()
         system.key(name, True)
         time.sleep(hold)
         system.key(name, False)

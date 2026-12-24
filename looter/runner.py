@@ -167,8 +167,9 @@ class Runner(threading.Thread):
             self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
             try:
                 b.act(self.hands, now)
-            except HandsOff:                           # it goes on from there later
-                pass
+            except HandsOff as why:                    # it goes on from there later
+                if why.args:
+                    b.say_once("covered", *why.args)
             except Exception as ex:
                 self.failed("step", ex, b)
                 b.next_at = time.monotonic() + 2

@@ -146,6 +146,24 @@ def test_clicks_with_the_main_button(monkeypatch, swapped, right):
     assert sent == right
 
 
+def test_a_click_on_a_window_of_its_own_reaches_it():
+    ours = windows.u32.CreateWindowExW(0x08000000, "Static", "test", 0x90000000, 200, 200, 300, 200, None, None, None, None)
+    try:
+        assert not windows.covered(ours, 300, 300)
+    finally:
+        windows.u32.DestroyWindow(ours)
+
+
+def test_knows_when_another_program_is_on_top_of_a_window(monkeypatch):
+    """A click there would go to that one."""
+    programs = {7: 100, 71: 100, 8: 200, None: 0}             # the windows, and which program each one belongs to
+    there = {(10, 10): 7, (20, 10): 71, (30, 10): 8, (40, 10): None}
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(
+        WindowFromPoint=lambda at: there[at.x, at.y],
+        GetWindowThreadProcessId=lambda hwnd, out: setattr(out._obj, "value", programs[hwnd])))
+    assert [windows.covered(7, *at) for at in there] == [False, False, True, False]
+
+
 def test_the_work_area_ends_above_the_taskbar():
     left, top, right, bottom = windows.work_area()
     wide, high = windows.u32.GetSystemMetrics(0), windows.u32.GetSystemMetrics(1)
