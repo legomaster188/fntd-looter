@@ -88,6 +88,36 @@ def test_sees_the_path_however_the_camera_stands(monkeypatch, down, back, floor,
     assert world.away(world.units[0]) < 9, (world.away(world.units[0]), world.said)
 
 
+# where it is on real pictures of Game 1, Night 1. How far the camera looks down is different on each
+REAL = {"frames/match_5f0708.png": [(0.31, 0.34), (0.35, 0.40), (0.53, 0.34)], "screens/match_night_1x.jpg": [(0.31, 0.34), (0.35, 0.40), (0.53, 0.34)],
+        "screens/match_night_15x.jpg": [(0.17, 0.39), (0.26, 0.46), (0.42, 0.40)]}
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (960, 540)], ids=str)
+@pytest.mark.parametrize("name", REAL, ids=lambda n: n.split("/")[1])
+def test_a_few_looks_are_enough_for_a_real_path(name, size):
+    """On one of these it can't be made out from exactly where the camera is, because of the enemies on it, but from a little lower or
+    higher. And one look that sees nothing doesn't prove that there isn't any."""
+    img = cv2.resize(cv2.imread(str(ROOT / "tests" / name)), size, interpolation=cv2.INTER_AREA)
+    bot = B.Bot(None, {"slots": ["1"], "maps": []}, lambda *a: None)
+    bot.match = B.Match(0.0)
+
+    def look(img, times):
+        for _ in range(times):
+            bot.looks += 1
+            bot._see_tilt(img)
+            bot._see_path(img)
+        return bot.match.side
+    for more in range(3):                              # whichever of them comes last
+        side, eye = look(img, 3 if not more else 1), bot.match.eye
+        assert side.middle, (more, eye)
+        for place in REAL[name]:
+            assert min(math.dist((x * B.CELL, z * B.CELL), eye.ground(*place, img.shape)) for x, z in side.drawn) < 5, (more, place, eye)
+    black = np.zeros_like(img)
+    assert look(black, 2).middle and side.drawn
+    assert not look(black, 1).middle and not side.drawn, "it was only there while the camera was somewhere else"
+
+
 # ---- where the units stand
 NIGHT_1 = [(-3, 53), (19, 34), (-11, 16), (-30, 37)]     # Game 1, Night 1 from above, as far as one can see it
 SMALL = (801, 599)                                       # Roblox's window when nobody has changed it

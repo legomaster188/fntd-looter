@@ -84,6 +84,7 @@ SAVE_S, HOPE_S = 120.0, 10.0            # it saves up to so long for the first u
 CELL, REACH = 3.0, (8.0, 15.0)          # studs: the path is kept in pieces of this size. A unit reaches all that is this close,
 #                                         and maybe nothing further away than that: at level 1 it is 9 to 15 for most of them
 BESIDE = 4.0                            # and it has to stand so far from the middle of the path
+WAVERS = 0, -1, 1                       # degrees: it looks for the path as if the camera looked down so much more, in turns
 FURTHEST = 24.0                         # some reach further than that. When all better places are taken it goes that far: money that
 #                                         is left at the end is worth nothing
 WIDE, TALL, APART_LEAST = 1.9, 6.5, 2.6 # studs: a unit is in the way of the mouse so far to its sides and up, and nothing can stand
@@ -252,6 +253,7 @@ class Side:
     leaving: list = field(default_factory=list)            # where the ones are that have got as far as anybody ever has
     drawn: set = field(default_factory=set)                # and those where the path is drawn on it
     middle: tuple = None       # the middle of that, in studs to the right and ahead, if it is there
+    seen: deque = field(default_factory=lambda: deque(maxlen=len(WAVERS)))                 # what the last looks made out of it
     new: set = field(default_factory=set)                  # those of them that can't be seen from another side they walk on
     full: int = 0              # times in a row a unit found nothing but red
     heat: PathHeat = field(default_factory=PathHeat)
@@ -810,11 +812,17 @@ class Bot:
         if down and abs(down - m.eye.down) >= 1:       # so all it knew about the floor was somewhere else
             m.eye, side = camera.Eye(down), m.side
             side.trail, side.leaving, side.drawn, side.middle, side.new = {}, [], set(), None, set()
+            side.seen.clear()
 
     def _see_path(self, img):
-        """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it."""
-        side, (right, ahead, sure) = self.match.side, (drawn_path if self.christmas else carpet)(img, self.match.eye)
-        if self.match.came is None or sure.any():
+        """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it. Enemies on it or a chequered
+        floor can hide some of it or all, but not from a little lower and higher as well. So the last few looks count together."""
+        m, side = self.match, self.match.side
+        eye = camera.Eye(m.eye.down + WAVERS[self.looks % len(WAVERS)])
+        right, ahead, sure = (drawn_path if self.christmas else carpet)(img, eye)
+        side.seen.append((*m.eye.ground(*eye.on_screen(right, ahead, img.shape), img.shape), sure))
+        right, ahead, sure = map(np.concatenate, zip(*side.seen))
+        if m.came is None or sure.any():
             side.drawn = set(zip(np.rint(right / CELL).astype(int).tolist(), np.rint(ahead / CELL).astype(int).tolist()))
             side.middle = (float(right[sure].mean()), float(ahead[sure].mean())) if sure.any() else None
 

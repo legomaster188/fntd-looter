@@ -1201,7 +1201,7 @@ def _chequered(top):
     return squares[near][known].mean() if known.any() else 0.0
 
 
-@functools.lru_cache(16)
+@functools.lru_cache(32)
 def _places(h, w, eye):
     right, ahead = np.meshgrid(np.arange(-SIDEWAYS, SIDEWAYS, 1 / ABOVE), np.arange(AHEAD, 4, -1 / ABOVE))
     x, y = eye.on_screen(right, ahead, (h, w))
