@@ -146,11 +146,44 @@ def test_clicks_with_the_main_button(monkeypatch, swapped, right):
     assert sent == right
 
 
+def _window():
+    """One of our own, above all others. With SS_NOTIFY, because without it a Static lets clicks through to what is under it."""
+    return windows.u32.CreateWindowExW(0x08000008, "Static", "test", 0x90000100, 200, 200, 300, 200, None, None, None, None)
+
+
+OTHER = """
+import ctypes, sys
+from ctypes import wintypes
+u32, style = ctypes.windll.user32, 0x08000008 | int(sys.argv[1])
+u32.CreateWindowExW.restype = wintypes.HWND
+window = wintypes.HWND(u32.CreateWindowExW(style, "Static", "other", 0x90000100, 200, 200, 300, 200, None, None, None, None))
+if style & 0x80000:
+    u32.SetLayeredWindowAttributes(window, 0, 120, 2)
+print("there", flush=True)
+message = wintypes.MSG()
+while u32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+    u32.DispatchMessageW(ctypes.byref(message))
+"""
+
+
 def test_a_click_on_a_window_of_its_own_reaches_it():
-    ours = windows.u32.CreateWindowExW(0x08000008, "Static", "test", 0x90000000, 200, 200, 300, 200, None, None, None, None)
+    ours = _window()
     try:
         assert not windows.covered(ours, 300, 300)
     finally:
+        windows.u32.DestroyWindow(ours)
+
+
+@pytest.mark.parametrize("style, is_covered", [(0, True), (0x80020, False)], ids=["a window", "an overlay that lets clicks through"])
+def test_a_window_of_another_program_on_top(style, is_covered):
+    """Many people have such an overlay over the game all the time, for calls or for the frame rate."""
+    ours = _window()
+    other = subprocess.Popen([sys.executable, "-c", OTHER, str(style)], text=True, stdout=subprocess.PIPE, creationflags=0x08000000)
+    try:
+        assert other.stdout.readline().strip() == "there"
+        assert windows.covered(ours, 300, 300) is is_covered
+    finally:
+        other.kill(), other.communicate()
         windows.u32.DestroyWindow(ours)
 
 
