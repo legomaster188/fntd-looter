@@ -4,9 +4,16 @@ on:
   release:
     types: [published]
 permissions:
-  contents: write                                       # without it a release that isn't public yet can't be seen
+  contents: read
 jobs:
-  tests:                                                # all of them. On a Mac they run in mac.yml
+  tests:                                                # all of them, in three parts side by side. On a Mac they run in mac.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - tests/test_accounts.py
+          - tests/test_bot.py tests/test_sides.py
+          - tests --ignore=tests/test_accounts.py --ignore=tests/test_bot.py --ignore=tests/test_sides.py
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -15,7 +22,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -q -r requirements.txt pytest pytest-xdist
-      - run: python -m pytest -q -n 4 tests
+      - run: python -m pytest -q -n 4 ${{ matrix.part }}
 
   files:                                                # what people get, on PCs that never had any of this
     strategy:
@@ -26,8 +33,12 @@ jobs:
           - {os: windows-2025, mouse: swapped}           # built like Windows 11, and somebody left-handed uses it
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: write                                   # without it a release that isn't public yet can't be seen
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false                    # only the step that needs that token gets it
       - run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
         continue-on-error: true
       - run: |
