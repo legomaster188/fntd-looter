@@ -1,5 +1,6 @@
 """Screen classification on real frames, and the match logic against a fake window and fake hands."""
 import ast
+import math
 import sys
 import time
 from dataclasses import replace
@@ -1191,6 +1192,43 @@ def test_a_wrong_name_only_delays_the_sale(monkeypatch, once, proven):
     assert "sold 0 units in this run, 4 of those it has placed are left" in first and "1 didn't react" in first, first
     assert "sold 3 units in this run, 1 of those it has placed are left" in then and bot.mine == "TestFox_12", then
     assert world.units == [] and world.theirs == [theirs] and len(bot.match.units) == 1
+
+
+class Moves(Sideways):
+    """Something moves on the card all the time, so no two pictures of it are alike."""
+    WAY, looks = (), 0
+
+    def frame(self):
+        self.looks += 1
+        self.pictures.clear()
+        img, _ = self.drawn()
+        if self.open:
+            _, (x, y), _ = shapes.owned(img, "TestFox_12" if self.open in self.units else "SomebodyElse")
+            cv2.circle(img, (x + 90 + round(12 * math.sin(self.looks)), y + 150), 14, (200, 200, 200), -1)
+        return img
+
+
+@pytest.mark.parametrize("name, proven", [("TestFox_12", None), ("Account 1", None), ("Account 1", "TestFox_12")],
+                         ids=["in the log", "not known", "learned"])
+def test_does_not_sell_one_unit_again_and_again(monkeypatch, name, proven):
+    """It stands where one of its own was, and belongs to somebody else. As its card never looked the same twice, there always seemed to
+    be another unit, and the one before that to be sold: nearly 90 times in three minutes. And it took that name for its own."""
+    now, said, theirs = [0.0], [], [(700, 300)]
+    world = Moves([(400, 300), (900, 380)], theirs)
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
+    monkeypatch.setattr(B.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(B.time, "sleep", lambda s: now.append(now.pop() + s))
+    bot = B.Bot(FakeWin(), {"slots": ["1"], "maps": [], "endless_end": 150}, lambda who, text: said.append(text))
+    bot.name, bot.mine, bot.money.read = name, proven, lambda img: world.money
+    bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)), wave=150)
+    bot.match.units = [B.Unit(x / 1280, y / 720, "1", level=4) for x, y in ((400, 300), (700, 300), (900, 380))]
+    bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
+    hands = FakeHands(world)
+    while now[0] < 200:
+        now[0] += 0.2
+        turn(bot, hands, now[0])
+    assert world.units == [] and world.theirs == theirs and bot.stats["sold"] == 2, (bot.stats["sold"], said)
+    assert hands.events.count(("key", "X")) <= 8 and bot.mine == "TestFox_12", (hands.events.count(("key", "X")), bot.mine, said)
 
 
 def test_x_is_only_pressed_with_the_card_still_open(monkeypatch, once):

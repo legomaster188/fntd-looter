@@ -144,6 +144,7 @@ SOLD_S = 1.0                            # how long the card of a sold unit may t
 VANISH_S = 0.4                          # it closes at once, also when the game then refuses. A sold unit is gone so much later
 SLIDES = 8                              # so many pictures more for a card that is still on its way to the side of the screen
 SELL_TRIES = 3                          # on one unit of its own that won't sell
+SEEMS_SOLD = 2                          # so often one may seem to be sold at the same place, if nobody knows whose they are
 SAME = 4                                # pixels: a card above a unit that opens so close to where one was belongs to the same one
 SEARCH_S, SEARCH_MAX_S = 60.0, 480.0    # until it looks for units that weren't sold again, then twice as long each time
 STUCK_S = 180.0
@@ -349,6 +350,7 @@ class Match:
     deaf: int = 0              # and so many units of its own didn't sell
     told: int = None           # how many were sold when it last said so
     doubted: set = field(default_factory=set)              # what stood on cards of others that it has tried to sell all the same
+    sales: Counter = field(default_factory=Counter)        # how often another card opened at a place where it had just sold one
     blind: float = None        # since when its money can't be read
     aside: float = 0.0         # how far it has turned because of that,
     aside_at: float = 0.0      # and when it may do so again
@@ -1434,6 +1436,7 @@ class Bot:
             found, m.others = m.sold - m.had, []
             m.pause = SEARCH_S if found or not m.pause else min(SEARCH_MAX_S, 2 * m.pause)
             m.searches, m.had, m.sell_at = m.searches + 1, m.sold, now + m.pause
+            m.sales.clear()
             if m.searches == 1 or m.sold != m.told:
                 self._tell_sold("If it goes on, units of other players hold it, and it looks again later")
         self.next_at = now + 0.2
@@ -1453,14 +1456,20 @@ class Bot:
             if not closed:
                 break
             time.sleep(VANISH_S)
-            again = self._opens_again(hands, card, img, mine, at)
+            again, gone = self._opens_again(hands, card, img, mine, at)
             if not again:
-                name = self.mine or self.name
-                self._is_own(owner(img, card))
-                self._sold(at)
+                name, here = self.mine or self.name, (m.at, at)
+                m.sales[here] += 1
+                often = m.sales[here] >= (SELL_TRIES if mine else SEEMS_SOLD)
+                if gone:
+                    self._is_own(owner(img, card))
+                if gone or not card.aside:
+                    self._sold(at)
+                elif often:                            # it is still there, and only looks different every time
+                    m.theirs += 1
                 if (self.mine or self.name) != name:   # so what is left of its own may have seemed to be somebody else's
                     m.to_sell = self._sell_points()
-                elif again is None:                    # else the place is the next one again, because units stand behind each other
+                elif again is None or often:           # else the place is the next one again, because units stand behind each other
                     m.to_sell.pop(0)
                 return
         m.theirs, m.deaf = m.theirs + (closed and not mine), m.deaf + (not closed or bool(mine))
@@ -1495,16 +1504,19 @@ class Bot:
 
     def _opens_again(self, hands, card, img, mine, at):
         """Whether a click there opens that card once more: True, False if it is the one of another unit now, or None if there is none. If
-        it may be somebody else's, it clicks twice, because units turn, and a click can go past one that is still there."""
+        it may be somebody else's, it clicks twice, because units turn, and a click can go past one that is still there. And whether the
+        unit is surely gone: another card proves that only if another name stands above it. The rest of it can change any time."""
         for _ in range(1 if mine else 2):
             self._click(hands, *at)
             other, now = self._card(True)
             if other is not None and not self._is_another(other, now, card, img, mine, at):
-                return True
+                return True, False
             if other is not None:
                 hands.key("Q")
                 self._card(False)
-        return None if other is None else False
+        if other is None:
+            return None, True
+        return False, bool(mine) or is_name(owner(now, other), name_in(owner(img, card))) is False
 
     def _is_another(self, card, img, was, before, mine, at):
         """Whether this card belongs to another unit than the one before it. Above a unit its place tells. At the side of the screen it is
