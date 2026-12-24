@@ -163,6 +163,23 @@ def test_finds_its_units_again_when_the_view_changes(monkeypatch):
     assert len(world.units) == 6 and after > before + 6 and after >= 20, (before, after, world.said)
 
 
+def test_goes_on_with_its_units_after_the_map_was_not_to_be_seen(monkeypatch):
+    """You walk around for a while. When the base loses health meanwhile it looks round, and so the camera stands differently when
+    the map can be seen again."""
+    world, find = Endless(money=900, income=30, caps=(5, 6), tough=3), endless.find
+    play(monkeypatch, world, 0, **SLOTS)
+    go_on(world, 40, look=0.4)
+    old = world.units[:]
+    monkeypatch.setattr(endless, "find", lambda *a: None)
+    world.strong = False
+    go_on(world, 25, look=0.4)
+    monkeypatch.setattr(endless, "find", find)
+    world.strong, world.income = True, 300
+    go_on(world, 60, look=0.4)
+    assert turned(world) and world.bot.match.view and world.bot.match.at, world.said
+    assert sum(u["level"] > 1 for u in old) >= len(old) / 2, (old, world.said)
+
+
 def test_plays_on_when_the_map_is_not_to_be_seen(monkeypatch):
     """You have turned the camera to the other side."""
     world = play(monkeypatch, Endless(150, money=600, income=40), 60, **SLOTS)

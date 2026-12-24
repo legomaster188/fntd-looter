@@ -244,6 +244,10 @@ class Side:
     picture: object = None     # what it looked like when the camera turned away
     astray: bool = False       # it has turned back here, but doesn't know yet where the units are now
 
+    def in_vain(self):
+        """How often in a row everything was red here."""
+        return sum(it.vain for it in self.tries.values())
+
     def when(self, piece):
         """When somebody walked there first. A piece beside the others can turn up much later, so it counts like those."""
         x, y = piece
@@ -750,6 +754,8 @@ class Bot:
             for u in m.units:
                 if u.stands:
                     u.fx, u.fy = (float(v) for v in view.on_screen(*u.stands, self.frame.shape)[:2])
+                    if m.to_sell is None:                # it may have looked round while it couldn't see the map
+                        u.side = m.at
         return m.still
 
     def _see_path(self, img):
@@ -783,7 +789,9 @@ class Bot:
         last = self.match or self.last
         self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img), night=self.wanted()), True
         if last is not None:
-            self.match.known = [last.facing + s * camera.SIDE for s, side in last.sides.items() if s and side.walked]
+            used = {u.side for u in last.units}
+            self.match.known = [last.facing + s * camera.SIDE for s, side in last.sides.items()
+                                if s and side.walked and (s in used or side.in_vain() < PATIENT)]
             if last.rounds and not self.match.known and last.night == self.match.night:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
         self.said.discard("lobby")
@@ -986,7 +994,7 @@ class Bot:
                 m.round, m.losses, m.look_at = None if m.all_round else m.round, 0, now + PAST_S
         down, left = Counter(u.side for u in m.units), self._left()
         with_room = [s for s, it in m.sides.items() if it.walked and it.full < NO_PLACE]
-        new = [s for s in with_room if not down[s]] if left else []
+        new = [s for s in with_room if not down[s] and m.sides[s].in_vain() < PATIENT] if left else []
         new = [s for s in new if self._pick_slot(money, now, s)] or new
         if new and (self._pick_slot(money, now, new[0]) or self._saves(min(s.price for s in left), money, now)):
             return m.at if m.at in new else new[0]     # the first unit there comes before anything else
@@ -1002,8 +1010,9 @@ class Bot:
                 self.log(self.name, "saw nobody there who can't be seen from where the units are")
                 m.losses, m.rounds, m.look_at = 0, m.rounds + 1, now + AGAIN_S * 2 ** m.rounds
         if places:
-            best = min(places, key=lambda s: (down[s], s != m.at))
-            return m.at if m.at in places and down[m.at] - down[best] < 2 else best
+            had = {s: down[s] or m.sides[s].in_vain() for s in places}         # so the others get units while nothing fits there
+            best = min(places, key=lambda s: (had[s], s != m.at))
+            return m.at if m.at in places and had[m.at] - had[best] < 2 else best
         spare = ups and self._spare(money, now)
         up = spare is not False and (self._pick_upgrade(spare, now) or
                                      now - side.since >= STAY_S and self._pick_upgrade(spare, now, everywhere=True))
@@ -1697,16 +1706,17 @@ class Bot:
         self.next_at = now + 0.4
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return
-        if card is not None and money < 10 * card.price:
+        other = card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0           # its own can't be so dear
+        if card is not None and money < 10 * card.price and not other:
             u.needs = card.price if money < card.price else min(10 * card.price, round(money * MORE_MONEY))
             u.most = 0
-        elif u.most or card is not None and card.most:   # it, or one that stands in front of it
+        elif not other and (u.most or card is not None and card.most):       # it, or one that stands in front of it
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
             if u.most == len(AIMS) * (1 if u.aims == AIMS else 2):       # the usual places, too
                 self._levels_went_there(u, h / w)
         elif money < u.last_cost * NEXT_PRICE and (card or not self.cards):
             u.needs = round(money * MORE_MONEY)          # may just be too dear yet
-        else:                                            # money enough or no card, so the click missed: aim higher
+        else:                                            # there is enough or no card, so the click missed or opened another one
             u.aim = (u.aim + 1) % len(AIMS)
             u.misses += 1
             if u.misses % len(AIMS) == 0:

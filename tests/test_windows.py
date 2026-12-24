@@ -516,6 +516,26 @@ def test_does_not_wait_for_the_picture_of_a_window_that_hangs(hanging):
     _gives_a_picture(window)
 
 
+def test_a_game_that_hangs_is_not_closed(monkeypatch, hanging):
+    """After five seconds Windows hides a window that hangs and shows a pale copy in its place. The match in it goes on afterwards."""
+    window, hang = hanging
+    monkeypatch.setattr(windows, "_exe", lambda pid: windows.ROBLOX if pid == window.pid else "")
+    windows.u32.SetWindowTextW(wintypes.HWND(window.hwnd), "Roblox")
+    there = lambda: window.hwnd in [one.hwnd for one in windows.roblox_windows()]
+
+    def until(what, seconds):
+        end = time.monotonic() + seconds
+        while there() is not what:
+            assert time.monotonic() < end
+            time.sleep(0.1)
+    assert there()
+    windows.u32.ShowWindow(wintypes.HWND(window.hwnd), 0)
+    assert not there()                                   # a hidden one that answers is only its icon near the clock
+    hang(7)
+    until(True, 6.5)
+    until(False, 6)
+
+
 def test_a_mistake_while_it_takes_the_picture_is_not_lost(monkeypatch, hanging):
     def out_of_memory(*size, ask=False, **more):
         raise MemoryError

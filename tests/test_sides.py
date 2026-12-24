@@ -303,6 +303,29 @@ def test_the_next_match_looks_there_before_anybody_gets_through(monkeypatch):
     assert again.covered(1) and 100 - again.lives < first / 2, (first, 100 - again.lives, again.said)
 
 
+@pytest.mark.parametrize("look", [0.2, 1.0], ids=["one window", "four windows"])
+def test_a_side_where_nothing_can_stand_does_not_cost_the_nights(monkeypatch, look):
+    """Enemies come from behind as well, but there is no room near their path. It stayed there with money for more units, and in the
+    night after that it began there."""
+    def night(last=None):
+        world = Practice([FRONT, BACK], money=600, income=40, tough=9, blocked=[(*at(180, 45), 42)], caps=(8, 8), slip=-0.04)
+        play(monkeypatch, world, 0)
+        world.bot.last = last
+        return world, [len(go_on(world, seconds, look=look).units) for seconds in (20, 40, 30)]
+    first, down = night()
+    assert "enemies come from another side" in str(first.said) and down[2] >= 6, (down, first.said)
+    second, down = night(first.bot.match)
+    assert down[0] >= 3 and down[1] >= 6, (down, second.said)
+
+
+def test_a_side_with_few_places_is_not_given_up(monkeypatch):
+    """The first places it tries there are all red. The other side gets units meanwhile, but it goes on looking."""
+    world = Practice([FRONT, BACK], money=600, income=40, tough=9, blocked=[(*at(180, 45), 36), (*at(-15, 30), 18)], caps=(8, 8), slip=-0.04)
+    play(monkeypatch, world, 0)
+    go_on(world, 110, look=0.4)
+    assert "enemies come from another side" in str(world.said) and world.covered(0) and world.covered(1), world.said
+
+
 # ---------------------------------------------------------------- measuring how far the camera has turned
 
 @pytest.mark.parametrize("angle", [0, 2, -4, 9, -15, 24, -30])

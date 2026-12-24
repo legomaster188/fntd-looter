@@ -383,7 +383,7 @@ class Placed(World):
             self.levels[i] += 1
 
 
-def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=None, costs=None, places=None, aims=()):
+def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=None, costs=None, places=None, aims=(), paid=600):
     """Plays `plays` turns with units placed at (768, 288), (960, 288)...; `bodies` is where each can be clicked."""
     world = (world or Placed)(money, bodies)
     world.levels, world.COSTS = levels or world.levels, costs or world.COSTS
@@ -392,7 +392,7 @@ def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=Non
     bot = B.Bot(FakeWin(), {"slots": [], "upgrade": True, "speed": True, "maps": []}, lambda *a: None)
     bot.money.read = lambda img: world.money
     bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)))
-    bot.match.units = [B.Unit(*(places[i] if places else (0.6 + 0.15 * i, 0.4)), "1", last_cost=600) for i in range(len(bodies))]
+    bot.match.units = [B.Unit(*(places[i] if places else (0.6 + 0.15 * i, 0.4)), "1", last_cost=paid) for i in range(len(bodies))]
     for unit, where in zip(bot.match.units, aims):
         unit.aims = where
     bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
@@ -543,7 +543,8 @@ def test_the_next_step_does_not_see_the_card_of_the_unit_before(monkeypatch):
 
 
 def test_waits_for_the_money_an_upgrade_costs_at_least(monkeypatch):
-    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=100, world=Carded, costs=(12000, 14000, 16000), money=5000)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=100, world=Carded, costs=(12000, 14000, 16000), money=5000,
+                                     paid=3500)
     assert _e(hands) == 0 and hands.focused == 1 and bot.match.units[0].needs == 10000
     world.money = 13000
     for i in range(20):
@@ -555,6 +556,25 @@ def test_a_unit_behind_another_one_is_upgraded_as_well(monkeypatch):
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 258)], plays=60, world=Hidden)
     assert world.levels == [4, 4] and _e(hands) == 6 and all(u.maxed for u in bot.match.units)
     assert hands.focused <= 6 + 2 * len(B.AIMS)
+
+
+class Foreign(Hidden):
+    """The one in front belongs to another player. Its card opens as well, but E does nothing there."""
+
+    def on_key(self, k):
+        if k != "E" or self.open != 0:
+            super().on_key(k)
+
+
+def test_a_unit_behind_one_of_another_player_is_upgraded_as_well(monkeypatch):
+    """That card says four digits, so it could just as well be too dear yet. But no unit's next level costs so much more than the
+    one before."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 258)], plays=0, world=Foreign, money=3000)
+    del bot.match.units[0]
+    for i in range(30):
+        world.money += 100
+        turn(bot, hands, 2.0 * i)
+    assert world.levels == [1, 4] and bot.match.units[0].maxed, (world.levels, bot.match.units)
 
 
 class Close(Carded):

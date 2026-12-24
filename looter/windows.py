@@ -98,12 +98,12 @@ class Window:
 
 
 def roblox_windows():
-    """Every visible Roblox player window, in z-order."""
+    """Every visible Roblox player window, in z-order. Also one that hangs: Windows hides it meanwhile."""
     found = []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def cb(hwnd, _):
-        if not u32.IsWindowVisible(hwnd):
+        if not u32.IsWindowVisible(hwnd) and not u32.IsHungAppWindow(hwnd):
             return True
         n = u32.GetWindowTextLengthW(hwnd)
         buf = ctypes.create_unicode_buffer(n + 1)
