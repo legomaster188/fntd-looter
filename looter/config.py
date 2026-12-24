@@ -34,11 +34,12 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "night": None,                   # the one to pick, like FIRST. False: as you did last. None: you haven't said yet
             "vote_steps": [],                # the clicks you picked your last night with
             "steps_before": [],              # those from before that, in case the last ones don't pick one
+            "endless_steps": [],             # and how you did it on Endless, that has another page for it
             "maps": [],
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those}
 FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play
 # what they can be
-PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps", "steps_before")
+PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps", "steps_before", "endless_steps")
 
 
 def night_of(cfg):
@@ -58,6 +59,8 @@ def load():
                     one.setdefault("endless_slots", one["slots"][:])
                     one.setdefault("night", None)
                     one.setdefault("steps_before", [])
+                if "slots" in one:                       # and before 2.0.6 nobody knew the page of Endless
+                    one.setdefault("endless_steps", [])
             cfg.update(kept)
         except (OSError, ValueError, TypeError, AttributeError):
             pass

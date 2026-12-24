@@ -3,20 +3,24 @@
 Under the title there is a box for each game. The nights are beside them, on the right, in rows one below the other. What is
 picked turns green. Below the nights stands the difficulty between two arrows, all three in the colour of that difficulty,
 and then the button to vote, green once all is picked. After every click it looks again, and what doesn't work out after a
-few tries it leaves to you."""
+few tries it leaves to you.
+
+Endless has a page of its own, with nothing to pick but the game. There the texts have other places and sizes, so it is known
+by the boxes of its two games, wherever they are. Once one is picked, the rewards, the best players and VOTE show up."""
 from collections import Counter
 from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
 
-from .vision import DIGITS
+from .vision import DIGITS, Hit, ui_scale
 
 LEVELS = ("Easy", "Medium", "Hard", "Impossible", "Nightmare")         # the arrows go round: left of Easy is Nightmare
 COLOURS = {"Easy": (79, 255, 66), "Medium": (57, 255, 252), "Hard": (45, 41, 255), "Impossible": (21, 19, 139)}     # BGR
 NIGHTS = 6                              # the most a game has
 CHRISTMAS = {800: 1, 801: 2}            # what its two games are called on the page with the votes
 WAITS = {"game": 2.5, "level": 2.0, "night": 3.0, "vote": 5.0, "look": 8.0}       # seconds for a click to show, or for a page to come
+NIGHTS_HERE = "This is not the page of Endless."          # why it stops when it only knows the game, and there are nights after all
 TRIES = 3
 CLICKS, LIMIT_S = 15, 90.0              # in all. If it isn't done by then, it is going back and forth
 SETTLE_S = 0.5                          # after a change, before the next click
@@ -25,20 +29,30 @@ ARROWS_X, ARROWS_Y = (0.06, 0.94), 1.3  # where the arrows are below the first n
 # "Night 1" is in the font of all the game's texts, and these are the 5 rows of dots of the digits in the boxes of the games
 BIG_DIGITS = {0: (6, 9, 9, 9, 6), 1: (6, 2, 2, 2, 7), 2: (14, 1, 6, 8, 15), 3: (14, 1, 6, 1, 14), 4: (10, 10, 15, 2, 2),
               5: (15, 8, 14, 1, 14), 6: (6, 8, 14, 9, 6), 7: (15, 1, 2, 4, 4), 8: (6, 9, 6, 9, 6)}
+# VOTE and Vote in the font of the texts, VOTE in the other one, and the sign that Endless has in place of a game's number
+VOTE = ((32, (0xC67C7EFE, 0xC6C618C0, 0xC6C618C0, 0xEEC618FC, 0x7CC618C0, 0x38C618C0, 0x107C18FE)),
+        (32, (0xC6001800, 0xC6001800, 0xC67C7E7C, 0xEEC618C6, 0x7CC618FE, 0x38C618C0, 0x107C187C)),
+        (17, (0x12677, 0x12924, 0x12927, 0x12924, 0x0C627)))
+INFINITY = 16, (0x383C, 0x7EE6, 0xC783, 0xC383, 0xC383, 0xC6C6, 0x7C7E, 0x0038)
+ENDLESS = 0                             # what this app calls the game that has it
+GAMES = 0.22, 0.1, 0.9                  # where the boxes of the games can be on a page that is known by nothing else: this far
+#                                         from the left and the right, and between these heights
+THIN = 90                               # what is brighter is an outline: in a small window a thin one isn't white, but grey
 
 
-def _dots(rows):
-    """A digit without the empty rows and columns around it."""
-    dots = np.array([[row >> (7 - x) & 1 for x in range(8)] for row in rows], np.float32)
-    return dots[dots.any(axis=1)][:, dots.any(axis=0)]
+def _dots(rows, wide=8):
+    """A digit or a word without the empty rows and columns around it."""
+    dots = np.array([[row >> (wide - 1 - x) & 1 for x in range(wide)] for row in rows], np.float32)
+    down, across = np.flatnonzero(dots.any(axis=1)), np.flatnonzero(dots.any(axis=0))
+    return dots[down[0]:down[-1] + 1, across[0]:across[-1] + 1]
 
 
 SHAPES = [(d, _dots(rows)) for font in (DIGITS, BIG_DIGITS) for d, rows in font.items()]
 
 
 def name_of(night):
-    """{"game": 1, "night": 2, "level": "Hard"} in words."""
-    return f"Game {night['game']}, Night {night['night']}, {night['level']}"
+    """{"game": 1, "night": 2, "level": "Hard"} in words. On Endless there is only a game."""
+    return f"Game {night['game']}, Night {night['night']}, {night['level']}" if "night" in night else f"Endless, Game {night['game']}"
 
 
 @dataclass
@@ -91,18 +105,21 @@ def _green(part):
     return cv2.inRange(part, (0, 150, 0), (100, 255, 100))
 
 
+def _lines(part):
+    """All that could be an outline, as a mask."""
+    return cv2.bitwise_not(cv2.inRange(part, (0, 0, 0), (THIN, THIN, THIN)))
+
+
 def _boxes(img, top, least=0.92, small=None, parts=_bright):
     """The outlined boxes below a height, from top to bottom. least: how much of each side has to be there. small: how many
     pixels each has to be long."""
     h, w = img.shape[:2]
     part, small = img[top:], small or 0.018 * w
     _, labels, stats, _ = cv2.connectedComponentsWithStats(parts(part), connectivity=8)
-    out = []
-    for i in range(1, len(stats)):
-        x, y, bw, bh, _ = stats[i].tolist()
-        if not (small < bw < 0.5 * w and small < bh < 0.5 * h):
-            continue
-        one = labels[y:y + bh, x:x + bw] == i
+    out, (wide, high) = [], stats[1:, 2:4].T
+    for i in np.flatnonzero((small < wide) & (wide < 0.5 * w) & (small < high) & (high < 0.5 * h)).tolist():
+        x, y, bw, bh, _ = stats[i + 1].tolist()
+        one = labels[y:y + bh, x:x + bw] == i + 1
         sides = one[:3].any(axis=0), one[-3:].any(axis=0), one[:, :3].any(axis=1), one[:, -3:].any(axis=1)
         if min(side.mean() for side in sides) < least:
             continue
@@ -165,6 +182,89 @@ def _number(glyphs):
     return int(text) if text else None
 
 
+def _is_padlock(glyph):
+    """Whether that is a padlock: a block, and on top of it a bow that isn't as wide."""
+    h, w = glyph.shape
+    return 0.5 < w / h < 1.2 and glyph[h // 2:].mean() > 0.7 and 0.25 < glyph[:h // 10 + 1].any(axis=0).mean() < 0.85
+
+
+def _inside(img, box):
+    """What is on a box, without its outline: that can be a thick one. None if there is nothing but outline."""
+    part = img[box.y:box.y + box.h, box.x:box.x + box.w]
+    for _ in range(4):                                   # one side after the other
+        side = (_lines(part) > 0).mean(axis=1) > 0.5
+        first = int(np.argmax(side))
+        part = np.rot90(part[first + int(np.argmin(side[first:])) + 1:]).copy()
+        if min(part.shape[:2]) < 0.3 * min(box.w, box.h):
+            return None
+    return part
+
+
+def _cut_out(lit):
+    """The piece of a mask that has something on it, or None."""
+    down, across = np.flatnonzero(lit.any(axis=1)), np.flatnonzero(lit.any(axis=0))
+    return lit[down[0]:down[-1] + 1, across[0]:across[-1] + 1] if len(down) else None
+
+
+def _stands_on(img, box):
+    """What stands on the box of a game: its number, "locked", or None if that is something else."""
+    part = _inside(img, box)
+    glyph = None if part is None else _cut_out(_bright(part) > 0)       # as a whole: in a big window the dots of a 2 don't touch
+    if glyph is None or glyph.shape[0] < 0.2 * box.h:
+        return None
+    return "locked" if _is_padlock(glyph) else _digit(glyph)
+
+
+def two_games(img, known=()):
+    """The boxes of the two games on a page without the title, or []: two outlined squares of the same size side by side, in
+    the middle of the window across, with a 1 on the left one and a 2 or a padlock on the right one. The mouse can be in front
+    of one of them, so the other one's number is enough. known: where they were before. Then it doesn't need any."""
+    h, w = img.shape[:2]
+    left, top, low = int(GAMES[0] * w), int(GAMES[1] * h), int(GAMES[2] * h)
+    part, half = img[top:low, left:w - left], 2 if ui_scale(img) > 1.3 else 1
+    if half > 1:                                         # nothing is lost in a big window, and it is a lot quicker
+        part = cv2.resize(part, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    lines = _lines(part)
+    if cv2.countNonZero(lines) > 0.5 * lines.size:       # it is a dark page
+        return []
+    square = [Box(left + half * box.x, top + half * box.y, half * box.w, half * box.h, box.colour)
+              for box in _boxes(part, 0, small=0.02 * w / half, parts=lambda _: lines) if 0.85 < box.w / box.h < 1.18]
+    for one in square:
+        row = sorted((box for box in square if box.like(one) and abs(box.y - one.y) < 0.15 * one.h), key=lambda box: box.x)
+        if len(row) != 2 or not 0 < row[1].x - row[0].x - 0.9 * one.w < 1.6 * one.w or abs(row[0].x + row[1].x + one.w - w) > 0.3 * w:
+            continue
+        there = all(any(box.like(old) and abs(box.x - old.x) + abs(box.y - old.y) < 0.2 * box.w for old in known) for box in row)
+        if there or _stands_on(img, row[0]) == 1 or _stands_on(img, row[1]) == 2:
+            return row
+    return []
+
+
+def _looks_like(part, rows):
+    """How much what stands on a piece of the picture looks like those dots, from 0 to 1."""
+    light, dots = part.max(axis=2), _dots(rows[1], rows[0])
+    text = _cut_out(np.where(light > max(130, light.max() / 2), light, 0))
+    if text is None or not 0.75 < text.shape[1] / text.shape[0] * dots.shape[0] / dots.shape[1] < 1.33:
+        return 0.0
+    text = cv2.resize(text.astype(np.float32), dots.shape[::-1], interpolation=cv2.INTER_AREA)
+    return float(np.corrcoef(text.ravel(), dots.ravel())[0, 1])
+
+
+def _vote_button(img, games):
+    """Where to click to vote on the page of Endless, or None. The rewards and their headers look like buttons, too. So it goes
+    by the text, or else by the green of what is picked and four letters."""
+    best, at = 0.6, None
+    for box in _boxes(img, 0, parts=_lines) + _boxes(img, 0, parts=_green):                  # it can be on the edge of something
+        part = _inside(img, box) if 1.7 < box.w / box.h < 5 and not any(box.has(*game.center) for game in games) else None
+        if part is None:
+            continue
+        like, letters = max(_looks_like(part, word) for word in VOTE), _glyphs(part)
+        if box.colour == "green" and len(letters) == 4 and _number(letters) is None:
+            like = max(like, 0.61)
+        if like > best:
+            best, at = like, box.center
+    return at
+
+
 def _level(img, top, left=0, right=None):
     """(difficulty, (left arrow, right arrow)), by the colour all three have. (None, None) if there is none of it."""
     part, s = img[top:, left:right], img.shape[1] / 1280
@@ -185,8 +285,17 @@ def _level(img, top, left=0, right=None):
     return found
 
 
-def read(img, title):
-    """What is on the page. title: where CHOOSE GAME stands (a Hit)."""
+def read(img, title=None, known=()):
+    """What is on the page. title: where CHOOSE GAME stands on the page for nights (a Hit). Without it this goes by the boxes
+    of the two games, and known is where those were before."""
+    if title is None:
+        games = two_games(img, known)
+        if not games:
+            return Page()
+        s, middle = games[0].w / 67, (games[0].x + games[1].x + games[1].w) / 2        # it may be the page for nights after all:
+        title = Hit(int(middle - 128.5 * s), int(games[0].y - 51 * s), int(272 * s), int(28 * s), 0.0, s)    # there it would be here
+        page = read(img, title)
+        return page if _are_nights(img, page.nights) or _has_level(page) else Page(games, vote=_vote_button(img, games))
     page, top = Page(), title.y + title.h
     boxes = _boxes(img, top, small=0.4 * title.h)
     square = [box for box in boxes if 0.7 < box.w / box.h < 1.4 and box.h > title.h and box.y - top < 5 * title.h
@@ -217,6 +326,13 @@ def _numbered(img, nights):
     return dict(enumerate(nights, start if times > 1 else 1))
 
 
+def _has_level(page):
+    """Whether a difficulty stands below the nights, and its arrows are where they belong."""
+    first = page.nights[0] if page.level else None
+    return first is not None and all(abs(x - first.x - at * first.w) < 0.1 * first.w and abs(y - first.y - ARROWS_Y * first.w) < 0.1 * first.w
+                                     for (x, y), at in zip(page.arrows, ARROWS_X))
+
+
 def _are_nights(img, boxes):
     """Whether these are the nights, and nothing on the page of Endless: then their numbers go up from 1."""
     return sum(_number(_glyphs(box.inside(img))) == i for i, box in enumerate(boxes, 1)) >= 2
@@ -226,7 +342,13 @@ def chosen(img):
     """The night that the page with the votes says will be played, as {"game", "night", "level"}, or None when it can't
     (yet) be read. A level of None: Nightmare, or a colour it doesn't know."""
     game, night, level = _card(img) or (None, None, None)
-    return None if game is None else {"game": CHRISTMAS.get(game, game), "night": night, "level": level}
+    return {"game": CHRISTMAS.get(game, game), "night": night, "level": level} if game else None
+
+
+def endless_game(img):
+    """Which game of Endless will be played, by the page with the votes. None if that isn't Endless, or can't be read (yet)."""
+    game, night, _ = _card(img) or (None, None, None)
+    return night if game == ENDLESS else None
 
 
 def is_christmas(img):
@@ -235,7 +357,7 @@ def is_christmas(img):
 
 
 def _card(img):
-    """(game, night, difficulty) on the page with the votes, or None."""
+    """(game, night, difficulty) on the page with the votes, or None. On Endless the night is the number of the game."""
     h, w = img.shape[:2]
     for box in _boxes(img, int(0.2 * h), 0.5):             # 800 is as wide as its box and covers a part of it
         if not (0.5 < box.w / box.h < 1.7 and abs(box.center[0] - w / 2) < 0.04 * w):
@@ -243,6 +365,9 @@ def _card(img):
         edge = max(4, int(0.08 * box.h))
         inside = img[box.y + edge:box.y + box.h - edge, max(0, box.x - box.w // 5):box.x + box.w + box.w // 5]
         game = _number([letter for letter in _glyphs(inside) if letter[2].shape[1] > 0.06 * box.w])      # not its sides
+        sign = _inside(img, box) if game is None else None
+        if sign is not None and _looks_like(sign, INFINITY) > 0.7:
+            game = ENDLESS
         below = img[box.y + box.h + 3:box.y + int(2.6 * box.h), max(0, box.x - int(1.5 * box.w)):box.x + int(2.5 * box.w)]
         letters = _glyphs(below)
         if game is None or not letters:
@@ -261,32 +386,36 @@ class Picker:
     def __init__(self, want, before=None):
         """before: the one that was on this page until now. It may know that the difficulty is Nightmare: that is black, so
         it can't be seen."""
-        self.want = want
+        self.want = want                                 # only the game on Endless, or if nothing else was chosen for it
         self.level = "Nightmare" if before is not None and before.black else None
         self.next_level = None                           # the difficulty the last click leads to
         self.open_at = None                              # since when the chosen game's part of the page is there
         self.step, self.tries, self.until = (None,), 0, 0.0
+        self.games = before.games if before is not None else []            # where their boxes were on a page without the title
         self.spent, self.seen = 0.0, None                # seconds it has been at it, and when it was asked last
         self.clicks = Counter()                          # what it has clicked on
         self.failed = None                               # why it leaves this night to you
 
     def next(self, img, title, now):
-        """Where to click now, or None to wait."""
-        page = read(img, title)
+        """Where to click now, or None to wait. title: None on a page without the one of the page for nights."""
+        page = read(img, title, self.games)
+        self.games = page.games or self.games
         kind, at, there = self._towards(img, page, now)
         step = kind, self.level, there
         self.spent += min(5, now - (self.seen or now))   # there can be minutes in which it isn't asked: you use the mouse
         self.seen = now
         over = self.spent > LIMIT_S or sum(self.clicks.values()) >= CLICKS
+        if kind == "nights":
+            self.failed = NIGHTS_HERE
         if step != self.step:                            # something has changed: on with it
             self.step, self.tries, self.until = step, 0, now + (WAITS["look"] if at is None else SETTLE_S)
         if self.failed or now < self.until and (self.tries or not over):
             return None
         if at is None or self.tries >= TRIES or over:
-            locked = " can't be picked. Is it unlocked on this account?"
-            self.failed = {"game": f"Game {self.want['game']}{locked}", "level": f"{self.want['level']}{locked}",
-                           "night": f"Night {self.want['night']}{locked}", "vote": "VOTE doesn't do anything.",
-                           "missing": f"This game has no Night {self.want['night']}."}.get(kind, "can't read this page.")
+            locked, night = " can't be picked. Is it unlocked on this account?", self.want.get("night")
+            self.failed = {"game": f"Game {self.want['game']}{locked}", "level": f"{self.want.get('level')}{locked}",
+                           "night": f"Night {night}{locked}", "vote": "VOTE doesn't do anything.",
+                           "missing": f"This game has no Night {night}."}.get(kind, "can't read this page.")
             return None
         return at
 
@@ -310,6 +439,8 @@ class Picker:
         want = self.want
         if len(page.games) < want["game"]:
             return "look", None, "games"
+        if "night" not in want and (page.nights or page.level):
+            return "nights", None, None
         game = page.games[want["game"] - 1]
         if game.colour != "green":
             self.open_at = None

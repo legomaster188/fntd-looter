@@ -1029,12 +1029,12 @@ class Picked(Game):
 
     def __init__(self, mode="night", waves=NIGHT, seconds=10, **page):
         super().__init__(mode, waves, seconds)
-        self.how, self.plays, self.others, self.voted_at = {"endless": mode == "endless" and "on the edge", **page}, [], None, None
+        self.how, self.plays, self.others, self.voted_at = page, [], None, None
 
     def go(self, screen):
         super().go(screen)
         if screen == "choose":
-            self.page = night_page.Night(**self.how)
+            self.page = (night_page.Endless if self.mode == "endless" else night_page.Night)(**self.how)
 
     def tick(self):
         super().tick()
@@ -1048,8 +1048,8 @@ class Picked(Game):
 
     def picture(self):
         self.tick()
-        if self.screen == "votes" and self.mode == "night":
-            return night_page.votes(**self.plays[-1])
+        if self.screen == "votes":
+            return night_page.votes(**self.plays[-1]) if self.mode == "night" else night_page.endless_votes(self.plays[-1]["game"])
         return self.page.image() if self.screen == "choose" else super().picture()
 
     def on_click(self, x, y):
@@ -1102,6 +1102,43 @@ def test_an_account_on_endless_only_needs_the_game(desk):
     game, runner, wrong = _watched(desk, Picked("endless", ENDLESS[:1], 5), night=HARD, slots=[], endless_slots=[])
     _play(desk, runner, 100)
     assert game.runs >= 2 and wrong == [] and {play["game"] for play in game.plays} == {2}
+
+
+@pytest.mark.parametrize("look", night_page.Endless.LOOKS)
+def test_endless_goes_on_by_itself(desk, look):
+    """Four windows of a tester stayed on this page after Play Again: it isn't the one for nights, and no night was chosen."""
+    game, runner, wrong = _watched(desk, Picked("endless", ENDLESS[:1], 5, look=look), night=False, slots=[], endless_slots=[])
+    _play(desk, runner, 100)
+    assert game.runs >= 2 and wrong == [] and {play["game"] for play in game.plays} == {1}
+    assert ("Account 1", "playing Endless, Game 1") in runner.said
+
+
+def test_the_same_game_of_endless_again(desk):
+    """The clicks for it are no use on the page for nights, so they are kept apart."""
+    game, runner, wrong = _watched(desk, Picked("endless", ENDLESS[:1], 5), night=False, slots=[], endless_slots=[])
+    runner.toggle()
+    game.go("choose"), _play(desk, runner, 1)
+    _pick_by_hand(desk, runner, game, ("game", 2), "vote")
+    runner.toggle()
+    _play(desk, runner, 100)
+    assert len(game.plays) >= 3 and {play["game"] for play in game.plays} == {2} and wrong == []
+    assert runner.cfg["vote_steps"] == [] and len(runner.cfg["endless_steps"]) == 2
+
+
+def test_goes_by_your_clicks_when_it_cannot_find_vote(desk, monkeypatch):
+    """The game is picked by then, and a second click on it would undo that."""
+    monkeypatch.setitem(night_page.Endless.LOOKS, "another word", {**night_page.Endless.LOOKS["big boxes"],
+                                                                   "vote": (-60, 20, 120, 44, 14, "START", night_page.WHITE)})
+    game, runner, wrong = _watched(desk, Picked("endless", ENDLESS[:1], 5, look="another word"), night=False, slots=[],
+                                   endless_slots=[], endless_steps=_steps([(560, 300), (640, 402)]))
+    _play(desk, runner, 100)
+    assert game.runs >= 2 and {play["game"] for play in game.plays} == {1}
+
+
+def test_a_page_for_nights_is_left_to_the_player(desk):
+    game, runner, wrong = _watched(desk, Picked(), night=False)
+    _play(desk, runner, 100)
+    assert game.runs == 1 and game.page.clicks == 0 and any("pick a night yourself" in text for _, text in runner.said)
 
 
 LOCKED = "Night 4 can't be picked. Is it unlocked on this account?"

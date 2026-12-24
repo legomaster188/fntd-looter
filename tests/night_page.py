@@ -1,5 +1,5 @@
 """The page where a night is picked, drawn like the real one, with what clicks on it do. Only the one of Endless is made up:
-there is no picture of what comes up there once a game is picked."""
+there is no picture of it. What stands on it is known, but not where and how big, so it is drawn in several ways."""
 import sys
 from pathlib import Path
 
@@ -17,6 +17,7 @@ COLOURS = {**picker.COLOURS, "Nightmare": (1, 1, 13)}
 LETTERS = {"A": (56, 108, 198, 198, 254, 198, 198, 0), "B": (252, 198, 198, 252, 198, 198, 252, 0), "C": (124, 198, 192, 192, 192, 198, 124, 0), "D": (252, 198, 198, 198, 198, 198, 252, 0),
            "E": (254, 192, 192, 252, 192, 192, 254, 0), "F": (254, 192, 192, 252, 192, 192, 192, 0), "G": (124, 198, 192, 222, 198, 198, 124, 0),
            "H": (198, 198, 198, 254, 198, 198, 198, 0), "I": (126, 24, 24, 24, 24, 24, 126, 0),
+           "L": (192, 192, 192, 192, 192, 192, 254, 0), "X": (198, 238, 124, 56, 124, 238, 198, 0),
            "M": (198, 238, 254, 254, 214, 198, 198, 0), "N": (198, 230, 246, 254, 222, 206, 198, 0),
            "O": (124, 198, 198, 198, 198, 198, 124, 0), "R": (252, 198, 198, 252, 216, 204, 198, 0), "S": (120, 204, 192, 124, 6, 198, 124, 0),
            "T": (126, 24, 24, 24, 24, 24, 24, 0), "U": (198, 198, 198, 198, 198, 198, 124, 0),
@@ -30,7 +31,7 @@ LETTERS = {"A": (56, 108, 198, 198, 254, 198, 198, 0), "B": (252, 198, 198, 252,
            "n": (0, 0, 252, 198, 198, 198, 198, 0), "o": (0, 0, 124, 198, 198, 198, 124, 0),
            "p": (0, 0, 252, 198, 198, 252, 192, 192), "r": (0, 0, 110, 112, 96, 96, 96, 0),
            "s": (0, 0, 124, 192, 124, 6, 252, 0), "t": (24, 24, 126, 24, 24, 24, 24, 0),
-           "u": (0, 0, 198, 198, 198, 198, 126, 0), "x": (0, 0, 198, 254, 56, 254, 198, 0),
+           "u": (0, 0, 198, 198, 198, 198, 126, 0), "v": (0, 0, 198, 198, 238, 124, 56, 0), "x": (0, 0, 198, 254, 56, 254, 198, 0),
            "y": (0, 0, 198, 198, 198, 126, 6, 124), " ": (0,) * 8,
            **{str(d): rows for d, rows in picker.DIGITS.items()}}
 
@@ -68,9 +69,8 @@ def number(img, text, x, y, high, colour, apart=1):
 class Night:
     """The page, and what clicks on it do."""
 
-    def __init__(self, size=(1280, 720), nights=6, locked=(), closed=(), lag=0.7, endless=False, deaf=0, slow=0.0, skips=(),
-                 dim=False, mute=False):
-        self.size, self.count, self.endless = size, nights, endless          # endless: also what its VOTE looks like
+    def __init__(self, size=(1280, 720), nights=6, locked=(), closed=(), lag=0.7, deaf=0, slow=0.0, skips=(), dim=False, mute=False):
+        self.size, self.count = size, nights
         self.locked, self.closed, self.deaf = locked, closed, deaf          # nights, games; and clicks that get lost
         self.lag, self.slow = lag, slow                  # until a click on a night shows, and one on anything else
         self.skips, self.dim, self.mute = skips, dim, mute     # difficulties one can't get to; VOTE never lights, or does nothing
@@ -114,15 +114,25 @@ class Night:
         img, self.places = self.drawn[state]
         return img
 
-    def draw(self):
+    def bare(self):
+        """What is there on both pages."""
         w, h = self.size
         img, self.places = np.zeros((h, w, 3), np.uint8), {}
         self.box(img, None, -462, -224, 924, 448, (255, 235, 235))           # a glowing frame round it all
         img[20:22, w - 150:w - 10] = img[50:52, w - 150:w - 10] = img[20:52, w - 150:w - 148] = img[20:52, w - 12:w - 10] = (50, 255, 120)
         write(img, "UNITS", w - 80, 36, 14, (50, 255, 120))                  # a button in the corner, as wide as VOTE
-        title = cv2.resize(FIRST[182:214, 500:780], None, fx=self.s, fy=self.s, interpolation=cv2.INTER_AREA)
-        x, y = (round(v) for v in self.at(-140, -170))
-        img[y:y + title.shape[0], x:x + title.shape[1]] = title
+        return img
+
+    def title(self, img, x, y, size=1.0):
+        """CHOOSE GAME, with its middle there."""
+        piece = cv2.resize(FIRST[182:214, 500:780], None, fx=self.s * size, fy=self.s * size,
+                           interpolation=cv2.INTER_AREA if size <= 1 else cv2.INTER_LINEAR)
+        x, y = (round(v) for v in self.at(x - 140 * size, y - 16 * size))
+        img[y:y + piece.shape[0], x:x + piece.shape[1]] = piece
+
+    def draw(self):
+        img = self.bare()
+        self.title(img, 0, -154)
         for i in (1, 2):
             colour = GREEN if self.game == i else WHITE
             middle = self.box(img, ("game", i), -78 + 74 * (i - 1), -117, 67, 67, colour)
@@ -130,15 +140,7 @@ class Night:
                 self.padlock(img, middle, 60)
             else:
                 number(img, i, *middle, 31 * self.s, colour)
-        if self.game and self.endless:
-            self.panel(img, -393, "INFO")
-            for i in range(9):
-                self.box(img, None, -381 + 54.5 * (i % 3), -40 + 52 * (i // 3), 49, 45)
-            self.panel(img, 195, "WAVES")
-            for i in range(5):
-                self.text(img, "Somebody 20" + str(i), 287, -90 + 30 * i, 12)
-            self.button(img, "VOTE", *{"on the edge": (228, 128), "on its own": (-60, 100)}[self.endless])
-        elif self.game:
+        if self.game:
             self.panel(img, 195, "CHOOSE NIGHT")
             for n in range(1, self.count + 1):
                 colour, y = GREEN if self.night == n else WHITE, -113 + 28.8 * (n - 1)
@@ -196,6 +198,86 @@ class Night:
             self.coming = [click for click in self.coming if click[1][0] != "night"]
         else:
             self.night = None if self.night == name[1] else name[1]
+
+
+class Endless(Night):
+    """The page of Endless: only the game is picked on it. Then what the waves pay and who got how far shows up beside that."""
+    # choose: the middle and the size of CHOOSE GAME. boxes: left, top, side, how far apart and how thick. number: how high, and
+    # whether its dots are the big ones. vote: left, top, width, height, how high its text is, the text and the colour
+    LOOKS = {
+        "big boxes": dict(choose=(0, -136, 0.6), boxes=(-107, -112, 96, 22, 4), number=(44, True), vote=(-60, 20, 120, 44, 20, "VOTE", GREEN)),
+        "small boxes": dict(choose=(0, -178, 1.5), boxes=(-52, -40, 48, 8, 1.6), number=(26, False), vote=(228, 134, 117, 45, 19, "Vote", GREEN)),
+        "far apart": dict(choose=(0, 130, 0.55), boxes=(-130, -60, 78, 100, 2.5), number=(36, True), vote=(-50, 165, 100, 32, 14, "VOTE", WHITE))}
+
+    def __init__(self, size=(1280, 720), look="big boxes", late=0.0, **more):
+        super().__init__(size, **more)
+        self.look, self.late = {**self.LOOKS[look]}, late                    # late: when the outlines of the boxes show up
+        self.framed_at = None
+
+    def image(self):
+        self.framed_at = self.now + self.late if self.framed_at is None else self.framed_at
+        if self.now >= self.framed_at > 0:
+            self.framed_at, self.drawn = 0, {}
+        return super().image()
+
+    def draw(self):
+        img, look = self.bare(), self.look
+        self.text(img, "ENDLESS", 0, -212, 12)
+        self.title(img, *look["choose"])
+        left, top, side, apart, thick = look["boxes"]
+        high, big = look["number"]
+        for i in (1, 2):
+            colour, x = GREEN if self.game == i else WHITE, left + (side + apart) * (i - 1)
+            middle = self.at(x + side / 2, top + side / 2)
+            if self.framed_at == 0 or self.late == 0:
+                middle = self.box(img, ("game", i), x, top, side, side, colour, thick=thick)
+            if i in self.closed:
+                self.padlock(img, middle, 0.9 * side)
+            elif big:
+                number(img, i, *middle, high * self.s, colour)
+            else:
+                write(img, str(i), *middle, high * self.s, colour)
+        if self.game:
+            self.header(img, "REWARDS", -448, 14)
+            for i in range(12):
+                x, y = -448 + 72 * (i % 4), -118 + 74 * (i // 4)
+                middle = self.box(img, ("reward", i), x, y, 66, 66, thick=2)
+                cv2.circle(img, (round(middle[0]), round(middle[1])), round(13 * self.s), (40, 160, 220), -1)
+                self.text(img, f"Wave {10 * i + 10}", x + 33, y + 10, 7)
+                self.text(img, "X250", x + 33, y + 56, 10, (57, 255, 252))
+            self.box(img, None, 195, -154, 184, 311, thick=4.4)
+            self.header(img, "LEADERBOARD", 202, 12)
+            for i in range(8):                           # framed, and as wide as the nights are on their page
+                y = -116 + 30 * i
+                self.box(img, ("leader", i), 202, y, 170, 24, thick=1.6)
+                self.box(img, None, 206, y + 3, 18, 18, (90, 160, 200), thick=9)
+                self.text(img, "Somebody 20", 278, y + 12, 7)
+                self.text(img, str(300 - 11 * i), 352, y + 12, 9)
+            if look["vote"]:
+                x, y, wide, tall, high, text, colour = look["vote"]
+                self.text(img, text, *self.inner(self.box(img, "vote", x, y, wide, tall, colour, thick=4)), high, colour)
+        return img
+
+    def happens(self, name):
+        if name[0] == "game":                            # a click on anything else there does nothing
+            super().happens(name)
+
+    def inner(self, middle):
+        return (middle[0] - self.x) / self.s, (middle[1] - self.y) / self.s
+
+    def header(self, img, text, x, px):
+        """It looks like a button."""
+        middle = self.box(img, ("header", text), x, -149, 130, 28, thick=2.5)
+        self.text(img, text, *self.inner(middle), min(px, 118 / len(text)))
+
+
+def endless_votes(game):
+    """The page with the votes before a run of Endless: the number of the game stands where a night has its own."""
+    img = cv2.imread(str(ROOT / "tests" / "screens" / "votes_endless.jpg"))
+    if game != 1:
+        img[425:462, 560:720] = img[300, 480]
+        write(img, f"Night {game}", 640, 442, 21, WHITE)
+    return img
 
 
 def votes(game, night, level):

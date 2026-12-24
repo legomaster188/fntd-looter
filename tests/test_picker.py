@@ -3,27 +3,29 @@ import sys
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
-from looter import picker  # noqa: E402
+from looter import bot, picker  # noqa: E402
 from looter.vision import Templates  # noqa: E402
-from night_page import Night, votes  # noqa: E402
+from night_page import Endless, Night, endless_votes, votes  # noqa: E402
 
 T = Templates()
 SIZES = [(1280, 720), (1920, 1009), (816, 638), (3440, 1377)]
 
 
-def pick(page, seconds=60, before=None, **want):
-    """Lets it pick a night. Gives it back, with all it clicked on."""
-    p, did, seen = picker.Picker({"game": 1, "night": 1, "level": "Easy", **want}, before), [], None
+def pick(page, seconds=60, before=None, titled=True, **want):
+    """Lets it pick a night. Gives it back, with all it clicked on. titled: whether the page has the title of the one for nights."""
+    want = {"game": 1, "night": 1, "level": "Easy", **want} if titled else want
+    p, did, seen = picker.Picker(want, before), [], None
     while page.now < seconds and not page.voted and not p.failed:
         img = page.image()
         if img is not seen:
-            seen, title = img, T.find(img, "choose_game")
-            assert title, "it has to be the page for the night picker"
+            seen, title = img, T.find(img, "choose_game") if titled else None
+            assert title or not titled, "it has to be the page for the night picker"
         at = p.next(img, title, page.now)
         if at:
             did.append(page.click(*at))
@@ -230,12 +232,63 @@ def test_christmas_has_fewer_nights():
     assert did == [("game", 1)]
 
 
-@pytest.mark.parametrize("vote", ["on the edge", "on its own"])
-@pytest.mark.parametrize("size", shapes.WINDOWS[::3], ids=lambda s: f"{s[0]}x{s[1]}")
-def test_endless_has_only_games(size, vote):
-    page = Night(size, endless=vote)
-    p, did = pick(page, game=2, night=4, level="Hard")
-    assert did == [("game", 2), "vote"], p.failed
+ENDLESS_SIZES = [(1280, 720), (958, 599), (801, 599), (1920, 1009)]
+
+
+@pytest.mark.parametrize("look", Endless.LOOKS)
+@pytest.mark.parametrize("size", ENDLESS_SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_endless_has_only_games(size, look):
+    """It picks the game and votes, whether a night was chosen in the app too or only the game is known. Nothing else on the
+    page gets a click, however much it looks like a button."""
+    for want in (dict(game=2, night=4, level="Hard"), dict(game=1), dict(game=2)):
+        page = Endless(size, look)
+        p, did = pick(page, titled=False, **want)
+        assert did == [("game", want["game"]), "vote"] and page.voted["game"] == want["game"], (want, did, p.failed)
+
+
+def test_a_page_for_nights_after_all():
+    """Its title couldn't be made out. When the nights show up, it leaves them to the player."""
+    for size in ENDLESS_SIZES[:2]:
+        page = Night(size)
+        p, did = pick(page, titled=False, game=1)
+        assert did == [("game", 1)] and p.failed == picker.NIGHTS_HERE and not page.voted
+
+
+def test_the_mouse_is_in_front_of_a_number():
+    """It is left where it clicked, and the game draws it."""
+    page = Endless(closed=(2,))
+    known = picker.two_games(page.image())
+    x, y = known[0].center
+    img = page.image().copy()
+    cv2.fillPoly(img, [np.array([(x, y), (x, y + 19), (x + 13, y + 13)])], (255, 255, 255))
+    assert len(picker.two_games(img, known)) == 2 and bot.classify(img, T, known)[0] == "choose"
+
+
+@pytest.mark.parametrize("folder", ["screens", "frames", "cards"])
+def test_nothing_else_has_the_two_games(folder):
+    for path in sorted((ROOT / "tests" / folder).glob("*.jpg")):
+        img = cv2.imread(str(path))
+        for size in (img.shape[1::-1], (958, 599), (801, 599), (1920, 1009)):
+            found = picker.two_games(cv2.resize(img, size, interpolation=cv2.INTER_AREA))
+            assert not found or path.name.startswith("choose"), (path.name, size)
+
+
+def test_reads_which_game_of_endless_gets_played():
+    for game in (1, 2):
+        img = endless_votes(game)
+        assert picker.endless_game(img) == game and picker.chosen(img) is None and not picker.is_christmas(img)
+    for night in (votes(1, 2, "Easy"), votes(800, 1, "Easy"), votes(801, 2, "Hard")):
+        assert picker.endless_game(night) is None and picker.chosen(night)
+
+
+@pytest.mark.parametrize("look", Endless.LOOKS)
+@pytest.mark.parametrize("size", ENDLESS_SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_knows_the_page_of_endless(size, look):
+    """By its two boxes: the rest of it isn't where it is on the page for nights, nor as big."""
+    for game, closed in ((None, ()), (1, ()), (2, ()), (None, (2,)), (1, (2,))):
+        page = Endless(size, look, closed=closed)
+        page.game = game
+        assert bot.classify(page.image(), T)[0] == "choose", (game, closed)
 
 
 def test_a_page_it_cannot_read():

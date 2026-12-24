@@ -32,7 +32,7 @@ import numpy as np
 
 from . import camera, system
 from .config import night_of
-from .picker import Picker, chosen, is_christmas, name_of
+from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_christmas, name_of, two_games
 from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, enemies, health, preview_verdict,
                      roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
@@ -247,11 +247,18 @@ class Bot:
         self.counter, self.same = None, 0          # what the wave counter said, and for how many looks
         self.uncounted = True                      # this match isn't in the stats yet
         self.christmas = False                     # the night that was voted for is one of the event
+        self.endless, self.endless_game = False, None        # the last match was Endless, unless it was in the lobby since; and
+        self.waits = None                          # which game that was. When it pressed Play Again after it, until the next match
+        self.games = []                            # the boxes of the games on a page for picking without the title of the one for
+        self.untitled = 0                          # nights, so many looks at it, and whether there were nights on it after all
+        self.nights_here = False
+        self.yours = False                         # the next game of Endless is yours to pick if it doesn't know which you want
         self.stats = {"wins": 0, "losses": 0, "runs": 0, "best_wave": 0, "placed": 0, "upgrades": 0, "sold": 0}
         self.todo = None
         self.clicks, self.clicked_at = [], 0.0     # all clicks on the page for picking a night but VOTE, and when the last was
         self.who = None                            # whose that was: "you", "it", or nobody's yet since the page is there
-        self.learned = None                        # how you have just picked a night
+        self.learned = None                        # how you have just picked a night, and which page that was on
+        self.learned_as = "vote_steps"
         self.in_vain = 0                           # how often all the clicks it knows by now didn't pick one on this page
         self.others_did, self.turned = 0, None     # matches in a row that took the other clicks, and the ones it turned round
         self.row = 0                               # clicks since it began with those
@@ -290,8 +297,8 @@ class Bot:
             if m.wave is None:
                 return "In a match"
             return f"Endless, wave {m.wave}" if m.endless else f"Wave {m.wave} of {m.total}"
-        if self.screen == "choose" and (self.picker is not None and self.picker.failed if self.picks_itself() else
-                                        self.in_vain >= 2 * len(self._ways())):
+        if self.screen == "choose" and self._knows_page() and (
+                self.picker is not None and self.picker.failed if self.picks_itself() else self.in_vain >= 2 * len(self._ways())):
             return "Pick a night"
         if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
             return "Stuck? Have a look"
@@ -337,9 +344,12 @@ class Bot:
                 return "lost the night" + ("" if self.last.units else " without placing a unit")
         if self.match is not None and self.match.blind is not None and now - self.match.blind > BLIND_S:
             return "can't read the money"
+        if self.waits is not None and now - self.waits > STUCK_S and self.screen in ("choose", "loading") and (
+                self.endless or self._on_endless()):
+            return "stuck after Play Again on Endless"
         if now - self.since > STUCK_S:
             return {"loading": "stuck on a screen it doesn't know",
-                    "choose": "picking the night doesn't work" if self.cfg.get("vote_steps") else None}.get(self.screen)
+                    "choose": "picking the night doesn't work" if self._both() else None}.get(self.screen)
 
     # ------------------------------------------------------------ looking (no input)
     def observe(self):
@@ -348,7 +358,7 @@ class Bot:
             if self.win.minimized():
                 self._now_on("hidden", {})
             return
-        screen, hits = classify(img, self.T)
+        screen, hits = classify(img, self.T, self.games)
         wave = self.waves.read(img) if screen == "match" else None
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"yes": yes_place(img), "strange": True}
@@ -382,30 +392,73 @@ class Bot:
             self.christmas = self.christmas or is_christmas(img)
         elif screen in ("choose", "lobby"):
             self.christmas = False
+        self._see_endless(img)
         if self.screen == "lobby":
             self.say_once("lobby", "in the lobby: walk into an elevator, it takes over from there")
-        if self.screen == "choose" and not self.cfg.get("vote_steps") and not night_of(self.cfg):
+        if self.screen == "choose" and self._knows_page() and not self._both() and not self.wanted():
             self.say_once("novote", "pick a night yourself: it remembers it, difficulty too, and picks the same next time")
         if screen in LEFT:
             self._see_night(img)
-        if night_of(self.cfg) != self.gave_up:
+        if self.screen == "choose" and self._knows_page() and self.wanted() != self.gave_up:
             self.gave_up = None                        # you chose another one meanwhile
         failed = self.picker is not None and self.picker.failed
-        if self.again or failed and self.picker.want != night_of(self.cfg):
+        if self.again or failed and self.picker.want != self.wanted():
             self.again, self.gave_up = False, None
             self.said.discard("pick")
             if failed:
                 self.before, self.picker, self.vote_at = self.picker, None, 0.0
 
-    def picks_itself(self):
-        """Whether it goes for the night chosen in the app, and not for the one you picked last."""
+    # ---- Endless: it has a page of its own for picking the game, and everybody expects a run to be followed by the next one
+    def _see_endless(self, img):
+        """Whether it is Endless that gets played here, and which game of it."""
+        screen, m = self.screen, self.match
+        if screen == "choose":
+            self.untitled = 0 if "choose_game" in self.hits else self.untitled + 1
+            self.games = self.hits.get("games", self.games)
+            self.endless_game = self.endless_game or self._clicked_game(self.cfg.get("endless_steps") or [])
+        elif screen == "votes":
+            game = self.hits["endless"] = endless_game(img)
+            if game:
+                self.endless, self.endless_game, self.nights_here = True, game, False
+            elif (self.endless or self.untitled) and chosen(img):
+                self.endless, self.nights_here = False, True
+        elif screen == "lobby":
+            self.endless, self.yours = False, True
+        elif screen in ("match", "end"):
+            self.yours = False
+            if m is not None and m.wave is not None:
+                self.endless = m.endless
+
+    def _clicked_game(self, steps):
+        """The game that those clicks pick on the page of Endless, or None."""
+        h, w = self.frame.shape[:2]
+        return next((i for x, y, *_ in steps[::-1] for i, box in enumerate(self.games, 1) if box.has(x * w, y * h)), None)
+
+    def _on_endless(self):
+        """Whether the page for picking is the one of Endless: the title of the one for nights isn't on it. At the first look it
+        could still be on its way, unless the last match was Endless, too."""
+        return not self.nights_here and self.untitled > (0 if self.endless else 1)
+
+    def _knows_page(self):
+        return "choose_game" in self.hits or self.nights_here or self._on_endless()
+
+    def wanted(self):
+        """What it picks by itself, or None when it goes by your clicks: the night chosen in the app. Without one it is the game
+        that was played last on the page of Endless, or the first one."""
         night = night_of(self.cfg)
+        if self.cfg.get("night") or not self._on_endless() or night is None and self.yours and not self.endless_game:
+            return night
+        return {"game": self.endless_game or 1}
+
+    def picks_itself(self):
+        """Whether it goes for that one, and not for the one you picked last."""
+        night = self.wanted()
         return night is not None and (night != self.gave_up or time.monotonic() >= self.again_at)
 
     def _see_night(self, img):
         """What came of picking a night. Says which one gets played if it has voted."""
         if self.who == "you" and self.screen in ("votes", "match"):
-            self.learned, self.in_vain = self.clicks[:], 0
+            self.learned, self.learned_as, self.in_vain = self.clicks[:], self._kept_as()[0], 0
             if self.picker is not None and self.picker.failed:              # it goes by your clicks from now on
                 self.gave_up, self.again_at = self.picker.want, math.inf
         elif self.who == "it" and self.screen == "votes" and self.picker is None:
@@ -419,9 +472,17 @@ class Bot:
         if self.screen != "votes":
             self.before, self.clicks, self.in_vain, self.vote_at = None, [], 0, 0.0
         self.row = 0
+        if self.untitled and self.screen in ("votes", "match"):
+            self.endless = self._on_endless()
+        self.games, self.untitled, self.nights_here = [], 0, False
+        self.waits = self.waits if self.screen == "end" else None
         while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
             self.clicks.pop()                                  # all but the vote is still picked there
         night = self.asked and self.screen == "votes" and chosen(img)
+        game = {"game": self.hits["endless"]} if self.asked and self.hits.get("endless") else None
+        if game:
+            self.log(self.name, f"playing {name_of(game)}" if game["game"] == self.asked["game"] else
+                     f"{name_of(game)} gets played, not Game {self.asked['game']}")
         if night:
             night["level"] = night["level"] or "Nightmare"
             self.other_nights = 0 if night == self.asked else self.other_nights + 1
@@ -429,7 +490,7 @@ class Bot:
                      f"{name_of(night)} gets played, not {name_of(self.asked)}")
             if self.other_nights > 1 and self.cfg.get("vote_steps"):       # better the clicks that you made
                 self.gave_up, self.again_at = self.asked, math.inf
-        if night or self.screen != "votes":
+        if night or game or self.screen != "votes":
             self.asked = None
 
     def picking(self):
@@ -444,7 +505,7 @@ class Bot:
     def sees(self):
         """The screen at this very moment, or "popup" if there is one in front: the last look can be a while ago."""
         img = system.grab(self.win)
-        screen, hits = classify(img, self.T) if img is not None else (None, {})
+        screen, hits = classify(img, self.T, self.games) if img is not None else (None, {})
         return "popup" if "popup" in hits else screen
 
     def _is_bare(self, img, screen, hits, wave):
@@ -541,7 +602,7 @@ class Bot:
             todo = self._end
         elif s == "choose" and self.picks_itself():
             todo = self._pick(now) if now >= self.vote_at else None
-        elif ((s == "choose" or s == "loading" and self.who and not self.picks_itself()) and self.cfg.get("vote_steps")
+        elif ((s == "choose" and self._knows_page() or s == "loading" and self.who and not self.picks_itself()) and self._both()
                 and now >= self.vote_at):
             todo = self._vote                          # a later page of the picker looks like nothing it knows
         elif s == "match" and self.match is not None:
@@ -829,7 +890,7 @@ class Bot:
             else:
                 self._count("losses" if self.hits.get("you_lost") else "wins")
         self._click(hands, *self.hits["yes"].center)
-        self.yes_at, self.asks = now, self.asks + 1
+        self.yes_at, self.asks, self.waits = now, self.asks + 1, now
 
     def _count(self, how):
         s, m = self.stats, self.last
@@ -842,24 +903,32 @@ class Bot:
             self.log(self.name, f"{'lost' if how == 'losses' else 'won'}, playing again ({s['wins']} won, {s['losses']} lost)")
 
     def _pick(self, now):
-        """The next click towards the night chosen in the app, or None while there is nothing to click."""
-        night = night_of(self.cfg)
+        """The next click towards the night it wants, or None while there is nothing to click."""
+        night = self.wanted()
         if self.picker is None or self.picker.want != night or self.picker.failed:
             self.picker = Picker(dict(night), self.picker or self.before)
-        at = self.picker.next(self.frame, self.hits["choose_game"], now)
+        at = self.picker.next(self.frame, self._title(), now)
+        self.games = self.picker.games or self.games
+        if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
+            self.nights_here, self.picker = True, None
+            return None
         if self.picker.failed:
             if not self.picker.voted:                  # without the ones that did nothing: you go on from there
                 del self.clicks[len(self.clicks) - self.picker.tries:]
-            if self.cfg.get("vote_steps") and not self.clicks:         # they are for a page on which nothing is picked yet
-                self.gave_up, self.again_at = dict(night), now + LATER_S
+            if self._both() and (not self.clicks or self._on_endless()):       # those are for a page on which nothing is picked
+                self.gave_up, self.again_at, self.clicks = dict(night), now + LATER_S, []       # yet, or for the one of Endless
                 self.log(self.name, self.picker.failed.rstrip(".") + ", so it plays the one you picked last")
             else:
                 self.vote_at = now + LATER_S
                 self.say_once("pick", self.picker.failed + " Pick a night yourself: it remembers that one, difficulty too")
         return self._click_on_page if at else None
 
+    def _title(self):
+        """Where CHOOSE GAME stands on the page for nights. The one on the page of Endless isn't where it is there."""
+        return None if self._on_endless() else self.hits.get("choose_game")
+
     def _click_on_page(self, hands, now):
-        at, (h, w) = self.picker.next(self.frame, self.hits["choose_game"], now), self.frame.shape[:2]
+        at, (h, w) = self.picker.next(self.frame, self._title(), now), self.frame.shape[:2]
         if at:
             self._click(hands, *at)
             self.picker.clicked(now)
@@ -867,8 +936,12 @@ class Bot:
             if not self.picker.voted:
                 self.clicks.append([round(at[0] / w, 4), round(at[1] / h, 4), 1.5])
 
+    def _kept_as(self):
+        """Under which names your clicks on this page are in the settings: it isn't the same page for nights and for Endless."""
+        return ("endless_steps",) if self._on_endless() else ("vote_steps", "steps_before")
+
     def _both(self):
-        return [steps for steps in (self.cfg.get("vote_steps"), self.cfg.get("steps_before")) if steps]
+        return [steps for steps in map(self.cfg.get, self._kept_as()) if steps]
 
     def _ways(self):
         """How you picked your last night, and the one before that. The other way round if that was needed twice in a row."""
@@ -880,6 +953,11 @@ class Bot:
         or you had begun before the app was there. So after two tries it is the turn of those from before that."""
         ways = self._ways()
         return ways[self.in_vain // 2 % len(ways)] if ways else []
+
+    def _is_picked(self, step):
+        """Whether that click is for a game that is picked already, on a page that it knows by its boxes. It would undo that."""
+        (h, w), boxes = self.frame.shape[:2], two_games(self.frame, self.games) if self.games else []
+        return any(box.colour == "green" and box.has(step[0] * w, step[1] * h) for box in boxes)
 
     def _vote(self, hands, now):
         """The next of the clicks you picked your last night with, and as slowly: that is how long the pages take to come up.
@@ -899,6 +977,9 @@ class Bot:
                     self.log(self.name, NO_NIGHT + ", so it goes by those from before that")
             self.clicks, steps = [], self._steps()
         step, *left = steps[len(self.clicks):] or steps[-1:]
+        while left and self._is_picked(step):
+            self.clicks.append(step)
+            step, *left = left
         self._click(hands, int(step[0] * w), int(step[1] * h))
         self.clicks.append(step)                       # what you click next is added to them
         self.clicked_at, self.who, self.row = time.monotonic(), "it", self.row + 1
@@ -1235,9 +1316,10 @@ def lit(img, hit):
     return img[hit.y:hit.y + hit.h, hit.x:hit.x + hit.w].min(axis=2).max() > 200
 
 
-def classify(img, T):
+def classify(img, T, games=()):
     """(screen, hits): error / end / choose / votes / lobby / match / loading, plus the buttons found. The screens it sees
-    the most of come first, so that a look at a match is a quick one."""
+    the most of come first, so that a look at a match is a quick one. games: the boxes that are "games" in the hits of the
+    look before."""
     hits, (kind, button, number) = {}, roblox_box(img) or (None, None, None)
     if kind == "question":
         return kind, {}
@@ -1257,7 +1339,10 @@ def classify(img, T):
         hits["speed"] = ("1x", a) if a and (not b or a.score > b.score) else ("1.5x", b)
         return "match", hits
     for name, screen in (("choose_game", "choose"), ("votes", "votes"), ("lobby_swords", "lobby")):
-        found = T.find(img, name)
+        found, pair = T.find(img, name), ()
+        if found and screen == "choose" and not 0.85 < found.scale / min(img.shape[1] / 1280, img.shape[0] / 612) < 1.15:
+            pair = two_games(img, games)                 # the title of another size is the one on the page of Endless
         if found:
-            return screen, {**hits, name: found}
-    return "loading", hits
+            return screen, {**hits, "games": pair} if pair else {**hits, name: found}
+    pair = two_games(img, games)
+    return ("choose", {**hits, "games": pair}) if pair else ("loading", hits)

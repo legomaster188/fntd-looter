@@ -22,7 +22,7 @@ LINES, CHARS = 400, 100_000             # of the log, from its end
 WIDE = 1280                             # pixels of a picture. A smaller window is sent as it is
 CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size
 SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "several", "all_windows", "night", "vote_steps",
-            "steps_before")
+            "steps_before", "endless_steps")
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
 
 

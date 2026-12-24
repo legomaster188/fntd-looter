@@ -224,9 +224,11 @@ class Runner(threading.Thread):
         """How you have just picked a night is how it gets picked from now on."""
         steps, b.learned = b.learned, None
         cfg = b.own if b.own.get("own") else self.cfg
-        if steps and steps != cfg["vote_steps"]:
-            cfg["vote_steps"], cfg["steps_before"] = steps, cfg["vote_steps"]
-            self.log(b.name, f"after Play Again it picks {name_of(config.night_of(cfg))}" if b.picks_itself() else
+        if steps and steps != cfg.get(b.learned_as):
+            if b.learned_as == "vote_steps":
+                cfg["steps_before"] = cfg["vote_steps"]
+            cfg[b.learned_as] = steps
+            self.log(b.name, f"after Play Again it picks {name_of(b.wanted())}" if b.picks_itself() else
                      "remembered the night you picked: after Play Again it picks the same")
             config.save(self.cfg)
 
@@ -267,7 +269,9 @@ class Runner(threading.Thread):
             self.log(b.name, "cleared the marked spots for this map")
         else:
             own = b is not None and b.own.get("own")
-            (b.own if own else self.cfg).update(vote_steps=[], steps_before=[])
+            (b.own if own else self.cfg).update(vote_steps=[], steps_before=[], endless_steps=[])
+            for one in [b] if own else [one for one in self.bots.values() if not one.own.get("own")]:
+                one.endless_game, one.yours = None, True
             self.log(b.name if own else "", "forgot which night to pick")
         config.save(self.cfg)
 
