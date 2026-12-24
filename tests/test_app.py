@@ -798,12 +798,13 @@ def test_you_can_send_the_log_yourself(receiver, desk, takes, says):
 # ---------------------------------------------------------------- the lines that only run when somebody opens the app
 
 def _open(*arguments, before="", folder=ROOT):
-    """Runs app.py as a program of its own, up to where its window comes."""
+    """Runs app.py as a program of its own, up to where its window comes. With an input: on a Mac, Tk makes a console for programs
+    that have none, and with older parts from uv it doesn't find what it needs for that. The finished app does."""
     start = ("import cv2, runpy, sys, tkinter\nsys.path.insert(0, '.')\nfrom looter import system\nused = []\n"
              "cv2.setNumThreads = used.append\n"
              f"sys.argv[1:] = {list(arguments)!r}\n{before}\n"
              "runpy.run_path('app.py', run_name='__main__')")
-    return subprocess.run([sys.executable, "-c", start], cwd=folder, text=True, capture_output=True, timeout=120)
+    return subprocess.run([sys.executable, "-c", start], cwd=folder, text=True, capture_output=True, timeout=120, input="")
 
 
 @pytest.mark.parametrize("arguments, waits", [([], 0), (["--updated"], 30)])
