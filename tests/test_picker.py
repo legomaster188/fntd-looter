@@ -312,12 +312,54 @@ def test_reads_what_was_chosen(size):
         assert picker.chosen(shapes.votes(*size, how)) == {"game": 1, "night": 1, "level": "Easy"}, how
 
 
+@pytest.mark.parametrize("look", ["the real one", "in Spanish"])
+@pytest.mark.parametrize("size", [(683, 705), (816, 638), (1280, 720)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_the_page_of_endless_is_not_the_one_with_the_votes(size, look):
+    """Its boxes are near the middle, too. With the mouse in front of one it isn't known by the two of them."""
+    for game in (1, 2):
+        page = Endless(size, look)
+        page.game = game
+        img = page.image().copy()
+        x0, y0, x1, y1 = page.places["game", 1]
+        img[(y0 + y1) // 2:y1 + 9, (x0 + x1) // 2:(x0 + x1) // 2 + 12] = 255
+        assert not picker.is_votes(img) and bot.classify(img, T)[0] != "votes"
+
+
 def test_reads_the_other_nights_too():
     for game, night, level in ((2, 6, "Hard"), (1, 3, "Medium"), (800, 5, "Impossible"), (801, 2, "Nightmare"), (2, 4, "Easy")):
         page = votes(game, night, level)
         assert picker.chosen(page) == {"game": {800: 1, 801: 2}.get(game, game), "night": night,
                                        "level": None if level == "Nightmare" else level}
         assert picker.is_christmas(page) == (game > 10)
+
+
+@pytest.mark.parametrize("width", [801, 958, 1100, 1920])
+def test_reads_a_number_that_cuts_its_box_in_two(width):
+    """800 is as wide as its box. Its black edge has as many pixels in every window, so in a small one it hides both sides of
+    the box. There the first game of Christmas was a night like any other."""
+    for game, night in ((800, 1), (800, 5), (801, 4), (1, 3)):
+        page = votes(game, night, "Hard", edge=round(4 * 1280 / width))
+        page = cv2.resize(page, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+        assert picker.chosen(page) == {"game": {800: 1, 801: 2}.get(game, game), "night": night, "level": "Hard"}, (game, night)
+        assert picker.is_christmas(page) == (game > 10)
+
+
+def test_reads_the_night_in_other_languages():
+    """In some of them, like Turkish, the number comes first. Then it can't tell which night that is, but whether it is one of
+    Christmas."""
+    for words in ("Noche {}", "Nacht {}", "Nuit {}", "Notte {}"):
+        assert picker.chosen(votes(2, 4, "Easy", words=words)) == {"game": 2, "night": 4, "level": "Easy"}, words
+    for game in (800, 801, 1):
+        page = votes(game, 5, "Hard", words="{} Gece")
+        assert picker.is_christmas(page) == (game > 10) and picker.chosen(page) is None
+
+
+@pytest.mark.parametrize("edge", [4, 7])
+@pytest.mark.parametrize("game", [800, 801])
+def test_half_a_number_is_none(game, edge):
+    """With two windows side by side on a small screen the 8 can't be read. Without it these are Endless and the first game."""
+    page = cv2.resize(votes(game, 5, "Hard", edge), (683, 384), interpolation=cv2.INTER_AREA)
+    assert (picker.chosen(page), picker.endless_game(page)) == (None, None)
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / "tests" / "screens").glob("*.jpg")), ids=lambda p: p.stem)

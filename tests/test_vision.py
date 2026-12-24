@@ -261,6 +261,42 @@ def test_wave_counter_in_another_language(size):
             assert got == _counter(text), (word, text, got)
 
 
+BRIGHT = 205, 218, 226                  # the ground on the Christmas maps
+LARGE = [(1920, 1009), (1920, 1080), (2560, 1377), (2560, 1440), (3440, 1377), (3440, 1440), (3840, 2097), (3840, 2160)]
+
+
+@pytest.mark.parametrize("word", ["Wave", "eva"])
+@pytest.mark.parametrize("size", [(958, 599), (960, 1017), (1280, 697), *LARGE], ids=lambda s: "%dx%d" % s)
+def test_wave_counter_as_it_is_in_that_window(size, word):
+    """The larger the window, the thinner the edge of the letters is next to them, and the further up they are. In a narrow
+    one they are smaller. Matches in 2560x1440 began 15 seconds late, because the counter couldn't be read there."""
+    read = [(text, WaveReader().read(shapes.window(*size, f"{word} {text}", BRIGHT)))
+            for text in (*(f"{wave}/15" for wave in range(16)), "7/∞", "26/∞", "134/∞", "150/∞", "189/∞")]
+    assert [got for got in read if got[1] != _counter(got[0])] == []
+
+
+def test_wave_counter_when_the_window_changes():
+    """In a large one it is larger, compared with the window. In the size it had before, 15/15 is 5/1 between two letters that
+    can't be read."""
+    one, read = WaveReader(), []
+    for size in ((800, 599), *LARGE):
+        for wave in (15, 12, 10):
+            assert one.read(shapes.window(800, 599, "eva 7/15", BRIGHT)) == (7, 15)
+            read.append((size, wave, one.read(shapes.window(*size, f"eva {wave}/15", BRIGHT))))
+    assert [got for got in read if got[2] != (got[1], 15)] == []
+
+
+@pytest.mark.parametrize("word", ["Wave", "eva"])
+@pytest.mark.parametrize("size", [(958, 599), (1280, 720), (1920, 1080), (2560, 1440)], ids=lambda s: "%dx%d" % s)
+def test_a_part_of_the_wave_counter_is_no_other_number(size, word):
+    """Something plain in front of a digit looks like no digit, but 3/15 instead of 13/15 would be a new match."""
+    digit = len(word) + 1
+    for text in ("13/15", "15/15", "150/∞", "112/∞"):
+        for hidden in ((-99, digit), (digit, digit), (digit, digit + 1), (digit + len(text) - 1, 99)):
+            got = WaveReader().read(shapes.window(*size, f"{word} {text}", BRIGHT, hidden=hidden))
+            assert got is None, (text, hidden, got)
+
+
 def test_the_health_of_the_base_is_no_wave_counter():
     """That is "100/100", in the same letters, and in the middle, too."""
     for text in ("100/100", "72/100", "9/100"):
@@ -395,6 +431,14 @@ def test_reads_how_much_health_the_base_has_left(path):
     real = next((left for left, names in LEFT.items() if path.stem[6:] in names.split()), None)
     real = {"match_night_1x": 1.0, "match_night_15x": 0.4}.get(path.stem, real)
     assert vision.health(cv2.imread(str(path))) == (real and pytest.approx(real, abs=0.012))
+
+
+@pytest.mark.parametrize("size", [(960, 1009), (683, 697), (800, 918), (2560, 1080), (3440, 1369)], ids="{0[0]}x{0[1]}".format)
+@pytest.mark.parametrize("name, real", [("match_2dd06fa", 0.7), ("match_23f0704", 0.8), ("match_17609d4", 0.3)])
+def test_reads_it_in_a_window_of_any_shape(size, name, real):
+    """Two of them side by side are nearly square, and there are very wide screens. The bar is as wide and high as the window makes it."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / f"{name}.png"))
+    assert vision.health(cv2.resize(img, size, interpolation=cv2.INTER_AREA)) == pytest.approx(real, abs=0.02)
 
 
 def test_something_else_that_is_green_is_not_the_base():

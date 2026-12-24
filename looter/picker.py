@@ -355,7 +355,7 @@ def chosen(img):
     """The night that the page with the votes says will be played, as {"game", "night", "level"}, or None when it can't
     (yet) be read. A level of None: Nightmare, or a colour it doesn't know."""
     game, night, level = _card(img) or (None, None, None)
-    return {"game": CHRISTMAS.get(game, game), "night": night, "level": level} if game else None
+    return {"game": CHRISTMAS.get(game, game), "night": night, "level": level} if game and night else None
 
 
 def endless_game(img):
@@ -364,20 +364,43 @@ def endless_game(img):
     return night if game == ENDLESS else None
 
 
+def is_votes(img):
+    """Whether that is the page with the votes, whatever its title is."""
+    return _card(img) is not None
+
+
 def is_christmas(img):
     """Whether that is a night of the Christmas event."""
     return (_card(img) or (None,))[0] in CHRISTMAS
 
 
+def _mended(part):
+    """The bright parts, as a mask, with a box in the middle in one piece. Its number can be as wide as it is, and in a small
+    window the black edge of that cuts through both sides: then there are two parts as wide, one above the other."""
+    seen, middle = _bright(part), part.shape[1] / 2
+    rows = cv2.connectedComponentsWithStats(seen, connectivity=8)[2][1:]
+    rows = rows[(rows[:, 2] > 0.2 * middle) & (abs(rows[:, 0] + rows[:, 2] / 2 - middle) < 0.2 * rows[:, 2])].tolist()
+    for x, y, w, h, _ in rows:
+        for x2, y2, w2, h2, _ in rows:
+            if abs(x - x2) + abs(w - w2) < 3 and 0 < y2 - y - h < h + h2:
+                seen[y:y2 + h2, [x, x + w - 1]] = 255
+    return seen
+
+
 def _card(img):
-    """(game, night, difficulty) on the page with the votes, or None. On Endless the night is the number of the game."""
-    h, w = img.shape[:2]
-    for box in _boxes(img, int(0.2 * h), 0.5):             # 800 is as wide as its box and covers a part of it
-        if not (0.5 < box.w / box.h < 1.7 and abs(box.center[0] - w / 2) < 0.04 * w):
+    """(game, night, difficulty) on the page with the votes, or None. On Endless the night is the number of the game, and on
+    Christmas it is None if it can't be read."""
+    (h, w), side = img.shape[:2], img.shape[1] // 3        # it is in the middle
+    for box in _boxes(img[:, side:w - side], int(0.2 * h), 0.5, 0.018 * w, _mended):       # 800 covers a part of its box
+        box.x += side
+        if not (0.5 < box.w / box.h < 1.7 and abs(box.center[0] - w / 2) < 0.2 * box.w):       # Endless has two beside the middle
             continue
         edge = max(4, int(0.08 * box.h))
         inside = img[box.y + edge:box.y + box.h - edge, max(0, box.x - box.w // 5):box.x + box.w + box.w // 5]
-        game = _number([letter for letter in _glyphs(inside) if letter[2].shape[1] > 0.06 * box.w])      # not its sides
+        letters = [letter for letter in _glyphs(inside) if letter[2].shape[1] > 0.06 * box.w]            # not its sides
+        game = _number(letters)
+        if game is not None and len(str(game)) < len(letters):       # without the 8, 800 would be Endless and 801 the first game
+            continue
         sign = _inside(img, box) if game is None else None
         if sign is not None and _looks_like(sign, INFINITY) > 0.7:
             game = ENDLESS
@@ -388,7 +411,7 @@ def _card(img):
         tall = max(glyph.shape[0] for _, _, glyph in letters)
         line = min(y + glyph.shape[0] for _, y, glyph in letters if glyph.shape[0] > 0.5 * tall)
         night = _number([letter for letter in letters if abs(letter[1] + letter[2].shape[0] - line) < 0.5 * tall])
-        if night is not None:
+        if night is not None or game in CHRISTMAS:           # in some languages the number comes first
             return game, night, _level(img, box.y + box.h)[0]
     return None
 
@@ -406,6 +429,7 @@ class Picker:
         self.step, self.tries, self.until = (None,), 0, 0.0
         self.games = before.games if before is not None else []            # where their boxes were on a page without the title
         self.spent, self.seen = 0.0, None                # seconds it has been at it, and when it was asked last
+        self.ready = False                               # whether it only waits for the mouse: that doesn't count
         self.clicks = Counter()                          # what it has clicked on
         self.failed = None                               # why it leaves this night to you
 
@@ -415,8 +439,9 @@ class Picker:
         self.games = page.games or self.games
         kind, at, there = self._towards(img, page, now)
         step = kind, self.level, there
-        self.spent += min(5, now - (self.seen or now))   # there can be minutes in which it isn't asked: you use the mouse
-        self.seen = now
+        if not self.ready:                               # there can be minutes in which it isn't asked: you use the mouse
+            self.spent += min(5, now - (self.seen or now))
+        self.seen, self.ready = now, False
         over = self.spent > LIMIT_S or sum(self.clicks.values()) >= CLICKS
         if kind == "nights":
             self.failed = NIGHTS_HERE
@@ -430,11 +455,12 @@ class Picker:
                            "night": f"Night {night}{locked}", "vote": "VOTE doesn't do anything.",
                            "missing": f"This game has no Night {night}."}.get(kind, "can't read this page.")
             return None
+        self.ready = True
         return at
 
     def clicked(self, now):
         """After every click it waits longer: on a slow computer the last one could just not be there yet."""
-        kind = self.step[0]
+        kind, self.ready = self.step[0], False
         self.tries, self.clicks[kind] = self.tries + 1, self.clicks[kind] + 1
         self.until = now + WAITS[kind] * self.clicks[kind]
 

@@ -9,6 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import night_page  # noqa: E402
 import shapes  # noqa: E402
 from looter import bot as B, vision  # noqa: E402
 from looter.vision import Templates, yes_state  # noqa: E402
@@ -78,6 +79,14 @@ def test_the_night_picker(size):
     for how in TEXTS:
         assert B.classify(shapes.choose(*size, how), T)[0] == "choose", how
         assert B.classify(shapes.votes(*size, how), T)[0] == "votes", how
+
+
+@SHAPES
+def test_the_votes_in_another_language(size):
+    """The title is another one then, so it goes by the card in the middle."""
+    page = night_page.foreign(night_page.votes(2, 3, "Hard"))
+    for how in TEXTS:
+        assert B.classify(shapes.votes(*size, how, page), T) == ("votes", {}), how
 
 
 @SHAPES
@@ -189,6 +198,36 @@ def test_robloxs_error_box(size, number):
                     continue
                 x, y = hits["button"].center
                 assert abs(x - size[0] / 2 - 93 * scale) < 6 * scale and abs(y - size[1] / 2 - 87 * scale) < 6 * scale, scale
+
+
+@pytest.mark.parametrize("words", [
+    "(Fehlercode: #)", "(Código de error: #)", "(Code Erreur : #)", "(Hata Kodu: #)", "(Kode Eror: #)", "(Mã Lỗi: #)", "(Код ошибки: #)",
+    "(エラーコード: #)", "(오류 코드: #)", "(错误代码： #)", "(รหัสข้อผิดพลาด: #)", "(# :أطخلا زمر)"])
+def test_robloxs_error_box_in_another_language(words):
+    """It isn't in English for everybody. Then the box was taken for a question, and the app waited for good. In Arabic the
+    number is on the left."""
+    for number in (264, 267, 268, 273, 277, 278, 279, 529, 610, 769, 1026):
+        for scale in (1, 1.25, 1.5, 2):
+            screen, hits = B.classify(shapes.error(NIGHT, number, scale, words), T)
+            assert screen == "error" and hits["number"] == number and hits["button"], (number, scale)
+
+
+@pytest.mark.parametrize("last", ["(277)", "Gems (277)", "(277 Gems)", "(Pack 277)", "(Gems: 199)", "(Gems: 1277)",
+                                  "(Gems: 277 Robux)", "(Gems: 277)?", "Gems: 277", "Gems: 277)", "(Gems: 277"])
+def test_a_question_with_a_number_is_no_error(last):
+    """The names of things you can buy can have a number, too. Its white button would buy them."""
+    for scale in (1, 1.25, 1.5, 2):
+        for old in (True, False):
+            assert B.classify(shapes.purchase(NIGHT, scale, old, last), T) == ("question", {}), (scale, old)
+
+
+@pytest.mark.parametrize("x", [3, 200, 386])
+def test_a_box_whose_last_line_is_too_short_for_a_number(x):
+    """At the side of the box there isn't even room for the digits it would be compared with."""
+    box = cv2.imread(str(shapes.BOXES / "error_529.png"))
+    box[60:190] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
+    box[134:150, x:x + 3] = box[134:150, x + 8:x + 11] = 230
+    assert vision.error_number(box) is None
 
 
 @SHAPES

@@ -120,7 +120,8 @@ def test_looks_round_only_once_when_they_are_too_strong(monkeypatch, look):
     """More units help against them, and turning the camera takes the time for that. Two testers lost nights that way."""
     world = play(monkeypatch, Practice([PARTY], money=900, income=20, strong=False, caps=(20, 20)), 0)
     go_on(world, 80, look=look)
-    assert world.lives < 70 and len(turned(world)) <= camera.SIDES, (turned(world), world.said)
+    assert world.lives < 70 and str(world.said).count("looks at the other sides") == 1, world.said
+    assert len(turned(world)) <= camera.SIDES + 2, turned(world)           # it comes back in between, and that can be a bit off
 
 
 @pytest.mark.parametrize("look", [0.2, 1.0], ids=["one window", "four windows"])
@@ -215,6 +216,24 @@ def test_goes_on_where_it_was_when_you_take_the_mouse_on_the_way_back(monkeypatc
             assert abs(u.fx * 1280 - x) < 15 and abs(u.fy * 720 - y) < 15
 
 
+@pytest.mark.parametrize("nth", [1, 2, 3, 4])
+def test_goes_on_when_there_is_no_picture_right_after_a_turn(monkeypatch, nth):
+    """The game can hang for a few seconds just then. That isn't a camera that can't be turned."""
+    world = play(monkeypatch, Practice([FRONT, BACK], money=900, income=40, slip=SLIPS["on a slow computer"]), 0)
+    key, frame, turns, hangs = world.hands.key, world.frame, [], [0.0]
+
+    def turning(name, hold=0.05):
+        key(name, hold)
+        if name in ("LEFT", "RIGHT"):
+            turns.append(name)
+            hangs[0] = world.now + 2 if len(turns) == nth else hangs[0]
+    world.hands.key, world.frame = turning, lambda: None if world.now < hangs[0] else frame()
+    go_on(world, 150)
+    m = world.bot.match
+    assert len(turns) >= nth and not m.stuck and world.covered(0) and world.covered(1), (turns, world.said)
+    assert world.lives > 60 and not any("failed" in text for _, text in world.said), (world.lives, world.said)
+
+
 def test_does_not_look_for_the_way_back_once_the_match_is_over(monkeypatch):
     """Play Again is there for ten seconds only, and a round of looking takes almost half of them."""
     world = Practice([FRONT, BACK], money=900, income=40)
@@ -245,6 +264,18 @@ def test_sells_the_units_on_every_side_at_the_end_of_endless(monkeypatch):
     assert world.units == []
 
 
+@pytest.mark.parametrize("sizes", [((801, 599), (1280, 720)), ((1280, 720), (801, 599))], ids=["larger", "smaller"])
+def test_you_can_change_the_size_of_the_window_in_the_middle_of_a_match(monkeypatch, sizes):
+    """How far one sees to the left and right depends on its shape, so every unit is somewhere else in the picture then."""
+    world = play(monkeypatch, Practice([NIGHT_1], money=900, income=60, size=sizes[0], caps=(4, 3)), 30)
+    before = sum(u["level"] for u in world.units)
+    world.resize(sizes[1])
+    said = len(world.said)
+    go_on(world, 75)
+    assert not any("can't open" in text for _, text in world.said[said:]), world.said[said:]
+    assert len(world.units) == 7 and sum(u["level"] for u in world.units) >= before + 8, (before, world.units, world.said[said:])
+
+
 def test_tells_what_it_knew_about_a_match(monkeypatch):
     """For the report of a lost night: every side with what walks and stands there, and a picture of those it has left."""
     world = Practice([FRONT, BACK], money=900, income=40)
@@ -252,7 +283,8 @@ def test_tells_what_it_knew_about_a_match(monkeypatch):
     text, pictures = world.bot.story()
     walked = [s for s, side in world.bot.match.sides.items() if side.walked]
     assert len(walked) >= 2 and all(f"side {s}: enemies" in text for s in walked)
-    assert text.count("slot ") == len(world.bot.match.units) and "health" in text
+    assert text.count("slot ") == len(world.bot.match.units) + 2 and "health" in text
+    assert "slot 1: $200" in text and "slot 2: $800" in text and "money $924 after 0 s, " in text and world.bot.match.money > 0
     assert pictures and all(p.shape == (360, 640, 3) for p in pictures)
 
 
@@ -332,12 +364,19 @@ def test_turns_the_camera_a_little_when_the_money_cannot_be_read(monkeypatch, hi
     assert turned(world)[:times] == ["RIGHT"] * times and sum("the money" in text for _, text in world.said) == 1
 
 
-def test_knows_where_its_units_are_after_that(monkeypatch):
+@pytest.mark.parametrize("hangs", [False, True], ids=["", "no picture right after it"])
+def test_knows_where_its_units_are_after_that(monkeypatch, hangs):
     world = play(monkeypatch, Practice([FRONT], money=900, income=20, caps=(3, 0)), 40)
     assert len(world.units) == 3 and any(u["level"] < 4 for u in world.units)
     world.hidden, world.income = (-10, 10), 80
+    frame = world.frame
+    if hangs:
+        world.frame = lambda: None if len(turned(world)) == 1 else frame()
+        go_on(world, 60, lambda: turned(world))
+        world.advance(2)
+        world.frame = frame
     go_on(world, 60)
-    assert [u["level"] for u in world.units] == [4, 4, 4] and len(turned(world)) == 1, (world.units, world.said)
+    assert [u["level"] for u in world.units] == [4, 4, 4] and len(turned(world)) == (3 if hangs else 1), (world.units, world.said)
 
 
 def test_does_not_turn_on_and_on_when_it_cannot_be_read_anywhere(monkeypatch):

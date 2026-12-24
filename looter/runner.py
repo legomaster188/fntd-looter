@@ -11,10 +11,13 @@ from collections import ChainMap
 from . import config, system
 from .accounts import Names
 from .bot import Bot, same_map, MAP_MATCH
-from .inputs import Hands, HandsOff
+from .inputs import YOURS, Hands, HandsOff
 from .picker import name_of
 
 BEGIN_S = 5.0                          # so long after Start it doesn't rest on a slow computer
+ROUND_S = 4.0                          # later its looks begin so far apart at most, or as long as they take. Play Again is only
+                                       # there for ten seconds
+OVER_S = 15.0                          # so long an end screen goes before everything else. One that is still there then can wait
 VISIT_S = 3.0                          # so long a window in a match may keep the mouse. Four of them share it, and the way to the
                                        # next one hardly counts any more after two or three steps
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
@@ -41,6 +44,7 @@ class Runner(threading.Thread):
         self.found_at = self.begun = -100.0    # when it last looked which windows are open, and when you pressed Start
         self.glances = itertools.count()
         self.looking = self.working = 0.0      # seconds the last turn took for its looks, and for a step
+        self.turned = 0.0                      # and when that was
 
     # ---- windows
     def refresh(self):
@@ -59,10 +63,14 @@ class Runner(threading.Thread):
                     number = next(n for n in itertools.count(1) if n not in taken)
                     b = self.bots[hwnd] = Bot(w, self.cfg, self.log, number)
                     b.hurry = lambda b=b: self._others_need(b)
+                    b.copied = {}                      # what its own settings began with
                     if len(wins) == 1 or self.cfg.get("all_windows"):
                         self.chosen.add(hwnd)
-            for b in self.bots.values():
+            for hwnd, b in self.bots.items():
                 self._sign_in(b)
+                if self.running and hwnd in self.chosen and b.name in self.cfg["accounts"] and "plays" not in b.own:
+                    b.own.setdefault("plays", True)    # it was the only one. The next time it may not be
+                    config.save(self.cfg)
         self.found_at = time.monotonic()
 
     def _sign_in(self, b):
@@ -72,8 +80,13 @@ class Runner(threading.Thread):
             return
         new = b.own if b.name not in self.cfg["accounts"] else {}          # else another account was in this window until now
         b.name, b.own = name, self.cfg["accounts"].setdefault(name, new)
-        if new.get("picked"):                          # before anybody knew whose window it is
-            b.own["picked"] = new["picked"]
+        # What you did here before anybody knew whose window it is wins, but not what its own settings only began with
+        done = {k: v for k, v in new.items() if k not in b.own or v != b.copied.get(k)}
+        if done.get("own", b.own.get("own")):
+            done = {**new.get("picked", {}), **done}
+        b.own.update(done)
+        if done:
+            config.save(self.cfg)
         self._settle(b)
         plays = b.own.get("plays")
         if plays:
@@ -91,8 +104,8 @@ class Runner(threading.Thread):
         are kept for later."""
         b = self.bots[hwnd]
         if on:
-            for k in config.PER_ACCOUNT:
-                b.own.setdefault(k, copy.deepcopy(b.cfg[k]))
+            new = {k: b.cfg[k] for k in config.PER_ACCOUNT if k not in b.own}
+            b.own.update(copy.deepcopy(new)), b.copied.update(new)
         b.own["own"] = on
         self._settle(b)
         config.save(self.cfg)
@@ -155,14 +168,18 @@ class Runner(threading.Thread):
 
     def pause(self):
         """The break until the next turn. Looking may take up a quarter of a processor core at most, so on a slow
-        computer the breaks are longer, but not right after Start. A step is mostly waiting and counts as a break."""
-        if self.running and time.monotonic() - self.begun < BEGIN_S:
+        computer the breaks are longer, but not right after Start, and never so long that it misses an end screen. While one is
+        there and YES isn't lit yet it hurries: a click can get lost. A step is mostly waiting and counts as a break."""
+        if self.running and (time.monotonic() - self.begun < BEGIN_S or any(
+                b.win.hwnd in self.chosen and b.screen == "end" and not self._stays(b) and (b.last is None or b.last.yes != "pressed")
+                for b in list(self.bots.values()))):
             return 0.15
-        return max(0.15 if self.running else 0.5, 3 * self.looking - self.working)
+        due = 3 * self.looking - self.working
+        return max(0.15, min(due, ROUND_S - self.looking)) if self.running else max(0.5, due)
 
     def turn(self):
-        """A look at every window, then the mouse for the one that has waited longest for it. End screens go first, all of
-        them: they are only there for ten seconds."""
+        """A look at every window, then the mouse for the one that has waited longest for it. End screens that have just come up
+        go first, all of them: they are only there for ten seconds."""
         if time.monotonic() - self.found_at > 5:
             self.refresh()
         with self.lock:
@@ -184,17 +201,23 @@ class Runner(threading.Thread):
             self._look(b)
         if not self.running:
             return
-        now = time.monotonic()
-        ends = [b for b in playing if b.screen == "end" and b.win.hwnd in self.chosen and b.wants_hands(now)]
+        now, playing = time.monotonic(), [b for b in playing if b.win.hwnd in self.chosen]
+        ends = [b for b in playing if b.screen == "end" and not self._stays(b) and self._ask(b, b.wants_hands, now)]
         self.hands.pause_s = self.hands.SHORT_S if ends else self.hands.PAUSE_S
+        gone, self.turned = now - self.turned, now
         if self.hands.user_active():
+            for b in playing:
+                if b.match is not None and not b.trouble:
+                    b.match.blind = None               # it doesn't look for the money until you are done
             for b in ends:
                 if b.last is not None:
                     b.last.held = self.hands.why
+            for b in playing:
+                self._lost(b, min(gone, self.hands.PAUSE_S))
             return
-        ready = [b for b in playing if b.win.hwnd in self.chosen and b.wants_hands(now)]
-        ready.sort(key=lambda b: (b.screen != "end", self.last_act.get(b.win.hwnd, 0)))
-        for b in [b for b in ready if b.screen == "end"] or ready[:1]:
+        ready = ends or [b for b in playing if self._ask(b, b.wants_hands, now)]
+        ready.sort(key=lambda b: self.last_act.get(b.win.hwnd, 0))
+        for b in ready if ends else ready[:1]:
             came = time.monotonic()
             while self._step(b) and b.screen == "match" and time.monotonic() - came < VISIT_S and self._goes_on(b):
                 pass
@@ -204,12 +227,26 @@ class Runner(threading.Thread):
         began = time.monotonic()
         try:
             b.observe()
+            if b.win.hwnd in self.chosen:
+                self._remember(b)
+            self._check(b)
         except Exception as ex:                        # a window closing mid-grab
             self.failed("look", ex, b)
-        if b.win.hwnd in self.chosen:
-            self._remember(b)
-        self._check(b)
-        self.looking += time.monotonic() - began
+        b.took.append(time.monotonic() - began)
+        self.looking += b.took[-1]
+
+    def _lost(self, b, seconds):
+        """So long nothing could be done in a match. That is often why it went badly."""
+        if b.match is not None:
+            b.match.waited["while you used the mouse" if self.hands.why == YOURS else "while another window was in front"] += seconds
+
+    def _ask(self, b, question, *args):
+        """What a window answers to that. A mistake in there counts as a no: it must only hold up this window, not all of them."""
+        try:
+            return question(*args)
+        except Exception as ex:
+            self.failed("plan", ex, b)
+            return False
 
     def _step(self, b):
         """Gives the mouse to a window for one step. Whether that worked."""
@@ -219,8 +256,13 @@ class Runner(threading.Thread):
             b.act(self.hands, now)
             return True
         except HandsOff as why:                        # it goes on from there later
-            if why.args:
+            if why.args:                               # something is in the way, and maybe only here: then the others go on
                 b.say_once("covered", *why.args)
+                b.next_at = time.monotonic() + self.hands.pause_s
+                if not self.hands.user_active():
+                    self._lost(b, self.hands.pause_s)
+                if b.screen == "end" and b.last is not None:
+                    b.last.held = self.hands.why
         except Exception as ex:
             self.failed("step", ex, b)
             b.next_at = time.monotonic() + 2
@@ -230,20 +272,28 @@ class Runner(threading.Thread):
 
     def _goes_on(self, b):
         """Whether a window in a match keeps the mouse for another step. It doesn't when another one needs it more: when a match is
-        over there, or no unit is down yet. Nor when a long break is due, on a slow computer: nobody looks at the others then. Nor
-        when a pop-up has come up: that may still be opening."""
-        if not self.running or self.stop_flag or b.win.hwnd not in self.chosen or self.hands.user_active() or self.pause() > 1:
+        over there, or no unit is down yet. Nor on a slow computer, where it looks at the others too rarely for that. Nor when a
+        pop-up has come up: that may still be opening."""
+        if not self.running or self.stop_flag or b.win.hwnd not in self.chosen or self.hands.user_active() or (
+                3 * self.looking - self.working > 1):
             return False
         for o in [o for o in list(self.bots.values()) if o is not b and o.win.hwnd in self.chosen]:
             self._look(o)
-            if o.wants_hands(time.monotonic()) and not (o.screen == "match" and o.match and o.match.units):
+            if self._ask(o, o.wants_hands, time.monotonic()) and not (o.screen == "match" and o.match and o.match.units):
                 return False
         self._look(b)
-        return b.fresh and b.screen == "match" and "popup" not in b.hits and b.wants_hands(time.monotonic())
+        return b.fresh and b.screen == "match" and "popup" not in b.hits and self._ask(b, b.wants_hands, time.monotonic())
 
     def _others_need(self, b):
         """Whether the mouse is needed in another window right now."""
-        return any(o is not b and o.win.hwnd in self.chosen and o.cannot_wait() for o in list(self.bots.values()))
+        return any(o is not b and o.win.hwnd in self.chosen and not self._stays(o) and self._ask(o, o.cannot_wait)
+                   for o in list(self.bots.values()))
+
+    @staticmethod
+    def _stays(b):
+        """Whether an end screen is still there after so long that it won't go away by itself. The one of Endless never does, and
+        something can be on top of its YES."""
+        return b.screen == "end" and time.monotonic() - b.since >= OVER_S
 
     # ---- what goes wrong
     def _check(self, b):
@@ -334,8 +384,8 @@ class Runner(threading.Thread):
             if entry:
                 self.cfg["maps"].remove(entry)
             self.log(b.name, "cleared the marked spots for this map")
-        else:
-            own = b is not None and b.own.get("own")
+        elif b is not None and b.screen in ("choose", "votes", "loading"):         # the later pages for picking look like that
+            own = b.own.get("own")
             (b.own if own else self.cfg).update(vote_steps=[], steps_before=[], endless_steps=[])
             if not own:
                 for one in [*self.cfg["accounts"].values(), *[one.own for one in self.bots.values()]]:
@@ -344,6 +394,10 @@ class Runner(threading.Thread):
                 one.endless_game, one.yours = None, True
                 self._settle(one)
             self.log(b.name if own else "", "forgot which night to pick")
+        else:                                          # other programs have that key, too
+            self.log(b.name if b else "", "F7 forgot nothing here: in a match it forgets the spots you marked, and while you "
+                     "pick a night, the last one you picked")
+            return
         config.save(self.cfg)
 
     def _map_entry(self, b, create):

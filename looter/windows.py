@@ -33,6 +33,7 @@ ALIKE, FLAT = 6.0, 4.0                  # so far apart the brightness of two pic
 #                                         than that there is nothing to compare
 FLASHED, WITHIN_S, WHITE = 3, 60.0, 250  # white pictures in how many seconds mean that Roblox flashes here, and how bright those are
 ASK_S = 3.0                             # a window that flashes is asked no more often than that while it can be seen
+ANSWER_S = 3.0                          # so long it waits for a window to answer. One that hangs doesn't
 ROBLOX = "robloxplayerbeta.exe"
 LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
 
@@ -45,6 +46,7 @@ for fn, res, args in (
     (u32.WindowFromPoint, wt.HWND, [wt.POINT]),
     (u32.GetAncestor, wt.HWND, [wt.HWND, wt.UINT]),
     (u32.GetWindowRect, wt.BOOL, [wt.HWND, _vp]),
+    (u32.SendMessageTimeoutW, _vp, [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT, _vp]),
     (g32.CreateCompatibleDC, _vp, [_vp]),
     (g32.CreateCompatibleBitmap, _vp, [_vp, ctypes.c_int, ctypes.c_int]),
     (g32.SelectObject, _vp, [_vp, _vp]),
@@ -146,6 +148,7 @@ class Own:
 
 _own, _screen = {}, False                            # window -> Own, and whether pictures come from the screen
 _asked, _flashed = {}, []                            # window -> when it was asked for its picture, and when one was white instead
+_waiting = {}                                        # window that hangs -> the thread that still waits for its picture
 
 
 def from_screen(on):
@@ -196,7 +199,7 @@ def _on_the_screen(hwnd, x, y, w, h):
 
 def _ask(hwnd, w, h):
     """The picture a window gives when it is asked for it, or None if it is plain white."""
-    img = _copy(w, h, hwnd, ask=True)
+    img = _in_time(hwnd, w, h)
     if img is not None and img[::8, ::8].min() >= WHITE:
         if _own.setdefault(hwnd, Own((w, h))).seen:                  # not while it starts
             _flashed.append(time.monotonic())
@@ -205,6 +208,29 @@ def _ask(hwnd, w, h):
     if img is not None:
         _own.setdefault(hwnd, Own((w, h))).seen = True
     return img
+
+
+def _in_time(hwnd, w, h):
+    """That picture, or None if it takes too long. The window paints itself for it, and until that is done Windows keeps whoever
+    has asked waiting. With one that hangs that would be all the accounts, so a thread of its own does it."""
+    if hwnd in _waiting and _waiting[hwnd].is_alive():
+        return None
+    got = []
+
+    def ask():
+        try:
+            got.append(_copy(w, h, hwnd, ask=True))
+        except Exception as ex:                      # that belongs into the log, so it goes on below
+            got.append(ex)
+    asks = threading.Thread(target=ask, daemon=True)
+    asks.start()
+    asks.join(ANSWER_S)
+    if not got:
+        _waiting[hwnd] = asks
+        return None
+    if isinstance(got[0], Exception):
+        raise got[0]
+    return got[0]
 
 
 def _its_picture(hwnd, w, h):
@@ -468,6 +494,8 @@ def focus(hwnd) -> bool:
     if u32.GetForegroundWindow() == hwnd:
         return True
     if u32.IsIconic(hwnd):
+        if not u32.SendMessageTimeoutW(hwnd, 0, 0, 0, 2, int(1000 * ANSWER_S), None):                # SMTO_ABORTIFHUNG
+            return False                             # it hangs, and what comes next would wait for it
         u32.ShowWindow(hwnd, 9)                      # SW_RESTORE
     _send(INPUT(1, _U(ki=KEYBDINPUT(0x12, 0, 0, 0, 0))), INPUT(1, _U(ki=KEYBDINPUT(0x12, 0, K_UP, 0, 0))))
     u32.SetForegroundWindow(hwnd)
@@ -548,9 +576,9 @@ def already_running(name, wait=0) -> bool:
     until = time.monotonic() + wait
     while True:
         mine = k32.CreateMutexW(None, False, name)       # kept until the app ends
-        if ctypes.get_last_error() != 183:
+        if ctypes.get_last_error() not in (183, 5):      # 5: the other copy was opened as administrator
             return False
-        k32.CloseHandle(mine)                            # or it would still be there when the other copy has closed
+        mine and k32.CloseHandle(mine)                   # or it would still be there when the other copy has closed
         if time.monotonic() >= until:
             break
         time.sleep(0.2)

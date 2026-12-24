@@ -305,15 +305,21 @@ def endless_votes(game):
     return img
 
 
-def votes(game, night, level):
-    """The page that says which night will be played."""
+def votes(game, night, level, edge=4, words="Night {}"):
+    """The page that says which night will be played. edge: how wide the black one around the number of the game is."""
     img = cv2.imread(str(ROOT / "tests" / "screens" / "votes_1.jpg"))
     for x0, y0, x1, y1 in ((604, 325, 676, 395), (560, 425, 720, 510)):
         img[y0:y1, x0:x1] = img[300, 480]
     if game > 10:                                        # as wide as its box, and its black outline hides a part of that
-        for dx, dy in ((-4, 0), (4, 0), (0, -4), (0, 4)):
+        for dx, dy in ((-edge, 0), (edge, 0), (0, -edge), (0, edge)):
             number(img, game, 640 + dx, 360 + dy, 23, img[300, 480].tolist(), 2)
     number(img, game, 640, 360, 38 if game < 10 else 23, WHITE, 2)
-    write(img, f"Night {night}", 640, 442, 21, WHITE)
+    write(img, words.format(night), 640, 442, 21, WHITE)
     write(img, level, 640, 492, 24, COLOURS[level])
+    return img
+
+
+def foreign(img):
+    """The page with the votes in another language: the letters of its title stand on their heads."""
+    img[96:134, 412:866] = img[96:134, 412:866][::-1].copy()
     return img

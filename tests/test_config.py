@@ -1,6 +1,11 @@
 """Where the settings are kept, and that nothing gets lost on the way."""
+import builtins
+import errno
+import io
 import json
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -76,3 +81,68 @@ def test_a_broken_file_does_not_stop_it(monkeypatch, tmp_path):
     for broken in ("{half", "[]", "null", "[1]", '{"accounts": 5}', '{"slots": 7}'):
         config.FILE.write_text(broken)
         assert config.load() == config.DEFAULTS
+
+
+def test_a_full_disk_costs_no_settings(monkeypatch, tmp_path):
+    """There a file can still be made, or emptied, but nothing fits into it."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    config.save({**config.DEFAULTS, "slots": ["2"]})
+
+    def full(path, mode="r", *how, real=io.open, **more):
+        file = real(path, mode, *how, **more)
+        if "w" in mode:
+            file.close()
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return file
+    with monkeypatch.context() as disk:
+        disk.setattr(io, "open", full), disk.setattr(builtins, "open", full)
+        with pytest.raises(OSError):
+            config.save({**config.DEFAULTS, "slots": ["3"]})
+    assert config.load()["slots"] == ["2"] and [p.name for p in tmp_path.iterdir()] == ["settings.json"]
+
+
+def test_saves_as_soon_as_another_program_lets_it(monkeypatch, tmp_path):
+    """A virus scanner looks at the file for a moment, and meanwhile Windows doesn't let anybody replace it."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    config.save(config.DEFAULTS)
+    looks = open(config.FILE, "rb")
+    threading.Timer(0.3, looks.close).start()
+    config.save({**config.DEFAULTS, "slots": ["2"]})
+    assert config.load()["slots"] == ["2"]
+
+
+def test_what_you_changed_last_stays(monkeypatch, tmp_path):
+    """The part that plays begins to save, you change something, and that is saved first."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    cfg, begun, real = {"endless_end": 150}, threading.Event(), json.dumps
+
+    def slow(what, **how):
+        text = real(what, **how)
+        if threading.current_thread() is first:
+            begun.set(), time.sleep(0.2)
+        return text
+    monkeypatch.setattr(json, "dumps", slow)
+    first = threading.Thread(target=config.save, args=(cfg,))
+    first.start(), begun.wait(5)
+    cfg["endless_end"] = 95
+    config.save(cfg), first.join()
+    assert json.loads(config.FILE.read_text()) == {"endless_end": 95}
+
+
+def test_two_can_save_at_the_same_time(monkeypatch, tmp_path):
+    """The window does it when you click, and the part that plays when it has learned something."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    wrong = []
+
+    def often():
+        try:
+            for _ in range(20):
+                config.save(config.DEFAULTS)
+        except OSError as ex:
+            wrong.append(ex)
+    both = [threading.Thread(target=often) for _ in range(2)]
+    for one in both:
+        one.start()
+    for one in both:
+        one.join()
+    assert not wrong and json.loads(config.FILE.read_text()) == config.DEFAULTS

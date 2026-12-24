@@ -168,6 +168,22 @@ def test_never_clicks_on_what_is_on_top_of_the_game(pc):
     assert pc.done == []
 
 
+def test_what_is_on_top_of_one_window_does_not_stop_the_others(pc):
+    """The mouse isn't yours, and that window is still in front: only something small is in the way there."""
+    hands = inputs.Hands()
+    hands.focus(7)
+    pc.over = [(300, 400)]
+    with pytest.raises(inputs.HandsOff) as stopped:
+        hands.click(300, 400)
+    assert stopped.value.args == (inputs.COVERED,) and not hands.user_active()
+    assert "in front of this one" in hands.waits()   # you are still told
+    hands.focus(8)
+    hands.click(500, 400)
+    assert ("press", 500, 400) in pc.done
+    pc.clock[0] += 5.1
+    assert hands.waits() is None
+
+
 def test_waits_five_seconds_after_you_move_the_mouse(pc):
     hands = inputs.Hands()
     hands.move(300, 400)
@@ -178,3 +194,34 @@ def test_waits_five_seconds_after_you_move_the_mouse(pc):
     assert hands.user_active()
     pc.clock[0] += 0.2
     assert not hands.user_active()
+
+
+def test_waits_for_as_long_as_you_use_the_mouse(pc):
+    """You do something else at the computer. The five seconds begin anew with every move, not only with the first one."""
+    hands = inputs.Hands()
+    hands.move(300, 400)
+    for n in range(100):
+        pc.clock[0] += 0.5
+        pc.at = (350 + 10 * n, 400)
+        assert hands.user_active(), f"it took the mouse after {n / 2} s"
+    pc.clock[0] += 4.9
+    assert hands.user_active() and hands.waits() == inputs.YOURS
+    pc.clock[0] += 0.2
+    assert not hands.user_active()
+
+
+def test_play_again_does_not_wait_for_that(pc):
+    """It is only there for ten seconds, so it tries once a second, also while you go on. Then the mouse is yours again."""
+    hands = inputs.Hands()
+    hands.move(300, 400)
+    hands.pause_s = hands.SHORT_S
+    pc.at = (350, 400)
+    assert hands.user_active()
+    pc.clock[0] += 1.1
+    pc.at = (400, 400)
+    assert not hands.user_active()
+    hands.pause_s = hands.PAUSE_S
+    for n in range(10):
+        assert hands.user_active()
+        pc.clock[0] += 1
+        pc.at = (450 + 10 * n, 400)

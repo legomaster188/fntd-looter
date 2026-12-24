@@ -36,11 +36,10 @@ def run(*command):
 
 
 def clean_python():
-    """A Python with only what the app needs."""
+    """A Python with only what the app needs. It is a new one every time: whatever pip finds in an old one, it leaves as it is."""
     folder = BUILD / "python"
     python = folder / ("bin/python" if MAC else "Scripts/python.exe")
-    if not python.exists():
-        venv.create(folder, with_pip=True, symlinks=MAC)
+    venv.create(folder, clear=True, with_pip=True, symlinks=MAC)
     pip, needs = [python, "-m", "pip", "--disable-pip-version-check", "-q"], ["-r", NEEDS, "pyinstaller==6.17.0"]
     if MAC:                                                                # by itself pip takes the ones for this macOS
         wheels = BUILD / "wheels"
@@ -49,7 +48,7 @@ def clean_python():
         run(*pip, "install", "--no-index", "--find-links", wheels, *needs)
     else:                      # the start of the exe is compiled here: virus scanners know the ready-made one from other people's
         os.environ["PYINSTALLER_COMPILE_BOOTLOADER"] = "1"
-        run(*pip, "install", "--no-binary", "pyinstaller", *needs)
+        run(*pip, "install", "--no-cache-dir", "--no-binary", "pyinstaller", *needs)    # its cache may have one made without that
     for video in folder.rglob("opencv_videoio_ffmpeg*.dll"):               # 28 MB for reading videos
         video.unlink()
     return python

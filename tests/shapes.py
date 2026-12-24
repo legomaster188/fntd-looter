@@ -172,11 +172,70 @@ def counter(img, waves, word="Wave"):
     return img
 
 
-def error(img, number=278, size=1.0):
+def _bold(c, size):
+    """A letter of the wave counter, 0 to 1, with room for one more dot on every side. The game has them bolder there."""
+    dots = np.array([[(DOTS | WAVE)[c][y] >> (7 - x) & 1 for x in range(8)] for y in range(8)], np.uint8)
+    big = cv2.dilate(np.kron(np.pad(dots, 1), np.ones((16, 16), np.uint8)), np.ones((8, 8), np.uint8))
+    return cv2.resize(big.astype(np.float32), None, fx=size / 128, fy=size / 128, interpolation=cv2.INTER_AREA)
+
+
+def window(w, h, text, behind, scale=1.0, hidden=None):
+    """The top of a match in a w x h window, with that wave counter in front of a colour, or of a picture of the same width.
+    Only the letters get larger with the window. The room above them always has 58 pixels, and their black edge 2.5: that was
+    measured in windows 599, 697, 720, 1009, 1080 and 1440 high. scale: how much bigger Windows shows everything, in 991 it
+    was 1.25. hidden: the first and the last letter that have something plain in front of them."""
+    out, bar = np.zeros((h, w, 3), np.uint8), 58 * scale
+    top = out[:h // 4]
+    top[:] = behind if np.ndim(behind) == 1 else behind[:h // 4]
+    size, white = min(0.0277 * (h - bar), 0.0232 * w), np.zeros(top.shape[:2], np.float32)
+    for i, c in enumerate(text):
+        letter = _bold(c, size) if c != " " else np.zeros((1, 1), np.float32)
+        x, y = round(w / 2 + (i - len(text) / 2 - 1 / 8) * size), round(bar + 0.0428 * (h - bar) - 0.58 * size)
+        place = white[y:y + letter.shape[0], x:x + letter.shape[1]]
+        place[:] = np.maximum(place, letter)
+    black = np.clip(2.5 * scale + 1 - cv2.distanceTransform((white < 0.5).astype(np.uint8), cv2.DIST_L2, 5), 0, 1)
+    top[:] = top * (1 - np.maximum(black, white))[..., None] + 255 * white[..., None]
+    if hidden:
+        begins, ends = (max(0, round(w / 2 + (i - len(text) / 2) * size)) for i in (hidden[0], hidden[1] + 1))
+        top[:, begins:ends] = 25, 25, 25
+    return out
+
+
+def _last_line(box, text):
+    """Writes the last line on one of Roblox's boxes, in the middle, with its own brackets, colons and digits. Of the letters it
+    only counts that there are some, so the ones that OpenCV doesn't have are a few strokes."""
+    real, digits = (cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+                    for path in (BOXES / "error_529.png", BOXES.parent.parent / "assets" / "error_digits.png"))
+    signs = {"(": (142, 148, 5.0), ")": (253, 259, 5.0), ":": (221, 226, 4.1), "：": (221, 226, 14), " ": (60, 63, 3.3)}
+    wide = [8.26 if c.isdigit() else signs[c][2] if c in signs else cv2.getTextSize(c, 0, 0.42, 1)[0][0] if c.isascii() else 14
+            for c in text]
+    box[134:154, 25:375] = plain = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
+    for i, c in enumerate(text):
+        x = 200 - sum(wide) / 2 + sum(wide[:i])
+        left, quarter = int(x), int(x % 1 * 4)
+        line = np.full((20, 400), int(plain[0]), np.uint8)
+        if c.isdigit():                                 # they are there a quarter of a pixel further to the right every time
+            line[2:15, left - 1:left + 9] = digits[13 * quarter:13 * quarter + 13, 10 * int(c):10 * int(c) + 10]
+        elif c in signs:
+            begins, ends, _ = signs[c]
+            line[:, left:left + ends - begins] = real[134:154, begins:ends]
+        elif c.isascii():
+            cv2.putText(line, c, (left, 14), 0, 0.42, 189, 1, cv2.LINE_AA)
+        else:
+            for x0, y0, x1, y1 in np.random.default_rng(ord(c)).integers((1, 0, 1, 0), (13, 18, 13, 18), (4, 4)).tolist():
+                cv2.line(line, (left + x0, y0), (left + x1, y1), 189, 1, cv2.LINE_AA)
+        box[134:154] = np.maximum(box[134:154], line[..., None])
+
+
+def error(img, number=278, size=1.0, words=None):
     """Roblox's own box when something went wrong: 400 x 250 pixels in the middle of a window of any size, over a darker
-    game. Three of them are real: 278 and 529 have a white button to go on with, 267 has only an OK."""
+    game. Three of them are real: 278 and 529 have a white button to go on with, 267 has only an OK. words: its last line in
+    another language, with a # for the number."""
     known = BOXES / f"error_{number}.png"
-    box = cv2.imread(str(known)) if known.exists() else None
+    box = cv2.imread(str(known)) if known.exists() and not words else None
+    if words:
+        box = cv2.imread(str(BOXES / "error_529.png"))
+        _last_line(box, words.replace("#", str(number)))
     if box is None:                                                 # another number, written over a real one
         box, digits = cv2.imread(str(BOXES / "error_529.png")), cv2.imread(str(BOXES.parent.parent / "assets" / "error_digits.png"))
         box[136:149, 229:254] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
@@ -188,13 +247,15 @@ def error(img, number=278, size=1.0):
     return out
 
 
-def purchase(img, size=1.0, old=False):
+def purchase(img, size=1.0, old=False, last=None):
     """Roblox's question whether you want to buy something. It has no X, and its white button buys it. old: in the colour of
-    the errors, and not in that of the pop-ups."""
+    the errors, and not in that of the pop-ups. last: one more line below the question."""
     box = cv2.imread(str(BOXES / "error_529.png"))
     for y0, y1, text in ((12, 40, "Buy Item"), (90, 156, "Would you like to buy this for 199 Robux?")):
         box[y0:y1, 25:375] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
-        cv2.putText(box, text, (45, y1 - 12), 0, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(box, text, (45, y1 - (32 if last and y0 == 90 else 12)), 0, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+    if last:
+        _last_line(box, last)
     if not old:
         box = np.where(box > 200, box, np.maximum(box.astype(int) - (13, 18, 19), 0)).astype(np.uint8)
     out = (img * 0.5).astype(np.uint8)
@@ -258,6 +319,10 @@ DOTS = {"M": (198, 238, 254, 254, 214, 198, 198, 0), "A": (56, 108, 198, 198, 25
         "F": (254, 192, 192, 252, 192, 192, 192, 0), "I": (126, 24, 24, 24, 24, 24, 126, 0), "R": (252, 198, 198, 206, 248, 220, 206, 0),
         "S": (120, 204, 192, 124, 6, 198, 124, 0), "T": (126, 24, 24, 24, 24, 24, 24, 0), "E": (254, 192, 192, 252, 192, 192, 254, 0),
         "L": (96, 96, 96, 96, 96, 96, 126, 0), ":": (0, 24, 24, 0, 24, 24, 0, 0), " ": (0,) * 8, "$": DOLLAR, **{str(n): rows for n, rows in DIGITS.items()}}
+
+
+WAVE = {"W": (198, 198, 214, 254, 254, 238, 198, 0), "a": (0, 0, 124, 6, 126, 198, 126, 0), "v": (0, 0, 102, 102, 102, 60, 24, 0),
+        "e": (0, 0, 124, 198, 254, 192, 124, 0), "/": (2, 4, 8, 16, 32, 64, 128, 0), "∞": (0, 0, 108, 146, 146, 108, 0, 0)}
 
 
 def _written(line, size):

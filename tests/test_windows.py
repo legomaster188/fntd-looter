@@ -259,7 +259,7 @@ def _window():
 
 
 OTHER = """
-import ctypes, sys
+import ctypes, sys, time
 from ctypes import wintypes
 u32, style, left, top = ctypes.windll.user32, 0x08000008 | int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 u32.CreateWindowExW.restype = wintypes.HWND
@@ -267,8 +267,12 @@ window = wintypes.HWND(u32.CreateWindowExW(style, "Static", "other", 0x90000100,
 if style & 0x80000:
     u32.SetLayeredWindowAttributes(window, 0, 120, 2)
 print("there", flush=True)
+print(window.value, flush=True)
 message = wintypes.MSG()
 while u32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+    if message.message == 0x8001:
+        print("hangs", flush=True)
+        time.sleep(message.wParam)
     u32.DispatchMessageW(ctypes.byref(message))
 """
 
@@ -474,6 +478,62 @@ def test_copies_the_right_part_of_the_screen_and_of_a_window():
         windows.u32.DestroyWindow(ours)
 
 
+# ---- a window that hangs ("not responding"). Windows waits for it with some of what it is asked, and so would all the accounts
+@pytest.fixture
+def hanging(monkeypatch):
+    """A window of another program, and how to let it hang for some seconds."""
+    monkeypatch.setattr(windows, "_own", {})
+    monkeypatch.setattr(windows, "_alike", lambda *pictures: False)              # it has to be asked, as most games have to
+    other = subprocess.Popen([sys.executable, "-c", OTHER, *map(str, (0, LEFT, TOP))], text=True, stdout=subprocess.PIPE,
+                             creationflags=0x08000000)
+    assert other.stdout.readline().strip() == "there"
+    window = windows.Window(int(other.stdout.readline()), other.pid, "other")
+
+    def hang(seconds):
+        monkeypatch.setattr(windows, "ANSWER_S", 0.5)
+        windows.u32.PostMessageW(wintypes.HWND(window.hwnd), 0x8001, seconds, 0)
+        assert other.stdout.readline().strip() == "hangs"
+    yield window, hang
+    other.kill(), other.communicate()
+
+
+def _gives_a_picture(window):
+    """It does as soon as it has painted itself."""
+    until = time.monotonic() + 15
+    while windows.grab(window) is None:
+        assert time.monotonic() < until
+        time.sleep(0.1)
+
+
+def test_does_not_wait_for_the_picture_of_a_window_that_hangs(hanging):
+    window, hang = hanging
+    _gives_a_picture(window)
+    hang(4)
+    began, picture = time.monotonic(), windows.grab(window)
+    assert time.monotonic() - began < 2 and picture is None
+    began, pictures = time.monotonic(), [windows.grab(window) for _ in range(5)]
+    assert time.monotonic() - began < 0.4 and pictures == [None] * 5             # it isn't asked again as long as it hangs
+    _gives_a_picture(window)
+
+
+def test_a_mistake_while_it_takes_the_picture_is_not_lost(monkeypatch, hanging):
+    def out_of_memory(*size, ask=False, **more):
+        raise MemoryError
+    monkeypatch.setattr(windows, "_copy", out_of_memory)
+    with pytest.raises(MemoryError):                     # the runner writes it into the log and the reports
+        windows.grab(hanging[0])
+
+
+def test_does_not_wait_for_a_minimized_window_that_hangs(monkeypatch, hanging):
+    window, hang = hanging
+    monkeypatch.setattr(windows, "_send", lambda *items: None)                   # no key goes down in a test
+    windows.u32.ShowWindow(window.hwnd, 6)
+    assert window.minimized()
+    hang(6)
+    began = time.monotonic()
+    assert not windows.focus(window.hwnd) and time.monotonic() - began < 4
+
+
 def test_the_work_area_ends_above_the_taskbar():
     left, top, right, bottom = windows.work_area()
     wide, high = windows.u32.GetSystemMetrics(0), windows.u32.GetSystemMetrics(1)
@@ -486,6 +546,18 @@ def test_waits_for_the_version_before_to_close():
     name = f"test-{uuid.uuid4()}"
     held = windows.k32.CreateMutexW(None, False, name)
     assert windows.already_running(name, wait=0.3) is True
+    threading.Timer(0.5, windows.k32.CloseHandle, [held]).start()
+    assert windows.already_running(name, wait=10) is False
+
+
+def test_sees_a_copy_that_somebody_opened_as_administrator():
+    """Windows says that there is one, but doesn't let this one have a look at it. Here nobody may, administrator or not."""
+    class Rules(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("who", ctypes.c_void_p), ("inherit", wintypes.BOOL)]
+    name, who = f"test-{uuid.uuid4()}", ctypes.c_void_p()
+    assert ctypes.windll.advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW("D:", 1, ctypes.byref(who), None)
+    held = windows.k32.CreateMutexW(ctypes.byref(Rules(ctypes.sizeof(Rules), who, False)), False, name)
+    assert held and windows.already_running(name) is True
     threading.Timer(0.5, windows.k32.CloseHandle, [held]).start()
     assert windows.already_running(name, wait=10) is False
 

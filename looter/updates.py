@@ -282,6 +282,7 @@ class Updates(threading.Thread):
     def _go(self):
         version, file = self.ready
         try:
+            config.save(self.cfg)                       # which one it tries. If that can't be saved, it would try again and again
             if not same(file, self.checksum):           # it can have been there for hours
                 raise OSError("somebody has changed the file")
             put_in(file)

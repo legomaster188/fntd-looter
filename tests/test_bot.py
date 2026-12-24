@@ -1,5 +1,6 @@
 """Screen classification on real frames, and the match logic against a fake window and fake hands."""
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,8 +10,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import night_page  # noqa: E402
 import shapes  # noqa: E402
-from looter import bot as B  # noqa: E402
+from looter import bot as B, inputs  # noqa: E402
 from looter.vision import Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
@@ -88,6 +90,9 @@ class FakeHands:
             self.move(x, y)
         self.events.append(("click", self.world.cursor))
         self.world.on_click()
+
+    def covered(self, x, y):
+        return False
 
     def key(self, k, hold=0.05):
         assert k != "X"
@@ -306,6 +311,17 @@ def test_end_screen_presses_yes_and_counts_the_match_once(sim):
     assert (bot.stats["wins"], bot.stats["losses"]) == (0, 1)
 
 
+def test_counts_how_many_nights_in_a_row_are_lost(sim):
+    bot, world, hands = sim
+    bot.screen, now, rows = "end", 0.0, []
+    for lost in (True, True, False, True):
+        bot.hits = {"yes": Hit(474, 589, 140, 32, 1.0), "you_lost": Hit(0, 0, 1, 1, 1.0) if lost else None}
+        bot.uncounted, now = True, now + 100
+        assert turn(bot, hands, now)
+        rows.append(bot.stats["lost_in_a_row"])
+    assert rows == [1, 2, 0, 1] and bot.stats["losses"] == 3
+
+
 def test_learns_the_right_prices_while_money_keeps_coming_in(sim, monkeypatch):
     """Late in an Endless run every second pays hundreds: that must not hide what a unit cost."""
     bot, world, hands = sim
@@ -367,7 +383,7 @@ class Placed(World):
             self.levels[i] += 1
 
 
-def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=None, costs=None, places=None):
+def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=None, costs=None, places=None, aims=()):
     """Plays `plays` turns with units placed at (768, 288), (960, 288)...; `bodies` is where each can be clicked."""
     world = (world or Placed)(money, bodies)
     world.levels, world.COSTS = levels or world.levels, costs or world.COSTS
@@ -377,6 +393,8 @@ def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=Non
     bot.money.read = lambda img: world.money
     bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)))
     bot.match.units = [B.Unit(*(places[i] if places else (0.6 + 0.15 * i, 0.4)), "1", last_cost=600) for i in range(len(bodies))]
+    for unit, where in zip(bot.match.units, aims):
+        unit.aims = where
     bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
     hands = FakeHands(world)
     for i in range(plays):
@@ -557,6 +575,13 @@ def test_a_unit_gets_its_levels_when_they_went_to_the_one_in_front_of_it(monkeyp
     assert hands.focused <= 2 + 3 * len(B.AIMS)
 
 
+def test_a_unit_whose_body_was_seen_at_its_neighbour_is_upgraded_as_well(monkeypatch):
+    """Every click on that body opens the neighbour, and that one is at its highest level already."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (832, 288)], plays=60, world=Carded, levels=[4, 1],
+                                     places=[(0.6, 0.4), (0.65, 0.4)], aims=[B.AIMS, ((-0.05, 0), (-0.05, -0.01), (-0.05, 0.01))])
+    assert world.levels == [4, 4] and _e(hands) == 3 and all(u.maxed for u in bot.match.units)
+
+
 def test_does_not_look_for_lost_levels_for_ever(monkeypatch):
     """Both are at their highest level already, or one can't be opened at all."""
     monkeypatch.setattr(Close, "on_click", lambda self: setattr(self, "open", 0))
@@ -704,6 +729,82 @@ def test_a_match_without_a_readable_wave_still_starts(watch, monkeypatch):
     assert watch("match_night_15x").match is not None and not bot.match.endless
 
 
+@pytest.fixture
+def clock(watch, monkeypatch):
+    """Looks at saved pictures as well, or at others, but so many seconds apart: clock(bot, name, seconds, looks)."""
+    now = [1000.0]
+    monkeypatch.setattr(B.time, "monotonic", lambda: now[0])
+
+    def look(bot, name, seconds, looks=1, covered=False):
+        img = cv2.imread(str(next(ROOT.glob(f"tests/*/{name}.*")))) if isinstance(name, str) else name
+        if covered:                                     # by Roblox's network statistics, for example
+            img[img.shape[0] // 20:round(0.145 * img.shape[0]), img.shape[1] // 3:-img.shape[1] // 3] = 45
+        monkeypatch.setattr(B.system, "grab", lambda win: img)
+        for _ in range(looks):
+            now[0] += seconds
+            bot.observe()
+        return bot.match
+    return look
+
+
+def test_a_match_starts_soon_when_something_is_over_the_counter(watch, clock):
+    """It has money and cards all the same. Each match began 15 seconds late. A wave that is read later doesn't start it again."""
+    bot = watch()
+    assert clock(bot, "match_night_15x", 0.5, 7, covered=True) is None
+    match = clock(bot, "match_night_15x", 0.5, 5, covered=True)
+    assert match is not None and match.wave is None
+    assert clock(bot, "match_night_15x", 0.5, 4) is match and (match.wave, match.total) == (4, 15)
+
+
+@pytest.mark.parametrize("before", ["match_night_15x", "match_2770a74", None], ids=["after a night", "after Endless", "first"])
+@pytest.mark.parametrize("name", [
+    "choose_1", "choose_2", "choose_wide", "votes_1", "votes_endless", "loading_grey", "loading_waiting", "lobby_1", "lobby_2",
+    "lobby_3", "end_lost_1", "end_lost_2", "match_teleport_hud", "match_popup_over_end"])
+def test_no_match_starts_on_the_screens_between_two(watch, clock, name, before):
+    bot = watch()
+    if before:
+        clock(bot, before, 0.5, 4), clock(bot, "end_lost_1", 0.5, 4)
+    assert clock(bot, name, 0.5, 28) is None
+
+
+def test_the_time_only_counts_from_when_there_are_money_and_cards(watch, clock):
+    """The speed button is there before them, on a black picture. A match without a wave is one with enemies, so it wouldn't
+    have looked for the path before they come."""
+    bot = watch()
+    assert clock(bot, "match_teleport_hud", 0.5, 28) is None
+    assert clock(bot, "match_night_15x", 0.5, 3, covered=True) is None
+    assert clock(bot, "match_night_15x", 0.5, 3).wave == 4
+
+
+@pytest.mark.parametrize("seconds, shown, known", [
+    (7, [0, 0, 1, 1, 2, 2, 3], [None, 0, 0, 0, 1, 1, 2]), (10, [0, 1, 2, 2, 3, 4, 5], [None, 0, 1, 1, 2, 3, 4]),
+    (30, [2, 4, 7, 9, 11, 14, 15], [None, 2, 4, 7, 9, 11, 14])])
+@pytest.mark.parametrize("total", [15, None], ids=["night", "Endless"])
+def test_a_match_also_starts_on_a_very_slow_computer(watch, clock, seconds, shown, known, total):
+    """With four windows there it can be ten seconds from one look to the next. The counter never showed the same wave three
+    times, so the match never began."""
+    bot, waves = watch(), []
+    for wave in shown:
+        bot.waves.read = lambda img: (wave, total)
+        match = clock(bot, "match_night_15x", seconds)
+        waves.append(match and match.wave)
+    assert waves == known and match.total == total and sum("match started" in text for text in watch.said) == 1
+
+
+@pytest.mark.parametrize("page, christmas, endless", [
+    (night_page.votes(800, 5, "Hard"), True, False), (night_page.votes(801, 2, "Nightmare"), True, False),
+    (night_page.votes(800, 3, "Easy", words="{} Gece"), True, False), (night_page.votes(1, 3, "Easy"), False, False),
+    (night_page.endless_votes(2), False, True)], ids=["Christmas", "its second game", "in Turkish", "another night", "Endless"])
+@pytest.mark.parametrize("foreign", [False, True], ids=["English", "another language"])
+def test_knows_by_the_votes_what_gets_played(watch, clock, page, christmas, endless, foreign):
+    """In a match of Christmas it looks for the path on the floor. The page has another title in every language."""
+    bot = watch()
+    clock(bot, night_page.foreign(page.copy()) if foreign else page, 0.5)
+    assert (bot.state(), bot.christmas, bot.endless) == ("About to start", christmas, endless)
+    clock(bot, "loading_grey", 0.5, 4), clock(bot, "match_night_15x", 0.5, 2)
+    assert (bot.christmas, bot.endless) == (christmas, endless)
+
+
 def test_closes_the_popup_in_a_small_window(watch):
     """Roblox's pop-ups have the same size in every window, so the X is just as far from the title."""
     bot = watch("match_2dd06fa")                                    # a real one, 800x599
@@ -736,6 +837,33 @@ def test_aims_higher_by_the_height_of_the_window(sim):
     unit = B.Unit(0.5, 0.5, "1", last_cost=600, aim=2)
     bot._upgrade(hands, unit, 1000, 0.0)
     assert hands.events[0] == ("click", (408, int(319 - 48 * 638 / 720)))
+
+
+def test_a_unit_that_has_turned_round_leans_the_other_way(sim):
+    """It was seen leaning to the right in your hand, and since then it follows the enemies. In the reports of three players some
+    units stayed at level 1 or 2 for a whole night, because every click went past them."""
+    bot, world, hands = sim
+    world.on_click = lambda: None                        # no card opens
+    h, w = bot.frame.shape[:2]
+    unit = B.Unit(0.5, 0.5, "1", last_cost=100, aims=((.02, -.1), (.03, -.15), (.01, -.02)))
+    for now in 0.0, 0.5, 1.0, 30.0, 30.5, 31.0:
+        bot._upgrade(hands, unit, 1000, now)
+    beside = [round(at[0] / w - 0.5, 2) for what, at in hands.events if what == "click"]
+    assert beside == [.02, .03, .01, -.02, -.03, -.01] and unit.misses == 6
+    bot.match.units = [unit]
+    assert [round(right, 2) for _, u, (right, _), _ in bot._sell_points() if u is unit] == beside       # it sells like that, too
+
+
+def test_a_unit_that_is_not_where_it_was_seen_is_clicked_where_units_usually_are(sim):
+    """Something else green can have been taken for its body. It would never have been upgraded then."""
+    bot, world, hands = sim
+    world.on_click = lambda: None                        # no card opens
+    h, w = bot.frame.shape[:2]
+    unit = B.Unit(0.5, 0.5, "1", last_cost=100, aims=((.02, -.1), (.03, -.15), (.01, -.02)))
+    for now in range(0, 1200, 100):
+        bot._upgrade(hands, unit, 1000, float(now))
+    clicks = [(at[0] - w // 2, at[1] - h // 2) for what, at in hands.events if what == "click"]
+    assert clicks[6:9] == [(0, 0), (0, -28), (0, -48)] and clicks[9:] == clicks[:3] and clicks[0][0] == 25
 
 
 def test_an_endless_run_is_counted_with_its_wave(watch):
@@ -929,3 +1057,272 @@ def test_looks_again_later_for_units_that_are_left(monkeypatch, once):
             busy.append(t)
     assert world.units == [] and bot.match.sold == bot.stats["sold"] == 2 and bot.match.searches <= 9
     assert len(busy) < 400, len(busy)
+
+
+@pytest.fixture
+def thinks():
+    """A bot in the middle of a night, that only says what it would do next: does(money)."""
+    b = B.Bot(FakeWin(), {"slots": ["1"], "maps": [], "upgrade": True}, lambda *a: None)
+    b.frame, b.screen, b.hits = np.zeros((720, 1280, 3), np.uint8), "match", {"speed": ("1.5x", None)}
+    m = b.match = B.Match(0.0)
+    m.wave, m.total, m.cards, m.looks, m.came = 5, 15, {"1"}, 9, 0.0
+    m.slots["1"] = B.Slot("1", price=200)
+    m.side.trail = {(x, 9): float(x + 9) for x in range(-9, 10)}
+    steps = []
+    b._place = lambda *a: steps.append("place")
+    b._upgrade = lambda *a: steps.append("upgrade")
+
+    def does(money, now=100.0):
+        b.looks, b.money.read = b.looks + 1, lambda img: money
+        steps.clear()
+        step = b._next_in_match(now)
+        if step:
+            step(None, now)
+        return steps[0] if steps else None
+    b.does = does
+    return b
+
+
+def test_the_first_units_come_before_upgrades_unless_there_is_money_for_all_of_that(thinks):
+    """For the same money another unit does more. With money for everything it is the time that is short, and then an upgrade does
+    more: that is three levels at once."""
+    m = thinks.match
+    for i in range(6):
+        m.turn = "upgrade"
+        assert thinks.does(200 * (6 - i) + 200) == "place", i
+        m.units.append(B.Unit(.2 + .1 * i, .5, "1", last_cost=200))
+    m.turn = "upgrade"
+    assert thinks.does(1000) == "upgrade"
+    del m.units[2:]
+    for m.turn in ("upgrade", "place"):
+        assert thinks.does(100000) == m.turn
+
+
+def test_saves_for_an_upgrade_when_only_poor_places_are_left(thinks):
+    m = thinks.match
+    m.units += [B.Unit(x, .5, "1", last_cost=200) for x in (.2, .35, .5, .65, .8)]
+    m.got.append((90.0, 50))                             # that came in within 10 s, so the 280 will soon be there
+    for _ in range(3):
+        spots, good = thinks._spots([], m.slots["1"])
+        m.side.bad |= set(spots[:good])
+        thinks.looks += 1
+    assert not thinks._spots([], m.slots["1"])[1]
+    assert thinks.does(250) is None
+    assert thinks.does(300, 101.0) == "upgrade"
+    for u in m.units:
+        u.level = B.MAX_LEVEL
+    assert thinks.does(250, 102.0) == "place"            # better than money that lies around
+
+
+def test_buys_what_it_can_before_it_looks_at_the_last_sides(thinks):
+    """In half of the nights that players lost, the base died while it looked at four empty sides, with money for more units.
+    Whenever it did find enemies in the logs, that was on one of the first two."""
+    m = thinks.match
+    m.units += [B.Unit(x, .5, "1", last_cost=200) for x in (.2, .4, .6)]
+    m.losses = B.LOSSES
+    assert thinks._where(1000, 100.0) == 1 and m.round == [1, 2, 3, 4]     # looking comes first, also with money for a unit
+    m.at, m.sides[1] = 1, B.Side(since=100.0)
+    m.round.remove(1)
+    assert thinks._where(1000, 101.0) is None            # it is still looking there
+    m.sides[1].walked = False
+    assert thinks._where(1000, 104.0) == 2
+    m.at, m.sides[2] = 2, B.Side(since=104.0, walked=False)
+    m.round.remove(2)
+    assert thinks._where(1000, 108.0) == 0               # nobody there either, so it goes back and buys that unit
+    m.at = 0
+    assert thinks._where(1000, 109.0) == 0 and thinks._where(100, 110.0) == 3           # and then it looks at the others
+    m.slots["1"].price = 5000                            # too dear for now, but an upgrade isn't
+    assert thinks._where(400, 111.0) == 0
+    m.units += [B.Unit(.3 + .1 * i, .6, "1", last_cost=5000) for i in range(3)]
+    assert thinks._where(400, 112.0) == 3                # six units are enough to look round
+
+
+def test_a_match_that_stands_still_is_a_problem(thinks, monkeypatch):
+    """Something the app doesn't know may be in front of it. No wave takes that long."""
+    clock = [1000.0]
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    for wave in 5, 6:
+        for _ in range(B.SURE):
+            thinks._see_wave(thinks.frame, (wave, 15))
+        clock[0] += B.STILL_S - 10
+        assert thinks.problem() is None
+    clock[0] += 20
+    assert thinks.problem() == "the wave hasn't changed for 5 minutes"
+
+
+def test_says_when_neither_money_nor_waves_can_be_read(thinks, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    thinks.counter = None                                # at first there is nothing to be read: the match is just coming up
+    for clock[0] in range(0, 20, 2):
+        assert thinks.does(None, clock[0]) is None and thinks.problem() is None
+    for clock[0] in range(20, 60, 2):
+        assert thinks.does(None, clock[0]) is None       # and the camera stays where it is: this can also be a film of the game
+    assert thinks.problem() == "can't read the money"
+    assert thinks.does(500, 61.0) == "place" and thinks.problem() is None
+
+
+def test_leaves_out_places_that_something_small_covers(sim):
+    """A video in a corner stays on top of the game. Waiting there would stop it for as long as that runs."""
+    bot, world, hands = sim
+    over, asked, place = [], [0], bot.win.client_rect
+    bot.win.client_rect = lambda: asked.append(asked.pop() + 1) or place()
+    hands.covered = lambda x, y: x < 760 and (over.append((x, y)) or True)
+    for now in range(0, 60, 2):
+        before = asked[0]
+        turn(bot, hands, float(now))
+        assert asked[0] - before < 100                   # on a Mac each time takes a moment, so not again for every place
+        bot.frame = world.frame()
+    assert over and bot.match.units and all(u.fx * 1280 >= 759 for u in bot.match.units), bot.match.units
+    assert all(at[0] >= 759 for what, at in hands.events if what == "click"), hands.events
+
+
+def covers(hands, where):
+    """Something of another program lies on top of the window there: where(x, y). The real hands refuse to click on that."""
+    click = hands.click
+
+    def careful(x=None, y=None):
+        if x is not None and where(x, y):
+            raise inputs.HandsOff(inputs.COVERED)
+        click(x, y)
+    hands.covered, hands.click = where, careful
+
+
+def go_on(bot, world, hands, begin, end):
+    for now in range(begin, end, 2):
+        try:
+            turn(bot, hands, float(now))
+        except inputs.HandsOff:
+            pass
+        bot.frame = world.frame()
+
+
+def test_plays_on_when_something_small_covers_the_speed_button(sim, monkeypatch):
+    """That comes before everything else in a match, so the account would stand still for as long as it lies there."""
+    bot, world, hands = sim
+    button = Hit(20, 560, 60, 30, 1.0)
+    monkeypatch.setattr(B, "classify", lambda *a: ("match", {"speed": ("1x", button)}))
+    monkeypatch.setattr(B, "lit", lambda *a: True)
+    bot.cfg["speed"], bot.hits = True, {"speed": ("1x", button)}
+    over = [True]
+    covers(hands, lambda x, y: over[0] and x < 110 and y > 540)
+    go_on(bot, world, hands, 0, 30)
+    assert bot.match.units and ("click", button.center) not in hands.events
+    over[0] = False                                      # it tries again from time to time
+    go_on(bot, world, hands, 30, 60)
+    assert ("click", button.center) in hands.events
+    covers(hands, lambda x, y: True)                     # the whole window is covered: that has to stop it
+    with pytest.raises(inputs.HandsOff):
+        bot._speed_up(hands, 70.0)
+
+
+def test_sells_the_others_when_something_small_covers_one_unit(sim, monkeypatch):
+    """Nothing would be sold after it, so the run wouldn't end at the wave you chose."""
+    bot, world, hands = sim
+    m = bot.match
+    m.units, m.stuck = [B.Unit(.4, .5, "1"), B.Unit(.7, .5, "1")], True
+    monkeypatch.setattr(B, "unit_card", lambda img: None)
+    covers(hands, lambda x, y: abs(x - 512) < 60 and abs(y - 340) < 80)
+    m.to_sell = bot._sell_points()
+    for _ in range(200):
+        if m.to_sell:
+            try:
+                bot._sell(hands, 0.0)
+            except inputs.HandsOff:
+                pass
+    assert not m.to_sell and any(abs(at[0] - 896) < 30 for what, at in hands.events if what == "click")
+    m.to_sell = bot._sell_points()
+    covers(hands, lambda x, y: True)                     # the whole window is covered: then it waits, and forgets nothing
+    many = len(m.to_sell)
+    with pytest.raises(inputs.HandsOff):
+        bot._sell(hands, 0.0)
+    assert len(m.to_sell) == many
+
+
+def test_goes_on_after_you_changed_the_size_while_the_camera_was_on_its_way_back(thinks):
+    """You reach for the window's edge, so the mouse is yours, and it is still about to find its place on that side."""
+    m = thinks.match
+    m.units.append(B.Unit(.4, .5, "1", last_cost=200))
+    thinks._see_shape(thinks.frame)
+    m.side.picture, m.side.astray = B.camera.small(thinks.frame), True
+    thinks.frame = np.zeros((900, 1600, 3), np.uint8)
+    thinks._see_shape(thinks.frame)
+    assert thinks.does(1000) == "place"
+
+
+def test_does_not_wait_for_an_upgrade_it_does_not_buy(thinks):
+    """Three units, and nobody has looked at the last two sides yet. The money is enough for an upgrade, but is kept for the next
+    unit, which costs more: then it can look there meanwhile."""
+    m = thinks.match
+    m.slots["1"].price, m.all_round, m.round = 1000, True, [3, 4]
+    m.units += [B.Unit(x, .5, "1", last_cost=200) for x in (.2, .4, .6)]
+    m.sides[1] = m.sides[2] = B.Side(walked=False)
+    m.got.append((90.0, 0))                              # that much came in within 10 s, so the unit isn't far away
+    assert thinks._pick_upgrade(300, 100.0) and thinks._spare(300, 100.0) == 0
+    assert thinks._where(300, 100.0) == 3
+
+
+def test_the_log_says_how_a_match_went(watch, monkeypatch):
+    """Money that nobody spent, or a base that lost no health, tells why a night was lost."""
+    bot = watch("choose_1", "match_night_15x")
+    m = bot.match
+    m.units, m.health, m.money = [B.Unit(.4, .5, "1")] * 5, 0.25, 12340
+    watch("end_lost_2")
+    assert turn(bot, FakeHands(World(0)), 10.0)
+    assert watch.said[-1] == "lost, playing again (0 won, 1 lost). Wave 4 of 15, 5 units, 25% health, $12,340 left"
+    m.units, m.health, m.money, m.wave = m.units[:1], None, None, None
+    assert bot._went(m) == "1 unit"
+
+
+def test_says_only_once_that_it_is_in_the_lobby(watch):
+    """There it can look like nothing for a moment, again and again. In one report nothing but that was left of the log."""
+    for _ in range(3):
+        watch("lobby_1", "loading_grey")
+    assert sum("in the lobby" in text for text in watch.said) == 1
+    watch("choose_1", "match_night_15x", "lobby_1")      # after a match it is worth saying again
+    assert sum("in the lobby" in text for text in watch.said) == 2
+
+
+def test_goes_where_enemies_came_from_the_last_time_whatever_there_is_to_buy(thinks):
+    m = thinks.match
+    m.units, m.known, m.came = [B.Unit(.4, .5, "1", last_cost=200)], [2 * B.camera.SIDE], 90.0
+    assert thinks._where(1000, 100.0) == 2
+
+
+@pytest.mark.parametrize("look, looks", [(0.5, 6), (4.4, 2)], ids=["quick", "slow"])
+def test_a_slow_computer_does_not_look_at_an_empty_side_for_long(thinks, look, looks):
+    m, now = thinks.match, 100.0
+    m.units, m.round, m.all_round = [B.Unit(.4, .5, "1")] * 6, [2], True
+    m.at, m.sides[1] = 1, B.Side(since=now)
+    for _ in range(looks):
+        assert thinks._where(0, now) is None
+        now, m.side.looks = now + look, m.side.looks + 1
+    assert thinks._where(0, now) == 2 and now - 100 < 9
+
+
+@pytest.mark.parametrize("units", [0, 5, 15, 30])
+def test_thinking_takes_less_time_than_looking(thinks, units):
+    m = thinks.match
+    m.units += [B.Unit(.1 + .025 * i, .3 + .02 * (i * 7 % 20), "1", last_cost=300) for i in range(units)]
+    m.got.append((90.0, 0))
+    thinks.does(150)
+    began = time.process_time()
+    for _ in range(8):
+        thinks.does(150)
+    assert (time.process_time() - began) / 8 < 0.03
+
+
+def test_marked_spots_come_in_the_order_you_marked_them(thinks):
+    marks, slot = [(.3, .7), (.3, .6), (.3, .5), (.62, .45)], thinks.match.slots["1"]
+    assert thinks._spots(marks, slot)[0][:4] == marks
+    for i, p in enumerate(marks):                        # also those right behind the one before
+        thinks.match.units.append(B.Unit(*p, "1"))
+        thinks.looks += 1
+        assert thinks._spots(marks, slot)[0][:3 - i] == marks[i + 1:]
+
+
+@pytest.mark.parametrize("bright", [1, 0.55, 0.5])
+def test_a_lost_night_in_another_language_while_its_title_fades_in(bright):
+    img = np.clip(shapes.end(1280, 720, won=False, foreign=True) * bright, 0, 255).astype(np.uint8)
+    screen, hits = B.classify(img, T)
+    assert screen == "end" and "you_lost" in hits

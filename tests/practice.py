@@ -62,6 +62,11 @@ class Practice:
             for path in self.paths:
                 cv2.polylines(self.ground, [np.int32((path / self.WALL + 1) * 511)], False, drawn, 34)
 
+    def resize(self, size):
+        """You make the window larger or smaller. As much can be seen from top to bottom as before."""
+        (self.w, self.h), self.k = size, size[1] / 720
+        self.lens, self.seen = self.h / 2 / math.tan(math.radians(35)), {}
+
     def purse(self):
         """The money, as far as it can be read."""
         looks = (self.yaw + 180) % 360 - 180

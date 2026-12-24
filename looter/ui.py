@@ -1,4 +1,5 @@
 """The window's controls: flat and dark, in the system's own font. Drawn here, so they are smooth at any screen scaling."""
+import re
 import sys
 import tkinter as tk
 import tkinter.font as tkfont
@@ -217,6 +218,13 @@ class Switch(Control):
     def clicked(self, x):
         self.open() if self.open and x < self.room + px(8) else self.press()
 
+    def fits(self, text):
+        """Whether the second line has room for that. A 1 can be narrower than the other digits, but that doesn't count."""
+        item = self.create_text(0, -px(100), font=font(12), text=re.sub(r"\d", "0", text))          # out of sight
+        left, _, right, _ = self.bbox(item)
+        self.delete(item)
+        return right - left <= self.room
+
     def draw(self):
         if self.at != float(self.on) and not self.winfo_viewable():
             self.at = float(self.on)
@@ -260,11 +268,19 @@ class Link(Control):
 class Column(tk.Canvas):
     """Controls under each other, in `inside`. If they don't all fit, the wheel scrolls them."""
 
-    def __init__(self, parent):
-        super().__init__(parent, bg=parent["bg"], highlightthickness=0, width=1, height=1, yscrollincrement=1)
+    def __init__(self, parent, w=0):
+        super().__init__(parent, bg=parent["bg"], highlightthickness=0, width=px(w), height=1, yscrollincrement=1)
         self.inside = tk.Frame(self, bg=parent["bg"])
         self.create_window(0, 0, anchor="nw", window=self.inside)
+        for changed in (self, self.inside):
+            changed.bind("<Configure>", lambda e: self.measure())
         mark(self)
+
+    def measure(self):
+        """How far it can be scrolled: a bit further than there is something, because the note about the last control can be so
+        long that it takes that much of the room."""
+        high = self.inside.winfo_reqheight()
+        self.configure(scrollregion=(0, 0, 1, high if high <= self.winfo_height() else high + px(48)))
 
     def wheel(self, notches):
         if self.yview() != (0.0, 1.0):

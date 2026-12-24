@@ -4,6 +4,8 @@ import copy
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 
@@ -69,6 +71,24 @@ def load():
     return cfg
 
 
+saving = threading.Lock()                                    # the window saves, and so does the part that plays
+
+
 def save(cfg):
+    """The new settings take the place of the old ones once they are completely there. Otherwise a full disk, or a PC that goes off
+    in the middle, would leave nothing of either."""
+    new = FILE.with_suffix(".new")
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    FILE.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+    with saving:                                         # one after the other, and each with what is set by then
+        try:
+            with open(new, "w", encoding="utf-8") as file:
+                file.write(json.dumps(cfg, indent=1)), file.flush()
+                os.fsync(file.fileno())                  # really there, and not only on its way
+            for _ in range(10):
+                try:
+                    return new.replace(FILE)
+                except PermissionError:                  # a virus scanner looks at one of them for a moment
+                    time.sleep(0.1)
+            new.replace(FILE)
+        finally:
+            new.unlink(missing_ok=True)
