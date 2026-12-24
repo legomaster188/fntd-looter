@@ -1,6 +1,7 @@
 """Freeing Roblox's one-window lock on Windows. A small program stands in for Roblox and the lock gets a
 made-up name, so no real Roblox window is ever touched."""
 import ctypes
+import os
 import subprocess
 import sys
 import threading
@@ -246,17 +247,23 @@ def test_clicks_with_the_main_button(monkeypatch, swapped, right):
     assert sent == right
 
 
+# where the windows of these tests are. The parts of the tests that run side by side share one screen: each has its own place
+PART = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0")[2:])
+LEFT, TOP = 20 + 110 * (PART % 8), 200 + 110 * (PART // 8 % 4)
+MIDDLE = LEFT + 50, TOP + 50
+
+
 def _window():
     """One of our own, above all others. With SS_NOTIFY, because without it a Static lets clicks through to what is under it."""
-    return windows.u32.CreateWindowExW(0x08000008, "Static", "test", 0x90000100, 200, 200, 300, 200, None, None, None, None)
+    return windows.u32.CreateWindowExW(0x08000008, "Static", "test", 0x90000100, LEFT, TOP, 100, 100, None, None, None, None)
 
 
 OTHER = """
 import ctypes, sys
 from ctypes import wintypes
-u32, style = ctypes.windll.user32, 0x08000008 | int(sys.argv[1])
+u32, style, left, top = ctypes.windll.user32, 0x08000008 | int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 u32.CreateWindowExW.restype = wintypes.HWND
-window = wintypes.HWND(u32.CreateWindowExW(style, "Static", "other", 0x90000100, 200, 200, 300, 200, None, None, None, None))
+window = wintypes.HWND(u32.CreateWindowExW(style, "Static", "other", 0x90000100, left, top, 100, 100, None, None, None, None))
 if style & 0x80000:
     u32.SetLayeredWindowAttributes(window, 0, 120, 2)
 print("there", flush=True)
@@ -269,7 +276,7 @@ while u32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
 def test_a_click_on_a_window_of_its_own_reaches_it():
     ours = _window()
     try:
-        assert not windows.covered(ours, 300, 300)
+        assert not windows.covered(ours, *MIDDLE)
     finally:
         windows.u32.DestroyWindow(ours)
 
@@ -278,7 +285,7 @@ def test_knows_where_its_own_windows_are():
     ours = _window()
     try:
         left, top, right, bottom = windows._of_this_app(ours)
-        assert left < 300 < right and top < 300 < bottom and windows._on_top(ours, 300, 300) is None
+        assert (left, top, right, bottom) == (LEFT, TOP, LEFT + 100, TOP + 100) and windows._on_top(ours, *MIDDLE) is None
         assert windows._of_this_app(windows.u32.GetDesktopWindow()) is None and windows._of_this_app(0) is None
     finally:
         windows.u32.DestroyWindow(ours)
@@ -288,11 +295,12 @@ def test_knows_where_its_own_windows_are():
 def test_a_window_of_another_program_on_top(style, is_covered):
     """Many people have such an overlay over the game all the time, for calls or for the frame rate."""
     ours = _window()
-    other = subprocess.Popen([sys.executable, "-c", OTHER, str(style)], text=True, stdout=subprocess.PIPE, creationflags=0x08000000)
+    other = subprocess.Popen([sys.executable, "-c", OTHER, *map(str, (style, LEFT, TOP))], text=True, stdout=subprocess.PIPE,
+                             creationflags=0x08000000)
     try:
         assert other.stdout.readline().strip() == "there"
-        assert windows.covered(ours, 300, 300) is is_covered
-        over = windows._on_top(ours, 300, 300)
+        assert windows.covered(ours, *MIDDLE) is is_covered
+        over = windows._on_top(ours, *MIDDLE)
         assert bool(over) is is_covered and (not over or windows._of_this_app(over) is None)
     finally:
         other.kill(), other.communicate()
@@ -455,12 +463,12 @@ def test_copies_the_right_part_of_the_screen_and_of_a_window():
     ours = _window()
     try:
         dc = windows.u32.GetDC(ours)
-        rect, brush = wintypes.RECT(40, 30, 140, 90), windows.g32.CreateSolidBrush(0x2050C0)
+        rect, brush = wintypes.RECT(20, 10, 70, 50), windows.g32.CreateSolidBrush(0x2050C0)
         windows.u32.FillRect(ctypes.c_void_p(dc), ctypes.byref(rect), ctypes.c_void_p(brush))
         windows.g32.GdiFlush()
-        img = windows._copy(300, 200, ours)
-        assert img.shape == (200, 300, 3) and (img[31:89, 41:139] == (0x20, 0x50, 0xC0)).all(), img[60, 90]
-        assert not (img[100:, 150:] == (0x20, 0x50, 0xC0)).all(axis=2).any()
+        img = windows._copy(100, 90, ours)
+        assert img.shape == (90, 100, 3) and (img[11:49, 21:69] == (0x20, 0x50, 0xC0)).all(), img[30, 45]
+        assert not (img[55:] == (0x20, 0x50, 0xC0)).all(axis=2).any() and not (img[:, 75:] == (0x20, 0x50, 0xC0)).all(axis=2).any()
         windows.u32.ReleaseDC(ours, dc)
     finally:
         windows.u32.DestroyWindow(ours)
