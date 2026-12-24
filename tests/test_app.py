@@ -771,8 +771,8 @@ def test_a_mistake_in_a_button_is_reported(receiver, desk, monkeypatch):
 
     def broken():
         raise ValueError("nobody thought of this")
-    w.after(0, broken)
-    w.update()
+    w.after(0, broken), w.after(100, w.quit)
+    w.mainloop()                                         # update() never ends for a hidden window with the Tk of the older Macs
     w.refresh()
     assert wrong == [("button failed: ValueError", True)] and "nobody thought of this" in w.log_box.get("1.0", "end")
 
