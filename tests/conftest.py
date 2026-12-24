@@ -6,7 +6,7 @@ import cv2
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from looter import reports  # noqa: E402
+from looter import config, reports  # noqa: E402
 
 cv2.setNumThreads(2)            # several test files may run at the same time
 
@@ -15,6 +15,12 @@ cv2.setNumThreads(2)            # several test files may run at the same time
 def nobody_to_report_to(monkeypatch):
     """No test ever reaches the real receiver."""
     monkeypatch.setattr(reports, "ADDRESS", "")
+
+
+@pytest.fixture(autouse=True)
+def nobodys_settings(monkeypatch, tmp_path_factory):
+    """Nor writes the real settings, which are next to the source."""
+    monkeypatch.setattr(config, "FILE", tmp_path_factory.getbasetemp() / "nobody" / "settings.json")
 
 
 @pytest.fixture

@@ -1,70 +1,91 @@
 # FNTD Looter 2
 
-A screen-reading macro for **Five Nights TD Legacy** (Roblox). It only looks at the Roblox window
-and uses the mouse and keyboard like a player: no memory reading, no injected scripts.
+A screen-reading macro for **Five Nights TD Legacy** (Roblox). It plays by looking at the Roblox window
+and using the mouse and keyboard like a player: no memory reading, no injected scripts.
 
 <img src="docs/sidebar.png" alt="The sidebar with three accounts, the settings of one of them, and the page where a night is chosen" width="800">
 
 ## Download
 
+Click on the one for your computer, and open the file once it is there.
+
 | | |
 |---|---|
-| **Windows** | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe) |
-| **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/download/v2.0.5/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/download/v2.0.5/FNTD-Looter-2-Mac-Intel.zip). On a Mac 2.0.5 is still the newest |
+| **Windows** (10 or 11) | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe) |
+| **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/download/v2.0.5/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/download/v2.0.5/FNTD-Looter-2-Mac-Intel.zip). Still version 2.0.5, which can't do everything on this page yet |
+| **Older Mac** (macOS 10.15 or 11) | [Intel](https://github.com/legomaster188/fntd-looter/releases/download/older-macs-2.0.7/FNTD-Looter-2-Older-Mac-Intel.zip). A test version: nobody could try it on a Mac that old yet |
 
-It isn't signed, so your computer asks once before it runs:
+**About This Mac** in the Apple menu tells you the chip and the macOS you have. Every Mac with an Apple chip can get macOS 12.
 
-- **Windows** says "Windows protected your PC". Click **More info**, then **Run anyway**. Single virus scanners may call it
-  suspicious, too: some guess by how a program looks, and small ones that aren't signed often get that. All of its code is here,
-  and the page of each version shows the checksums of its files.
+It isn't signed, so your computer doesn't know it and asks once before it runs:
+
+- **Windows** says "Windows protected your PC". Click **More info**, then **Run anyway**. Later you find it in the Start menu.
+  A few virus scanners may call it suspicious: they guess by how a program looks, and small ones that aren't signed often get
+  that. All of its code is here, and [the page of each version](https://github.com/legomaster188/fntd-looter/releases) shows
+  the checksums of its files.
 - **Mac**: unzip it, move the app to Applications and open it. macOS refuses the first time: go to System Settings >
   Privacy & Security, scroll down and click **Open Anyway**. The app then asks for **Screen Recording** and
-  **Accessibility** in the same place. Switch it on under both, quit it and open it again.
+  **Accessibility** in the same place. Switch it on under both, quit it and open it again. On macOS 12 and older that place
+  is called System Preferences > Security & Privacy, with **Open Anyway** under General and the other two under Privacy.
 
 ## Use
 
-1. Open the game. Each Roblox window shows up in the sidebar with the name of its account.
-2. Choose the night under **Night to play**, and press **Start** or **F1** (hold **fn** on a Mac). With several accounts,
-   switch on the ones that should play.
-3. Walk into an elevator, for the nights or for Endless. From there it does everything by itself.
+1. Open the app and the game. The app is a bar at the right edge of the screen, and each Roblox window shows up in it with
+   the name of its account.
+2. Click **Night to play** and choose a game, a night and a difficulty.
+3. Press **Start** or **F1** (hold **fn** on a Mac).
+4. Walk into an elevator. In the lobby the app does nothing, but from there on it does everything by itself.
 
-There is nothing to record or to set up. Until you choose another night it plays Game 1, Night 1 on Easy. The **Christmas**
-nights work the same way: for Christmas 1-1 choose Game 1, Night 1 and walk into the event's elevator. If you would rather
-pick the night in the game, switch off **Pick it for me**: then it remembers what you click there and picks the same after
-Play Again.
+The elevator decides what it plays:
+- **Nights**: the night you chose. Until you choose one, that is Game 1, Night 1 on Easy
+- **Endless**: the game you chose. The night and the difficulty don't matter there
+- **Christmas** event: the night you chose, too. For Christmas 1-1 choose Game 1, Night 1
 
-It then, every match:
-- closes Roblox's pop-ups and turns on 1.5x speed
-- watches where enemies walk, then places units on the free spots from which they reach most of the path, only clicking
-  where the unit's range preview turns green. What the enemies have yet to walk counts more than the entrance. On Endless it
-  knows the map: there the units go near the exit, because every enemy comes by there, and the camera stands still
-- turns the camera when the base keeps losing health, sooner if it can't see to whom, or when no unit fits there any more.
-  Where it finds enemies it places units as well, and in the next match it looks there early on
-- reads what each unit costs, so you can leave all of them switched on
-- after 6 units, takes turns placing and upgrading, until every unit is at level 4
-- keeps the computer and the screen awake, on Windows
+There is nothing to record or to set up. If you would rather pick the night in the game, switch off **Pick it for me**: then
+it remembers what you click there and picks the same after Play Again.
+
+You don't need certain units: it plays with the ones in the bar at the bottom of the game and reads what they cost. Slots 1
+to 5 are on. In Settings you can switch on a sixth, or switch off a unit it shouldn't place.
+
+The game doesn't have to be full screen, a normal window will do. But the screen has to stay on and the computer unlocked,
+or it can't see or click anything. On Windows it keeps them awake while it plays, on a Mac you have to set that yourself.
+
+In every match it then:
+- closes Roblox's pop-ups and turns on 1.5x speed, if your account has unlocked that
+- watches where the enemies walk and places units on the free spots from which they reach most of the path. It only clicks
+  where the unit's range preview turns green. The end of the path counts more than the entrance, which the first enemies have
+  already passed by then. On Endless it knows the map and places them near the exit, because every enemy comes by there
+- turns the camera when it sees no enemies at first, when the base keeps losing health, or when no more units fit on that
+  side. Where it finds enemies it places units as well, and in the next match it looks there early on. If it finds none on the
+  two nearest sides, it first spends its money and then looks at the others
+- buys units first and upgrades them with what is left over: for the same money another unit does more than twice as much.
+  With enough for both it takes turns, until the game allows no more units and all of them are at level 4
 - presses **Play Again? YES** at the end, wins or losses
-- presses **Reconnect** when the connection was lost, unless you opened the account somewhere else. If that doesn't help,
-  it tries again every 5 minutes
+- presses **Reconnect** when the connection was lost, unless you opened the account somewhere else or the game threw it out.
+  If that doesn't help, it tries again every 5 minutes
 - waits when Roblox itself asks something, such as whether you want to buy an item, until you have answered
 
-**Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (you can change it) it sells
-every unit, the run ends and the next one starts: after Play Again it picks the same game and votes, also with
-**Pick it for me** switched off. It never sells at any other time, and never presses Back To Lobby or Notify Me.
+**Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (**Endless until** in Settings
+changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,
+also with **Pick it for me** switched off. If others play with you, the run goes on until their units are gone, too. It never
+sells at any other time, and never presses Back To Lobby or Notify Me.
 
-It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it and the macro waits 5 seconds.
+It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it, and the macro waits until you have
+left it alone for 5 seconds. While **Play Again?** is on the screen it only waits 1, because that is gone after 10.
 It only clicks and types while Roblox is in front, never into another window. **F1** stops it.
 
-On some computers Roblox flashes white whenever a picture is taken of it. The app notices that and copies the picture from
-your screen instead. **Stop white flashes** in Settings is on then, and you can switch it on yourself, too.
+On some Windows computers Roblox flashes white whenever a picture is taken of it. The app notices that and copies the picture
+from your screen instead (**Stop white flashes** in Settings).
 
 ## Several accounts
 
-- Roblox allows one window at a time. The app lifts that (the switch **Several Roblox windows** in Settings), so you
-  can open one for each account. If a second window still won't open, close every Roblox window and its icon near the
-  clock, then open them again. Roblox doesn't support this, so it is at your own risk.
-- Click an account's name to give it settings of its own: the night to play, which slots for nights and for Endless,
-  upgrades, speed and the Endless wave. It remembers them, and whether the account plays.
+- Roblox allows one window at a time. The app lifts that by itself while it is open, so you can open the game once for each
+  account (the switch is **Several Roblox windows** in Settings). If a second window still won't open, close every Roblox
+  window and its icon near the clock, then open them again. Roblox doesn't support this, so it is at your own risk.
+- Switch on the accounts that should play, then press **Start** once for all of them.
+- Each account can play its own night: click its name, switch on **Own settings** and choose the night there. Slots,
+  upgrades, speed and the Endless wave can be its own, too. It remembers them, and whether the account plays.
+- With **Pick it for me** switched off, every account goes on with the night you picked in its own window.
 - The names come from the log file Roblox keeps for each window. They stay on your computer. A window without such a file
   is called Account 1, 2 and so on.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
@@ -77,43 +98,47 @@ On a Mac and on some laptops, hold fn with these.
 | key | does |
 |---|---|
 | F1 | start / stop |
-| F6 | in a match: mark the spot under the cursor for this map (used before the automatic ones) |
+| F6 | in a match: mark the spot under the cursor for this map (used before the automatic ones). The camera starts a bit differently each time, so a unit can end up slightly beside it |
 | F7 | forget the marked spots of this map, or while picking a night, the one you picked last |
+
+## If something goes wrong
+
+Under the name of an account the sidebar says in amber what is wrong with it, for example that it can't see the money.
+**Log** says what the app did and why, and how each match went. **Send this log** at the bottom sends it to the maker of this,
+with your settings and pictures of the game. Do that before you close the app, because the log starts anew each time.
 
 ## Good to know
 
-- The screen reading is tested on real pictures of the game, and both apps play whole nights on clean Windows and Mac
-  computers, but there only against a stand-in for Roblox. In the real game a few people use it on Windows so far, and
-  nobody on a Mac.
+- The screen reading is tested on real pictures of the game, the whole app only against a small program that stands in for
+  Roblox. So far people use it in the real game on Windows. How well it does there on a Mac isn't known yet.
 - If it can't find its way on the page where a night is picked, it says so, and you pick the night yourself.
-- In the lobby it does nothing: walking to an elevator is up to you.
-- Nights in the sidebar shows each night's win time, tokens per hour and the units that won it.
-- On Windows it updates itself: a newer version is downloaded from this page and tried out. A small window tells you about it:
-  **Update now** puts it in, with **Later** that happens the next time you open the app. On a Mac you have to download it
-  yourself. That window doesn't take the keyboard from the game, and doesn't come while the macro plays. The switch is in
-  Settings.
+- **Nights** in the sidebar shows what each night pays and, where that is known, how long a win takes, the tokens per hour
+  and the units that won it.
+- On Windows it updates itself. It looks for a newer version when you open it and every hour, but not while it plays. A small
+  window tells you when there is one: **Update now** puts it in, with **Later** that happens the next time you open the app.
+  The switch is in Settings. On a Mac you have to download it yourself, from the table above, and the app also tells you
+  about versions that are only for Windows.
 - It asks once whether it may report problems by itself. A report has the log since you opened the app, your settings, one or
   two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, and a
-  random number that tells your copy from others.
-  A lost night counts as a problem, too. The names of your accounts are taken out, and the corners with the chat and the
-  list of players are blurred. Reports are deleted after 30 days, and only the maker of this can read them.
-  Nothing is sent without your yes, and **Report problems** in Settings switches it off again. **Send this log**, under Log,
-  sends one at once.
+  random number that tells your copy from others. A lost night counts as a problem, too.
+  The names of your accounts are taken out of the log, and in the pictures the corners with the chat and the list of players
+  are blurred. A name over somebody's head can still be seen there. Reports are deleted after 30 days, and only the maker of
+  this can read them. Without your yes nothing is sent, unless you press **Send this log**. **Report problems** in Settings
+  switches it off again.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.
 - Using macros can break a game's rules; use it on your own account at your own risk.
 
-If something is off, run it with `--selftest`: it writes what it sees to `selftest.txt` and a picture into that folder.
-
 ## From source
 
-Windows: `pip install -r requirements.txt`, then `python app.py`. Mac: paste this line into Terminal. It puts everything
-in one folder, `FNTD Looter 2`, in your home folder.
+Windows: `pip install -r requirements.txt`, then `python app.py`, with Python 3.13. Mac: paste this line into Terminal. It puts
+everything in one folder, `FNTD Looter 2`, in your home folder. That is 2.0.5, too.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.sh | sh
 ```
 
-`python -m pytest tests` runs the tests, most of them on real game frames. `python tools/build.py` makes the downloads. On
-Windows it needs Inno Setup 6.7 and Microsoft's C++ build tools.
-`looter/windows.py` and `looter/mac.py` are the only files that talk to the system. `python tools/mac_check.py` runs the
+`python app.py --selftest` writes what it sees to `selftest.txt`, and a picture of each Roblox window, into the folder with the
+settings. `python -m pytest tests` runs the tests, many of them on real pictures of the game. `python tools/build.py` makes the
+downloads. On Windows it needs Inno Setup 6.7 and Microsoft's C++ build tools.
+Nearly everything that talks to the system is in `looter/windows.py` and `looter/mac.py`. `python tools/mac_check.py` runs the
 whole app on a Mac against a stand-in for Roblox. `reports/` is the Cloudflare Worker that keeps the problem reports.

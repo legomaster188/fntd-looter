@@ -26,13 +26,14 @@ class Win:
     def __init__(self, number, pid, frame, picture=None, layer=0, onscreen=True):
         self.number, self.pid, self.frame, self.picture = number, pid, frame, picture
         self.layer, self.onscreen = layer, onscreen
+        self.title = "Roblox"
         self.docked = False                     # minimized to the Dock
         self.closed = False                     # but kept by its app
         self.on_its_way = []                    # the sizes it is reported in while it comes out of the Dock
 
     def info(self):
         x, y, w, h = self.on_its_way.pop(0) if self.on_its_way else self.frame
-        return {"kCGWindowNumber": self.number, "kCGWindowOwnerPID": self.pid, "kCGWindowLayer": self.layer,
+        return {"kCGWindowName": self.title, "kCGWindowNumber": self.number, "kCGWindowOwnerPID": self.pid, "kCGWindowLayer": self.layer,
                 "kCGWindowBounds": {"X": float(x), "Y": float(y), "Width": float(w), "Height": float(h)}}
 
     def pixels(self, shadow):
@@ -75,10 +76,17 @@ class FakeMac:
     # ---- Quartz
     def _copy_info(self, option, number):
         if option & 8:                          # leaves out what is put away, but not what is on another desktop
-            return [w.info() for w in self.windows if w.number == number and not self.put_away(w)]
-        return [w.info() for w in self.windows if not option & 1 or w.onscreen and not self.put_away(w)]
+            seen = [w.info() for w in self.windows if w.number == number and not self.put_away(w)]
+        else:
+            seen = [w.info() for w in self.windows if not option & 1 or w.onscreen and not self.put_away(w)]
+        if not self.screen_ok:                  # and tells no titles then
+            for one in seen:
+                del one["kCGWindowName"]
+        return seen
 
     def _create_image(self, _rect_, option, number, flags):
+        if number == 0:                         # a corner of the whole screen: before macOS 11 that makes it ask
+            return self.asked.append("screen") if not self.screen_ok else np.zeros((1, 1, 3), np.uint8)
         w = self.window(number)
         assert option == 8, "only the one window"
         return w.pixels(shadow=not flags & 1) if w and self.screen_ok and not self.put_away(w) else None
@@ -115,7 +123,8 @@ class FakeMac:
             kCGWindowListExcludeDesktopElements=16, kCGWindowImageBoundsIgnoreFraming=1,
             kCGWindowImageNominalResolution=16, kCGNullWindowID=0, CGRectNull=_rect(0, 0, 0, 0),
             kCGWindowNumber="kCGWindowNumber", kCGWindowOwnerPID="kCGWindowOwnerPID",
-            kCGWindowLayer="kCGWindowLayer", kCGWindowBounds="kCGWindowBounds",
+            kCGWindowLayer="kCGWindowLayer", kCGWindowBounds="kCGWindowBounds", kCGWindowName="kCGWindowName",
+            kCGWindowImageDefault=0,
             kCGEventSourceStateCombinedSessionState=0,
             CGEventSourceCounterForEventType=lambda state, kind: sum(e.get("kind") == kind for e in self.posted),
             kCGHIDEventTap=0, kCGEventLeftMouseDown=1, kCGEventLeftMouseUp=2, kCGEventMouseMoved=5,
@@ -279,13 +288,16 @@ class FakeMac:
             return register
         return dict(quickHotKey=quick)
 
-    def load(self, monkeypatch, old=False):
-        """looter/mac.py, running on this Mac. `old`: macOS 13, without the new screenshot call."""
-        kit = self.capture_kit()
-        if old:
+    def load(self, monkeypatch, old=False, before_11=False):
+        """looter/mac.py, running on this Mac. `old`: macOS 13, without the new screenshot call. `before_11`: it can't be asked
+        either whether pictures are allowed."""
+        kit, quartz = self.capture_kit(), self.quartz()
+        if old or before_11:
             del kit["SCScreenshotManager"]
+        if before_11:
+            del quartz["CGPreflightScreenCaptureAccess"], quartz["CGRequestScreenCaptureAccess"]
         pool = dict(autorelease_pool=contextlib.nullcontext)
-        for name, names in (("Quartz", self.quartz()), ("AppKit", self.appkit()), ("objc", pool),
+        for name, names in (("Quartz", quartz), ("AppKit", self.appkit()), ("objc", pool),
                             ("ApplicationServices", self.accessibility()), ("ScreenCaptureKit", kit),
                             ("quickmachotkey", self.hotkey_package()), ("_multiprocessing", self.semaphore_module())):
             module = types.ModuleType(name)

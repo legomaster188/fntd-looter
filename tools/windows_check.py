@@ -11,7 +11,7 @@ Play Again, an Endless run that ends by selling everything, a lost connection, a
 Then this version comes out for somebody who has the last one: that has to get it by itself, and to be this one the next time it
 is opened. After it comes a version that doesn't run, which this one has to leave alone and report, and one that does: that goes
 in at the next opening, and another one at a press on Update now. Then the same with the installed app, which is removed again in
-the end. What happened goes to windows-check/.
+the end. Somebody opens it once more while an update goes in, and one update stops halfway. What happened goes to windows-check/.
 It takes the mouse, says it is Roblox and says it is GitHub, so it only runs on GitHub's computers."""
 import ctypes
 import hashlib
@@ -345,16 +345,19 @@ def update(who, exe, name, is_new, version=NEWER):
     second = subprocess.Popen([str(exe)])
     checks[f"{who}: the next time it goes in"] = wait(window, 60) and wait(lambda: second.poll() is not None, 120) and (
         second.poll() == 0)
+    time.sleep(2)
+    third = subprocess.Popen([str(exe)])                     # somebody opens it again while the installer copies
     there, began = wait(window, 120), time.time()            # the installer opens it, and then it removes the old one's parts
     checks[f"{who}: opens again as the new one"] = there and wait(is_new, 30) and Path(owner().exe()) == exe
     print(f"{who}: only the new one is left {time.time() - began:.1f} s after it opened")
     time.sleep(10)
     shot(f"7 {who} is the new version")
+    checks[f"{who}: one that was opened meanwhile has closed by itself"] = third.poll() == 0
     checks[f"{who}: the old one is gone, and nothing was downloaded twice"] = (
         not list(exe.parent.glob(f"*{OLD}")) and GitHub.got.count(name) == 1)
     checks[f"{who}: still runs, and closes"] = bool(window()) and close()
     checks[f"{who}: your settings stay"] = json.loads(SETTINGS.read_text(encoding="utf-8"))["slots"] == ["2", "4"]
-    for app in (first, second):
+    for app in (first, second, third):
         if app.poll() is None:
             app.kill()
 
@@ -395,6 +398,22 @@ def update_now(who, exe, is_new):
 
 def same(path, content):
     return path.read_bytes() == content
+
+
+def stopped(exe):
+    """Another program has a file open that the installer replaces last, so that gives up and takes everything back."""
+    waiting, before = SETTINGS.parent / "update" / f"{NEWER} {SETUP}", exe.read_bytes()
+    waiting.parent.mkdir(exist_ok=True), waiting.write_bytes(GitHub.files[SETUP])
+    SETTINGS.write_text('{"slots": ["2", "4"]}')
+    GitHub.version, GitHub.newer = NEWER, 2
+    with open(exe.parent / "unins000.exe", "rb"):
+        app = subprocess.Popen([str(exe)])
+        checks["an update stops halfway: the version before opens again"] = wait(window, 60) and (
+            wait(lambda: app.poll() is not None, 120) and wait(window, 120) and same(exe, before))
+    said = wait(asks, 60)
+    time.sleep(1)
+    shot("9 the version before, after an update that stopped halfway")
+    checks["and says where the newer one is, and closes"] = close() and said
 
 
 def broken(exe):
@@ -485,6 +504,10 @@ def install(setup):
     checks["installed: has only the parts of its own version"] = parts() == [f"_internal-{__version__}"]
     exe.write_bytes(original + bytes(16))
     update_now("installed", exe, lambda: same(exe, original))
+    time.sleep(2)
+    exe.write_bytes(original + bytes(16))
+    stopped(exe)
+    checks["and its Start menu entry is still there"] = menu.exists()
     broken(exe)
     checks["uninstalls, and leaves nothing there"] = remove(programs) and not menu.exists()
 
@@ -517,7 +540,7 @@ def main(folder, swapped=False):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 71 + 2 * last.exists() and all(checks.values())
+    return len(checks) == 76 + 2 * last.exists() and all(checks.values())
 
 
 if __name__ == "__main__":

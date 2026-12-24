@@ -1,6 +1,7 @@
 """The window and the app's own helpers. The window is made for real but never shown."""
 import gc
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,12 @@ def test_says_what_the_mac_still_has_to_allow():
     assert "Privacy & Security > Screen Recording and Accessibility" in line and "Terminal" in line
 
 
+@pytest.mark.parametrize("version", ["10.15.7", "11.7.10", "12.7.6"])
+def test_names_the_settings_the_way_an_older_mac_does(version):
+    line = app.allow_line(["Accessibility"], version)
+    assert "System Preferences > Security & Privacy > Privacy > Accessibility" in line and "System Settings" not in line
+
+
 def test_the_mac_app_is_what_has_to_be_allowed_when_it_runs_as_an_app(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     line = app.allow_line(["Accessibility"])
@@ -45,8 +52,8 @@ def test_selftest_writes_what_it_sees(tmp_path, monkeypatch):
     assert np.array_equal(cv2.imdecode(np.fromfile(home / "selftest_ab.png", np.uint8), cv2.IMREAD_COLOR), FRAME)
 
 
-def watched(**stats):
-    b = SimpleNamespace(state=lambda: "Wave 4 of 15", match=SimpleNamespace(units=[0] * 6),
+def watched(endless=False, **stats):
+    b = SimpleNamespace(state=lambda: "Wave 4 of 15", match=SimpleNamespace(units=[0] * 6), endless=endless,
                         stats={"wins": 0, "losses": 0, "runs": 0, "best_wave": 0, "placed": 0, "upgrades": 0, "sold": 0})
     b.stats.update(stats)
     return b
@@ -54,8 +61,11 @@ def watched(**stats):
 
 @pytest.mark.parametrize("stats,row,page", [
     ({}, "Wave 4 of 15", ["Wave 4 of 15", "6 units placed"]),
-    ({"wins": 3, "losses": 1}, "Wave 4 of 15, 3 won", ["Wave 4 of 15", "6 units placed", "3 won, 1 lost"]),
+    ({"wins": 3, "losses": 1}, "Wave 4 of 15, 3 won, 1 lost", ["Wave 4 of 15", "6 units placed", "3 won, 1 lost"]),
+    ({"losses": 40}, "Wave 4 of 15, 40 lost", ["Wave 4 of 15", "6 units placed", "0 won, 40 lost"]),
     ({"runs": 1, "best_wave": 150}, "Wave 4 of 15, best 150", ["Wave 4 of 15", "6 units placed", "1 run, best wave 150"]),
+    ({"runs": 1, "best_wave": 150, "wins": 3, "endless": True}, "Wave 4 of 15, best 150",
+     ["Wave 4 of 15", "6 units placed", "3 won, 0 lost", "1 run, best wave 150"]),
 ])
 def test_says_what_an_account_is_doing(stats, row, page):
     assert app.doing(watched(**stats)) == row
@@ -152,20 +162,77 @@ def test_every_setting_has_a_control_and_is_kept(desk):
     assert w.cfg["slots"] == ["2", "3", "4", "5", "6"] and w.controls["slot 2"].on
 
 
+def leave(options, event="<FocusOut>"):
+    """You type a wave, and are through with it. This window never has the keyboard, so what happens then is done by hand."""
+    entry = options.field.entry
+    entry.tk.eval(re.sub("%.", "0", entry.bind(event)))
+
+
 def test_endless_wave_can_be_changed_and_switched_off(desk):
     w = desk.window
     assert w.controls["endless"].on and w.wave.get() == "150"
-    w.wave.set("100")
+    w.wave.set("100"), leave(w.options)
     assert w.cfg["endless_end"] == 100
-    w.wave.set("")                                              # half typed: nothing changes yet
+    w.wave.set(""), leave(w.options)                            # half typed: nothing changes yet
     assert w.cfg["endless_end"] == 100
     w.wave.set("100")
-    w.controls["endless"].press()
+    w.controls["endless"].press(), leave(w.options)
     assert w.cfg["endless_end"] == 0 and not w.controls["endless"].on
     w.controls["endless"].press()
     assert w.cfg["endless_end"] == 100
-    w.wave.set("12a")
+    w.wave.set("12a"), leave(w.options)
     assert w.cfg["endless_end"] == 100
+
+
+def test_a_wave_counts_once_you_have_typed_all_of_it(desk, monkeypatch):
+    """With every key there is another number in the field, and at a wave that is over already it sells every unit."""
+    w, due = desk.window, []
+    monkeypatch.setattr(app.Options, "after", lambda self, ms, do: due.append((ms, do)) or "later")
+    monkeypatch.setattr(app.Options, "after_cancel", lambda self, which: due.clear())
+    for text in ("15", "1", "", "1", "12", "120"):
+        w.wave.set(text)
+        assert w.cfg["endless_end"] == 150 and [ms for ms, _ in due] == [2000]
+    due.pop()[1]()
+    assert w.cfg["endless_end"] == json.loads(config.FILE.read_text())["endless_end"] == 120
+    for text, event in (("100", "<Return>"), ("90", "<FocusOut>")):
+        w.wave.set(text)
+        assert w.cfg["endless_end"] != int(text)
+        leave(w.options, event)
+        assert w.cfg["endless_end"] == int(text)
+    for text, end in (("2", 90), ("20", 90), ("200", 200)):     # a later one sells nothing, and you may press Start right after
+        w.wave.set(text)
+        assert w.cfg["endless_end"] == end
+
+
+def test_a_wave_you_typed_right_before_you_close_it_is_kept(desk):
+    w = desk.window
+    w.wave.set("100")
+    w.tk.call(w.protocol("WM_DELETE_WINDOW"))
+    assert w.closed and json.loads(config.FILE.read_text())["endless_end"] == 100
+
+
+def test_the_wave_goes_to_the_account_you_typed_it_for(desk):
+    """The next account has the same field, and you can be there before that number counts."""
+    desk.open = [7, 8]
+    desk.sign_in(7, "Kiki_77"), desk.sign_in(8, "Momo88")
+    desk.look()
+    w, (kiki, momo) = desk.window, desk.window.runner.bots.values()
+    for hwnd in (7, 8):
+        w.runner.own(hwnd, True)
+    w.accounts[7].clicked(10)
+    w.own_options.wave.set("100")
+    w.back.press(), w.accounts[8].clicked(10)
+    assert (kiki.own["endless_end"], momo.own["endless_end"], w.own_options.wave.get()) == (100, 150, "150")
+
+
+def test_it_waits_while_you_type_a_wave(desk):
+    """Your mouse lies still then. Roblox would come to the front in the middle of the number, and half of it would count."""
+    w = desk.window
+    w.runner.toggle()
+    assert not w.runner.hands.user_active()
+    leave(w.options, "<Key>")
+    assert w.runner.hands.user_active()
+    w.runner.toggle()
 
 
 def test_start_and_stop(desk):
@@ -260,7 +327,7 @@ def test_an_account_opens_its_own_settings(desk):
     assert w.own.on and w.own_options.winfo_manager()
     w.own_options.controls["slot 1"].press()
     w.own_options.controls["speed"].press()
-    w.own_options.wave.set("100")
+    w.own_options.wave.set("100"), leave(w.own_options)
     kiki, momo = w.runner.bots.values()
     assert (kiki.cfg["slots"], kiki.cfg["speed"], kiki.cfg["endless_end"]) == (["2", "3", "4", "5"], False, 100)
     assert (momo.cfg["slots"], momo.cfg["speed"], momo.cfg["endless_end"]) == (["1", "2", "3", "4", "5"], True, 150)
@@ -345,6 +412,38 @@ def test_many_accounts_scroll(desk):
     assert w.column.inside.winfo_reqheight() > w.winfo_screenheight()
     w.column.wheel(-3)
     assert w.column.yview()[0] > 0
+
+
+@pytest.mark.parametrize("page", ["Settings", "Account", "Night to play"])
+def test_the_settings_scroll_on_a_small_screen(desk, page):
+    """On 1920x1080 at 175% and on 1366x768 at 125% the last ones were below the edge, and out of reach."""
+    desk.open = [7]
+    desk.look()
+    w = desk.window
+    w.accounts[7].clicked(10)
+    w.own.press(), w.own_options.controls["night to play"].press(), w.show(page)
+    last = {"Settings": w.controls["updates"], "Account": w.own_options.controls["endless"],
+            "Night to play": w.night.controls["Nightmare"]}[page]
+    column = last
+    while column is not w and not isinstance(column, app.ui.Column):
+        column = column.master
+    assert column is not w, "nothing scrolls it"
+
+    def shown(high, wheel):
+        """Which part of the page is in the window when there is that much room for it, after turning the wheel over the last
+        control. This window is never shown, so nobody else gives the page any room."""
+        w.body.pack_forget(), w.body.place(x=0, y=0, width=ui.px(232), height=high)
+        w.update_idletasks(), last.winfo_id()
+        for _ in range(20):
+            last.event_generate("<MouseWheel>", delta=wheel)
+        return column.yview()
+    w.update_idletasks()
+    need = column.inside.winfo_reqheight()
+    assert shown(need, -120) == (0, 1)                              # all of it fits
+    assert shown(need // 2, 120)[0] == 0 and shown(need // 2, -120)[1] == 1
+    w.body.pack(), w.show("Home"), w.show(page)
+    assert column.yview()[0] == 0                                   # it begins at its top again
+    assert shown(need, 0) == (0, 1)
 
 
 def test_news_goes_away_but_what_needs_you_stays(desk, monkeypatch):
@@ -459,7 +558,7 @@ def test_an_account_can_have_its_own_night(desk):
 
 @pytest.mark.parametrize("own", [True, False], ids=["with settings", "without"])
 def test_the_name_of_an_account_comes_while_its_night_is_chosen(desk, own):
-    """The settings of that name count from then on, so it has to be those that are changed."""
+    """The settings of that name count from then on, so it has to be those that are changed. And they stay switched on."""
     desk.open = [7]
     desk.look()
     w = desk.window
@@ -468,14 +567,24 @@ def test_the_name_of_an_account_comes_while_its_night_is_chosen(desk, own):
     w.cfg["accounts"]["Kiki_77"] = {**{k: w.cfg[k] for k in config.PER_ACCOUNT}, "own": own, "night": {"game": 2, "night": 5, "level": "Hard"}}
     desk.sign_in(7, "Kiki_77")
     desk.look()
-    if not own:
-        assert w.page == "Account" and not w.own.on
-        return
     assert w.page == "Night to play" and w.night.controls["night 5"].look == "picked"
     w.night.controls["night 2"].press()
     assert w.runner.bots[7].cfg["night"] == w.cfg["accounts"]["Kiki_77"]["night"] == {"game": 2, "night": 2, "level": "Hard"}
     w.back.press()
-    assert w.page == "Account"
+    assert w.page == "Account" and w.own.on
+
+
+def test_another_account_signs_in_while_its_night_is_chosen(desk):
+    """That one has no settings of its own, so there is nothing to choose for it."""
+    desk.open = [7]
+    desk.sign_in(7, "Kiki_77")
+    desk.look()
+    w = desk.window
+    w.accounts[7].clicked(10)
+    w.own.press(), w.own_options.controls["night to play"].press()
+    desk.sign_in(7, "Momo88"), w.runner.names.forget(7)
+    desk.look()
+    assert w.page == "Account" and "Momo88" in w.back.text and not w.own.on
 
 
 def test_what_needs_you_is_in_amber(desk):
@@ -489,6 +598,81 @@ def test_what_needs_you_is_in_amber(desk):
         assert (w.accounts[7].itemcget(w.accounts[7].second, "fill") == app.ui.AMBER) == needs, screen
         assert (w.accounts[7].below == "Walk into an elevator") == (running and screen == "lobby")
     w.runner.running = False
+
+
+def test_trouble_that_lasts_is_in_amber(desk):
+    """In the words of a player, and only while it plays. What is over in seconds is none."""
+    desk.open = [7]
+    desk.look()
+    w, b, now = desk.window, desk.window.runner.bots[7], app.time.monotonic()
+    w.runner.running, b.match, b.cfg["vote_steps"] = True, botmod.Match(now, wave=7, total=15), [[0.5, 0.5, 1]]
+
+    def line(screen, seconds, hits={}, **more):
+        """What it says about that screen after so many seconds, and whether that is in amber."""
+        b.screen, b.since, b.hits = screen, now - seconds, hits
+        b.__dict__.update(more)
+        b.trouble = b.problem()
+        w.refresh()
+        return w.accounts[7].below, w.accounts[7].alarm
+    assert line("match", 400) == ("Wave 7 of 15", False)
+    b.match.blind = now - 60
+    assert line("match", 400) == ("Can't see the money", True)
+    assert line("hidden", 400) == ("Minimized", True)                       # that is what you have to do something about
+    b.match.blind = None
+    gone, strange, nights = {"number": 277, "button": True}, {"strange": True}, {"choose_game": None}
+    assert line("error", 400, gone, reconnects=1) == ("Reconnecting", False)
+    assert line("error", 5, gone, reconnects=0) == ("Can't reconnect", True)
+    assert line("end", 5, strange) == ("Match over", False) and line("end", 400, strange) == ("Stuck? Have a look", True)
+    assert line("choose", 5, nights) == ("Picking a night", False)
+    assert line("choose", 400, nights) == ("Stuck? Have a look", True)
+    assert line("choose", 400, nights, who="you", vote_at=now + 60) == ("Waits while you pick", False)
+    assert line("votes", 400, other_nights=3) == ("About to start", False)   # somebody else voted for that one
+    w.runner.running = False
+    assert line("end", 400, strange) == ("Match over", False)
+
+
+def test_many_nights_lost_in_a_row_are_in_amber(desk):
+    desk.open = [7]
+    desk.look()
+    w, b = desk.window, desk.window.runner.bots[7]
+    w.runner.running, b.match = True, botmod.Match(app.time.monotonic(), wave=7, total=15)
+
+    def line(in_a_row, screen="match", endless=False):
+        b.stats.update(losses=40, lost_in_a_row=in_a_row)
+        b.screen, b.endless = screen, endless
+        w.refresh()
+        return w.accounts[7].below, w.accounts[7].alarm
+    assert line(4) == ("Wave 7 of 15, 40 lost", False)
+    assert line(5) == line(5, "end") == ("Lost the last 5 nights", True) and line(40) == ("Lost the last 40 nights", True)
+    assert line(5, endless=True) == ("Wave 7 of 15, 40 lost", False)
+    assert line(5, "lobby") == ("Walk into an elevator", True)
+    w.runner.running = False
+    assert line(5) == ("Wave 7 of 15, 40 lost", False)
+
+
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])
+def test_how_it_went_has_room_next_to_the_switch(desk, monkeypatch, scale):
+    """What is too long gets shorter. Cut at its end, nobody would see how many were lost."""
+    monkeypatch.setattr(app.ui, "S", scale)
+    desk.open = [7]
+    desk.look()
+    w, b, wave = desk.window, desk.window.runner.bots[7], 17
+    row, b.state = w.accounts[7], lambda: f"Wave {wave} of 20"
+    for won, lost in ((3, 1), (23, 40), (103, 40 if ui.MAC else 240)):          # its letters are wider
+        b.stats.update(wins=won, losses=lost)
+        w.refresh()
+        assert row.below in [f"{start}, {won} won, {lost} lost" for start in ("Wave 17 of 20", "Wave 17/20", "Wave 17")]
+        assert row.below == row.itemcget(row.second, "text"), "all of it has room"
+    forms = set()
+    for wave in range(10, 20):                          # a 1 is narrower, but the line doesn't change its form with every wave
+        for lost in range(10, 20):
+            b.stats.update(wins=3, losses=lost)
+            w.refresh()
+            forms.add(re.sub(r"\d", "0", row.below))
+    assert len(forms) == 1
+    b.state = lambda: "Waits while you pick"
+    w.refresh()
+    assert row.below == row.itemcget(row.second, "text") == "Waits while you pick"
 
 
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])
@@ -527,7 +711,7 @@ def test_one_from_the_last_time_goes_in_as_soon_as_the_app_is_open(newer):
     newer.updates.waited = True
     w.refresh(), w.refresh()
     assert newer.gone == ["9.9.9"] and "9.9.9 goes in now" in w.line.cget("text") and popup(w) is None
-    assert json.loads(config.FILE.read_text())["update_tried"] == "9.9.9"
+    assert w.cfg["update_tried"] == "9.9.9"
 
 
 def test_closes_once_the_new_one_is_there(newer):
@@ -692,11 +876,40 @@ def test_a_newer_version_you_have_to_download_yourself(desk):
     assert json.loads(config.FILE.read_text())["update_tried"] == "9.9.9"
 
 
-def test_says_that_it_is_the_new_version(desk):
+def _full(cfg):
+    raise OSError(28, "No space left on device")
+
+
+def test_says_that_it_is_the_new_version(desk, monkeypatch):
+    """Also when there is no room left for the settings: the update may have taken the last of it, and then it wouldn't open."""
     w = desk.window
     w.cfg["update_tried"] = app.__version__
-    w.say_updated(), w.refresh()
+    with monkeypatch.context() as disk:
+        disk.setattr(config, "save", _full)
+        w.say_updated(), w.refresh()
     assert f"this is version {app.__version__} now" in w.log_box.get("1.0", "end") and w.cfg["update_tried"] == ""
+
+
+@pytest.mark.parametrize("tried, says", [("9.9.9", True), ("1.0.0", False), ("", False)])
+def test_says_that_an_update_did_not_go_in(desk, tried, says):
+    """It broke off halfway, and the installer has opened this one again. An older one you have long got past."""
+    w = desk.window
+    w.cfg["update_tried"] = tried
+    w.say_updated(), w.refresh()
+    assert ("could not go in" in w.log_box.get("1.0", "end")) is says and w.cfg["update_tried"] == tried
+
+
+@pytest.mark.parametrize("how", ["the x of the window", "an update"])
+def test_closes_even_if_it_cannot_save(newer, monkeypatch, how):
+    """With a full disk the window stayed, but nothing in it worked any more."""
+    w = newer.window
+    monkeypatch.setattr(config, "save", _full)
+    if how == "an update":
+        newer.updates.there = True
+        w.after(0, w._tick), w.update()
+    else:
+        w.tk.call(w.protocol("WM_DELETE_WINDOW"))
+    assert app.tk._default_root is None and w.closed
 
 
 # ---------------------------------------------------------------- problem reports
@@ -742,21 +955,34 @@ def test_what_goes_wrong_is_reported_with_the_log(receiver, desk):
     assert all("Somebody: won, playing again" in r["log"] for r in receiver.got)
 
 
+def test_a_button_stays_where_it_is_when_its_note_shows_up(receiver, newer):
+    """The note is below it and took the room for that from the page, so the button jumped away from under the cursor."""
+    w = newer.window
+    w.refresh(), w.update_idletasks()
+    before = w.foot.winfo_reqheight()
+    for button in (w.controls["send"], w.get):
+        w.tell(button.note), w.update_idletasks()
+        assert len(button.note) > 60 and w.line["text"] == button.note and w.foot.winfo_reqheight() == before
+    w.tell("something long " * 20), w.update_idletasks()
+    assert w.foot.winfo_reqheight() > before             # nothing of it is cut off
+    w.tell(None)
+
+
 def test_a_mistake_in_the_window_is_reported_and_it_goes_on(receiver, desk, monkeypatch):
     w = desk.window
     w.controls["Yes"].press()
     waits = []
-    monkeypatch.setattr(w, "refresh", lambda: 1 / 0)
-    monkeypatch.setattr(w, "after", lambda ms, what: waits.append(what))
-    w._tick()
-    w._tick()
+    with monkeypatch.context() as broken:
+        broken.setattr(w, "refresh", lambda: 1 / 0)
+        broken.setattr(w, "after", lambda ms, what: waits.append(what))
+        w._tick()
+        w._tick()
     for _ in range(100):
         if receiver.got:
             break
         app.time.sleep(0.02)
     assert waits == [w._tick, w._tick]
     assert [r["what"] for r in receiver.got] == ["window failed: ZeroDivisionError"] and "in _tick" in receiver.got[0]["log"]
-    monkeypatch.undo()
 
 
 def test_a_mistake_in_a_button_is_reported(receiver, desk, monkeypatch):
@@ -765,8 +991,8 @@ def test_a_mistake_in_a_button_is_reported(receiver, desk, monkeypatch):
 
     def broken():
         raise ValueError("nobody thought of this")
-    w.after(0, broken)
-    w.update()
+    w.after(0, broken), w.after(100, w.quit)
+    w.mainloop()                                         # update() never ends for a hidden window with the Tk of the older Macs
     w.refresh()
     assert wrong == [("button failed: ValueError", True)] and "nobody thought of this" in w.log_box.get("1.0", "end")
 
@@ -792,18 +1018,19 @@ def test_you_can_send_the_log_yourself(receiver, desk, takes, says):
 # ---------------------------------------------------------------- the lines that only run when somebody opens the app
 
 def _open(*arguments, before="", folder=ROOT):
-    """Runs app.py as a program of its own, up to where its window comes."""
+    """Runs app.py as a program of its own, up to where its window comes. With an input: on a Mac, Tk makes a console for programs
+    that have none, and with older parts from uv it doesn't find what it needs for that. The finished app does."""
     start = ("import cv2, runpy, sys, tkinter\nsys.path.insert(0, '.')\nfrom looter import system\nused = []\n"
              "cv2.setNumThreads = used.append\n"
              f"sys.argv[1:] = {list(arguments)!r}\n{before}\n"
              "runpy.run_path('app.py', run_name='__main__')")
-    return subprocess.run([sys.executable, "-c", start], cwd=folder, text=True, capture_output=True, timeout=120)
+    return subprocess.run([sys.executable, "-c", start], cwd=folder, text=True, capture_output=True, timeout=120, input="")
 
 
-@pytest.mark.parametrize("arguments, waits", [([], 0), (["--updated"], 30)])
+@pytest.mark.parametrize("arguments, waits", [([], 0), (["--updated"], 120)])
 def test_starts(arguments, waits):
     """It is to use only one processor core for its pictures: more cost half as much again and aren't faster. After an
-    update it tells the version before that it is there, and waits until that one has closed."""
+    update it tells the version before that it is there, and waits until that one has closed and the installer is through."""
     done = _open(*arguments, before="from looter import updates\nupdates.say_here = lambda: print('here')\n"
                                     "system.already_running = lambda name, wait: print(wait)\n"
                                     "tkinter.Tk.__init__ = lambda *a, **k: sys.exit(f'{used} threads')")

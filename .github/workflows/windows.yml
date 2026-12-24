@@ -44,8 +44,9 @@ jobs:
       - run: |
           $version = python -c "import looter; print(looter.__version__)"
           gh release download "v$version" --pattern "*.exe" --dir files
-          $last = (gh release list --exclude-drafts --json tagName | ConvertFrom-Json) |
-            Where-Object tagName -ne "v$version" | Select-Object -First 1 -ExpandProperty tagName
+          # the public version before this one. Releases for older Macs have other tags, and no exe
+          $last = (gh release list --exclude-drafts --json tagName | ConvertFrom-Json).tagName |
+            Where-Object { $_ -like "v*" -and $_ -ne "v$version" } | Select-Object -First 1
           gh release download $last --pattern "*.exe" --dir files/last
           Get-FileHash files/*.exe, files/last/*.exe | Format-List Hash, Path
           pip install -q opencv-python-headless pillow psutil certifi

@@ -20,14 +20,16 @@ class Hands:
     move, click and key is refused with HandsOff. So is what would go into another window than the
     one that focus() brought to the front."""
 
-    PAUSE_S = 5.0
+    PAUSE_S, SHORT_S = 5.0, 1.0      # the short one is for Play Again, which is there for ten seconds only
 
     def __init__(self, go=lambda: True):
         self.go = go
         self.window = None           # the one that all of it is for
-        self.left_at = ()            # where the macro last sent the cursor, and where it was right after
+        self.left_at = ()            # where the macro last sent the cursor, and where it was right after. Or where you left it
         self.user_at = -self.PAUSE_S
-        self.why = YOURS             # it waits after that
+        self.why = YOURS             # it waits after that,
+        self.pause_s = self.PAUSE_S  # and that long
+        self.covered_at = -self.PAUSE_S          # when something was in the way in one window. Only that one waits then
         self.clicking = threading.RLock()        # held while it clicks, so that nobody takes that for a click of yours
         self.last_click = -1.0, (0, 0)           # when that was, and where
 
@@ -37,16 +39,20 @@ class Hands:
 
     def waits(self):
         """Why it does nothing for these few seconds, or None."""
-        return self.why if time.monotonic() - self.user_at < self.PAUSE_S else None
+        return self.why if time.monotonic() - max(self.user_at, self.covered_at) < self.pause_s else None
+
+    def yours(self):
+        """You do something at the computer yourself, so it begins to wait."""
+        self.user_at, self.why, self.left_at = time.monotonic(), YOURS, ()
 
     def user_active(self) -> bool:
-        now = time.monotonic()
-        if self.left_at:
-            x, y = system.cursor()
-            if all(abs(x - a) > 3 or abs(y - b) > 3 for a, b in self.left_at):
-                self.user_at, self.why = now, YOURS
-                self.left_at = ()
-        return now - self.user_at < self.PAUSE_S
+        now, (x, y) = time.monotonic(), system.cursor()
+        if self.left_at and all(abs(x - a) > 3 or abs(y - b) > 3 for a, b in self.left_at):
+            self.yours()
+        waits = now - self.user_at < self.pause_s
+        if waits and not self.left_at and self.pause_s == self.PAUSE_S:
+            self.left_at = ((x, y),)            # when you move it again, that begins anew. Play Again can't wait for so long
+        return waits
 
     def _may(self):
         if not self.go() or self.user_active():
@@ -56,8 +62,14 @@ class Hands:
         """The same, and what it does now gets to its window: that is still in front, and nothing is on top of it there."""
         self._may()
         if self.window is not None and (system.front() != self.window or at and system.covered(self.window, *at)):
-            self.user_at, self.why = time.monotonic(), COVERED[0].upper() + COVERED[1:] + "."
+            self.covered_at, self.why = time.monotonic(), COVERED[0].upper() + COVERED[1:] + "."
+            if system.front() != self.window:        # that was you, so all of them wait
+                self.user_at = self.covered_at
             raise HandsOff(COVERED)
+
+    def covered(self, x, y):
+        """Whether something of another program is on top of its window there."""
+        return self.window is not None and system.covered(self.window, x, y)
 
     def focus(self, hwnd) -> bool:
         """Bring the window in front. All that comes next is for that one."""

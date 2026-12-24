@@ -9,6 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import night_page  # noqa: E402
 import shapes  # noqa: E402
 from looter import bot as B, vision  # noqa: E402
 from looter.vision import Templates, yes_state  # noqa: E402
@@ -42,6 +43,18 @@ def test_the_end_screen_in_another_language(size, won):
         assert ("you_lost" in hits) is not won, how
 
 
+@pytest.mark.parametrize("won", [False, True], ids=["lost", "won"])
+def test_the_end_screen_in_a_very_large_window(won):
+    """The title is further up there. Where it is in others, only something that is behind the end screen can be seen: on the
+    Christmas map often a red door, and won nights were counted as lost because of that."""
+    for foreign in (False, True):
+        img = shapes.end(2560, 1440, won=won, foreign=foreign, at=0.14)
+        for x in (725, 1700):
+            cv2.circle(img, (x, 364), 44, (14, 10, 51), -1)
+        screen, hits = B.classify(img, T)
+        assert screen == "end" and ("you_lost" in hits) is not won, foreign
+
+
 @SHAPES
 def test_whether_yes_was_pressed(size):
     """It is lit up then, and Back To Lobby is dim. Before that it is the other way round, and on Endless both stay dim."""
@@ -66,6 +79,24 @@ def test_the_night_picker(size):
     for how in TEXTS:
         assert B.classify(shapes.choose(*size, how), T)[0] == "choose", how
         assert B.classify(shapes.votes(*size, how), T)[0] == "votes", how
+
+
+@SHAPES
+def test_the_votes_in_another_language(size):
+    """The title is another one then, so it goes by the card in the middle."""
+    page = night_page.foreign(night_page.votes(2, 3, "Hard"))
+    for how in TEXTS:
+        assert B.classify(shapes.votes(*size, how, page), T) == ("votes", {}), how
+
+
+@SHAPES
+def test_the_place_where_you_get_rewards_for_being_away(size):
+    """It has a green button there, too: RETURN. It is almost twice as wide as YES, so a part of it is as large as that."""
+    img, (w, h) = np.zeros((*size[::-1], 3), np.uint8), size
+    x0, y0, x1, y1, line = round(0.3859 * w), round(0.7653 * h), round(0.607 * w), round(0.8486 * h), max(2, round(6 * h / 720))
+    img[y0:y1, x0:x1] = 62, 253, 38
+    img[y0 + line:y1 - line, x0 + line:x1 - line] = 0
+    assert vision.yes_button(img) is None and B.classify(img, T)[0] == "loading"
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / "tests").glob("*/match_*.*")) + sorted((ROOT / "tests" / "screens").glob("lo*.jpg")),
@@ -167,6 +198,36 @@ def test_robloxs_error_box(size, number):
                     continue
                 x, y = hits["button"].center
                 assert abs(x - size[0] / 2 - 93 * scale) < 6 * scale and abs(y - size[1] / 2 - 87 * scale) < 6 * scale, scale
+
+
+@pytest.mark.parametrize("words", [
+    "(Fehlercode: #)", "(Código de error: #)", "(Code Erreur : #)", "(Hata Kodu: #)", "(Kode Eror: #)", "(Mã Lỗi: #)", "(Код ошибки: #)",
+    "(エラーコード: #)", "(오류 코드: #)", "(错误代码： #)", "(รหัสข้อผิดพลาด: #)", "(# :أطخلا زمر)"])
+def test_robloxs_error_box_in_another_language(words):
+    """It isn't in English for everybody. Then the box was taken for a question, and the app waited for good. In Arabic the
+    number is on the left."""
+    for number in (264, 267, 268, 273, 277, 278, 279, 529, 610, 769, 1026):
+        for scale in (1, 1.25, 1.5, 2):
+            screen, hits = B.classify(shapes.error(NIGHT, number, scale, words), T)
+            assert screen == "error" and hits["number"] == number and hits["button"], (number, scale)
+
+
+@pytest.mark.parametrize("last", ["(277)", "Gems (277)", "(277 Gems)", "(Pack 277)", "(Gems: 199)", "(Gems: 1277)",
+                                  "(Gems: 277 Robux)", "(Gems: 277)?", "Gems: 277", "Gems: 277)", "(Gems: 277"])
+def test_a_question_with_a_number_is_no_error(last):
+    """The names of things you can buy can have a number, too. Its white button would buy them."""
+    for scale in (1, 1.25, 1.5, 2):
+        for old in (True, False):
+            assert B.classify(shapes.purchase(NIGHT, scale, old, last), T) == ("question", {}), (scale, old)
+
+
+@pytest.mark.parametrize("x", [3, 200, 386])
+def test_a_box_whose_last_line_is_too_short_for_a_number(x):
+    """At the side of the box there isn't even room for the digits it would be compared with."""
+    box = cv2.imread(str(shapes.BOXES / "error_529.png"))
+    box[60:190] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
+    box[134:150, x:x + 3] = box[134:150, x + 8:x + 11] = 230
+    assert vision.error_number(box) is None
 
 
 @SHAPES

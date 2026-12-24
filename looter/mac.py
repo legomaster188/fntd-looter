@@ -6,6 +6,7 @@ Retina screen needs no extra maths: a spot in the picture is a spot on the scree
 import calendar
 import functools
 import os
+import platform
 import threading
 import time
 from _multiprocessing import sem_unlink
@@ -23,12 +24,14 @@ from ApplicationServices import (AXIsProcessTrustedWithOptions, AXUIElementCopyA
 
 try:                                    # macOS 14 and newer
     from ScreenCaptureKit import SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration
-except ImportError:
+except Exception:                       # not always an ImportError: before macOS 12.3 there is nothing to import at all
     SCScreenshotManager = None
 
 ROBLOX = "com.roblox.robloxplayer"
 LOGS = Path.home() / "Library" / "Logs" / "Roblox"
-TITLE_BAR = 28                          # points. A few off does no harm: picture and clicks use the same number
+TITLE_BAR = 22 if platform.mac_ver()[0].startswith("10.15") else 28       # points. A few off does no harm: picture and clicks
+                                        # use the same number
+DOCK = 20                               # the level of the Dock's window. Ordinary ones are on 0
 SRGB = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB)
 
 # keys the macro may press, by their Mac number. X (sell) is deliberately missing.
@@ -372,11 +375,28 @@ def hotkeys(actions):
         quickHotKey(virtualKey=F_KEYS[name], modifierMask=0)(lambda run=action: run())
 
 
+def _may_look() -> bool:
+    """Whether pictures of other programs are allowed. Before macOS 11 no function tells, but then the titles of their windows
+    are missing."""
+    if hasattr(Q, "CGPreflightScreenCaptureAccess"):
+        return Q.CGPreflightScreenCaptureAccess()
+    every = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly, Q.kCGNullWindowID) or []
+    return any(w.get(Q.kCGWindowName) for w in every if w[Q.kCGWindowLayer] in (0, DOCK) and w[Q.kCGWindowOwnerPID] != os.getpid())
+
+
+def _ask_to_look():
+    if hasattr(Q, "CGRequestScreenCaptureAccess"):
+        Q.CGRequestScreenCaptureAccess()
+    else:                               # there it asks when somebody tries to
+        Q.CGWindowListCreateImage(Q.CGRectMake(0, 0, 1, 1), Q.kCGWindowListOptionOnScreenOnly, Q.kCGNullWindowID,
+                                  Q.kCGWindowImageDefault)
+
+
 def to_allow():
     """What still has to be switched on under System Settings > Privacy & Security. macOS asks for it, too."""
     missing = []
-    if not Q.CGPreflightScreenCaptureAccess():
-        Q.CGRequestScreenCaptureAccess()
+    if not _may_look():
+        _ask_to_look()
         missing.append("Screen Recording")
     if not AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True}):
         missing.append("Accessibility")

@@ -4,6 +4,8 @@ import copy
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 
@@ -37,7 +39,8 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "steps_before": [],              # those from before that, in case the last ones don't pick one
             "endless_steps": [],             # and how you did it on Endless, that has another page for it
             "maps": [],
-            "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those}
+            "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those, "picked": without its own
+#                                              settings, how you picked a night in its window}
 FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play
 # what they can be
 PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps", "steps_before", "endless_steps")
@@ -68,6 +71,24 @@ def load():
     return cfg
 
 
+saving = threading.Lock()                                    # the window saves, and so does the part that plays
+
+
 def save(cfg):
+    """The new settings take the place of the old ones once they are completely there. Otherwise a full disk, or a PC that goes off
+    in the middle, would leave nothing of either."""
+    new = FILE.with_suffix(".new")
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    FILE.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+    with saving:                                         # one after the other, and each with what is set by then
+        try:
+            with open(new, "w", encoding="utf-8") as file:
+                file.write(json.dumps(cfg, indent=1)), file.flush()
+                os.fsync(file.fileno())                  # really there, and not only on its way
+            for _ in range(10):
+                try:
+                    return new.replace(FILE)
+                except PermissionError:                  # a virus scanner looks at one of them for a moment
+                    time.sleep(0.1)
+            new.replace(FILE)
+        finally:
+            new.unlink(missing_ok=True)

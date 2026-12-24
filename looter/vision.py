@@ -4,6 +4,7 @@ area at any size; positions come back in that frame's pixels.
 
 The game's UI scales with the window: at 1280x720 it is 1.0. In a window of another shape a box stretches with it, while
 a text or an icon keeps its proportions and gets as big as one side allows: at 800x600 anything from 0.62 to 0.83."""
+import functools
 import json
 import re
 from dataclasses import dataclass
@@ -308,9 +309,10 @@ class WaveReader:
     They look like those in a window 720 high (assets/wave.png, built by tools/build_glyphs.py)."""
     LETTERS = "0123456789/∞Wave"
     STEP, EDGE = 18.55, 3                   # so many pixels from one letter to the next, and to the left of each in its picture
-    FAR = 0.12                              # what differs by more than that is something else
-    SIZES = sorted((k / 50 for k in range(30, 54)), key=lambda k: abs(k - 1))       # in a narrow window the text is smaller
-    HEIGHTS = 0.1, 0.16                     # where the middle of the text can be, as parts of the window's height
+    FAR, NEARLY = 0.12, 0.25                # what differs by more isn't read. Up to the second it can be a letter all the same
+    SIZES = sorted((k / 100 for k in range(60, 107)), key=lambda k: abs(k - 1))     # in a narrow window the text is smaller
+    HEIGHTS = 0.06, 0.16                    # where the middle of the text can be, as parts of the window's height. What is above
+    #                                         it is as high in every window, so in a large one it is further up
     WORDS = 1.5, 14                         # how long the word can be in another language, with the space after it
 
     def __init__(self):
@@ -331,24 +333,28 @@ class WaveReader:
 
     @staticmethod
     def _with_edge(letter):
-        """A letter, and where it or its edge is."""
-        where = cv2.dilate((letter > 0.3).astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+        """A letter, and where it or its edge is. The edge is 2.5 pixels wide in every window, so this is what is left of it in
+        a very large one."""
+        where = cv2.dilate((letter > 0.3).astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
         return letter * where, where
 
     def read(self, img):
         """(wave, waves this night has); None in place of the second is Endless. None when no counter is on screen."""
+        (h, w), side = img.shape[:2], max(0, int(img.shape[1] / 2 - 12 * self.STEP * img.shape[0] / REF_H))
+        b, g, r = cv2.split(img[h // 25:h // 5, side:w - side])
+        grey = cv2.min(cv2.min(b, g), r)
         for size in (self.size, *self.SIZES):
-            got = self._read_at(img, size * img.shape[0] / REF_H)
+            got = self._read_at(grey, h, size * h / REF_H)
             if got:
                 self.size = size
                 return got
         return None
 
-    def _read_at(self, img, s):
+    def _read_at(self, grey, h, s):
         """The same if the letters are s times as large as in a window 720 high. The text is in the middle of the window, so
         where it begins tells how long it is."""
-        (h, w), side = img.shape[:2], max(0, int(img.shape[1] / 2 - 11 * self.STEP * s))
-        part = self._light(cv2.resize(img[h // 18:h // 5, side:w - side].min(axis=2), None, fx=1 / s, fy=1 / s,
+        side = max(0, int(grey.shape[1] / 2 - 11 * self.STEP * s))
+        part = self._light(cv2.resize(grey[:, side:grey.shape[1] - side], None, fx=1 / s, fy=1 / s,
                                       interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_LINEAR))
         middle = part.shape[1] / 2
         left = max(0, int(middle - 6.5 * self.STEP))
@@ -364,8 +370,9 @@ class WaveReader:
             if got:
                 self.before = 5
                 return got
-        top, low = (max(0, round((at * h - h // 18) / s - self.high / 2)) for at in self.HEIGHTS)
-        far, x, y = self._best(part[top:low + self.high, left:], *self.slash)
+        top, low = (max(0, round((at * h - h // 25) / s - self.high / 2)) for at in self.HEIGHTS)
+        left = max(0, int(middle - 1.5 * self.STEP))     # with up to three digits on both sides it can't be further to the left
+        far, x, y = self._best(part[top:low + self.high, left:int(middle + 9 * self.STEP)], *self.slash)
         return self._around(part, places, x + left, y + top) if far <= self.FAR else None
 
     def _around(self, part, places, x, y):
@@ -374,15 +381,22 @@ class WaveReader:
         for way in (1, -1):
             for i in range(1, 5):
                 at = x + way * round(i * self.STEP)
-                letter = self._letter(places, at, y) if i < 4 else "?"
-                if letter in "/?" or letter == "∞" and (way < 0 or i > 1):
-                    whole &= self._is_free(part, at, y)
+                letter = self._letter(places, at, y) if i < 4 else " "
+                if letter in "/? " or letter == "∞" and (way < 0 or i > 1):
+                    free = self._is_free(part, at, y)
+                    if letter == "?" and not free:
+                        return None                      # maybe a digit in another size: 15/15 without the outer two is 5/1
+                    whole &= free
                     break
                 text = text + letter if way > 0 else letter + text
         ends = x + self.EDGE + (len(text) - text.index("/")) * self.STEP
-        before = 2 * (ends - part.shape[1] / 2) / self.STEP - len(text)      # it is as far to the right as the word is long
+        begins = part.shape[1] - ends                    # it is in the middle, so this is where the word begins
+        before = (ends - begins) / self.STEP - len(text)
+        # Something plain in front of a digit looks like no digit at all. Then the word isn't where it has to be.
+        whole &= not self._is_free(part, x - round((text.index("/") + 2) * self.STEP), y, 6)
+        whole &= self._is_free(part, round(begins - self.EDGE - self.STEP), y)
         if not self.WORDS[0] < before < self.WORDS[1] or not whole and abs(before - (self.before or 0)) > 0.3:
-            return None                                  # or a letter of it can't be read
+            return None
         got = self._numbers(text)
         self.before = before if got else self.before
         return got
@@ -401,17 +415,18 @@ class WaveReader:
         least, _, (x, y), _ = cv2.minMaxLoc(far)
         return (least + (letter * letter).sum()) / where.sum(), x, y
 
-    def _is_free(self, part, x, y):
-        """Whether no letter stands there. It would be white with a black edge, whatever is behind it."""
-        place = part[y:y + self.high, max(0, x + self.EDGE + 3):max(0, x + self.EDGE + 16)]
+    def _is_free(self, part, x, y, side=3):
+        """Whether no letter stands there. It would be white with a black edge, whatever is behind it. side: so many pixels on
+        both sides of the place don't count, because the next letter can reach into them."""
+        place = part[y:y + self.high, max(0, x + self.EDGE + side):max(0, x + self.EDGE + 19 - side)]
         return not place.size or place.std() < 0.2
 
     def _letter(self, places, x, y):
-        """What stands there: a digit, / or ∞, or a ? for anything else."""
+        """What stands there: a digit, / or ∞, a ? for what could be one of them, or a space for anything else."""
         at = places[max(0, y - 1):y + 2, max(0, x - 1):max(0, x + 2)].reshape(-1, self.letters.shape[1])
         far = (at * at) @ self.where.T - 2 * at @ self.letters.T + (self.letters ** 2).sum(axis=1)
         far = (far / self.where.sum(axis=1)).min(axis=0, initial=1)
-        return self.LETTERS[int(far.argmin())] if far.min() <= self.FAR else "?"
+        return self.LETTERS[int(far.argmin())] if far.min() <= self.FAR else "?" if far.min() <= self.NEARLY else " "
 
 
 # ---------------------------------------------------------------- buttons and screens
@@ -445,11 +460,11 @@ def yes_place(img) -> Hit:
 def yes_button(img):
     """YES under "Play Again?", known by its green outline, or None. In a match nothing green is that big there."""
     want = yes_place(img)
-    x0, y0 = want.x - want.w // 4, want.y - want.h // 2
-    b, g, r = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + want.w * 3 // 2])
+    x0, y0, wide = want.x - want.w // 4, want.y - want.h // 2, want.w * 3 // 2
+    b, g, r = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + wide])
     _, _, boxes, _ = cv2.connectedComponentsWithStats(_mostly(g, (r, b), 60, 255), connectivity=8)
-    for x, y, w, h, _ in boxes[1:]:              # the first one is the background
-        if 0.88 < w / want.w < 1.12 and 0.8 < h / want.h < 1.25:
+    for x, y, w, h, _ in boxes[1:]:              # the first one is the background. What goes on at an edge is a wider button
+        if 0.88 < w / want.w < 1.12 and 0.8 < h / want.h < 1.25 and 0 < x < wide - w:
             return Hit(int(x0 + x), int(y0 + y), int(w), int(h), 1.0)
     return None
 
@@ -547,23 +562,59 @@ def _runs(flags):
     return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
+# The numbers Roblox has for a connection that is gone, a game it can't join and one it can't teleport to
+ERRORS = *range(256, 330), *range(512, 620), *range(768, 780), *range(1024, 1040)
+
+
 def error_number(box):
     """The number in the line "(Error Code: 277)" on a box of Roblox's at its normal size, 400 pixels wide. None without
     that line: a box that asks whether you want to buy something looks the same."""
     gray = cv2.cvtColor(box, cv2.COLOR_BGR2GRAY)
-    words, digits = (load(ASSETS / f"error_{name}.png", cv2.IMREAD_GRAYSCALE) for name in ("code", "digits"))
+    words = load(ASSETS / "error_code.png", cv2.IMREAD_GRAYSCALE)
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, words, cv2.TM_CCOEFF_NORMED))
-    if score < 0.58:
+    if score >= 0.58:
+        return _error_digits(gray, x + 88, y, 3)[0]
+    # In another language it is still the last line, and all of it is in brackets. The number is between a colon and the
+    # bracket at the end, or in Arabic the one at the beginning.
+    light = gray[60:-60] > 90
+    rows = np.flatnonzero(light.any(axis=1))
+    if not len(rows):
         return None
-    number = 0
-    for k in range(3):
-        left = x + round(88 + 8.26 * k)
-        place = gray[max(0, y - 1):y + 16, left - 3:left + 11]
+    line = light[max(0, rows[-1] - 15):rows[-1] + 1]
+    columns = np.flatnonzero(line.any(axis=0))
+    a, b = columns[0], columns[-1] + 1
+    if b - a < 60 or min(line[:, a:a + 4].any(axis=1).sum(), line[:, b - 4:b].any(axis=1).sum()) < 14:
+        return None                                          # nothing else is as high and as narrow as a bracket
+    for many in 3, 4:
+        wide = round(8.26 * many)
+        for x, before in ((b - 4 - wide, line[:, :b - 4 - wide][:, ::-1]), (a + 5, line[:, a + 6 + wide:])):
+            number, score = _error_digits(gray, x, 60 + rows[-1] - 15, many)
+            if number in ERRORS and score > 0.7 and _is_colon(before):
+                return number
+    return None
+
+
+def _error_digits(gray, x, y, many):
+    """(the number that begins there, how much its least clear digit looks like one)"""
+    digits, number, score = load(ASSETS / "error_digits.png", cv2.IMREAD_GRAYSCALE), 0, 1.0
+    for k in range(many):
+        left = x + round(8.26 * k)
+        place = gray[max(0, y - 1):y + 16, max(0, left - 3):left + 11]
         # each digit is there four times, a quarter of a pixel further to the right every time
         likely = [max(cv2.matchTemplate(place, digits[13 * i:13 * i + 13, 10 * d:10 * d + 10], cv2.TM_CCOEFF_NORMED).max()
                       for i in range(4)) for d in range(10)]
-        number = 10 * number + int(np.argmax(likely))
-    return number
+        number, score = 10 * number + int(np.argmax(likely)), min(score, max(likely))
+    return number, score
+
+
+def _is_colon(line):
+    """Whether the first thing on this piece of a line is two dots. A letter like c or k has two ends, too, but goes on below."""
+    begins = next((start for start, _ in _runs(line.any(axis=0))), 0)
+    dots = _runs(line[:, begins:begins + 2].any(axis=1))
+    if len(dots) != 2 or not all(2 <= end - start <= 4 for start, end in dots):
+        return False
+    (top, above), (below, end) = dots
+    return top > 1 and below > 7 and end < 15 and not line[above + 1:, begins + 2:begins + 4].any(axis=0).all()
 
 
 class Templates:
@@ -639,6 +690,73 @@ class Templates:
 
 # ---------------------------------------------------------------- the placement preview
 
+NEAR_IT = 75, 125, 16                   # so far to each side of the spot, above and below it the unit in hand is looked for: some fly.
+PAINTED = 100, 12, 14                   # So many pixels in one piece, in so many rows, are it, and no further beside the spot than that
+
+
+def in_hand(before, after, x, y, scale):
+    """("green", "red" or None, its body): the unit in your hand, held over a spot. The game paints all of it green if it can
+    stand there, and red if not. The body is where that is in the picture, (y, x) of each pixel. Not the colour round it: there
+    is a red block round every other unit, as long as one is in hand. `before` is the same picture without it."""
+    h, w = after.shape[:2]
+    beside, above, below = (round(size * scale) for size in NEAR_IT)
+    left, top = max(0, x - beside), max(0, y - above)
+    a, b = (img[top:min(h, y + below), left:min(w, x + beside)].astype(np.int16) for img in (after, before))
+    for colour, c, least in ("green", 1, 45), ("red", 2, 110):
+        others = [i for i in range(3) if i != c]
+        more = (a - b)[..., c] - (a - b)[..., others].sum(axis=2) // 2
+        painted = (more >= least) & (a[..., c] >= 60) & (10 * a[..., c] >= 17 * a[..., others].max(axis=2))
+        whole = cv2.morphologyEx(painted.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        _, parts, stats, _ = cv2.connectedComponentsWithStats(whole, connectivity=8)
+        i = 1 + int(np.argmax(stats[1:, 4])) if len(stats) > 1 else 0
+        px, _, wide, high, _ = stats[i]
+        body = np.argwhere((parts == i) & painted)
+        if i and len(body) >= PAINTED[0] * scale ** 2 and high >= PAINTED[1] * scale and (
+                px - PAINTED[2] * scale <= x - left <= px + wide + PAINTED[2] * scale):
+            return colour, body + (top, left)
+    return preview_verdict(before, after, x, y, round(45 * scale)), np.zeros((0, 2), int)
+
+
+def is_there(before, after, body):
+    """Whether something stands where the body of the unit in hand was, and it isn't in hand any more: that is green."""
+    if not len(body):
+        return False
+    y, x = body.T
+    a = after[y, x].astype(np.int16)
+    new = np.abs(a - before[y, x]).max(axis=1) > 40
+    return float((new & (10 * a[:, 1] < 17 * a[:, (0, 2)].max(axis=1))).mean()) >= 0.3
+
+
+SAYS = 0.15, 0.17, 0.85, 0.42           # where the game writes what is wrong, in red letters
+
+
+@functools.lru_cache(100)
+def _no_more(size):
+    """These letters, white on black. At 1 they are as large as in a window 720 high."""
+    return cv2.resize(load(ASSETS / "no_more.png", cv2.IMREAD_GRAYSCALE), None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
+
+
+def _says_no_more(img):
+    h, w = img.shape[:2]
+    part = img[round(SAYS[1] * h):round(SAYS[3] * h), round(SAYS[0] * w):round(SAYS[2] * w)]
+    red, size = ((part[..., 2] > 180) & (part[..., :2].max(axis=2) < 90)).astype(np.uint8), ui_scale(img)
+    if red.sum() < 1200 * size ** 2:
+        return False
+    red = cv2.resize(red * 255, None, fx=0.5 / size, fy=0.5 / size, interpolation=cv2.INTER_AREA)
+    sizes = np.arange(0.6, 1.1 * max(1.15, stretch(img)), 0.015)       # how large a text is can't be told from the window
+    for size in sorted(sizes.tolist(), key=lambda size: abs(size - 1)):
+        text = _no_more(size / 2)
+        if text.shape[1] < red.shape[1] and cv2.matchTemplate(red, text, cv2.TM_CCOEFF_NORMED).max() >= 0.65:
+            return True
+    return False
+
+
+def no_more(before, after):
+    """Whether the game says "You can't place any more of this unit!" now, and didn't before. It says other things there, too:
+    "You need more money to upgrade this unit"."""
+    return _says_no_more(after) and not _says_no_more(before)
+
+
 def preview_verdict(before, after, cx, cy, radius):
     """'green', 'red' or None: how the range ball's tint changed the area round the cursor
     between a frame before the unit was picked and one with its preview there."""
@@ -685,10 +803,12 @@ class Card:
     sell: tuple                # the middle of its Sell button (x, y). None if that is out of the picture
     most: bool                 # MAX: there are no more upgrades for this unit
     price: int                 # the next one costs at least that much, going by how many digits it has. 0 if that can't be told
+    aside: bool = False        # it is at the side of the screen, not above the unit: a setting of the game
 
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
 FRAMED = 0.6                            # and so much of all of it has to be there
+SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
 
 
 def _buttons(mask):
@@ -699,7 +819,8 @@ def _buttons(mask):
     out = []
     for x, y, w, h, _ in stats[1:][(stats[1:, 2] >= 10) & (stats[1:, 3] >= 4) & (stats[1:, 2] < 10 * stats[1:, 3])].tolist():
         sides = np.flatnonzero(mask[y:y + h, x:x + w].mean(axis=0) > 255 * FRAMED).tolist() or [0]
-        out += [(x + x0, y, x1 - x0 + 1, h) for x0, x1 in {(0, w - 1), (sides[0], sides[-1])} if 2 * h <= x1 - x0 + 1 <= 5 * h]
+        out += [(x + x0, y, x1 - x0 + 1, h) for x0, x1 in {(0, w - 1), (sides[0], sides[-1])}
+                if max(10, 0.6 * h) <= x1 - x0 + 1 <= 5 * h]
     return out
 
 
@@ -716,7 +837,7 @@ def _framed(mask, x, y, w, h, off=1):
 
 def _beside(mask, x, y, w, h, way):
     """(how much of its frame is there, its x) for the button next to that one, on the left if `way` is -1, on the right if 1."""
-    places = [x + way * (w + gap) for gap in range(-2, w // 9 + 3)]
+    places = [x + way * (w + gap) for gap in range(-2, w // 8 + 3)]
     like = [_framed(mask, at, y, w, h) for at in places]
     return max(like), max((at for at, much in zip(places, like) if much == max(like)), key=lambda at: _framed(mask, at, y, w, h, 0))
 
@@ -739,23 +860,42 @@ def unit_card(img):
     if max(found, default=(0,))[0] < FRAMED:
         return None
     _, upgrade, sell, y, w, h = max(found)
-    wide = _text_width(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else 0.0
-    digits = next((n for n, least in ((6, 0.81), (5, 0.67), (4, 0.53), (3, 0.42)) if wide >= least), 0)
+    aside = w < SQUARE * h
+    most, digits = (_says_aside if aside else _says)(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, bool(0.2 < wide < 0.42), 10 ** (digits - 1) if digits else 0)
+    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside)
 
 
-def _text_width(button):
-    """How much of the width of a green button is written on. On small ones no letter can be read, but MAX takes up a third,
-    and with every digit of a price it is more."""
+def _lit(button):
+    """What is green on a button."""
+    b, g, r = cv2.split(button)
+    return (g > g.max() // 2) & (g > cv2.add(r, r)) & (g > cv2.add(b, b))
+
+
+def _says(button):
+    """(whether a green button says MAX, how many digits the price on it has, or 0). On small ones no letter can be read, but MAX takes
+    up a third of the width, and with every digit of a price it is more."""
     edge = max(2, round(button.shape[0] / 7))
     inside = button[edge:-edge, edge + 1:-edge - 1]
-    if not inside.size:
-        return 0.0
-    b, g, r = cv2.split(inside)
-    lit = (g > g.max() // 2) & (g > cv2.add(r, r)) & (g > cv2.add(b, b))
-    at = np.flatnonzero(lit.any(axis=0))
-    return (at[-1] - at[0] + 1) / button.shape[1] if len(at) else 0.0
+    at = np.flatnonzero(_lit(inside).any(axis=0)) if inside.size else ()
+    wide = (at[-1] - at[0] + 1) / button.shape[1] if len(at) else 0.0
+    return 0.2 < wide < 0.42, next((n for n, least in ((6, 0.81), (5, 0.67), (4, 0.53), (3, 0.42)) if wide >= least), 0)
+
+
+def _says_aside(button):
+    """The same on a card at the side of the screen. There everything is as large as it can be, and $ may have a line of its own. The
+    letters are always as wide as high, with one part in eight left free, so a line tells how many it has."""
+    lit = _lit(button)
+    for _ in range(2):                                 # without its frame, first above and below, then on both sides
+        line, end = lit.mean(axis=1) > FRAMED, len(lit) // 4
+        lit = lit[line[:end].cumsum().argmax() + 2:len(lit) - line[:-end - 1:-1].cumsum().argmax() - 2].T
+    rows = np.flatnonzero(lit.any(axis=1))
+    if not len(rows):
+        return False, 0
+    lines = np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)
+    at = np.flatnonzero(lit[lines[-1][0]:lines[-1][-1] + 1].any(axis=0))
+    letters = round(((at[-1] - at[0] + 1) * 7 / len(lines[-1]) + 1) / 8)
+    return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else letters - 2 if letters >= 5 else 0
 
 
 # ---------------------------------------------------------------- the enemy path, learned from motion
@@ -763,6 +903,9 @@ def _text_width(button):
 def _green(img):
     b, g, r = cv2.split(img)
     return cv2.compare(cv2.min(cv2.subtract(g, 90), cv2.subtract(g, cv2.max(b, r))), 60, cv2.CMP_GT)
+
+
+BASE = 0.375                            # how wide the bar of the base is, in widths of the window
 
 
 def health(img):
@@ -773,7 +916,7 @@ def health(img):
     for x, y, bw, bh, area in stats[1:].tolist():
         x, y = x + left, y + top
         full = w - 2 * x                               # it is in the middle, and what is lost goes on the right
-        if (0.022 * h < bh < 0.06 * h and area > 0.5 * bw * bh and 11 * bh < full < 20 * bh
+        if (0.022 * h < bh < 0.06 * h and area > 0.5 * bw * bh and abs(full / w - BASE) < 0.02
                 and (img[y:y + bh, x - 4:x - 1].max(axis=2) < 70).mean() > 0.7):
             return min(1.0, bw / (full - bh / 5))
     return None
@@ -912,11 +1055,12 @@ class PathHeat:
 
     def __init__(self):
         self.prev, self.heat = None, None
+        self.still = False                 # whether the camera stood still between the last two pictures
 
     def add(self, img):
         small = cv2.cvtColor(cv2.resize(img, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         small = small.astype(np.float32)
-        before, self.prev = self.prev, small
+        before, self.prev, self.still = self.prev, small, False
         if before is None:
             return
         moved = np.abs(small - before) > 18
@@ -924,6 +1068,7 @@ class PathHeat:
             moved = np.abs(cv2.medianBlur(small, 5) - cv2.medianBlur(before, 5)) > 18
             if moved.mean() > 0.07:        # the camera: this pair says nothing
                 return
+        self.still = True
         moved = moved.astype(np.float32)
         for x0, y0, x1, y1 in self.OTHERS:
             moved[round(90 * y0):round(90 * y1), round(160 * x0):round(160 * x1)] = 0

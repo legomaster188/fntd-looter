@@ -447,6 +447,27 @@ def test_the_window_goes_on_while_it_goes_in(frozen, monkeypatch, comes):
         assert not u.there and u.ready is None and u.by_hand == "2.0.3" and "could not go in" in u.said[-1]
 
 
+def test_notes_that_it_tries_before_it_goes_in(frozen, monkeypatch):
+    """When the installer has to give up, the one before opens again. It mustn't try the same version then."""
+    u, noted = _updates(monkeypatch, update_tried="2.0.3"), []
+    u.ready, u.checksum = ("2.0.3", _new(U.SETUP)), "sha256:" + hashlib.sha256(b"new").hexdigest()
+    monkeypatch.setattr(U, "put_in", lambda file: noted.append(json.loads(U.config.FILE.read_text())["update_tried"]))
+    u._go()
+    assert noted == ["2.0.3"] and u.there
+
+
+def test_stays_out_where_that_cannot_be_noted(frozen, monkeypatch):
+    """With a full disk, or settings that can't be written, it would go in again and again."""
+    u, tried = _updates(monkeypatch, update_tried="2.0.3"), []
+    u.ready, u.checksum = ("2.0.3", _new(U.SETUP)), "sha256:" + hashlib.sha256(b"new").hexdigest()
+
+    def full(cfg):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(U.config, "save", full), monkeypatch.setattr(U, "put_in", tried.append)
+    u._go()
+    assert not tried and not u.there and not u.going and u.by_hand == "2.0.3" and "No space left" in u.said[-1]
+
+
 def test_cleaning_up_only_takes_what_it_left_there_itself(frozen, tmp_path):
     """Settings next to the exe put the download there too, and that may be somebody's desktop."""
     others = [U.FOLDER / "homework.txt", U.FOLDER / U.SINGLE, U.FOLDER / f"my {U.SINGLE}", tmp_path / "FNTD Looter 2.old",

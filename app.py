@@ -3,6 +3,7 @@ spots or the night. This file is the window, a sidebar at the edge of the screen
 and looter/bot.py."""
 import json
 import os
+import platform
 import queue
 import sys
 import threading
@@ -26,10 +27,13 @@ UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac yo
             "you open this."))
 SEND = "Send this log"
 FLASHES = "For computers where Roblox flashes white while this is open. There it switches itself on."
-REPORTS = "When something goes wrong, the log and pictures of the game go to the maker of this, without your account names."
+REPORTS = ("When something goes wrong, the log, without your account names, and pictures of the game go to the maker of this. "
+           "A name above a player can be in a picture.")
 MENU = ("Settings", "Nights", "Log", "Help")
 NOBODY = "No account is switched on. Click on the switch beside its name."
-NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox")            # how the lines begin that ask you for something
+# How the lines begin that need you. Something is wrong when it lasts for so long, or that many nights in a row are lost
+NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Can't", "Lost the last")
+LASTS_S, IN_A_ROW = 120.0, 5
 NIGHT = "Night to play"
 CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
@@ -69,11 +73,12 @@ HELP = (
 )
 
 
-def allow_line(missing):
+def allow_line(missing, version=platform.mac_ver()[0]):
     """What to switch on before a Mac lets this see the game and use the mouse."""
     who = NAME if getattr(sys, "frozen", False) else "Terminal"
-    return (f"Allow {who} under System Settings > Privacy & Security > {' and '.join(missing)}, "
-            f"then quit {who} and open this again.")
+    older = version and int(version.split(".")[0]) < 13
+    where = "System Preferences > Security & Privacy > Privacy" if older else "System Settings > Privacy & Security"
+    return f"Allow {who} under {where} > {' and '.join(missing)}, then quit {who} and open this again."
 
 
 # ---------------------------------------------------------------- what the pages say
@@ -82,10 +87,28 @@ def count(n, thing):
     return f"{n:,} {thing}{'' if n == 1 else 's'}"
 
 
-def doing(bot):
-    """What an account is doing, in one line."""
-    s = bot.stats
-    return bot.state() + (f", {s['wins']} won" if s["wins"] else f", best {s['best_wave']}" if s["runs"] else "")
+def doing(bot, fits=lambda line: True):
+    """What an account is doing and how it went so far, in one line. What is too long gets shorter until it fits."""
+    s, state = bot.stats, bot.state()
+    went = [f"{s[how]} {word}" for how, word in (("wins", "won"), ("losses", "lost")) if s[how]]
+    if s["runs"] and (bot.endless or not went):
+        went = [f"best {s['best_wave']}"]
+    lines = [", ".join([start, *went]) for start in (state, state.replace(" of ", "/"), state.split(" of ")[0])]
+    return next(filter(fits, lines), state)
+
+
+def trouble(bot):
+    """What is wrong with an account that plays, in a few words, or None. Only what doesn't go away by itself: between two
+    matches most of it is over within seconds."""
+    what, lost = bot.trouble or "", bot.stats.get("lost_in_a_row", 0)
+    if "money" in what:
+        return "Can't see the money"
+    if "connection" in what and not bot.reconnects:
+        return "Can't reconnect"
+    if what and bot.screen not in ("error", "votes") and time.monotonic() - bot.since > LASTS_S:
+        return "Stuck? Have a look"
+    if lost >= IN_A_ROW and not bot.endless:
+        return f"Lost the last {lost} nights"
 
 
 def details(bot):
@@ -142,10 +165,13 @@ class Options(tk.Frame):
         self._switch("endless", "Endless until", lambda: self._set("endless_end", 0 if self.cfg["endless_end"] else
                                                                   int(self.wave.get() or config.DEFAULTS["endless_end"])),
                      "At this wave it sells every unit, so the run ends and it can play again.")
-        field = ui.Field(self, self.wave, 48, 26, tell=tell, validate="key",
-                         note="The last present comes at wave 150, about 35 minutes into a run.",
-                         validatecommand=(self.register(lambda t: t == "" or t.isdigit() and len(t) <= 3), "%P"))
-        field.place(in_=self.controls["endless"], relx=1, x=-px(48), rely=0.5, anchor="e")
+        self.field = ui.Field(self, self.wave, 48, 26, tell=tell, validate="key",
+                              note="The last present comes at wave 150, about 35 minutes into a run.",
+                              validatecommand=(self.register(lambda t: t == "" or t.isdigit() and len(t) <= 3), "%P"))
+        self.field.place(in_=self.controls["endless"], relx=1, x=-px(48), rely=0.5, anchor="e")
+        self.field.entry.bind("<Return>", lambda e: self._take_wave())
+        self.field.entry.bind("<FocusOut>", lambda e: self._take_wave(), add="+")
+        self.typing = None                               # what comes once you have stopped typing there
         self.wave.trace_add("write", lambda *_: self._wave_typed())
 
     def _slots(self, title, name, key, where):
@@ -167,13 +193,27 @@ class Options(tk.Frame):
         self.changed()
 
     def _wave_typed(self):
+        """With every key there is another number, and at a wave that is over already it sells every unit. So a lower one has to
+        stay for two seconds. A higher one counts at once: you may press Start right after it, and it can't sell too early."""
+        if self.typing:
+            self.after_cancel(self.typing)
+        text, self.typing = self.wave.get(), None
+        if self.cfg is None:
+            return
+        if text.isdigit() and int(text) > self.cfg["endless_end"]:
+            self._take_wave()
+        else:
+            self.typing = self.after(2000, self._take_wave)
+
+    def _take_wave(self):
         text = self.wave.get()
-        if self.cfg is not None and self.cfg["endless_end"] and text.isdigit() and int(text):
+        if self.cfg is not None and self.cfg["endless_end"] and text.isdigit() and int(text) not in (0, self.cfg["endless_end"]):
             self._set("endless_end", int(text))
 
     def show(self, cfg):
         """Shows the settings in `cfg`, and changes them from now on."""
         if cfg is not self.cfg:
+            self._take_wave()                            # what you have just typed is for the account before
             self.cfg = None
             self.wave.set(str(cfg["endless_end"] or config.DEFAULTS["endless_end"]))
             self.cfg = cfg
@@ -308,7 +348,7 @@ class App(tk.Tk):
         self.runner.wrong = self.updates.wrong = self.reports.wrong
         self.news, self.later, self.wanted = None, None, False       # the small window, the version it is quiet about, and
         self.opened, self.closed = time.monotonic(), False           # whether one goes in as soon as it is here
-        self.controls, self.accounts, self.menu = {}, {}, {}
+        self.controls, self.accounts, self.menu, self.columns = {}, {}, {}, {}
         missing = system.to_allow()
         self.trouble = allow_line(missing) if missing else ""
         self._build()
@@ -336,8 +376,12 @@ class App(tk.Tk):
         for name in MENU:
             self.menu[name] = ui.Button(self.nav, name, lambda name=name: self.show(name), WIDE + 16, 34, "quiet", left=8)
             self.menu[name].pack()
-        self.line = ui.label(self, size=12, wraplength=px(WIDE), justify="left", anchor="w")
-        self.line.pack(side="bottom", fill="x", padx=px(EDGE), pady=px(10))
+        self.foot = tk.Frame(self, bg=ui.BG)
+        self.foot.pack(side="bottom", fill="x", padx=(px(EDGE) - 1, px(EDGE)), pady=px(10))
+        self.line = ui.label(self.foot, size=12, wraplength=px(WIDE), justify="left", anchor="w")
+        # there is always room for three lines: otherwise a button above it jumps away from under the cursor when its note shows up
+        tk.Frame(self.foot, bg=ui.BG, width=1, height=3 * self.line.winfo_reqheight()).pack(side="left")
+        self.line.pack(side="bottom", fill="x")
         self.get = ui.Button(self, "", self._newer, WIDE, 34, tell=self.tell)
         self.ask = self._question()
         self.back = ui.Button(self, "", lambda: self.show(self.before) or self.refresh(), WIDE + 16, 34, "quiet", 15, left=8)
@@ -345,6 +389,10 @@ class App(tk.Tk):
         self.body.pack(fill="both", expand=True)
         self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(), NIGHT: self._night(),
                       "Nights": self._nights(), "Log": self._log(), "Help": self._help()}
+        for options in (self.options, self.own_options):       # else Roblox gets the keyboard in the middle of a number
+            options.field.entry.bind("<Key>", lambda e: e.char and self.runner.hands.yours())       # F1 has none
+        self.bind("<MouseWheel>", lambda e: self.page in self.columns and
+                  self.columns[self.page].wheel(e.delta / (6 if ui.MAC else 120)))
 
     def _key(self, does):
         """What an F key does. That comes from another thread, and a mistake would be the end of it."""
@@ -360,13 +408,13 @@ class App(tk.Tk):
     def _question(self):
         """Asked once, above the last line: may it report what goes wrong?"""
         ask = tk.Frame(self, bg=ui.BG)
-        ui.label(ask, "Report problems by itself? That sends the log and pictures of the game, without your account names.",
+        ui.label(ask, "Report problems by itself? That sends the log, without your account names, and pictures of the game.",
                  size=12, wraplength=px(WIDE), justify="left").pack(anchor="w", pady=(0, px(8)))
         for name, yes in (("Yes", True), ("No", False)):
             self.controls[name] = ui.Button(ask, name, lambda yes=yes: self._may_report(yes), (WIDE - 8) // 2, 30, tell=self.tell)
             self.controls[name].pack(side="left", padx=(0, px(8) if yes else 0))
         if reports.ADDRESS and self.cfg["reports"] is None:
-            ask.pack(side="bottom", after=self.line, padx=px(EDGE), pady=(0, px(4)))
+            ask.pack(side="bottom", after=self.foot, padx=px(EDGE), pady=(0, px(4)))
         return ask
 
     def _may_report(self, yes):
@@ -394,20 +442,28 @@ class App(tk.Tk):
         self.pages[name].pack(fill="both", expand=True)
         if name == "Home":
             self.back.pack_forget()
-            self.nav.pack(side="bottom", before=self.line, pady=(0, px(8)))
+            self.nav.pack(side="bottom", before=self.foot, pady=(0, px(8)))
         else:
+            if name in self.columns:
+                self.columns[name].yview_moveto(0)       # it begins at its top, wherever you left it the last time
             self.nav.pack_forget()
             self.back.set(text=f"‹  {name}")
             self.back.pack(before=self.body, pady=(0, px(6)))
+
+    def _column(self, name):
+        """A page, and where its controls go. They don't all fit on a small screen, so the wheel scrolls them."""
+        page = tk.Frame(self.body, bg=ui.BG)
+        self.columns[name] = column = ui.Column(page, WIDE)
+        column.pack(fill="y", expand=True, anchor="w", padx=px(EDGE))
+        return page, column.inside
 
     # ---- the accounts
     def _home(self):
         page = tk.Frame(self.body, bg=ui.BG)
         self.controls["night to play"] = night_line(page, lambda: self._choose(self.cfg), self.tell)
         self.controls["night to play"].pack(anchor="w", padx=px(EDGE), pady=(0, px(6)))
-        self.column = ui.Column(page)
+        self.column = self.columns["Home"] = ui.Column(page)
         self.column.pack(fill="both", expand=True, padx=(px(EDGE - 8), px(EDGE)))
-        self.bind("<MouseWheel>", lambda e: self.page == "Home" and self.column.wheel(e.delta / (6 if ui.MAC else 120)))
         self.nobody = ui.label(self.column.inside, "No Roblox window open", colour=ui.DIM)
         self.nobody.pack(anchor="w", padx=px(8), pady=px(7))
         return page
@@ -429,13 +485,16 @@ class App(tk.Tk):
             else:
                 self.nobody.pack(anchor="w", padx=px(8), pady=px(7))
             self.update_idletasks()
-            self.column.configure(scrollregion=(0, 0, 1, self.column.inside.winfo_reqheight()))
+            self.column.measure()
         for hwnd, b in bots.items():
-            plays, line = hwnd in r.chosen, doing(b)
+            row, plays = self.accounts[hwnd], hwnd in r.chosen
+            line = doing(b, row.fits)
             if plays and r.running and b.screen == "lobby":
                 line = "Walk into an elevator"
-            self.accounts[hwnd].set(text=b.name, below=line, on=plays, dim=not plays, busy=hwnd == r.acting,
-                                    alarm=plays and (b.screen == "hidden" or line.startswith(NEEDS_YOU)))
+            elif plays and r.running and b.screen != "hidden" and not line.startswith((*NEEDS_YOU, "Waits")):
+                line = trouble(b) or line
+            row.set(text=b.name, below=line, on=plays, dim=not plays, busy=hwnd == r.acting,
+                    alarm=plays and (b.screen == "hidden" or line.startswith(NEEDS_YOU)))
 
     def _plays(self, hwnd):
         self.runner.play(hwnd, hwnd not in self.runner.chosen)
@@ -443,9 +502,7 @@ class App(tk.Tk):
 
     # ---- one account
     def _account(self):
-        page = tk.Frame(self.body, bg=ui.BG)
-        side = tk.Frame(page, bg=ui.BG)
-        side.pack(anchor="nw", padx=px(EDGE))
+        page, side = self._column("Account")
         self.did = ui.label(side, colour=ui.DIM, justify="left")
         self.did.pack(anchor="w", pady=(px(2), px(10)))
         self.own = ui.Switch(side, "Own settings", self._own, WIDE, h=36, tell=self.tell,
@@ -475,9 +532,7 @@ class App(tk.Tk):
 
     # ---- the settings
     def _settings(self):
-        page = tk.Frame(self.body, bg=ui.BG)
-        side = tk.Frame(page, bg=ui.BG)
-        side.pack(anchor="nw", padx=px(EDGE))
+        page, side = self._column("Settings")
         self.options = Options(side, self.tell, self._changed)
         self.options.pack(anchor="w")
         self.controls.update(self.options.controls)
@@ -498,9 +553,9 @@ class App(tk.Tk):
         return page
 
     def _night(self):
-        page = tk.Frame(self.body, bg=ui.BG)
-        self.night = Night(page, self.tell, self._changed)
-        self.night.pack(anchor="nw", padx=px(EDGE))
+        page, side = self._column(NIGHT)
+        self.night = Night(side, self.tell, self._changed)
+        self.night.pack(anchor="w")
         return page
 
     def _choose(self, cfg):
@@ -566,7 +621,7 @@ class App(tk.Tk):
         self.log_box.tag_configure("who", foreground=ui.DIM, font=ui.font(12), spacing1=px(10))
         if reports.ADDRESS:
             send = ui.Button(page, SEND, self._send, WIDE, 34, tell=self.tell,
-                             note="Sends the log and pictures of the game to the maker of this, without your account names.")
+                             note="Sends the log, without your account names, and pictures of the game to the maker of this.")
             send.pack(side="bottom", before=self.log_box, pady=(px(8), 0))
             self.controls["send"] = send
         return page
@@ -637,10 +692,13 @@ class App(tk.Tk):
 
     # ---- a newer version
     def say_updated(self):
-        if self.cfg["update_tried"] == __version__:
+        """What became of the last update. That isn't saved here: with a full disk the app wouldn't even open."""
+        tried = self.cfg["update_tried"]
+        if tried == __version__:
             self.cfg["update_tried"] = ""
-            config.save(self.cfg)
             self.log("", f"this is version {__version__} now")
+        elif updates.number(tried) > updates.number(__version__):
+            self.log("", f"version {tried} could not go in")
 
     def _update(self):
         """A newer version that is here since the last time goes in as soon as the app is open. After that you may be picking
@@ -656,7 +714,7 @@ class App(tk.Tk):
         if text != self.get.text:
             self.get.set(text=text, note="Puts it in now. Otherwise that happens the next time you open this." if u.ready else
                          "There is a newer version. This opens the page with the download.")
-            self.get.pack(side="bottom", after=self.line, padx=px(EDGE), pady=(0, px(4)))
+            self.get.pack(side="bottom", after=self.foot, padx=px(EDGE), pady=(0, px(4)))
             config.save(self.cfg)                        # what it got, or that it doesn't work here
 
     def _ask_about_it(self):
@@ -709,7 +767,6 @@ class App(tk.Tk):
     def _put_in(self):
         version = self.updates.ready[0]
         self.cfg["update_tried"] = version               # also when it goes wrong: once is enough
-        config.save(self.cfg)
         self.log("", f"version {version} goes in now, then this opens again by itself")
         self.updates.go()
 
@@ -728,8 +785,12 @@ class App(tk.Tk):
 
     def _close(self):
         self.closed = self.runner.stop_flag = True
-        config.save(self.cfg)
-        self.destroy()
+        try:
+            for options in (self.options, self.own_options):       # a wave you have just typed
+                options._take_wave()
+            config.save(self.cfg)
+        finally:                                         # also with a full disk
+            self.destroy()
 
 
 def selftest():
@@ -781,6 +842,6 @@ if __name__ == "__main__":
     updated = "--updated" in sys.argv
     if updated:                                          # now the version before closes
         updates.say_here()
-    if not system.already_running(NAME, wait=30 if updated else 0):
+    if not system.already_running(NAME, wait=120 if updated else 0):        # the installer counts as one until it is through
         start()
         App().mainloop()
