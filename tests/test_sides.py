@@ -74,6 +74,7 @@ CORNERS = {"carpet": ([(30, 50), (-13, 25), (-36, 52)], dict(drawn=(14, 10, 30),
 @pytest.mark.parametrize("down, back", [(18, 16), (21, 16), (27, 16), (30, 16)], ids=lambda v: str(v))
 def test_sees_the_path_however_the_camera_stands(monkeypatch, down, back, floor, size):
     """It always took the usual 24 degrees. At 18 or 30 the path was twice as wide further away, or half, and it didn't find it."""
+    monkeypatch.setattr(B, "MAPS", ())                   # it knows the one with the carpet, and then it doesn't have to look for the path
     path, look = CORNERS[floor]
     world = Practice([path], money=600, reach=12, begins=14, down=down, back=back, size=size, **look)
     play(monkeypatch, world, 0)
