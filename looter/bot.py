@@ -60,8 +60,9 @@ WATCH_S, WATCH = 3.0, 6                 # so long, and for so many looks, it loo
 SEEN = 3                                # so many pieces of the path it has to see them on
 AGAIN_S = 60.0                          # until it looks round again when there was nobody, then twice as long each time
 PAST_S = 20.0                           # and after it has found some: those that are past the new unit still get through
-LONG_S, DOOR_S, GONE_S = 5.0, 2.0, 4.0  # but not for those it has seen getting through here, more units help against them. The path has to be
+LONG_S, DOOR_S, GONE_S = 5.0, 2.0, 4.0  # but later for those it has seen getting through here, more units help against them. The path has to be
 #                                         at least so long for that, its end is so long, and so soon after that the base loses health
+SAW = 0.5                               # so much they count: some are beaten there, while others get through on another side
 CLOSE = 0.12                            # so far they get between two looks, as a part of the picture
 SOON_S = 10.0                           # and with no room left it only does so when there is nothing to upgrade here either, for so long
 KNOWN_S = 5.0                           # so long after the first enemies it looks where some came from in the match before
@@ -252,7 +253,7 @@ class Match:
     stuck: bool = False        # the camera can't be turned here
     health: float = None       # what the base has left, 0 to 1
     glance: float = None       # the same at the last look: only when two agree, it counts
-    losses: int = 0            # how often it has lost some since it last looked round
+    losses: float = 0          # how often it has lost some since it last looked round
     hurt: list = field(default_factory=list)               # when that was, in seconds, and what was left
     round: list = None         # the sides it still has to look at
     all_round: bool = False    # those are all the others, and not only the ones it knows from the match before
@@ -623,10 +624,9 @@ class Bot:
             if m.health is not None and left < m.health - 0.01:
                 now = time.monotonic()
                 m.left = [t for t in m.left if now - t < GONE_S]
-                if m.left:
-                    m.left.pop(0)
-                else:
-                    m.losses += bool(m.units)
+                seen = m.left.pop(0) if m.left else None
+                if m.units:
+                    m.losses += 1 if seen is None else SAW
                 m.hurt.append((now - m.started, left))
             m.health = left
         m.glance = left

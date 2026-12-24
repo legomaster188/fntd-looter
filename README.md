@@ -14,7 +14,9 @@ and uses the mouse and keyboard like a player: no memory reading, no injected sc
 
 It isn't signed, so your computer asks once before it runs:
 
-- **Windows** says "Windows protected your PC". Click **More info**, then **Run anyway**.
+- **Windows** says "Windows protected your PC". Click **More info**, then **Run anyway**. Single virus scanners may call it
+  suspicious, too: some guess by how a program looks, and small ones that aren't signed often get that. All of its code is here,
+  and the page of each version shows the checksums of its files.
 - **Mac**: unzip it, move the app to Applications and open it. macOS refuses the first time: go to System Settings >
   Privacy & Security, scroll down and click **Open Anyway**. The app then asks for **Screen Recording** and
   **Accessibility** in the same place. Switch it on under both, quit it and open it again.
@@ -111,6 +113,7 @@ in one folder, `FNTD Looter 2`, in your home folder.
 curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.sh | sh
 ```
 
-`python -m pytest tests` runs the tests, most of them on real game frames. `python tools/build.py` makes the downloads.
+`python -m pytest tests` runs the tests, most of them on real game frames. `python tools/build.py` makes the downloads. On
+Windows it needs Inno Setup 6 and Microsoft's C++ build tools.
 `looter/windows.py` and `looter/mac.py` are the only files that talk to the system. `python tools/mac_check.py` runs the
 whole app on a Mac against a stand-in for Roblox. `reports/` is the Cloudflare Worker that keeps the problem reports.

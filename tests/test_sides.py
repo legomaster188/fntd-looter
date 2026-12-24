@@ -102,6 +102,7 @@ def test_looks_only_ahead_while_the_base_loses_nothing(monkeypatch):
 
 
 PARTY = [at(-12, 62), at(28, 56), at(33, 34), at(-20, 20), at(-62, 26)]          # to the right, back past you and out on the left
+FAR = [at(5, 65), at(-4, 45), at(14, 35), at(0, 20), at(50, 22)]                            # from far away nearer and nearer
 
 
 @pytest.mark.parametrize("look", [0.2, 1.0], ids=["one window", "four windows"])
@@ -114,11 +115,19 @@ def test_units_go_where_the_enemies_have_yet_to_come_by(monkeypatch, look):
 
 
 @pytest.mark.parametrize("look", [0.2, 1.0], ids=["one window", "four windows"])
-def test_does_not_look_round_for_those_it_sees_getting_through(monkeypatch, look):
+def test_looks_round_only_once_when_they_are_too_strong(monkeypatch, look):
     """More units help against them, and turning the camera takes the time for that. Two testers lost nights that way."""
     world = play(monkeypatch, Practice([PARTY], money=900, income=20, strong=False, caps=(20, 20)), 0)
     go_on(world, 80, look=look)
     assert world.lives < 70 and len(turned(world)) <= camera.SIDES, (turned(world), world.said)
+
+
+@pytest.mark.parametrize("look", [0.2, 1.0], ids=["one window", "four windows"])
+def test_looks_round_although_some_disappear_near_the_exit(monkeypatch, look):
+    """Those can just as well be beaten there, while others get through behind."""
+    world = play(monkeypatch, Practice([FAR, RIGHT], money=900, income=20, tough=1.0), 0)
+    go_on(world, 75, look=look)
+    assert turned(world) and world.lives > 80, (world.lives, world.said)
 
 
 def test_does_not_look_round_again_when_nobody_came_from_there_before(monkeypatch):
