@@ -9,7 +9,6 @@ import numpy as np
 from looter.vision import Card
 
 EYES = 4.5                                              # the camera turns round your head
-WALL = 75.0                                             # how far away the wall is
 KEY_LATE, KEY_SPEED = 0.026, 120.0
 
 
@@ -27,11 +26,13 @@ def _noise(rng, high, wide):
 
 
 class Practice:
+    WALL = 75.0                                         # how far away the wall is
     PRICES, UPGRADES = {"1": 200, "2": 800}, (300, 500, 700)
     last_ones = None                                    # the background is the same for all of them
 
     def __init__(self, paths, money=600, income=25.0, slip=0.0, turns=True, strong=True, caps=(4, 9), down=24, back=16.0,
-                 hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=(), drawn=None):
+                 hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=(), drawn=None, tough=None):
+        self.tough = tough                              # so many seconds of one unit's fire it takes, or one is enough for all at once
         self.hidden = hidden                            # between these two angles the money can't be read
         (self.w, self.h), self.k = size, size[1] / 720
         self.lens = self.h / 2 / math.tan(math.radians(35))
@@ -53,7 +54,7 @@ class Practice:
         if drawn:
             self.seen, self.ground = {}, np.full((1024, 1024, 3), (225, 229, 233), np.uint8)
             for path in self.paths:
-                cv2.polylines(self.ground, [np.int32((path / WALL + 1) * 511)], False, drawn, 34)
+                cv2.polylines(self.ground, [np.int32((path / self.WALL + 1) * 511)], False, drawn, 34)
 
     def purse(self):
         """The money, as far as it can be read."""
@@ -76,12 +77,12 @@ class Practice:
         for path, far, hit in self.enemies:
             far += 6 * dt
             x, z = self.along(path, far)
-            if self.strong and any(math.hypot(x - u["x"], z - u["z"]) < self.reach for u in self.units):
-                hit += dt
+            near = self.strong and sum(math.hypot(x - u["x"], z - u["z"]) < self.reach for u in self.units)
+            hit += dt * (near if self.tough else min(near, 1))
             if far >= self.length(path):
                 self.lives = max(0.0, self.lives - 1.5)
                 self.lost_at.append(self.now)
-            elif hit < 0.8:
+            elif hit < (self.tough or 0.8):
                 walking.append([path, far, hit])
         self.enemies = walking
 
@@ -102,6 +103,12 @@ class Practice:
         """Whether a unit stands where it reaches the enemies on that path."""
         points = [self.along(self.paths[i], s) for s in np.arange(0, self.length(self.paths[i]), 1.0)]
         return any(math.hypot(x - u["x"], z - u["z"]) < self.reach for x, z in points for u in self.units)
+
+    def reaches(self, u, i, begin=0.0, end=1.0):
+        """How much of a part of that path the unit reaches, in studs."""
+        long = self.length(self.paths[i])
+        points = [self.along(self.paths[i], s) for s in np.arange(begin * long, end * long, 1.0)]
+        return sum(math.hypot(x - u["x"], z - u["z"]) < self.reach for x, z in points)
 
     def away(self, u):
         """How far that unit is from the nearest path."""
@@ -131,7 +138,7 @@ class Practice:
         if ray[1] >= 0:
             return None
         x, _, z = eye - ray * eye[1] / ray[1]
-        return (float(x), float(z)) if math.hypot(x, z) < WALL else None
+        return (float(x), float(z)) if math.hypot(x, z) < self.WALL else None
 
     def _background(self):
         key = round(self.yaw % 360, 1), self.down, self.back, self.w, self.h
@@ -142,10 +149,10 @@ class Practice:
             with np.errstate(divide="ignore"):
                 down = np.where(ray[1] < 0, -eye[1] / ray[1], np.inf)
             a, b = ray[0] ** 2 + ray[2] ** 2, eye[0] * ray[0] + eye[2] * ray[2]
-            out = (-b + np.sqrt(b * b - a * (eye[0] ** 2 + eye[2] ** 2 - WALL ** 2))) / a
+            out = (-b + np.sqrt(b * b - a * (eye[0] ** 2 + eye[2] ** 2 - self.WALL ** 2))) / a
             far = np.minimum(down, out)
             x, y, z = (eye[i] + far * ray[i] for i in range(3))
-            grey = cv2.remap(self.floor, ((x / WALL + 1) * 511).astype(np.float32), ((z / WALL + 1) * 511).astype(np.float32),
+            grey = cv2.remap(self.floor, ((x / self.WALL + 1) * 511).astype(np.float32), ((z / self.WALL + 1) * 511).astype(np.float32),
                              cv2.INTER_LINEAR)
             wall = cv2.remap(self.wall, ((np.arctan2(x, z) / np.pi + 1) * 1023).astype(np.float32),
                              np.clip(y * 6, 0, 255).astype(np.float32), cv2.INTER_LINEAR)
@@ -153,11 +160,15 @@ class Practice:
             grey = cv2.resize(np.clip(grey, 25, 215).astype(np.uint8), (self.w, self.h), interpolation=cv2.INTER_LINEAR)
             self.seen[key] = np.dstack([grey, (grey * 0.9).astype(np.uint8), (grey * 0.8).astype(np.uint8)])
             if self.drawn:
-                ground = cv2.remap(self.ground, ((x / WALL + 1) * 511).astype(np.float32), ((z / WALL + 1) * 511).astype(np.float32),
+                ground = cv2.remap(self.ground, ((x / self.WALL + 1) * 511).astype(np.float32), ((z / self.WALL + 1) * 511).astype(np.float32),
                                    cv2.INTER_LINEAR)
                 near = cv2.resize((down < out).astype(np.uint8), (self.w, self.h), interpolation=cv2.INTER_NEAREST) > 0
                 self.seen[key][near] = cv2.resize(ground, (self.w, self.h), interpolation=cv2.INTER_LINEAR)[near]
+            self._paint(self.seen[key], x, z, down < out)
         return self.seen[key].copy()
+
+    def _paint(self, img, x, z, floor):
+        """What else is on the ground. x and z are the places in the picture at half its size."""
 
     def _box(self, x, z, tall, wide):
         """The rectangle something that stands there fills in the picture, and how large a stud is there."""
@@ -259,3 +270,53 @@ class Practice:
         hit = [(b[2], u) for u in self.units for b in [self._box(u["x"], u["z"], 5, 2.2)]
                if b and b[0][0] <= x <= b[0][2] and b[0][1] <= y <= b[0][3]]
         self.selected = min(hit, key=lambda h: h[0])[1] if hit else None
+
+
+class Endless(Practice):
+    """The map of Endless in its real size: four more ways in join the long one to the exit, from the left and the right in turns.
+    You stand where the game puts you, and look about there. On the map the exit is at (0, 0), and the long way ends there."""
+    WALL = 140.0
+    YOU = 22.0, 99.0
+    DOORS = (0, 142), (-50, 106), (50, 86.6), (-50, 64.7), (50, 45.4)
+    FLOOR = ((-34, 10, -3.4, 61), (-40, 68.3, -3.4, 102.8), (-18, 109.6, -3.4, 132.6), (3.4, 10.4, 14.4, 41.8), (14, 28.2, 39, 41.8),
+             (9, 10, 39, 18.4), (3.4, 49, 39, 83), (3.4, 90.2, 37.6, 111.2), (3.4, 111, 22.6, 132.6))      # where units can stand
+
+    def __init__(self, yaw=-42.0, later=None, **more):
+        x, z = self.YOU
+        ways = [[(a, b), (0, b), (0, 0)] if a else [(a, b), (0, 0)] for a, b in self.DOORS]
+        super().__init__([[(a - x, z - b) for a, b in way] for way in ways], **more)
+        self.yaw, self.later, self.waves, self.seen = yaw, later, None, {}  # when the first wave comes, the game may turn the camera
+
+    def _step(self, dt):
+        super()._step(dt)
+        if self.wave and self.later is not None:
+            self.yaw, self.later = self.later, None
+
+    def on_map(self, x, z):
+        return x + self.YOU[0], self.YOU[1] - z
+
+    def _paint(self, img, x, z, floor):
+        a, b = self.on_map(x, z)
+        far = np.where((b > 0) & (b < 142), abs(a), 99)
+        for way, at_ in self.DOORS[1:]:
+            far = np.minimum(far, np.where((a * way > 0) & (abs(a) < 50), abs(b - at_), 99))
+        rng = np.random.default_rng(4)
+        colour = np.zeros((*x.shape, 3), np.float32) + (66, 46, 36) + rng.normal(0, 4, x.shape)[..., None]
+        path = far < 3.1
+        colour[path] = (62, 13, 16)
+        dots = path & (rng.random(x.shape) < 0.05)
+        colour[dots] = rng.integers(40, 230, (int(dots.sum()), 3))
+        colour[(far >= 3.1) & (far < 3.45)] = 235
+        near = cv2.resize(floor.astype(np.uint8), img.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+        img[near] = cv2.resize(np.clip(colour, 0, 255).astype(np.uint8), img.shape[1::-1], interpolation=cv2.INTER_LINEAR)[near]
+
+    def free(self, spot):
+        if spot is None or not any(x0 < a < x1 and y0 < b < y1 for a, b in [self.on_map(*spot)] for x0, y0, x1, y1 in self.FLOOR):
+            return False
+        return (all(math.hypot(spot[0] - u["x"], spot[1] - u["z"]) > 2.4 for u in self.units)
+                and all(math.dist(spot, (x, z)) >= large for x, z, large in self.blocked))
+
+    def to_the_exit(self, u):
+        """(how far that unit is from the last stretch, where all of them come by, how far it is from the exit)."""
+        a, b = self.on_map(u["x"], u["z"])
+        return math.hypot(a, b - min(45.4, max(0, b))), math.hypot(a, b)

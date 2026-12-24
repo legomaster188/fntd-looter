@@ -1,0 +1,169 @@
+"""The map of Endless: finding where the camera stands on it, and what it does with that."""
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+from looter import endless  # noqa: E402
+from practice import Endless, Practice, at  # noqa: E402
+from test_sides import go_on, play, turned  # noqa: E402
+
+SMALL, HIS = (801, 599), (958, 599)
+SIZES = pytest.mark.parametrize("size", [SMALL, HIS, (1280, 720), (1920, 1009)], ids=["small", "half a screen", "medium", "large"])
+SLOTS = {"endless_slots": ["1", "2"]}
+
+
+def off(view, world):
+    """How far off the places on the map that are to be seen would be in the picture, as fractions of it, with that view."""
+    out = []
+    for x, z in ((0, 0), (6, 20), (0, 45.4), (30, 45.4), (0, 64.7), (0, 86.6), (30, 86.6), (0, 106.1), (-30, 106.1)):
+        real = world.to_screen(x - world.YOU[0], 0, world.YOU[1] - z)
+        if real and 0 < real[0] < world.w and 0 < real[1] < world.h:
+            a, b, _ = view.on_screen(x, z, (world.h, world.w))
+            out.append(max(abs(a - real[0] / world.w), abs(b - real[1] / world.h)))
+    assert len(out) >= 4
+    return float(max(out))
+
+
+# ---- finding it
+@SIZES
+@pytest.mark.parametrize("yaw, down, back", [(-63, 22, 17), (-42, 27, 19), (-38, 24, 14), (-56, 18, 14), (10, 22, 16)])
+def test_finds_where_the_camera_stands(size, yaw, down, back):
+    world = Endless(yaw, size=size, down=down, back=back)
+    view = endless.find(world.frame())
+    assert view and view.fits > 0.85 and off(view, world) < 0.012, (view, view and off(view, world))
+
+
+def test_finds_it_with_enemies_and_units_in_front():
+    world = Endless(-50)
+    world.units = [{"x": x, "z": z, "slot": "1", "level": 1} for x, z in ((-27, 60), (-15, 62), (-26, 40), (-10, 20), (-32, 12), (8, 14))]
+    world.advance(30)
+    view = endless.find(world.frame())
+    assert view and off(view, world) < 0.02, (view, view and off(view, world))
+
+
+@pytest.mark.parametrize("name", ["a", "b", "c"])
+def test_finds_it_in_the_real_game(name):
+    """Pictures of the real floor, without anybody on it."""
+    img = cv2.imread(str(ROOT / "tests" / "path" / f"endless_{name}.png"))
+    view = endless.find(img)
+    assert view and view.fits > 0.85, view
+    x, y, _ = view.on_screen(0, 0, img.shape)
+    door = {"a": (0.91, 0.312), "b": (0.71, 0.233), "c": (0.82, 0.337)}[name]             # the exit
+    assert np.hypot(x - door[0], y - door[1]) < 0.02, (x, y)
+
+
+def test_does_not_find_it_on_another_map():
+    assert endless.find(Practice([[at(-45, 45), at(-15, 20), at(40, 24)]]).frame()) is None
+    assert endless.find(Practice([[at(-45, 45), at(-15, 20), at(40, 24)]], drawn=(200, 40, 60)).frame()) is None
+
+
+def test_keeps_it_while_nothing_changes_and_notices_when_it_does():
+    world = Endless(-42)
+    view = endless.find(world.frame())
+    world.advance(20)
+    assert endless.find(world.frame(), view) is view
+    world.yaw = -58
+    other = endless.find(world.frame(), view)
+    assert other is not view and off(other, world) < 0.02
+
+
+def test_the_best_places_are_on_the_last_stretch():
+    """Five ways lead there, and it is the same one from there on."""
+    x, z, worth = endless.places()
+    best = worth >= 0.9
+    assert best.sum() >= 12 and z[best].max() < 48 and abs(x[best]).max() < 12
+    assert worth[z > 110].max() < 0.5
+
+
+# ---- playing on it
+def ends(world):
+    """How far each unit is from the stretch where all enemies come by, in the order they were placed."""
+    return [round(world.to_the_exit(u)[0], 1) for u in world.units]
+
+
+@SIZES
+@pytest.mark.parametrize("yaw", [-63, -42])
+def test_units_stand_where_all_enemies_come_by(monkeypatch, size, yaw):
+    world = play(monkeypatch, Endless(yaw, money=600, income=60, size=size, caps=(8, 4)), 60, **SLOTS)
+    assert len(world.units) >= 6 and max(ends(world)[:6]) < 10, (ends(world), world.said)
+    assert world.lives > 95, (world.lives, world.said)
+
+
+def test_the_first_unit_is_down_before_the_first_enemies(monkeypatch):
+    world = play(monkeypatch, Endless(-42, money=600), 8, **SLOTS)
+    assert world.units, world.said
+
+
+@pytest.mark.parametrize("yaw, income", [(-42, 60), (-63, 60), (-56, 900)], ids=["in the middle", "at the edge", "no room left"])
+def test_the_camera_stands_still(monkeypatch, yaw, income):
+    """However much health the base loses, and also when no unit finds room any more."""
+    world = play(monkeypatch, Endless(yaw, money=600, income=income, strong=False, size=HIS, caps=(30, 30)), 150, **SLOTS)
+    assert world.lives < 50 and not turned(world), (turned(world), world.said)
+    assert len(world.units) >= (7 if income < 100 else 20), (len(world.units), world.said)
+
+
+def test_turns_when_it_has_most_of_it_beside_the_picture(monkeypatch):
+    """In a narrow window. Once is enough, and then the first unit goes down."""
+    world = play(monkeypatch, Endless(-72, money=600, size=SMALL), 12, **SLOTS)
+    assert turned(world) == ["RIGHT"] and world.units and max(ends(world)) < 10, (turned(world), ends(world), world.said)
+
+
+def test_waits_until_the_view_stands_still(monkeypatch):
+    """At the beginning the game moves the camera."""
+    world = play(monkeypatch, Endless(36, money=600), 0, **SLOTS)
+    for yaw in range(30, -48, -4):
+        world.yaw = yaw
+        go_on(world, 0.1)
+        assert not world.units and not turned(world), (yaw, world.said)
+    go_on(world, 5)
+    assert world.units and max(ends(world)) < 10, (ends(world), world.said)
+
+
+def test_does_nothing_while_the_map_is_not_to_be_seen(monkeypatch):
+    """A flash, or a page in front of it. It knows the map, so it doesn't look for another way at once."""
+    world = play(monkeypatch, Endless(-42, money=5000, caps=(8, 4)), 6, **SLOTS)
+    real, before = world.frame, len(world.hands.events)
+    world.frame = lambda: np.full((720, 1280, 3), 235, np.uint8)
+    go_on(world, 6)
+    assert before and len(world.hands.events) == before
+    world.frame = real
+    go_on(world, 6)
+    assert len(world.hands.events) > before
+
+
+def test_takes_nearer_places_when_nothing_can_be_placed_that_far_away(monkeypatch):
+    """It has to find a place in time, and without turning the camera."""
+    world = play(monkeypatch, Endless(-42, money=900, income=40, blocked=[(-22, 79, 55)]), 25, **SLOTS)
+    assert len(world.units) >= 3 and not turned(world), (len(world.units), turned(world), world.said)
+
+
+def test_sells_all_units_at_the_end(monkeypatch):
+    world = Endless(-63, money=900, income=120, caps=(8, 4), size=HIS)
+    world.waves = None
+    play(monkeypatch, world, 60, endless_end=0, **SLOTS)
+    assert len(world.units) >= 6
+    world.bot.cfg["endless_end"] = 1
+    go_on(world, 60, until=lambda: not world.units)
+    assert world.units == [], (len(world.units), world.said[-5:])
+
+
+def test_finds_its_units_again_when_the_view_changes(monkeypatch):
+    """The game turns the camera when the first wave comes, and you can do so any time."""
+    world = Endless(-20, later=-48, money=700, income=150, caps=(4, 2))
+    play(monkeypatch, world, 30, **SLOTS)
+    before = sum(u["level"] for u in world.units)
+    world.yaw += 22
+    go_on(world, 60)
+    after = sum(u["level"] for u in world.units)
+    assert len(world.units) == 6 and after > before + 6 and after >= 20, (before, after, world.said)
+
+
+def test_plays_on_when_the_map_is_not_to_be_seen(monkeypatch):
+    """You have turned the camera to the other side."""
+    world = play(monkeypatch, Endless(150, money=600, income=40), 60, **SLOTS)
+    assert len(world.units) >= 3, world.said

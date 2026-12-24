@@ -101,6 +101,44 @@ def test_looks_only_ahead_while_the_base_loses_nothing(monkeypatch):
     assert world.lives == 100 and turned(world) == []
 
 
+PARTY = [at(-12, 62), at(28, 56), at(33, 34), at(-20, 20), at(-62, 26)]          # to the right, back past you and out on the left
+
+
+@pytest.mark.parametrize("look", [0.2, 1.0], ids=["one window", "four windows"])
+def test_units_go_where_the_enemies_have_yet_to_come_by(monkeypatch, look):
+    """At first it knows no more of the path than the entrance, and those who are past that are through if all units stand there."""
+    world = play(monkeypatch, Practice([PARTY], money=900, income=20, tough=9), 0)
+    go_on(world, 45, look=look)
+    assert len(world.units) >= 4 and sum(world.reaches(u, 0, 0.5) >= 12 for u in world.units) >= 2, (world.units, world.said)
+    assert world.lives >= 97 and not turned(world), (world.lives, world.said)
+
+
+@pytest.mark.parametrize("look", [0.2, 1.0], ids=["one window", "four windows"])
+def test_does_not_look_round_for_those_it_sees_getting_through(monkeypatch, look):
+    """More units help against them, and turning the camera takes the time for that. Two testers lost nights that way."""
+    world = play(monkeypatch, Practice([PARTY], money=900, income=20, strong=False, caps=(20, 20)), 0)
+    go_on(world, 80, look=look)
+    assert world.lives < 70 and len(turned(world)) <= camera.SIDES, (turned(world), world.said)
+
+
+def test_does_not_look_round_again_when_nobody_came_from_there_before(monkeypatch):
+    """It plays the same night over and over."""
+    def loses(world, last=None):
+        play(monkeypatch, world, 0)
+        world.bot.last = last
+        for _ in range(10):                            # the base loses health, and nobody can be seen who did that
+            go_on(world, 5)
+            world.lives -= 3
+        return world
+    first = loses(Practice([FRONT], money=900, income=40))
+    assert len(turned(first)) >= camera.SIDES - 1 and "saw nobody there" in str(first.said)
+    again = loses(Practice([FRONT], money=900, income=40), first.bot.match)
+    assert not turned(again), again.said
+    first.bot.match.night = {"game": 1, "night": 5, "level": "Easy"}                     # there it can be different
+    other = loses(Practice([FRONT], money=900, income=40), first.bot.match)
+    assert turned(other)
+
+
 def test_a_single_enemy_that_got_through_is_no_reason_to_look_round(monkeypatch):
     """The first ones may have walked past before the first unit stood there."""
     world = Practice([FRONT], money=900, income=40)
