@@ -84,8 +84,8 @@ AIMS = (0, -28, -48)                    # where to click a unit: its spot, then 
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
 MISSED_COOL_MAX_S = 300.0
 YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks on YES. After a night it counts for 10 s only
-SPEED_COOL_S = 5.0
-SPEED_TRIES = 3                         # clicks on the speed button that do nothing, before it leaves it alone for this match
+SPEED_COOL_S = 5.0                      # after a click on the speed button that did nothing, then twice as long each time
+SPEED_TRIES, SPEED_AGAIN = 6, 2         # so many of them, before it leaves it alone for this match, and in the next one
 NO_SPEED = "1.5x speed isn't unlocked on this account: that takes a won night and joining the game's group on Roblox"
 NO_NIGHT = "the clicks you picked your last night with don't pick one here"
 OPEN_COOL_S = 30.0                      # between tries to open a minimized window
@@ -95,7 +95,10 @@ BARE_S = 2.0                            # a match without waves, money and cards
 LOOKS = 3                               # at the cards of the units, a second apart, before a slot counts as empty
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
+QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
+SOLD_S = 1.0                            # how long the card of a sold unit may take to close
 SELL_TRIES = 3                          # on one unit that won't sell: it isn't yours
+SEARCH_S, SEARCH_MAX_S = 60.0, 480.0    # until it looks for units that weren't sold again, then twice as long each time
 STUCK_S = 180.0
 LATER_S = 300.0                         # before it tries again what didn't work: picking the chosen night, reconnecting, closing a pop-up
 RECONNECTS = 3                          # times it presses Reconnect in a row, before it only does so every LATER_S
@@ -215,6 +218,12 @@ class Match:
     wave: int = None           # None until it could be read
     total: int = None          # waves this night has; None on Endless
     to_sell: list = None       # where to click to end an Endless run, once it is time
+    sold: int = 0              # units, in this run
+    searches: int = 0          # how often it has looked for all of them,
+    had: int = 0               # how many were sold before the last time,
+    sell_at: float = 0.0       # and when it does so again,
+    pause: float = 0.0         # that long after the last time
+    others: list = field(default_factory=list)             # where the Sell buttons are that do nothing
     tries: int = 0
     blind: float = None        # since when its money can't be read
     aside: float = 0.0         # how far it has turned because of that,
@@ -378,7 +387,7 @@ class Bot:
             if wave or self.played is None or self.match is not None and self.match.wave is None:
                 self.played = img                      # not the black ones after it, on which only the speed button is left
             if hits["speed"][0] == "1.5x" and self.speed_left < SPEED_TRIES:
-                self.speed_left = SPEED_TRIES
+                self.speed_left, self.speed_at = SPEED_TRIES, 0.0
                 self.log(self.name, "speed set to 1.5x")
             self._see_wave(img, wave)
             if self.match is not None:
@@ -569,7 +578,8 @@ class Bot:
         self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img)), True
         if last is not None:
             self.match.known = [last.facing + s * camera.SIDE for s, side in last.sides.items() if s and side.walked]
-        self.speed_left = self.speed_left or 1
+        self.speed_left = max(self.speed_left, SPEED_AGAIN)
+        self.speed_at = min(self.speed_at, time.monotonic() + SPEED_COOL_S)        # it may just have clicked there
         self.log(self.name, "match started, window %d x %d" % img.shape[1::-1])
 
     # ------------------------------------------------------------ deciding (still no input)
@@ -619,7 +629,7 @@ class Bot:
             self.say_once("speed", NO_SPEED)
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
-        if self._time_to_sell():
+        if self._time_to_sell(now):
             return self._sell if m.to_sell else None
         money = self.money.read(self.frame)
         m.blind = m.blind or now if money is None and self.counter else None       # without waves there is no money to see either
@@ -810,14 +820,16 @@ class Bot:
         self._moved(change, self.match.at)
         side.astray = False
 
-    def _time_to_sell(self):
-        """True once an Endless run has reached the wave you end it at. From then on nothing is placed any more."""
+    def _time_to_sell(self, now):
+        """True once an Endless run has reached the wave you end it at. From then on nothing is placed any more. While the run
+        goes on, it looks for units that are left again and again, but less and less often."""
         m, at = self.match, self.cfg.get("endless_end", 0)
         if not at or not m.endless or m.wave < at:
             return False
         if m.to_sell is None:
-            m.to_sell = self._sell_points()
             self.log(self.name, f"Endless wave {m.wave}: selling every unit, so the run ends and a new one can start")
+        if not m.to_sell and now >= m.sell_at:
+            m.to_sell = self._sell_points()
         return True
 
     # ------------------------------------------------------------ doing (window in front)
@@ -992,48 +1004,84 @@ class Bot:
 
     # ---- the end of an Endless run
     def _sell_points(self):
-        """What to click to find every unit, side by side: the ones placed there first, and how much higher than their spot.
-        Then all over the floor for those put down by hand."""
+        """What to click to find every unit: (side, unit, how much higher than its spot, how long to wait for its card). First the
+        ones placed there, side by side and twice over. Then the floor for those put down by hand: all over it the first time,
+        and after that on one side at a time, with half as many places."""
         m = self.match
         sides = [m.at] + [s for s in m.sides if s != m.at and any(u.side == s for u in m.units)]
-        points = [(s, u, AIMS[(u.aim + i) % len(AIMS)] / REF_H) for s in sides for i in range(len(AIMS)) for u in m.units
-                  if u.side == s]
-        floor = [p for di, dj in ((0.5, 0.5), (0.0, 0.0), (0.5, 0.0), (0.0, 0.5)) for p in _grid(di, dj)]
-        floor.sort(key=lambda p: (self._by_the_chat(p), p[1] > LOW))
-        return points + [(s, Unit(*p, ""), 0) for s in sides[::-1] for p in floor]
+        points = [(s, u, AIMS[(u.aim + i) % len(AIMS)] / REF_H, CARD_S) for _ in range(2) for s in sides for i in range(len(AIMS))
+                  for u in m.units if u.side == s]
+        shifts = ((0.5, 0.5), (0.0, 0.0), (0.5, 0.0), (0.0, 0.5))
+        if m.searches:
+            sides, shifts = [m.at if m.stuck else (m.searches - 1) % camera.SIDES], shifts[m.searches % 2 * 2:][:2]
+        for s in sides[::-1]:
+            known, path = [u for u in m.units if u.side == s], m.sides[s].trail if s in m.sides else ()
+            near = lambda p: min((math.hypot(p[0] - u.fx, p[1] - u.fy) for u in known), default=0)
+            places = [p for shift in shifts for p in _grid(*shift) if self._piece(p) not in path]
+            points += [(s, Unit(*p, ""), 0, QUICK_S) for p in sorted(places, key=lambda p: (self._by_the_chat(p), near(p), p[1] > LOW))]
+        return points
+
+    def _piece(self, p):
+        """Which piece of the floor that place is on. No unit can stand where enemies walk."""
+        right, ahead = camera.ground(*p, self.frame.shape)
+        return round(float(right) / CELL), round(float(ahead) / CELL)
 
     def _sell(self, hands, now):
-        """Clicks the next place and, if a unit's card opens, the Sell button on it."""
-        m = self.match
+        """Clicks one place after the other for a moment, and wherever a unit's card opens, the Sell button on it."""
+        m, began, quick = self.match, time.monotonic(), []
         h, w = self.frame.shape[:2]
-        side, u, higher = m.to_sell[0]
-        if side != m.at and not m.stuck:
-            return self._face(hands, side)
-        if side != m.at or not _in_reach(u):
-            m.to_sell.pop(0)
-            return
-        self._click(hands, int(u.fx * w), int((u.fy + higher) * h))
-        (card, _), sold = self._card(True), False
-        button = card and card.sell
-        if button:
-            self._click(hands, *button)
-            sold = self._card(False)[0] is None
-            if sold:
-                self.stats["sold"] += 1
-            else:
-                hands.key("Q")
-        m.tries = m.tries + 1 if button and not sold else 0
-        if not button or m.tries >= SELL_TRIES:        # after a sale the same place again: units stand behind each other
-            m.to_sell.pop(0)
-            m.tries = 0
+        while m.to_sell and time.monotonic() - began < HURRY_S:
+            side, u, higher, seconds = m.to_sell[0]
+            if side != m.at and not m.stuck:
+                m.others = []
+                return self._face(hands, side)
+            if side != m.at or not _in_reach(u):
+                m.to_sell.pop(0)
+                continue
+            self._click(hands, int(u.fx * w), int((u.fy + higher) * h))
+            last = len(m.to_sell) == 1 or time.monotonic() - began >= HURRY_S - QUICK_S
+            card = self._card(True, CARD_S if last else seconds)[0]
+            if card is None:
+                quick = [*quick, m.to_sell.pop(0)][-3:]
+                continue
+            if seconds < CARD_S:                       # it may have opened late, and belong to one of the places before
+                m.to_sell[:1] = [(*point[:3], CARD_S) for point in (*quick, m.to_sell[0])]
+            quick = []
+            self._sell_it(hands, card)
         if not m.to_sell:
-            self.log(self.name, f"sold {self.stats['sold']} units so far. If the run goes on, units of other players hold it")
+            found, m.others = m.sold - m.had, []
+            m.pause = SEARCH_S if found or not m.pause else min(SEARCH_MAX_S, 2 * m.pause)
+            m.searches, m.had, m.sell_at = m.searches + 1, m.sold, now + m.pause
+            if found or m.searches == 1:
+                self.log(self.name, f"sold {m.sold} units in this run. If it goes on, units of other players hold it, "
+                                    "and it looks again later")
         self.next_at = now + 0.2
 
-    def _card(self, wanted):
+    def _sell_it(self, hands, card):
+        """Sells the unit whose card is open. The place it clicked for that is the next one again, because units stand behind
+        each other, unless the unit there belongs to somebody else."""
+        m, (_, u, _, _) = self.match, self.match.to_sell[0]
+        theirs = card.sell is None or any(math.dist(card.sell, at) < 4 for at in m.others)
+        if not theirs:
+            self._click(hands, *card.sell)
+            if self._card(False, SOLD_S)[0] is None:
+                m.sold, m.tries, self.stats["sold"] = m.sold + 1, 0, self.stats["sold"] + 1
+                if u in m.units:                       # no need to look for that one any more
+                    m.units = [other for other in m.units if other is not u]
+                    m.to_sell[1:] = [point for point in m.to_sell[1:] if point[1] is not u]
+                return
+            m.tries += 1
+        hands.key("Q")
+        if theirs or m.tries >= SELL_TRIES:
+            if card.sell and not theirs:
+                m.others.append(card.sell)
+            m.to_sell.pop(0)
+            m.tries = 0
+
+    def _card(self, wanted, seconds=CARD_S):
         """Waits a moment for a unit's card to open (or to close). The card or None, and the last picture."""
-        for _ in range(5):
-            time.sleep(CARD_S / 5)
+        for _ in range(max(1, round(seconds / 0.1))):
+            time.sleep(0.1)
             img = system.grab(self.win)
             card = unit_card(img) if img is not None else None
             if (card is not None) == wanted:
@@ -1043,10 +1091,15 @@ class Bot:
 
     # ---- the match
     def _speed_up(self, hands, now):
-        self._click(hands, *self.hits["speed"][1].center)
-        self.speed_left -= 1
-        self.speed_at = now + SPEED_COOL_S
+        """One click counts for everybody in the match, so it looks once more: another window may have been faster."""
         self.next_at = now + 0.5
+        img = system.grab(self.win)
+        screen, hits = classify(img, self.T) if img is not None else (None, {})
+        if screen != "match" or hits["speed"][0] != "1x":
+            return
+        self._click(hands, *hits["speed"][1].center)
+        self.speed_left -= 1
+        self.speed_at = now + SPEED_COOL_S * 2 ** (SPEED_TRIES - 1 - self.speed_left)
 
     def _slot(self, key):
         m = self.match

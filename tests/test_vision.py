@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import camera, vision  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
-                           preview_verdict, ui_scale, unit_card, white_text)
+                           preview_verdict, ui_scale, unit_card)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. On the maps of Christmas there are a fir tree
@@ -231,6 +231,23 @@ def test_wave_counter(path, width):
     assert waves.read(img) == _counter(WAVES[path.stem.split("_")[1]])
 
 
+@pytest.mark.parametrize("size", [(1280, 720), (958, 599), (801, 599), (958, 539), (640, 480), (1920, 1080)], ids=lambda s: "%dx%d" % s)
+@pytest.mark.parametrize("behind", ["nothing", "lamps", "tiles"])
+def test_reads_every_wave_whatever_is_behind_it(size, behind):
+    """Lamps and tiles are as white as the letters, and show between them."""
+    rng, read = np.random.default_rng(3), []
+    for wave in (1, 4, 67, *range(20, 200, 14), 150):
+        img = np.full((720, 1280, 3), (58, 46, 40), np.uint8)
+        for _ in range(4 if behind == "lamps" else 0):
+            (x, y), wide = rng.integers((540, 62), (740, 108)).tolist(), int(rng.integers(3, 15))
+            cv2.line(img, (x, y), (x + int(rng.integers(20, 90)), y + int(rng.integers(-12, 12))), (255, 255, 255), wide)
+        for i in range(90 if behind == "tiles" else 0):
+            x, y, a = 480 + i % 30 * 11, 66 + i // 30 * 11, 11
+            img[y:y + a, x:x + a] = 235 if (i % 30 + i // 30) % 2 else 40
+        read.append((wave, waves.read(shapes.match(shapes.counter(img, f"{wave}/∞"), *size, (slice(72, 105), slice(530, 750))))))
+    assert [got for got in read if got[1] != (got[0], None)] == []
+
+
 def test_wave_counter_on_a_night():
     assert waves.read(cv2.imread(str(SCREENS / "match_night_15x.jpg"))) == (4, 15)
     assert waves.read(cv2.imread(str(SCREENS / "match_night_1x.jpg"))) == (0, 15)
@@ -253,6 +270,23 @@ def test_reads_an_open_unit_card(path):
         assert got is None
     else:
         assert abs(got.sell[0] - want[0]) <= 3 and abs(got.sell[1] - want[1]) <= 2 and got.most and got.price == 0
+
+
+@pytest.mark.parametrize("x, y", [(549, 144), (396, 148), (676, 134), (172, 190)])
+def test_reads_a_unit_card_beside_something_in_its_colours(x, y):
+    """There are green and red lines on that wall, and they end right at the card."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_e10b9e.png"))
+    img[y:y + 42, x:x + 80] = cv2.imread(str(ROOT / "tests" / "frames" / "match_17609d4.png"))[174:216, 850:930]
+    got = unit_card(img)
+    assert abs(got.sell[0] - x - 61) <= 3 and abs(got.sell[1] - y - 31) <= 2 and got.most
+
+
+@pytest.mark.parametrize("size", [0.832, 0.75, 0.667])
+@pytest.mark.parametrize("name", CARDS)
+def test_reads_an_open_unit_card_in_a_small_window(name, size):
+    img, (x, y) = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png")), CARDS[name]
+    got = unit_card(cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_AREA))
+    assert abs(got.sell[0] / size - x) <= 4 and abs(got.sell[1] / size - y) <= 3 and got.most
 
 
 @pytest.mark.parametrize("path", sorted(SCREENS.glob("*.jpg")), ids=lambda p: p.stem)
@@ -432,7 +466,7 @@ def test_reads_the_wave_and_the_money_in_front_of_snow(path):
     for w, h in (frame.shape[1::-1], *others):
         img = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA if w < 1280 else cv2.INTER_LINEAR)
         wave, money = waves.read(img), reader.read(img)
-        text = cv2.bitwise_or(white_text(img), green_text(img))
+        text = cv2.bitwise_or(cv2.inRange(img, (201,) * 3, (255,) * 3) // 255, green_text(img))
         dark = cv2.dilate(text, np.ones((3, 3), np.uint8), iterations=-(-h // 240)) == 0
         dark[int(0.148 * h):int(0.205 * h), int(0.28 * w):int(0.72 * w)] = False
         img[dark] = 250

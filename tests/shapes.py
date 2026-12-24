@@ -1,6 +1,9 @@
 """The game's screens in windows of other shapes. There are only pictures of 1280x720 windows, so these are put together
 again the way Roblox lays them out: boxes stretch with the window, a text keeps its proportions and is as big as its box
 allows, outlines are 3 pixels thick at any size. The places of the YES button are known from windows of five sizes."""
+import functools
+import json
+import math
 from pathlib import Path
 
 import cv2
@@ -134,6 +137,34 @@ def match(img, w, h, counter, money=None):
             ys, xs = place
             _text(out, img, (xs.start, ys.start, xs.stop, ys.stop), size)
     return out
+
+
+def _places(text):
+    """Where the letters of a wave counter are in a 1280x720 window, with their black edge: (letter, x) for each."""
+    left = math.ceil(W / 2 - len(text) * 18.55 / 2) - 3
+    return [(c, left + round(i * 18.55)) for i, c in enumerate(text) if c != " "]
+
+
+@functools.cache
+def _letters():
+    """{letter: (what it looks like, where it and its edge are)}, from the saved frames."""
+    frames, out = SCREENS.parent / "frames", {}
+    for name, answer in json.loads((frames / "waves.json").read_text(encoding="utf-8")).items():
+        img = cv2.imread(str(frames / f"match_{name}.png"))
+        for c, x in _places("Wave " + answer) if img.shape[1] == W else ():
+            part = img[75:102, x:x + 24]
+            _, parts, stats, _ = cv2.connectedComponentsWithStats(cv2.inRange(part, (150,) * 3, (255,) * 3), connectivity=8)
+            own = (parts == 1 + stats[1:, 4].argmax()).astype(np.uint8)
+            out[c] = part, cv2.dilate(own, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))) > 0
+    return out
+
+
+def counter(img, waves):
+    """Writes a wave counter, like "167/∞", on a 1280x720 picture."""
+    for c, x in _places("Wave " + waves):
+        letter, where = _letters()[c]
+        img[75:102, x:x + 24][where] = letter[where]
+    return img
 
 
 def error(img, number=278, size=1.0):

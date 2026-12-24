@@ -752,5 +752,20 @@ def test_gives_the_mouse_back_when_the_rest_belong_to_others(monkeypatch, once):
         t += 1
         assert t < 500
     assert world.units == [] and len(world.theirs) == 1
-    assert any("other players" in line for line in said)
-    assert not turn(bot, hands, t + 60.0)
+    assert any("sold 1 units in this run" in line and "other players" in line for line in said)
+    assert not turn(bot, hands, t + 50.0)
+
+
+def test_looks_again_later_for_units_that_are_left(monkeypatch, once):
+    """One was put down by hand after it had gone over all of them. It looks less and less often."""
+    world = EndlessWorld(UNITS[:1], theirs=[(700, 300)])
+    bot, hands, _ = _endless(monkeypatch, once, world, UNITS[:1])
+    bot.match.stuck = True                              # there is only this one side
+    busy, late = [], (900, 380)
+    for t in range(1500):
+        if t == 400:
+            world.units.append(late)
+        if turn(bot, hands, float(t)):
+            busy.append(t)
+    assert world.units == [] and bot.match.sold == bot.stats["sold"] == 2 and bot.match.searches <= 9
+    assert len(busy) < 400, len(busy)

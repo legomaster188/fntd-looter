@@ -824,13 +824,30 @@ def test_gives_up_on_a_speed_that_is_not_unlocked(desk):
     runner = _runner(slots=[])
     runner.refresh(), runner.toggle()
     _play(desk, runner, 60)
+    assert 3 <= _speed_clicks(game) < B.SPEED_TRIES     # not all of them at the beginning
+    _play(desk, runner, 400)
     assert _speed_clicks(game) == B.SPEED_TRIES
     assert [text for _, text in runner.said if "1.5x" in text] == [B.NO_SPEED]
     game.image = _shot("end_lost_1")
     _play(desk, runner, 5)
     before, game.image = _speed_clicks(game), _shot("match_night_1x")
-    _play(desk, runner, 60)                             # the next match: maybe it is unlocked by now
-    assert _speed_clicks(game) == before + 1
+    _play(desk, runner, 400)                            # the next match: maybe it is unlocked by now
+    assert _speed_clicks(game) == before + B.SPEED_AGAIN
+
+
+def test_presses_the_speed_again_when_a_click_did_nothing(desk):
+    """The first ones get lost here, and later it falls back to 1x."""
+    game = desk.open(1, Idle("match_night_1x"))
+    runner = _runner(slots=[])
+    runner.refresh(), runner.toggle()
+    for clicks in (4, 5):
+        while _speed_clicks(game) < clicks:
+            _play(desk, runner, 1)
+            assert desk.clock.now < 1200
+        game.image = _shot("match_night_15x")
+        _play(desk, runner, 30)
+        assert _speed_clicks(game) == clicks            # it is on, so that is left alone
+        game.image = _shot("match_night_1x")
 
 
 def test_does_not_press_the_speed_before_the_night_has_started(desk):
