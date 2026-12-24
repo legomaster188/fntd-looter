@@ -14,16 +14,16 @@ from .camera import HALF_HIGH, HEAD
 from .endless import GOOD, REACH, View
 
 HIGH = 360                              # pictures are looked at so high
-WIDE, CLOSE = 1.5, 0.8                  # studs from the edge of the path to the places it compares on both sides of it: at first, and
-#                                         when it knows about where the edge is
+WIDE, CLOSE, CLOSER = 1.5, 0.8, 0.5     # studs from the edge of the path to the places it compares on both sides of it: at first, when
+#                                         it knows about where the edge is, and to find that out exactly
 EVERY, MANY = 1.0, 360                  # those are so many studs apart, and so many of them are enough
 FAR = 75.0                              # edges further away than that don't count
 DOWN, BACK, HEADS = (17.5, 30.5), (12.0, 20.5), (4.0, 5.8)     # how the camera can stand: degrees, and studs from and up to your head
 MOVED = 2.5                             # you can be so far beside the place where you begin
 LITTLE = 0.15                           # with so much of all edges in sight half of what they say counts
-SURE, CLEARLY = 0.45, 1.3               # it is that map if so much of its edges is where it should be, and so many times more than on
-#                                         any other. On 104 pictures of 4 maps it was 0.5 to 0.8 for nearly all, and never over 0.38
-#                                         for one of the other three
+SURE, SURER, CLEARLY = 0.45, 0.5, 1.3   # it is that map if so much of its edges is where it should be, or so much if nobody knows which
+#                                         night it is, and so many times more than on any other map. On 139 pictures that was so for the
+#                                         right one of nine on 130, and never for a wrong one
 KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if it is so much of what it was before. Else it has turned if
 #                                         another direction is that good, and so many times better than this one
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
@@ -207,20 +207,21 @@ def _exactly(seen, one, tilt, best):
     for k in range(6):
         more = np.repeat(best, 24, axis=0) + chance.normal(size=(24 * len(best), 5)) * step * 0.62 ** k
         every = np.vstack([best, np.clip(more, low, high)])
-        much = one.fits(seen, WIDE if k < 2 else CLOSE, stand(*every.T))
-        order = np.argsort(-much)
-        best = every[order[:12 if k < 2 else 6]]
-    return float(much[order[0]]), Stands(*map(float, stand(*best[0])), float(much[order[0]]), float(best[0][2] * np.cos(best[0][1])))
+        much = one.fits(seen, WIDE if k < 2 else CLOSE if k < 4 else CLOSER, stand(*every.T))
+        best = every[np.argsort(-much)[:12 if k < 2 else 6]]
+    view = stand(*best[0])
+    fits = float(one.fits(seen, CLOSE, view[None])[0])
+    return fits, Stands(*map(float, view), fits, float(best[0][2] * np.cos(best[0][1])))
 
 
-def find(img, maps, tilt=None):
+def find(img, maps, tilt=None, sure=SURE):
     """(which of these maps the picture shows, how the camera stands on it), or None. tilt: how far down the camera looks, in degrees,
-    if that is known."""
+    if that is known. sure: how well it has to fit."""
     if not maps:
         return None
     seen = Seen(img)
     rough = sorted(((*_roughly(seen, one, tilt), one) for one in maps), key=lambda it: -it[0][0])
     found = sorted(((*_exactly(seen, one, tilt, best), one) for _, best, one in rough[:2]), key=lambda it: -it[0])
-    if found[0][0] < SURE or len(found) > 1 and found[0][0] < CLEARLY * found[1][0]:
+    if found[0][0] < sure or len(found) > 1 and found[0][0] < CLEARLY * found[1][0]:
         return None
     return found[0][2], found[0][1]

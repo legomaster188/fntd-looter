@@ -1,5 +1,6 @@
 """Screen classification on real frames, and the match logic against a fake window and fake hands."""
 import ast
+import math
 import sys
 import time
 from dataclasses import replace
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import shapes  # noqa: E402
-from looter import bot as B, inputs  # noqa: E402
+from looter import bot as B, camera, inputs  # noqa: E402
 from looter.vision import Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
@@ -703,6 +704,32 @@ def test_a_card_that_says_max_by_mistake_does_not_stop_the_upgrades(monkeypatch)
     assert world.levels == [4, 4] and _e(hands) == 6 and all(u.maxed for u in bot.match.units)
 
 
+def test_goes_by_the_cards_again_in_the_next_match(thinks):
+    """Money that went away for another reason is enough to think that a card was wrong. After that it didn't believe any of them until
+    the app was started anew."""
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    shapes.owned(img, "TestFox_12", "MAX")
+    assert thinks._read_card(img).most
+    thinks.misread = True
+    assert not thinks._read_card(img).most
+    thinks._start(img)
+    assert thinks._read_card(img).most
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (1366, 705), (816, 638), (958, 599), (960, 1017), (3440, 1369)], ids=str)
+def test_no_click_on_a_unit_hits_the_speed_button(size):
+    """That is at the bottom left, near the first units there, and a click changes the speed. So they aren't clicked on their left half."""
+    (w, h), leans = size, tuple((-0.02, down) for _, down in B.AIMS)
+    for tilt in np.arange(18, 30.5, 0.5):
+        eye = camera.Eye(float(tilt))
+        for x, y in B._free(eye.on_floor(B.PLAY_AREA, (h, w), B.APART, B.LEAST)):
+            for aims, way, i in ((aims, way, i) for aims in (B.AIMS, leans) for way in range(5) for i in range(len(B.AIMS))):
+                right, down = B.Unit(x, y, "1", aims=aims).aimed(i, way, float(eye.stud(y)) * h / w)
+                away = math.dist(((x + right) * w, (y + down) * h), (46 / 1280 * w, 575 / 720 * h))
+                assert away > 34 / 1280 * w, (tilt, x, y, aims, way, i)
+    assert B.Unit(0.3, 0.8, "1").aimed(0, 3, 0.02) == B.Unit(0.07, 0.6, "1").aimed(0, 3, 0.02) == (-0.02 * B.HALF, 0)
+
+
 @pytest.mark.parametrize("seen", [True, False], ids=["cards can be seen", "cards can't be seen"])
 def test_a_click_beside_a_unit_is_not_taken_for_too_little_money(monkeypatch, seen):
     """There is enough for the upgrade, but not so much that this is certain. No card opened, so the click missed."""
@@ -1191,6 +1218,43 @@ def test_a_wrong_name_only_delays_the_sale(monkeypatch, once, proven):
     assert "sold 0 units in this run, 4 of those it has placed are left" in first and "1 didn't react" in first, first
     assert "sold 3 units in this run, 1 of those it has placed are left" in then and bot.mine == "TestFox_12", then
     assert world.units == [] and world.theirs == [theirs] and len(bot.match.units) == 1
+
+
+class Moves(Sideways):
+    """Something moves on the card all the time, so no two pictures of it are alike."""
+    WAY, looks = (), 0
+
+    def frame(self):
+        self.looks += 1
+        self.pictures.clear()
+        img, _ = self.drawn()
+        if self.open:
+            _, (x, y), _ = shapes.owned(img, "TestFox_12" if self.open in self.units else "SomebodyElse")
+            cv2.circle(img, (x + 90 + round(12 * math.sin(self.looks)), y + 150), 14, (200, 200, 200), -1)
+        return img
+
+
+@pytest.mark.parametrize("name, proven", [("TestFox_12", None), ("Account 1", None), ("Account 1", "TestFox_12")],
+                         ids=["in the log", "not known", "learned"])
+def test_does_not_sell_one_unit_again_and_again(monkeypatch, name, proven):
+    """It stands where one of its own was, and belongs to somebody else. As its card never looked the same twice, there always seemed to
+    be another unit, and the one before that to be sold: nearly 90 times in three minutes. And it took that name for its own."""
+    now, said, theirs = [0.0], [], [(700, 300)]
+    world = Moves([(400, 300), (900, 380)], theirs)
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
+    monkeypatch.setattr(B.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(B.time, "sleep", lambda s: now.append(now.pop() + s))
+    bot = B.Bot(FakeWin(), {"slots": ["1"], "maps": [], "endless_end": 150}, lambda who, text: said.append(text))
+    bot.name, bot.mine, bot.money.read = name, proven, lambda img: world.money
+    bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)), wave=150)
+    bot.match.units = [B.Unit(x / 1280, y / 720, "1", level=4) for x, y in ((400, 300), (700, 300), (900, 380))]
+    bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
+    hands = FakeHands(world)
+    while now[0] < 200:
+        now[0] += 0.2
+        turn(bot, hands, now[0])
+    assert world.units == [] and world.theirs == theirs and bot.stats["sold"] == 2, (bot.stats["sold"], said)
+    assert hands.events.count(("key", "X")) <= 8 and bot.mine == "TestFox_12", (hands.events.count(("key", "X")), bot.mine, said)
 
 
 def test_x_is_only_pressed_with_the_card_still_open(monkeypatch, once):

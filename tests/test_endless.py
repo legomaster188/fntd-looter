@@ -94,6 +94,18 @@ def test_units_stand_where_all_enemies_come_by(monkeypatch, size, yaw):
     assert world.lives > 95, (world.lives, world.said)
 
 
+@pytest.mark.parametrize("down, back", [(18.5, 18), (29, 14)], ids=["flat", "steep"])
+def test_the_map_tells_how_the_camera_stands(monkeypatch, down, back):
+    """There is hardly anything on it that stands upright. And how large a unit is in the picture, and so where it is clicked, goes by
+    how far the camera looks down, and how high it is."""
+    world = Endless(-42, money=600, down=down, back=back)
+    world.doors = 2
+    play(monkeypatch, world, 5, **SLOTS)
+    eye = world.bot.match.eye
+    assert world.units and abs(eye.down - down) < 0.5 and abs(eye.back - back) < 1, (eye, world.said)
+    assert f"looks down {eye.down:.3g} degrees\n" in world.bot.story()[0], world.bot.story()[0]
+
+
 def test_the_first_unit_is_down_before_the_first_enemies(monkeypatch):
     world = play(monkeypatch, Endless(-42, money=600), 8, **SLOTS)
     assert world.units, world.said

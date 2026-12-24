@@ -1319,8 +1319,9 @@ def test_units_that_are_too_dear_do_not_hold_up_the_others(desk, monkeypatch, pr
     runner.refresh(), runner.toggle()
     _play(desk, runner, 150)
     tried = sum(e[0] == "key" and e[1] in "12345" for e in game.events)
-    # with the price on the card it only tries what it can pay for, and each of the two cheap ones twice at its limit
-    assert len(game.units) >= 5 and tried <= (len(game.units) + 4 if card == "readable" else 60)
+    # With the price on the card it only tries what it can pay for, and each of the two cheap ones twice at its limit. And once in vain,
+    # because it goes by studs and how far down the camera looks there, and here units have to be 34 pixels apart.
+    assert len(game.units) >= 5 and tried <= (len(game.units) + 5 if card == "readable" else 60)
 
 
 # ---------------------------------------------------------------- several steps in a row
@@ -2928,7 +2929,7 @@ def test_the_log_says_how_much_of_a_match_was_lost(desk, why, does):
     desk.covered = lambda hwnd, x, y: False
     _go_on(desk, runner, 20)
     lost = runner.bots[1].match.waited
-    assert set(lost) == {why} and 50 < lost[why] < 75
+    assert set(lost) == {why} and 45 < lost[why] < 75     # nobody is out here, so the first unit has to wait for 30 s
     assert f"{lost[why]:.0f} s lost {why}" in runner.bots[1].story()[0]
     game.go("end")
     _go_on(desk, runner, 10, until=lambda: game.yes)
