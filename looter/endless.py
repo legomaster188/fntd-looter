@@ -8,7 +8,7 @@ from functools import cache
 import cv2
 import numpy as np
 
-from .camera import HALF_HIGH
+from .camera import HALF_HIGH, HEAD, Eye
 
 LONG, WIDE = 142.0, 3.1                 # the long way to the exit, and half of how wide a path is
 DOORS = (106.1, -1), (86.6, 1), (64.7, -1), (45.4, 1)     # where four more join it, and from which side: -1 is the left one
@@ -52,6 +52,10 @@ class View:
 
     def numbers(self):
         return self.x, self.z, self.turn, self.down, self.high
+
+    def eye(self):
+        """How the camera stands, without where that is on the map."""
+        return Eye(float(np.degrees(self.down)), float((self.high - HEAD) / np.sin(self.down)))
 
     def on_screen(self, x, z, shape):
         """Where that place on the map is in the picture, and how far away. Behind the camera that is less than 1."""

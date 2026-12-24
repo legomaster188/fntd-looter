@@ -779,6 +779,30 @@ def test_several_looks_at_it_count_together():
     assert abs(camera.tilt(sum(looks)) - 19) <= 1
 
 
+MATCHES = [*FRAMES, *sorted(SCREENS.glob("match_night_*.jpg")), *sorted((ROOT / "tests" / "path").glob("endless_[ac].png"))]
+
+
+@pytest.mark.parametrize("path", MATCHES, ids=lambda p: p.stem)
+def test_every_real_match_shows_how_far_it_looks_down(path):
+    """The game picks 18 to 30 degrees."""
+    assert 18 <= camera.tilt(camera.upright(cv2.imread(str(path)))) <= 30
+
+
+def test_one_or_two_lines_do_not_tell_how_far_it_looks_down():
+    """Both sides of one white line on the floor seemed to stand upright, and nothing else said anything. The first picture is a real one,
+    and it looks down 26 degrees there, not 31.5. The other one has a single door in it, 18 degrees and not 22.5."""
+    assert camera.tilt(camera.upright(cv2.imread(str(ROOT / "tests" / "path" / "endless_b.png")))) is None
+    world = Practice([[(30, 50), (-13, 25), (-36, 52)]], down=18, drawn=(14, 10, 30), on=(30, 21, 17))
+    world.doors = 2
+    assert camera.tilt(camera.upright(world.frame())) is None
+
+
+@pytest.mark.parametrize("down", [12, 38])
+def test_does_not_believe_what_the_game_never_does(down):
+    world = Practice([[at(-45, 45), at(-15, 20), at(40, 24)]], down=down)
+    assert camera.tilt(camera.upright(world.frame())) is None
+
+
 @pytest.mark.parametrize("what", ["nothing", "noise", "a page"])
 def test_does_not_guess_how_far_it_looks_down(what):
     img = {"nothing": lambda: np.full((720, 1280, 3), 60, np.uint8),

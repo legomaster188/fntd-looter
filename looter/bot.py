@@ -469,9 +469,9 @@ class Bot:
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
         lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
                   + (f", missed {u.misses}" if u.misses else "") for u in m.units]
-        if m.upright:
-            sure = camera.tilt(sum(m.upright.values()))
-            lines.append(f"the camera looks down {m.eye.down:g} degrees" + ("" if sure else ", but that is a guess"))
+        if m.upright or m.seen_at:
+            sure = m.seen_at or camera.tilt(sum(m.upright.values()))
+            lines.append(f"the camera looks down {m.eye.down:.3g} degrees" + ("" if sure else ", but that is a guess"))
         lines.append("cards of units: " + ("none seen" if not self.cards else "at the side of the screen" if self.aside else "above the unit")
                      + (", one said MAX by mistake" if self.misread else ""))
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
@@ -797,6 +797,7 @@ class Bot:
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
             m.view = view
+            self._set_eye(view.eye())
             for u in m.units:
                 if u.stands:
                     u.fx, u.fy = (float(v) for v in view.on_screen(*u.stands, self.frame.shape)[:2])
@@ -809,10 +810,16 @@ class Bot:
         m = self.match
         m.upright[round(m.facing)] = camera.upright(img)
         down = camera.tilt(sum(m.upright.values()))
-        if down and abs(down - m.eye.down) >= 1:       # so all it knew about the floor was somewhere else
-            m.eye, side = camera.Eye(down), m.side
+        if down and abs(down - m.eye.down) >= 1:
+            self._set_eye(camera.Eye(down))
+
+    def _set_eye(self, eye):
+        """Keeps how the camera stands. If it went by something else until now, all it knew about the floor was somewhere else."""
+        m, side = self.match, self.match.side
+        if abs(eye.down - m.eye.down) >= 1:
             side.trail, side.leaving, side.drawn, side.middle, side.new = {}, [], set(), None, set()
             side.seen.clear()
+        m.eye = eye
 
     def _see_path(self, img):
         """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it. Enemies on it or a chequered

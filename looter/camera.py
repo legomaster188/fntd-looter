@@ -16,11 +16,13 @@ ENOUGH = 20                             # so many things have to agree. By chanc
 NEAR = 8                                # and so many around a place tell where it is now
 HEAD = 4.5                              # it looks at your head, so many studs above the floor
 FAR = 0.08                              # so little below the horizon a place is as far away as it gets
-ANGLES = np.arange(10, 45.1, 0.5)       # how far it can look down, in degrees,
-MOSTLY = 16.5, 31.5                     # and how far it does unless you have moved it
+ANGLES = np.arange(10, 45.1, 0.5)       # how far it could look down, in degrees,
+MOSTLY = 16.5, 31.5                     # and what is more likely than the rest
+DOWN = 17.5, 30.5                       # what it really does, because the game picks 18 to 30
 UPRIGHT = 14, 60                        # how long an edge has to be to count, and how long one counts the most, in a small picture
 LEANS = 1.2                             # so many degrees an upright one leans more or less than it should
-SPEAKS = 50, 2.4                        # so much of them has to fit, and so many times what fits the other angles
+SPEAKS = 50, 2.4                        # so much of them has to fit, and so many times what fits the other angles,
+PLACES, APART = 3, 1 / 15               # at so many places, which are so far apart from left to right, in heights of the picture
 
 
 def hold(angle):
@@ -101,13 +103,13 @@ def _moves(shape):
 
 
 def upright(img):
-    """How much speaks for each of ANGLES to be how far the camera looks down. All that stands upright, doors and walls and posts,
-    points at one place below the picture: the further down it looks, the nearer that is."""
+    """How much speaks for each of ANGLES to be how far the camera looks down, and at how many places. All that stands upright, doors and
+    walls and posts, points at one place below the picture: the further down it looks, the nearer that is."""
     img = small(img)
     (h, w), mask = img.shape[:2], _moves(img.shape)
     lines = cv2.createLineSegmentDetector().detect(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))[0]
     if lines is None:
-        return np.zeros(len(ANGLES))
+        return np.zeros((2, len(ANGLES)))
     ends = lines.reshape(-1, 4).astype(float)
     across, along = ends[:, 2] - ends[:, 0], ends[:, 3] - ends[:, 1]
     x, y, long = (ends[:, 0] + ends[:, 2]) / 2, (ends[:, 1] + ends[:, 3]) / 2, np.hypot(across, along)
@@ -116,13 +118,20 @@ def upright(img):
     leans, x, y, long = np.degrees(np.arctan(across[fine] / along[fine])), x[fine] - w / 2, y[fine] - h / 2, long[fine]
     below = h / 2 / HALF_HIGH / np.tan(np.radians(ANGLES))
     off = leans - np.degrees(np.arctan2(-x, below[:, None] - y))
-    return (np.minimum(long, UPRIGHT[1]) * np.exp(-0.5 * (off / LEANS) ** 2)).sum(axis=1)
+    places, last = np.zeros(len(ANGLES)), np.full(len(ANGLES), -np.inf)
+    for i in np.argsort(x):                            # from left to right, because both sides of one thing are no two places
+        more = (np.abs(off[:, i]) <= LEANS) & (x[i] - last >= APART * h)
+        places[more], last[more] = places[more] + 1, x[i]
+    return np.stack([(np.minimum(long, UPRIGHT[1]) * np.exp(-0.5 * (off / LEANS) ** 2)).sum(axis=1), places])
 
 
 def tilt(speaks):
     """How far down it looks, in degrees, going by that. None if it isn't sure."""
-    much = speaks * np.where((ANGLES >= MOSTLY[0]) & (ANGLES <= MOSTLY[1]), 1, 0.5)
+    much, places = speaks
+    much = much * np.where((ANGLES >= MOSTLY[0]) & (ANGLES <= MOSTLY[1]), 1, 0.5)
     best = int(np.argmax(much))
+    if not DOWN[0] <= ANGLES[best] <= DOWN[1] or places[best] < PLACES:
+        return None
     return float(ANGLES[best]) if much[best] >= max(SPEAKS[0], SPEAKS[1] * np.median(much)) else None
 
 
