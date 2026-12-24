@@ -33,6 +33,16 @@ def test_the_end_screen(size, won):
 
 
 @SHAPES
+@pytest.mark.parametrize("won", [False, True], ids=["lost", "won"])
+def test_the_end_screen_in_another_language(size, won):
+    """There is another title. But it is red after a lost night and golden after a won one everywhere."""
+    for how in TEXTS:
+        screen, hits = B.classify(shapes.end(*size, how, won=won, foreign=True), T)
+        assert screen == "end" and _at_yes(hits["yes"], size), how
+        assert ("you_lost" in hits) is not won, how
+
+
+@SHAPES
 def test_whether_yes_was_pressed(size):
     """It is lit up then, and Back To Lobby is dim. Before that it is the other way round, and on Endless both stay dim."""
     for pressed, state in ((True, "pressed"), (False, "waiting"), (None, "dim")):

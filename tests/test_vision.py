@@ -248,6 +248,26 @@ def test_reads_every_wave_whatever_is_behind_it(size, behind):
     assert [got for got in read if got[1] != (got[0], None)] == []
 
 
+@pytest.mark.parametrize("size", [(1280, 720), (958, 599), (801, 599), (1366, 697), (1920, 1009)], ids=lambda s: "%dx%d" % s)
+def test_wave_counter_in_another_language(size):
+    """A tester's game is in Spanish: "Ola 18/∞". The word can be anything there, and as long as it wants."""
+    for word in ("eva", "a", "evaeva", "Wavea", "W a"):
+        for text in ("0/15", "4/15", "15/15", "18/∞", "150/∞", "7/∞"):
+            img = shapes.counter(np.full((720, 1280, 3), (58, 46, 40), np.uint8), text, word)
+            got = WaveReader().read(shapes.match(img, *size, (slice(72, 105), slice(480, 800))))
+            assert got == _counter(text), (word, text, got)
+
+
+def test_the_health_of_the_base_is_no_wave_counter():
+    """That is "100/100", in the same letters, and in the middle, too."""
+    for text in ("100/100", "72/100", "9/100"):
+        img = np.full((720, 1280, 3), (58, 46, 40), np.uint8)
+        for c, x in shapes._places(text):
+            letter, where = shapes._letters()[c]
+            img[75:102, x:x + 24][where] = letter[where]
+        assert WaveReader().read(img) is None, text
+
+
 def test_wave_counter_on_a_night():
     assert waves.read(cv2.imread(str(SCREENS / "match_night_15x.jpg"))) == (4, 15)
     assert waves.read(cv2.imread(str(SCREENS / "match_night_1x.jpg"))) == (0, 15)

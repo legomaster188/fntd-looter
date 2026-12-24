@@ -33,8 +33,8 @@ import numpy as np
 from . import camera, system
 from .config import night_of
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, name_of, two_games
-from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, enemies, health, preview_verdict,
-                     roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
+from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, enemies, health,
+                     preview_verdict, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -1370,6 +1370,18 @@ def _in_reach(u):
     return x0 - more <= u.fx <= x1 + more and y0 <= u.fy <= y1
 
 
+def _lost(img, T):
+    """The title of an end screen if it says that the night is lost, else None. It is red then, and golden after a won night.
+    In a game in another language there is another text, so then the colour has to do. Everything behind it is dark."""
+    title = T.find(img, "you_lost")
+    if title:
+        return title if _red(img, title) else None
+    h, w = img.shape[:2]
+    place = Hit(w // 4, round(0.17 * h), w // 2, round(0.13 * h), 0.0)
+    b, g, r = cv2.split(img[place.y:place.y + place.h, place.x:place.x + place.w])
+    return place if ((r > 0.6 * r.max()) & (g < r // 3) & (b < r // 3)).mean() > 0.015 else None       # it fades in
+
+
 def _red(img, hit):
     """Whether what was found there is red: "You Lost!" is, and whatever stands there after a win won't be."""
     b, g, r = cv2.split(img[hit.y:hit.y + hit.h, hit.x:hit.x + hit.w])
@@ -1395,8 +1407,8 @@ def classify(img, T, games=()):
     yes = yes_button(img) or T.find(img, "yes") or T.find(img, "play_again") and yes_place(img)
     if yes:                                              # the speed button is there, too
         hits["yes"] = yes
-        lost = T.find(img, "you_lost")
-        if lost and _red(img, lost):
+        lost = _lost(img, T)
+        if lost:
             hits["you_lost"] = lost
         return "end", hits
     a, b = T.find(img, "speed_1x"), T.find(img, "speed_15x")

@@ -300,13 +300,16 @@ class PriceReader:
 # ---------------------------------------------------------------- wave (Wave 4/15, or Wave 133/∞ on Endless)
 
 class WaveReader:
-    """Reads the wave counter over the base bar: first it looks for the word Wave, then what stands in each place after it. Only
+    """Reads the wave counter over the base bar: first it looks for the word Wave, then what stands in each place after it. In
+    a game in another language there is another word, so then it looks for the / and what stands on both sides of it. Only
     the letters and their black edge count. What is behind them can be as white as they are, like a lamp or a wall of tiles.
     They look like those in a window 720 high (assets/wave.png, built by tools/build_glyphs.py)."""
     LETTERS = "0123456789/∞Wave"
     STEP, EDGE = 18.55, 3                   # so many pixels from one letter to the next, and to the left of each in its picture
     FAR = 0.12                              # what differs by more than that is something else
     SIZES = sorted((k / 50 for k in range(30, 54)), key=lambda k: abs(k - 1))       # in a narrow window the text is smaller
+    HEIGHTS = 0.1, 0.16                     # where the middle of the text can be, as parts of the window's height
+    WORDS = 1.5, 14                         # how long the word can be in another language, with the space after it
 
     def __init__(self):
         letters = np.hsplit(self._light(load(ASSETS / "wave.png", cv2.IMREAD_GRAYSCALE)), len(self.LETTERS))
@@ -315,8 +318,10 @@ class WaveReader:
         for x, letter in zip(begins, letters[-4:]):
             word[:, x:x + self.wide] = np.maximum(word[:, x:x + self.wide], letter)
         self.word = self._with_edge(word)
+        self.slash = self._with_edge(letters[self.LETTERS.index("/")])
         self.letters, self.where = (np.array(them).reshape(len(them), -1) for them in zip(*map(self._with_edge, letters[:-4])))
         self.size = 1.0                     # how large it was the last time, compared with what the window's height allows
+        self.before = None                  # how long the word is, in letters and with the space, as soon as that is known
 
     @staticmethod
     def _light(grey):
@@ -340,26 +345,71 @@ class WaveReader:
     def _read_at(self, img, s):
         """The same if the letters are s times as large as in a window 720 high. The text is in the middle of the window, so
         where it begins tells how long it is."""
-        (h, w), side = img.shape[:2], max(0, int(img.shape[1] / 2 - 6.5 * self.STEP * s))
+        (h, w), side = img.shape[:2], max(0, int(img.shape[1] / 2 - 11 * self.STEP * s))
         part = self._light(cv2.resize(img[h // 18:h // 5, side:w - side].min(axis=2), None, fx=1 / s, fy=1 / s,
                                       interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_LINEAR))
-        (word, where), middle = self.word, part.shape[1] / 2
-        begins = part[:, :int(middle - 4 * self.STEP) + word.shape[1]]
-        if begins.shape[0] < self.high or begins.shape[1] < word.shape[1]:
+        middle = part.shape[1] / 2
+        left = max(0, int(middle - 6.5 * self.STEP))
+        begins = part[:, left:int(middle - 4 * self.STEP) + self.word[0].shape[1]]
+        if begins.shape[0] < self.high or begins.shape[1] < self.word[0].shape[1]:
             return None
-        far = cv2.matchTemplate(begins * begins, where, cv2.TM_CCORR) - 2 * cv2.matchTemplate(begins, word, cv2.TM_CCORR)
-        least, _, (x, y), _ = cv2.minMaxLoc(far)
-        if (least + (word * word).sum()) / where.sum() > self.FAR:
-            return None
-        places, text = np.lib.stride_tricks.sliding_window_view(part, (self.high, self.wide)), ""
-        for i in range(5, round(2 * (middle - x - self.EDGE) / self.STEP)):
-            left = x + round(i * self.STEP)
-            at = places[max(0, y - 1):y + 2, left - 1:left + 2].reshape(-1, self.letters.shape[1])
-            far = (at * at) @ self.where.T - 2 * at @ self.letters.T + (self.letters ** 2).sum(axis=1)
-            far = (far / self.where.sum(axis=1)).min(axis=0, initial=1)
-            text += self.LETTERS[int(far.argmin())] if far.min() <= self.FAR else "?"
+        places = np.lib.stride_tricks.sliding_window_view(part, (self.high, self.wide))
+        far, x, y = self._best(begins, *self.word)
+        if far <= self.FAR:
+            x += left
+            got = self._numbers("".join(self._letter(places, x + round(i * self.STEP), y)
+                                        for i in range(5, round(2 * (middle - x - self.EDGE) / self.STEP))))
+            if got:
+                self.before = 5
+                return got
+        top, low = (max(0, round((at * h - h // 18) / s - self.high / 2)) for at in self.HEIGHTS)
+        far, x, y = self._best(part[top:low + self.high, left:], *self.slash)
+        return self._around(part, places, x + left, y + top) if far <= self.FAR else None
+
+    def _around(self, part, places, x, y):
+        """What stands on both sides of a /, where the word before it is another one."""
+        text, whole = "/", True
+        for way in (1, -1):
+            for i in range(1, 5):
+                at = x + way * round(i * self.STEP)
+                letter = self._letter(places, at, y) if i < 4 else "?"
+                if letter in "/?" or letter == "∞" and (way < 0 or i > 1):
+                    whole &= self._is_free(part, at, y)
+                    break
+                text = text + letter if way > 0 else letter + text
+        ends = x + self.EDGE + (len(text) - text.index("/")) * self.STEP
+        before = 2 * (ends - part.shape[1] / 2) / self.STEP - len(text)      # it is as far to the right as the word is long
+        if not self.WORDS[0] < before < self.WORDS[1] or not whole and abs(before - (self.before or 0)) > 0.3:
+            return None                                  # or a letter of it can't be read
+        got = self._numbers(text)
+        self.before = before if got else self.before
+        return got
+
+    @staticmethod
+    def _numbers(text):
         got = re.fullmatch(r"(\d{1,3})/(\d{1,3}|∞)", text)
         return got and (int(got[1]), None if got[2] == "∞" else int(got[2]))
+
+    @staticmethod
+    def _best(part, letter, where):
+        """(how far off it is, x, y) for the place where that is the most like what is there."""
+        if part.shape[0] < letter.shape[0] or part.shape[1] < letter.shape[1]:
+            return 1.0, 0, 0
+        far = cv2.matchTemplate(part * part, where, cv2.TM_CCORR) - 2 * cv2.matchTemplate(part, letter, cv2.TM_CCORR)
+        least, _, (x, y), _ = cv2.minMaxLoc(far)
+        return (least + (letter * letter).sum()) / where.sum(), x, y
+
+    def _is_free(self, part, x, y):
+        """Whether no letter stands there. It would be white with a black edge, whatever is behind it."""
+        place = part[y:y + self.high, max(0, x + self.EDGE + 3):max(0, x + self.EDGE + 16)]
+        return not place.size or place.std() < 0.2
+
+    def _letter(self, places, x, y):
+        """What stands there: a digit, / or ∞, or a ? for anything else."""
+        at = places[max(0, y - 1):y + 2, max(0, x - 1):max(0, x + 2)].reshape(-1, self.letters.shape[1])
+        far = (at * at) @ self.where.T - 2 * at @ self.letters.T + (self.letters ** 2).sum(axis=1)
+        far = (far / self.where.sum(axis=1)).min(axis=0, initial=1)
+        return self.LETTERS[int(far.argmin())] if far.min() <= self.FAR else "?"
 
 
 # ---------------------------------------------------------------- buttons and screens

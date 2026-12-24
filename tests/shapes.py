@@ -71,8 +71,8 @@ def buttons(img, pressed):
     return out
 
 
-def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=True):
-    """The end screen in a w x h window. `how`: what holds the size of its texts back."""
+def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=True, foreign=False):
+    """The end screen in a w x h window. `how`: what holds the size of its texts back. foreign: the title is in another language."""
     src = cv2.imread(str(SCREENS / "end_lost_1.jpg"))
     s, sx, sy = _sizes(w, h, how), w / W, h / H
     bare = src.copy()
@@ -84,6 +84,8 @@ def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=
         title = src[143:195, 432:848].copy()
         if won:                                                     # the same letters in another order and colour
             title = np.hstack([title[:, 200:], title[:, :200]])[:, :, [2, 2, 0]]
+        if foreign:                                                 # letters that stand on their heads, and fewer of them
+            title = title[::-1, 60:330].copy()
         _put(out, _bigger(title, s), 0.5, 169 / H)
         _text(out, src, (600, 214, 690, 234), s)
     if "again" in shown:
@@ -159,9 +161,9 @@ def _letters():
     return out
 
 
-def counter(img, waves):
-    """Writes a wave counter, like "167/∞", on a 1280x720 picture."""
-    for c, x in _places("Wave " + waves):
+def counter(img, waves, word="Wave"):
+    """Writes a wave counter, like "167/∞", on a 1280x720 picture. word: what stands before it, in letters of "Wave"."""
+    for c, x in _places(f"{word} {waves}"):
         letter, where = _letters()[c]
         img[75:102, x:x + 24][where] = letter[where]
     return img

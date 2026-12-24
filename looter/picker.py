@@ -252,14 +252,16 @@ def _looks_like(part, rows):
 
 def _vote_button(img, games):
     """Where to click to vote on the page of Endless, or None. The rewards and their headers look like buttons, too. So it goes
-    by the text, or else by the green of what is picked and four letters."""
-    best, at = 0.6, None
+    by the text, or else by the green of what is picked, with four letters or in the middle below the games: it is another
+    word where the game isn't in English."""
+    best, at, middle = 0.6, None, (games[0].center[0] + games[1].center[0]) / 2
     for box in _boxes(img, 0, parts=_lines) + _boxes(img, 0, parts=_green):                  # it can be on the edge of something
         part = _inside(img, box) if 1.7 < box.w / box.h < 5 and not any(box.has(*game.center) for game in games) else None
         if part is None:
             continue
         like, letters = max(_looks_like(part, word) for word in VOTE), _glyphs(part)
-        if box.colour == "green" and len(letters) == 4 and _number(letters) is None:
+        below = box.y > games[0].y + games[0].h and abs(box.center[0] - middle) < 0.3 * games[0].w
+        if box.colour == "green" and (below and len(letters) > 1 or len(letters) == 4 and _number(letters) is None):
             like = max(like, 0.61)
         if like > best:
             best, at = like, box.center
