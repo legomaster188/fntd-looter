@@ -227,7 +227,7 @@ def _first_unit(monkeypatch, world, christmas=True, seconds=60, marked=()):
     monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
     monkeypatch.setattr(B.time, "sleep", lambda s: None)
     monkeypatch.setattr(B.time, "monotonic", lambda: world.now)
-    monkeypatch.setattr(B, "classify", lambda img, T: ("match", {"speed": ("1.5x", None)}))
+    monkeypatch.setattr(B, "classify", lambda img, T, games=(): ("match", {"speed": ("1.5x", None)}))
     bot, hands = B.Bot(FakeWin(), {"slots": ["1", "2"], "maps": []}, lambda *a: None), FakeHands(world)
     bot.money.read, bot.waves.read, bot.christmas = lambda img: world.money, lambda img: (world.wave, 15), christmas
     monkeypatch.setattr(B.Bot, "_marked_spots", lambda self: list(marked))

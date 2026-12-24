@@ -147,7 +147,7 @@ def test_clicks_with_the_main_button(monkeypatch, swapped, right):
 
 
 def test_a_click_on_a_window_of_its_own_reaches_it():
-    ours = windows.u32.CreateWindowExW(0x08000000, "Static", "test", 0x90000000, 200, 200, 300, 200, None, None, None, None)
+    ours = windows.u32.CreateWindowExW(0x08000008, "Static", "test", 0x90000000, 200, 200, 300, 200, None, None, None, None)
     try:
         assert not windows.covered(ours, 300, 300)
     finally:

@@ -408,7 +408,7 @@ class Bot:
             self.say_once("novote", "pick a night yourself: it remembers it, difficulty too, and picks the same next time")
         if screen in LEFT:
             self._see_night(img)
-        if self.screen == "choose" and self._knows_page() and self.wanted() != self.gave_up:
+        if self.wanted() != self.gave_up and ("night" in (self.gave_up or {}) or self.screen == "choose" and self._knows_page()):
             self.gave_up = None                        # you chose another one meanwhile
         failed = self.picker is not None and self.picker.failed
         if self.again or failed and self.picker.want != self.wanted():
