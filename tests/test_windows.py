@@ -274,6 +274,16 @@ def test_a_click_on_a_window_of_its_own_reaches_it():
         windows.u32.DestroyWindow(ours)
 
 
+def test_knows_where_its_own_windows_are():
+    ours = _window()
+    try:
+        left, top, right, bottom = windows._of_this_app(ours)
+        assert left < 300 < right and top < 300 < bottom and windows._on_top(ours, 300, 300) is None
+        assert windows._of_this_app(windows.u32.GetDesktopWindow()) is None and windows._of_this_app(0) is None
+    finally:
+        windows.u32.DestroyWindow(ours)
+
+
 @pytest.mark.parametrize("style, is_covered", [(0, True), (0x80020, False)], ids=["a window", "an overlay that lets clicks through"])
 def test_a_window_of_another_program_on_top(style, is_covered):
     """Many people have such an overlay over the game all the time, for calls or for the frame rate."""
@@ -282,6 +292,8 @@ def test_a_window_of_another_program_on_top(style, is_covered):
     try:
         assert other.stdout.readline().strip() == "there"
         assert windows.covered(ours, 300, 300) is is_covered
+        over = windows._on_top(ours, 300, 300)
+        assert bool(over) is is_covered and (not over or windows._of_this_app(over) is None)
     finally:
         other.kill(), other.communicate()
         windows.u32.DestroyWindow(ours)
@@ -292,22 +304,29 @@ def test_knows_when_another_program_is_on_top_of_a_window(monkeypatch):
     programs = {7: 100, 71: 100, 8: 200, None: 0}             # the windows, and which program each one belongs to
     there = {(10, 10): 7, (20, 10): 71, (30, 10): 8, (40, 10): None}
     monkeypatch.setattr(windows, "u32", SimpleNamespace(
-        WindowFromPoint=lambda at: there[at.x, at.y],
+        WindowFromPoint=lambda at: there[at.x, at.y], GetAncestor=lambda hwnd, which: hwnd,
         GetWindowThreadProcessId=lambda hwnd, out: setattr(out._obj, "value", programs[hwnd])))
     assert [windows.covered(7, *at) for at in there] == [False, False, True, False]
 
 
 # ---- pictures of a window. Being asked for one makes Roblox turn white for a moment on some computers
+APP, ANOTHER = 5, 6                                    # a window of this app, and one of another program
+
+
 class Desk:
     """A window with a game in it: what the game shows, and what each way of taking a picture gives."""
 
-    def __init__(self, monkeypatch, draws_into_window):
+    def __init__(self, monkeypatch, draws_into_window=False, white=()):
         self.now, self.asked, self.into, self.rng = 100.0, 0, draws_into_window, np.random.default_rng(3)
-        self.window, self.above, self.old = windows.Window(77, 1, "Roblox"), set(), None
+        self.window, self.old, self.white = windows.Window(77, 1, "Roblox"), None, white     # white: which times it gives nothing else
+        self.above = {}                                # what is on top of its left (False) and its right part (True)
         self.next_frame()
         monkeypatch.setattr(windows, "_own", {})
+        monkeypatch.setattr(windows, "_asked", {})
+        monkeypatch.setattr(windows, "_flashed", [])
         monkeypatch.setattr(windows, "_copy", self.copy)
-        monkeypatch.setattr(windows, "covered", lambda hwnd, x, y: (x > 700) in self.above)
+        monkeypatch.setattr(windows, "_on_top", lambda hwnd, x, y: self.above.get(x >= 700))
+        monkeypatch.setattr(windows, "_of_this_app", lambda hwnd: (700, 0, 960, 1040) if hwnd == APP else None)
         monkeypatch.setattr(windows.time, "monotonic", lambda: self.now)
         monkeypatch.setattr(windows.Window, "alive", lambda w: True)
         monkeypatch.setattr(windows.Window, "minimized", lambda w: False)
@@ -319,7 +338,7 @@ class Desk:
     def copy(self, w, h, hwnd=None, at=(0, 0), ask=False):
         if ask:
             self.asked += 1
-            return self.game.copy()
+            return np.full((h, w, 3), 255, np.uint8) if self.asked in self.white else self.game.copy()
         if hwnd is None:
             assert at == (300, 200)
             return self.game.copy()
@@ -371,17 +390,64 @@ def test_a_game_that_stands_still_is_rarely_asked(monkeypatch):
     assert desk.asked <= 13
 
 
-def test_only_looks_at_the_screen_when_it_is_told_to(monkeypatch):
-    desk = Desk(monkeypatch, draws_into_window=False)
+def test_a_white_picture_is_none(monkeypatch):
+    desk = Desk(monkeypatch, white=range(1, 4))
+    assert [desk.look() for _ in range(5)] == [False] * 3 + [True] * 2
+    desk.white, desk.asked = (1,), 0
+    assert windows.grab(desk.window) is None
+
+
+@pytest.mark.parametrize("white, flashes", [(range(4, 100, 10), True), (range(1, 30), False), ((20, 60), False), ((), False)],
+                         ids=["now and then", "while it starts", "twice in a long time", "never"])
+def test_notices_that_the_game_flashes(monkeypatch, white, flashes):
+    """Then one of its pictures is plain white every few seconds. The game never is."""
+    desk = Desk(monkeypatch, white=white)
+    desk.look(60)
+    assert windows.flashes() is flashes
+
+
+@pytest.fixture
+def screen():
     windows.from_screen(True)
-    try:
-        assert desk.look(50) and desk.asked == 0 and not desk.window.under
-        desk.above = {True}                            # something is over its right part
-        assert not desk.look() and desk.asked == 0 and desk.window.under
-        desk.above = set()
-        assert desk.look() and not desk.window.under
-    finally:
-        windows.from_screen(False)
+    yield
+    windows.from_screen(False)
+
+
+def test_copies_the_picture_from_the_screen(monkeypatch, screen):
+    desk = Desk(monkeypatch)
+    assert desk.look(50) and desk.asked == 0
+
+
+def test_what_this_app_covers_is_black(monkeypatch, screen):
+    """Before Start it is in front of the game. That is no reason to let the game flash."""
+    desk = Desk(monkeypatch)
+    desk.above = {True: APP}
+    for _ in range(20):
+        desk.now += 0.5
+        img = windows.grab(desk.window)
+        assert np.array_equal(img[:, :400], desk.game[:, :400]) and not img[:, 400:].any()
+    assert desk.asked == 0
+
+
+def test_a_window_nobody_sees_can_be_asked(monkeypatch, screen):
+    """Another account's window is on top of all of it."""
+    desk = Desk(monkeypatch)
+    desk.above = {False: ANOTHER, True: ANOTHER}
+    assert desk.look(20) and desk.asked == 20
+
+
+def test_a_window_that_can_be_seen_in_parts_is_rarely_asked(monkeypatch, screen):
+    desk = Desk(monkeypatch)
+    desk.above = {True: ANOTHER}
+    assert 6 <= sum(desk.look() for _ in range(41)) == desk.asked <= 8                   # in 20 seconds
+
+
+def test_switched_off_again_it_has_to_notice_it_anew(monkeypatch, screen):
+    desk = Desk(monkeypatch)
+    windows._flashed.extend([99.0] * 5)
+    assert windows.flashes()
+    windows.from_screen(False)
+    assert not windows.flashes() and desk.look(5) and desk.asked == 5
 
 
 def test_copies_the_right_part_of_the_screen_and_of_a_window():

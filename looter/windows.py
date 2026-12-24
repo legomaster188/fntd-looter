@@ -31,6 +31,8 @@ STILL_S, OWN_AGAIN_S = 5.0, 10.0        # a copied picture that doesn't change f
 #                                         after that long
 ALIKE, FLAT = 6.0, 4.0                  # so far apart the brightness of two pictures of the same game can be, and with less contrast
 #                                         than that there is nothing to compare
+FLASHED, WITHIN_S, WHITE = 3, 60.0, 250  # white pictures in how many seconds mean that Roblox flashes here, and how bright those are
+ASK_S = 3.0                             # a window that flashes is asked no more often than that while it can be seen
 ROBLOX = "robloxplayerbeta.exe"
 LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
 
@@ -41,6 +43,8 @@ for fn, res, args in (
     (u32.ReleaseDC, ctypes.c_int, [wt.HWND, _vp]),
     (u32.PrintWindow, wt.BOOL, [wt.HWND, _vp, wt.UINT]),
     (u32.WindowFromPoint, wt.HWND, [wt.POINT]),
+    (u32.GetAncestor, wt.HWND, [wt.HWND, wt.UINT]),
+    (u32.GetWindowRect, wt.BOOL, [wt.HWND, _vp]),
     (g32.CreateCompatibleDC, _vp, [_vp]),
     (g32.CreateCompatibleBitmap, _vp, [_vp, ctypes.c_int, ctypes.c_int]),
     (g32.SelectObject, _vp, [_vp, _vp]),
@@ -75,7 +79,6 @@ class Window:
     hwnd: int
     pid: int
     title: str
-    under: bool = False        # something is on top of it, so there is no picture of it on the screen
 
     def alive(self) -> bool:
         return bool(u32.IsWindow(self.hwnd))
@@ -138,19 +141,29 @@ class Own:
     again_at: float = 0.0      # when to find out next
     last: object = None        # some of its points, and since when they are like that
     since: float = 0.0
+    seen: bool = False         # whether the picture before was one
 
 
-_own, _screen = {}, False                            # window -> Own, and whether pictures only come from the screen
+_own, _screen = {}, False                            # window -> Own, and whether pictures come from the screen
+_asked, _flashed = {}, []                            # window -> when it was asked for its picture, and when one was white instead
 
 
 def from_screen(on):
-    """With this on no window is ever asked for its picture. It is copied from the screen, so nothing may be on top of it."""
+    """With this on the picture of a window is copied from the screen. One that is under others still gets asked for it, but only
+    now and then if a part of it can be seen."""
     global _screen
+    if not on and _screen:
+        _flashed.clear()
     _screen = on
 
 
+def flashes() -> bool:
+    """Whether Roblox shows white here whenever it is asked for its picture. Some of the pictures are plain white then."""
+    return len(_flashed) >= FLASHED and _flashed[-1] - _flashed[-FLASHED] < WITHIN_S
+
+
 def grab(win: Window):
-    """The window's client area as a BGR array, or None (minimized, gone, or a black frame).
+    """The window's client area as a BGR array, or None (minimized, gone, or a black or white frame).
 
     Where the game draws into its window the old way, the window's own surface has the picture, too, and that gets copied: such
     a game shows white for a moment whenever Windows is asked for the picture."""
@@ -159,13 +172,38 @@ def grab(win: Window):
     x, y, w, h = win.client_rect()
     if w < 100 or h < 100:
         return None
-    if _screen:
-        win.under = _is_under(win.hwnd, x, y, w, h)
-        img = None if win.under else _copy(w, h, at=(x, y))
-    else:
-        win.under, img = False, _its_picture(win.hwnd, w, h)
+    img = _on_the_screen(win.hwnd, x, y, w, h) if _screen else _its_picture(win.hwnd, w, h)
     if img is None or img.max() < 8:                 # a black frame: the window isn't drawing
         return None
+    return img
+
+
+def _on_the_screen(hwnd, x, y, w, h):
+    """What this app's own windows cover is black in it: before Start they are in front of the game."""
+    over = [_on_top(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16)]
+    ours = [_of_this_app(one) for one in set(over) if one]
+    if None in over and all(ours):
+        img = _copy(w, h, at=(x, y))
+        for left, top, right, bottom in ours if img is not None else ():
+            img[max(0, top - y):max(0, bottom - y), max(0, left - x):max(0, right - x)] = 0
+        return img
+    now = time.monotonic()
+    if None in over and now - _asked.get(hwnd, -ASK_S) < ASK_S:
+        return None
+    _asked[hwnd] = now
+    return _ask(hwnd, w, h)
+
+
+def _ask(hwnd, w, h):
+    """The picture a window gives when it is asked for it, or None if it is plain white."""
+    img = _copy(w, h, hwnd, ask=True)
+    if img is not None and img[::8, ::8].min() >= WHITE:
+        if _own.setdefault(hwnd, Own((w, h))).seen:                  # not while it starts
+            _flashed.append(time.monotonic())
+            _own[hwnd].seen = False
+        return None
+    if img is not None:
+        _own.setdefault(hwnd, Own((w, h))).seen = True
     return img
 
 
@@ -180,7 +218,7 @@ def _its_picture(hwnd, w, h):
             own.last, own.since = some.copy(), now
         if some is not None and now - own.since < STILL_S:
             return img
-    img = _copy(w, h, hwnd, ask=True)
+    img = _ask(hwnd, w, h)
     if img is not None and (own.works or now >= own.again_at):
         own.works = _alike(img, _copy(w, h, hwnd))
         own.again_at, own.since = now + OWN_AGAIN_S, now
@@ -193,11 +231,6 @@ def _alike(img, other):
         return False
     a, b = (one[::4, ::4].astype(np.int16) for one in (img, other))
     return float(np.abs(a - b).mean()) < ALIKE
-
-
-def _is_under(hwnd, x, y, w, h) -> bool:
-    """Whether another window is on top of some of it."""
-    return any(covered(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16))
 
 
 def _copy(w, h, hwnd=None, at=(0, 0), ask=False):
@@ -262,10 +295,22 @@ def front():
 
 def covered(hwnd, x, y) -> bool:
     """Whether a click there would go to another program, because a window of that one is on top."""
-    ours, there = wt.DWORD(), wt.DWORD()
+    return bool(_on_top(hwnd, x, y))
+
+
+def _on_top(hwnd, x, y):
+    """The window of another program that is on top of this one there, None if there is none, and 0 beside the screen."""
+    ours, theirs, there = wt.DWORD(), wt.DWORD(), u32.WindowFromPoint(wt.POINT(int(x), int(y)))
     u32.GetWindowThreadProcessId(hwnd, ctypes.byref(ours))
-    u32.GetWindowThreadProcessId(u32.WindowFromPoint(wt.POINT(int(x), int(y))), ctypes.byref(there))
-    return there.value not in (0, ours.value)
+    u32.GetWindowThreadProcessId(there, ctypes.byref(theirs))
+    return None if theirs.value == ours.value else u32.GetAncestor(there, 2) if theirs.value else 0
+
+
+def _of_this_app(hwnd):
+    """Where a window is on the screen if this app has made it, as (left, top, right, bottom), else None."""
+    pid, r = wt.DWORD(), wt.RECT()
+    u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return (r.left, r.top, r.right, r.bottom) if pid.value == os.getpid() and u32.GetWindowRect(hwnd, ctypes.byref(r)) else None
 
 
 # ---------------------------------------------------------------- several Roblox windows

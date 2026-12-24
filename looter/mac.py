@@ -332,6 +332,10 @@ def from_screen(on):
     """Nothing to do: looking at a window doesn't disturb it on a Mac."""
 
 
+def flashes() -> bool:
+    return False
+
+
 def stay_awake(on):
     """Not on a Mac yet: there it depends on the settings for the battery and the screen."""
 

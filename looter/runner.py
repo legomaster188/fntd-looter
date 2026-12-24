@@ -17,6 +17,7 @@ from .picker import name_of
 BEGIN_S = 5.0                          # so long after Start it doesn't rest on a slow computer
 VISIT_S = 3.0                          # so long a window in a match may keep the mouse. Four of them share it, and the way to the
                                        # next one hardly counts any more after two or three steps
+FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 
 
@@ -163,6 +164,10 @@ class Runner(threading.Thread):
         with self.lock:
             bots = list(self.bots.values())
         playing = [b for b in bots if b.win.hwnd in self.chosen]
+        if system.flashes() and not self.cfg.get("from_screen"):
+            self.cfg["from_screen"] = True
+            config.save(self.cfg)
+            self.log("", FLASHES)
         system.from_screen(self.cfg.get("from_screen", False))
         if self.awake != (self.running and bool(playing)):
             self.awake = not self.awake

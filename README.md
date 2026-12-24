@@ -53,8 +53,8 @@ every unit, the run ends and the next one starts: after Play Again it picks the 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it and the macro waits 5 seconds.
 It only clicks and types while Roblox is in front, never into another window. **F1** stops it.
 
-If Roblox flashes white while the app is open, switch on **Stop white flashes** in Settings. It then only looks at your
-screen, so nothing may be on top of Roblox.
+On some computers Roblox flashes white whenever a picture is taken of it. The app notices that and copies the picture from
+your screen instead. **Stop white flashes** in Settings is on then, and you can switch it on yourself, too.
 
 ## Several accounts
 

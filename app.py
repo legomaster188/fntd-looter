@@ -25,11 +25,11 @@ UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac yo
            ("Automatic updates", "Says when there is a newer version. It goes in when you press Update now, or the next time "
             "you open this."))
 SEND = "Send this log"
-FLASHES = "Only if Roblox flashes white while this is open. Nothing may be on top of Roblox then."
+FLASHES = "For computers where Roblox flashes white while this is open. There it switches itself on."
 REPORTS = "When something goes wrong, the log and pictures of the game go to the maker of this, without your account names."
 MENU = ("Settings", "Nights", "Log", "Help")
 NOBODY = "No account is switched on. Click on the switch beside its name."
-NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Something")            # how the lines begin that ask you for something
+NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox")            # how the lines begin that ask you for something
 NIGHT = "Night to play"
 CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
