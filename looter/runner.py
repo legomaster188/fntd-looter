@@ -214,7 +214,8 @@ class Runner(threading.Thread):
 
     def _goes_on(self, b):
         """Whether a window in a match keeps the mouse for another step. It doesn't when another one needs it more: when a match is
-        over there, or no unit is down yet. Nor when a long break is due, on a slow computer: nobody looks at the others then."""
+        over there, or no unit is down yet. Nor when a long break is due, on a slow computer: nobody looks at the others then. Nor
+        when a pop-up has come up: that may still be opening."""
         if not self.running or self.stop_flag or b.win.hwnd not in self.chosen or self.hands.user_active() or self.pause() > 1:
             return False
         for o in [o for o in list(self.bots.values()) if o is not b and o.win.hwnd in self.chosen]:
@@ -222,7 +223,7 @@ class Runner(threading.Thread):
             if o.wants_hands(time.monotonic()) and not (o.screen == "match" and o.match and o.match.units):
                 return False
         self._look(b)
-        return b.fresh and b.screen == "match" and b.wants_hands(time.monotonic())
+        return b.fresh and b.screen == "match" and "popup" not in b.hits and b.wants_hands(time.monotonic())
 
     def _others_need(self, b):
         """Whether the mouse is needed in another window right now."""
