@@ -9,7 +9,7 @@ and uses the mouse and keyboard like a player: no memory reading, no injected sc
 
 | | |
 |---|---|
-| **Windows** | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe), or a [single exe](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2.exe) that runs without installing |
+| **Windows** | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe) |
 | **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/download/v2.0.5/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/download/v2.0.5/FNTD-Looter-2-Mac-Intel.zip). On a Mac 2.0.5 is still the newest |
 
 It isn't signed, so your computer asks once before it runs:
@@ -114,6 +114,6 @@ curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.
 ```
 
 `python -m pytest tests` runs the tests, most of them on real game frames. `python tools/build.py` makes the downloads. On
-Windows it needs Inno Setup 6 and Microsoft's C++ build tools.
+Windows it needs Inno Setup 6.7 and Microsoft's C++ build tools.
 `looter/windows.py` and `looter/mac.py` are the only files that talk to the system. `python tools/mac_check.py` runs the
 whole app on a Mac against a stand-in for Roblox. `reports/` is the Cloudflare Worker that keeps the problem reports.

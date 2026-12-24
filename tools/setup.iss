@@ -22,8 +22,15 @@ SetupIconFile=..\assets\icon.ico
 UninstallDisplayName={#Name}
 UninstallDisplayIcon={app}\{#Name}.exe
 VersionInfoVersion={#Version}
-Compression=lzma2/max
-SolidCompression=yes
+VersionInfoProductTextVersion={#Version}
+VersionInfoDescription={#Name} Setup
+VersionInfoCopyright=legomaster188, github.com/legomaster188/fntd-looter
+VersionInfoOriginalFileName=FNTD-Looter-2-Setup.exe
+; 20 MB bigger than it could be, but this way virus scanners can look inside. The app is 64-bit, so its installer can be, too
+UseSetupLdr=x64
+Compression=zip/9
+SolidCompression=no
+InternalCompressLevel=none
 OutputDir=..\dist
 OutputBaseFilename=FNTD-Looter-2-Setup
 

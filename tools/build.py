@@ -2,9 +2,9 @@
 
   python tools/build.py
 
-On Windows that is FNTD-Looter-2.exe, which runs as it is, and FNTD-Looter-2-Setup.exe, which installs it (needs Inno
-Setup 6 and Microsoft's C++ build tools). On a Mac it is a zip with the app, for the kind of chip that Mac has. Everything is
-made in a clean Python environment of its own in build/, so nothing else from this computer ends up inside."""
+On Windows that is FNTD-Looter-2-Setup.exe, which installs it (needs Inno Setup 6.7 and Microsoft's C++ build tools). On a Mac
+it is a zip with the app, for the kind of chip that Mac has. Everything is made in a clean Python environment of its own in
+build/, so nothing else from this computer ends up inside."""
 import os
 import platform
 import plistlib
@@ -52,12 +52,12 @@ def clean_python():
     return python
 
 
-def app(python, kind, out):
-    """kind: onefile or onedir. On Windows every version has a folder of its own for its parts, so putting a newer one next to
-    it can't break the one that is there."""
+def app(python, out):
+    """A folder with the app. On Windows every version has one of its own for its parts, so putting a newer one next to it can't
+    break the one that is there."""
     extra = ["--osx-bundle-identifier", "io.github.legomaster188.fntd-looter-2"] if MAC else \
             ["--version-file", BUILD / "about.txt", "--contents-directory", f"_internal-{VERSION}"]
-    run(python, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "--windowed", f"--{kind}",
+    run(python, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "--windowed", "--onedir",
         "--name", NAME, "--icon", ROOT / "assets" / ("icon.icns" if MAC else "icon.ico"),
         "--add-data", f"{ROOT / 'assets'}{os.pathsep}assets", "--add-data", f"{ROOT / 'data'}{os.pathsep}data",
         "--distpath", out, "--workpath", BUILD / "work", "--specpath", BUILD, *extra, ROOT / "app.py")
@@ -66,9 +66,7 @@ def app(python, kind, out):
 def windows(python):
     numbers = ", ".join(VERSION.split("."))
     (BUILD / "about.txt").write_text(ABOUT.format(n=numbers, version=VERSION, name=NAME), encoding="utf-8")
-    app(python, "onefile", BUILD / "single")
-    shutil.copy(BUILD / "single" / f"{NAME}.exe", DIST / "FNTD-Looter-2.exe")
-    app(python, "onedir", BUILD / "folder")
+    app(python, BUILD / "folder")
     places = [Path(os.environ["LOCALAPPDATA"]) / "Programs", Path(os.environ["ProgramFiles(x86)"])]
     inno = next(p for p in (place / "Inno Setup 6" / "ISCC.exe" for place in places) if p.exists())
     run(inno, "/Q", f"/DVersion={VERSION}", ROOT / "tools" / "setup.iss")
@@ -86,7 +84,7 @@ def check_age(bundle):
 
 
 def mac(python):
-    app(python, "onedir", BUILD / "folder")
+    app(python, BUILD / "folder")
     bundle = BUILD / "folder" / f"{NAME}.app"
     check_age(bundle)
     info = bundle / "Contents" / "Info.plist"

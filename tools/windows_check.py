@@ -1,6 +1,6 @@
 """Does with the published Windows files what somebody does who just got them, against a stand-in for Roblox.
 
-  python tools/windows_check.py <folder with FNTD-Looter-2.exe and FNTD-Looter-2-Setup.exe> [swapped]
+  python tools/windows_check.py <folder with FNTD-Looter-2-Setup.exe, and in last/ the files of the version before> [swapped]
 
 In that folder, last/ has the same two of the last public version. swapped: the mouse is set up for somebody left-handed, so its
 right button is the main one.
@@ -45,6 +45,8 @@ from mac_check import MONEY  # noqa: E402
 OUT = ROOT / "windows-check"
 NAME = "FNTD Looter 2"
 SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / NAME / "settings.json"
+PROGRAMS = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / NAME       # where the setup puts it
+QUIET = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"]
 CSC = Path(os.environ.get("windir", "")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 F1, F6, W, CLOSE = 0x70, 0x75, 0x57, 0x10
 SMALL = (816, 638)                                       # Roblox's window when nobody has changed it
@@ -169,6 +171,7 @@ def close():
 
 
 def play(exe):
+    """Two accounts play for some minutes, against two stand-ins for Roblox."""
     one = Roblox("Kiki_77", 20, 10, SMALL, won=True, chosen=CHOSEN)
     checks["the stand-in opens"] = wait(lambda: one.count("screen choose"), 30)
     clash = Roblox("Mo_12", 60, 60, SMALL)
@@ -247,7 +250,7 @@ def play(exe):
     checks["remembers the four clicks"] = len(saved["vote_steps"]) == 4 and all(
         abs(a - b) < 0.002 for got, right in zip(saved["vote_steps"], NIGHT) for a, b in zip(got, right))
     checks["F6 marks a spot"] = [len(m["spots"]) for m in saved["maps"]] == [1]
-    checks["lets the game go first"] = [p.nice() for p in program.children()] == [psutil.BELOW_NORMAL_PRIORITY_CLASS]
+    checks["lets the game go first"] = program.nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
     checks["knows both accounts by name"] = {"Kiki_77", "Mo_12"} <= set(saved["accounts"])
     checks["still runs, and closes by itself"] = app.poll() is None and close() and app.wait(20) == 0
     checks["leaves Roblox open"] = one.runs() and two.runs()
@@ -303,7 +306,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
 
     @classmethod
     def begin(cls, folder):
-        cls.files = {name: (folder / name).read_bytes() for name in (SINGLE, SETUP)}
+        cls.files = {SETUP: (folder / SETUP).read_bytes()}
         made = Path(tempfile.mkdtemp())
         secure = cls.certificate(made)
         subprocess.run(["certutil", "-addstore", "-f", "Root", str(made / "root.pem")], check=True, capture_output=True)
@@ -356,21 +359,31 @@ def update(who, exe, name, is_new, version=NEWER):
             app.kill()
 
 
-def update_now(who, exe, is_new):
-    """The same at a press on Update now, in the small window that says so."""
-    SETTINGS.write_text('{"slots": ["2", "4"]}')
-    GitHub.version, GitHub.newer = NEWER, 1
-    app = subprocess.Popen([str(exe)])
-    asks = lambda: u32.FindWindowW("TkTopLevel", "Update")
-    checks[f"{who}: a small window says that there is a newer version"] = wait(asks, 60)
-    time.sleep(1)
-    checks[f"{who}: that doesn't take the keyboard"] = bool(u32.GetForegroundWindow()) and u32.GetForegroundWindow() != asks()
-    shot(f"8 {who} says that there is a newer version")
+def asks():
+    """The small window that says that there is a newer version."""
+    return u32.FindWindowW("TkTopLevel", "Update")
+
+
+def press_yes():
+    """Its left button."""
     size, at = wintypes.RECT(), wintypes.POINT()
     u32.GetClientRect(asks(), ctypes.byref(size))
     at.x, at.y = size.right // 4, size.bottom - 33
     u32.ClientToScreen(asks(), ctypes.byref(at))
     click((at.x + 0.5) / u32.GetSystemMetrics(0), (at.y + 0.5) / u32.GetSystemMetrics(1))
+
+
+def update_now(who, exe, is_new):
+    """The same at a press on Update now, in the small window that says so."""
+    shutil.rmtree(SETTINGS.parent / "update", ignore_errors=True)        # what is here already goes in without asking
+    SETTINGS.write_text('{"slots": ["2", "4"]}')
+    GitHub.version, GitHub.newer = NEWER, 1
+    app = subprocess.Popen([str(exe)])
+    checks[f"{who}: a small window says that there is a newer version"] = wait(asks, 60)
+    time.sleep(1)
+    checks[f"{who}: that doesn't take the keyboard"] = bool(u32.GetForegroundWindow()) and u32.GetForegroundWindow() != asks()
+    shot(f"8 {who} says that there is a newer version")
+    press_yes()
     shot(f"8 {who} after a press on Update now")
     checks[f"{who}: a press on Update now puts it in"] = wait(lambda: app.poll() is not None, 180) and app.poll() == 0
     checks[f"{who}: then it is open again as the new one"] = wait(window, 120) and wait(is_new, 30)
@@ -386,43 +399,55 @@ def same(path, content):
 
 def broken(exe):
     """A newer version is out that doesn't run on this computer, and somebody said yes to reports."""
-    good, before = GitHub.files[SINGLE], exe.read_bytes()
+    good, before = GitHub.files[SETUP], exe.read_bytes()
     SETTINGS.write_text('{"reports": true}')
-    GitHub.files[SINGLE], GitHub.version, GitHub.newer = b"MZ this is no program" * 1000, BROKEN, 1
+    GitHub.files[SETUP], GitHub.version, GitHub.newer = b"MZ this is no program" * 1000, BROKEN, 1
     app = subprocess.Popen([str(exe)])
+    if wait(asks, 60):
+        time.sleep(1)
+        press_yes()
     there = wait(lambda: GitHub.reports, 60)
     checks["a newer version that doesn't run stays out"] = there and exe.read_bytes() == before and app.poll() is None
     text = b"".join(GitHub.reports)
     checks["that is reported, with the log"] = all(part in text for part in (
-        f"version {BROKEN} doesn't run".encode(), f"getting version {BROKEN}".encode(), __version__.encode())) and (
+        f"version {BROKEN} could not go in".encode(), f"getting version {BROKEN}".encode(), __version__.encode())) and (
         len(GitHub.reports) == 1)
     time.sleep(2)
     shot("6 a broken version")
     checks["and it closes as always"] = close() and app.wait(20) == 0
-    GitHub.files[SINGLE] = good
+    GitHub.files[SETUP] = good
 
 
 def single(file):
+    """Up to 2.0.6 there was an exe that ran without installing. It can't replace itself any more, so it says where to go."""
     exe = OUT / "desktop" / "FNTD-Looter-2 (1).exe"          # somebody downloaded it twice
     exe.parent.mkdir()
-    shutil.copy(file.parent / "last" / SINGLE, exe)
-    update("last exe", exe, SINGLE, lambda: same(exe, GitHub.files[SINGLE]), __version__)
-    checks["the exe says that it runs here"] = subprocess.run([str(exe), "--check"], timeout=120).returncode == 0
-    folder = OUT / "José"                                    # a user with such a name: it unpacks its parts in their folder
-    folder.mkdir()
-    there = {**os.environ, "TEMP": str(folder), "TMP": str(folder)}
-    checks["also for somebody called José"] = subprocess.run([str(exe), "--check"], timeout=120, env=there).returncode == 0
-    broken(exe)
-    GitHub.files[SINGLE] += bytes(16)                        # so that one can tell whether it was replaced
-    update("exe", exe, SINGLE, lambda: same(exe, GitHub.files[SINGLE]))
-    GitHub.files[SINGLE] += bytes(16)
-    update_now("exe", exe, lambda: same(exe, GitHub.files[SINGLE]))
+    shutil.copy(file, exe)
+    before = exe.read_bytes()
+    SETTINGS.write_text('{"slots": ["2", "4"]}')
+    GitHub.version, GitHub.newer = __version__, 1
+    app = subprocess.Popen([str(exe)])
+    checks["last exe: says that there is a newer version to download"] = wait(asks, 60)
+    time.sleep(1)
+    shot("6 last exe says where the newer version is")
+    checks["last exe: stays as it is, and closes as always"] = (
+        same(exe, before) and not GitHub.got and close() and app.wait(20) == 0)
+
+
+def put(setup, *where):
+    """Installs it, without a window. Where its exe is then."""
+    subprocess.run([str(setup), *QUIET, *(f"/DIR={folder}" for folder in where)], timeout=180)
+    return (where[0] if where else PROGRAMS) / f"{NAME}.exe"
+
+
+def remove(folder):
+    subprocess.run([str(folder / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=120)
+    return wait(lambda: not folder.exists(), 30)
 
 
 def install(setup):
-    programs, menu = Path(os.environ["LOCALAPPDATA"]) / "Programs" / NAME, Path(os.environ["APPDATA"])
-    menu = menu / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{NAME}.lnk"
-    quiet = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"]
+    programs, quiet = PROGRAMS, QUIET
+    menu = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{NAME}.lnk"
     parts = lambda: [p.name for p in programs.iterdir() if p.is_dir()]
     exe, settings = programs / f"{NAME}.exe", '{"slots": ["2", "4"]}'
     subprocess.run([str(setup.parent / "last" / SETUP), *quiet], timeout=180)       # somebody has the last version
@@ -458,8 +483,10 @@ def install(setup):
     (older / "part.dll").write_bytes(b"of the version before")
     update("installed", exe, SETUP, lambda: same(exe, original))
     checks["installed: has only the parts of its own version"] = parts() == [f"_internal-{__version__}"]
-    subprocess.run([str(programs / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=120)
-    checks["uninstalls, and leaves nothing there"] = wait(lambda: not programs.exists() and not menu.exists(), 30)
+    exe.write_bytes(original + bytes(16))
+    update_now("installed", exe, lambda: same(exe, original))
+    broken(exe)
+    checks["uninstalls, and leaves nothing there"] = remove(programs) and not menu.exists()
 
 
 def main(folder, swapped=False):
@@ -472,11 +499,17 @@ def main(folder, swapped=False):
     print("screen", u32.GetSystemMetrics(0), "x", u32.GetSystemMetrics(1), "| Windows", sys.getwindowsversion().build,
           "| buttons swapped:", bool(u32.GetSystemMetrics(23)))
     checks["the mouse is set up as it should be"] = bool(u32.GetSystemMetrics(23)) == swapped
+    setup, last = folder / SETUP, folder / "last" / SINGLE
     try:
-        play(folder / SINGLE)
+        exe = put(setup, OUT / "José")                       # a user with such a name has it in a folder like this
+        checks["runs for somebody called José"] = subprocess.run([str(exe), "--check"], timeout=120).returncode == 0
+        remove(exe.parent)
+        play(put(setup))
+        remove(PROGRAMS)
         GitHub.begin(folder)
-        single(folder / SINGLE)
-        install(folder / SETUP)
+        if last.exists():
+            single(last)
+        install(setup)
     finally:
         GitHub.end()
         text = "\n".join(f"{'ok  ' if ok else 'FAIL'} {name}" for name, ok in checks.items())
@@ -484,7 +517,7 @@ def main(folder, swapped=False):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 86 and all(checks.values())
+    return len(checks) == 71 + 2 * last.exists() and all(checks.values())
 
 
 if __name__ == "__main__":
