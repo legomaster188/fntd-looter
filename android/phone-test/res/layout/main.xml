@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/app"
+            android:textAppearance="@android:style/TextAppearance.DeviceDefault.Large"
+            android:textStyle="bold" />
+
+        <TextView style="@style/Text" android:text="@string/intro" />
+
+        <TextView style="@style/Title" android:text="@string/allow_title" />
+        <TextView android:id="@+id/allow_text" style="@style/Text" android:text="@string/allow_text" />
+        <Button android:id="@+id/allow" style="@style/Press" android:text="@string/allow_button" />
+        <TextView android:id="@+id/restricted_text" style="@style/Text" android:text="@string/restricted_text" />
+        <Button android:id="@+id/restricted" style="@style/Press" android:text="@string/restricted_button" />
+
+        <TextView style="@style/Title" android:text="@string/play_title" />
+        <TextView style="@style/Text" android:text="@string/play_text" />
+        <Button android:id="@+id/play" style="@style/Press" android:text="@string/play_button" />
+
+        <TextView style="@style/Title" android:text="@string/tap_title" />
+        <TextView style="@style/Text" android:text="@string/tap_text" />
+
+        <TextView style="@style/Title" android:text="@string/send_title" />
+        <TextView style="@style/Text" android:text="@string/send_text" />
+        <TextView android:id="@+id/send_state" style="@style/Text" android:textStyle="bold" />
+        <Button android:id="@+id/send" style="@style/Press" android:text="@string/send_button" />
+        <Button android:id="@+id/forget" style="@style/Press" android:text="@string/forget_button" />
+    </LinearLayout>
+</ScrollView>
