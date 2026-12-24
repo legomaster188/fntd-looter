@@ -1925,6 +1925,7 @@ class Bot:
             if down:
                 slot.price = max(slot.price, cost)
                 slot.refused = tries.refused = tries.vain = side.full = 0
+                slot.cool_until = tries.cool_until = 0.0
                 self.tints = self.tints or green
                 side.bad.update(red)                     # it could be placed, only not there
                 if chat:                                 # nor there: the chat is open, and swallowed the click

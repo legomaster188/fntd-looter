@@ -1317,7 +1317,9 @@ def test_units_that_are_too_dear_do_not_hold_up_the_others(desk, monkeypatch, pr
     game = desk.open(1, Game("night", NIGHT, seconds=400))
     runner = _runner(slots=["1", "2", "3", "4", "5"])
     runner.refresh(), runner.toggle()
-    _play(desk, runner, 150)
+    _play(desk, runner, 180)                             # when it can't read any price it upgrades the three of slot 1 first, because it
+    #                                                      knows this map and has them down at once. But after one of slot 2 went down the
+    #                                                      next one has to follow, however often that slot was tried in vain before
     tried = sum(e[0] == "key" and e[1] in "12345" for e in game.events)
     # With the price on the card it only tries what it can pay for, and each of the two cheap ones twice at its limit. And once in vain,
     # because it goes by studs and how far down the camera looks there, and here units have to be 34 pixels apart.
