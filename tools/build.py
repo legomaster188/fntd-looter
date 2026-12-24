@@ -3,8 +3,8 @@
   python tools/build.py
 
 On Windows that is FNTD-Looter-2.exe, which runs as it is, and FNTD-Looter-2-Setup.exe, which installs it (needs Inno
-Setup 6). On a Mac it is a zip with the app, for the kind of chip that Mac has. Everything is made in a clean Python
-environment of its own in build/, so nothing else from this computer ends up inside."""
+Setup 6 and Microsoft's C++ build tools). On a Mac it is a zip with the app, for the kind of chip that Mac has. Everything is
+made in a clean Python environment of its own in build/, so nothing else from this computer ends up inside."""
 import os
 import platform
 import plistlib
@@ -22,6 +22,8 @@ MAC = sys.platform == "darwin"
 OLDEST = "12.0"                                          # macOS, for the Mac app
 ABOUT = """VSVersionInfo(ffi=FixedFileInfo(filevers=({n}, 0), prodvers=({n}, 0)), kids=[
   StringFileInfo([StringTable("040904B0", [StringStruct("FileDescription", "{name}"), StringStruct("ProductName", "{name}"),
+    StringStruct("CompanyName", "legomaster188"), StringStruct("Comments", "https://github.com/legomaster188/fntd-looter"),
+    StringStruct("InternalName", "{name}"), StringStruct("OriginalFilename", "{name}.exe"),
     StringStruct("FileVersion", "{version}"), StringStruct("ProductVersion", "{version}")])]),
   VarFileInfo([VarStruct("Translation", [1033, 1200])])])"""
 
@@ -42,8 +44,9 @@ def clean_python():
         run(*pip, "download", "-d", wheels, "--only-binary=:all:", "--platform",
             f"macosx_{OLDEST.replace('.', '_')}_{platform.machine()}", *needs)
         run(*pip, "install", "--no-index", "--find-links", wheels, *needs)
-    else:
-        run(*pip, "install", *needs)
+    else:                      # the start of the exe is compiled here: virus scanners know the ready-made one from other people's
+        os.environ["PYINSTALLER_COMPILE_BOOTLOADER"] = "1"
+        run(*pip, "install", "--no-binary", "pyinstaller", *needs)
     for video in folder.rglob("opencv_videoio_ffmpeg*.dll"):               # 28 MB for reading videos
         video.unlink()
     return python
