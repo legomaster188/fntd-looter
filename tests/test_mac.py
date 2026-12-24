@@ -283,6 +283,12 @@ def test_finds_that_out_before_macos_11_too(mac, monkeypatch):
     assert looter.to_allow() == ["Screen Recording"] and mac.asked == ["screen"]
 
 
+@pytest.mark.parametrize("version, high", [("10.15.7", 22), ("11.7.10", 28), ("13.7.8", 28), ("26.1", 28)])
+def test_knows_how_high_the_title_bar_is(mac, monkeypatch, version, high):
+    monkeypatch.setattr("platform.mac_ver", lambda: (version, ("", "", ""), "x86_64"))
+    assert mac.load(monkeypatch).TITLE_BAR == high
+
+
 def test_a_mac_without_the_new_way_to_take_pictures(mac, monkeypatch):
     """Apple's ScreenCaptureKit isn't there at all before macOS 12.3, and what comes instead of an ImportError depends."""
     real = __import__

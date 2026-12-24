@@ -1,7 +1,7 @@
 """Builds what people download, into dist/.
 
   python tools/build.py
-  python tools/build.py older     on a Mac, with Python 3.12: the app for macOS 10.15 (Intel) and 11 (Apple chip)
+  python tools/build.py older     on an Intel Mac, with Python 3.12: the app for macOS 10.15 and 11
 
 On Windows that is FNTD-Looter-2-Setup.exe, which installs it (needs Inno Setup 6.7 and Microsoft's C++ build tools). On a Mac
 it is a zip with the app, for the kind of chip that Mac has. Everything is made in a clean Python environment of its own in
@@ -21,7 +21,7 @@ BUILD, DIST, NAME = ROOT / "build", ROOT / "dist", "FNTD Looter 2"
 VERSION = re.search(r'"(.+)"', (ROOT / "looter" / "__init__.py").read_text())[1]
 MAC = sys.platform == "darwin"
 OLDER = "older" in sys.argv[1:]                          # made of older parts, for Macs that can't get macOS 12
-OLDEST = "12.0" if not OLDER else "11.0" if platform.machine() == "arm64" else "10.15"            # macOS, for the Mac app
+OLDEST = "10.15" if OLDER else "12.0"                    # macOS, for the Mac app
 NEEDS = "tools/older-macs.txt" if OLDER else "requirements.txt"
 ABOUT = """VSVersionInfo(ffi=FixedFileInfo(filevers=({n}, 0), prodvers=({n}, 0)), kids=[
   StringFileInfo([StringTable("040904B0", [StringStruct("FileDescription", "{name}"), StringStruct("ProductName", "{name}"),

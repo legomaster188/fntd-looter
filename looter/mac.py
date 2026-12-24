@@ -6,6 +6,7 @@ Retina screen needs no extra maths: a spot in the picture is a spot on the scree
 import calendar
 import functools
 import os
+import platform
 import threading
 import time
 from _multiprocessing import sem_unlink
@@ -28,7 +29,8 @@ except Exception:                       # not always an ImportError: before macO
 
 ROBLOX = "com.roblox.robloxplayer"
 LOGS = Path.home() / "Library" / "Logs" / "Roblox"
-TITLE_BAR = 28                          # points. A few off does no harm: picture and clicks use the same number
+TITLE_BAR = 22 if platform.mac_ver()[0].startswith("10.15") else 28       # points. A few off does no harm: picture and clicks
+                                        # use the same number
 DOCK = 20                               # the level of the Dock's window. Ordinary ones are on 0
 SRGB = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB)
 
