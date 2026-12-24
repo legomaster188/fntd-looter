@@ -25,7 +25,7 @@ import itertools
 import math
 import time
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -34,7 +34,7 @@ from . import camera, endless, system
 from .config import night_of
 from .inputs import YOURS
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, two_games
-from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, drawn_path, enemies, health, in_hand,
+from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
                      is_there, no_more, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
@@ -46,8 +46,9 @@ GAP, SMALLER = (0.055, 0.088), (25, 45) # fractions of the width and the height 
 # For the same money another unit does two to three times as much as an upgrade, so the units come first.
 NEARLY_S, INCOME_S = 30.0, 15.0         # no upgrades while there will be enough for one this soon, going by what came in within so long
 FEW = 6                                 # and with fewer units than that, none unless there is enough for all that are missing
-HEAT_WAIT_S = 10.0                      # look at the path this long before the first unit (unless a spot is marked)
-CLEAR = 400                             # so much has moved around the best spot: that is where they walk
+LONGEST_S = 30.0                        # the first unit goes down after so long at the latest, even if nobody has come out
+CLEAR = 400                             # so much has moved around the best spot: that is where they walk, on the maps of Christmas. On
+#                                         the others there are lamps and screens that flicker
 # On the Christmas maps the path is often out of sight, but it is drawn on the floor.
 LANDED_S = 1.0                          # after a match has begun it takes at least so long until the camera stands still: you fall from
 #                                         above, and see no path until then
@@ -255,7 +256,10 @@ class Side:
 
     def path(self):
         """The pieces of the floor that are the enemies' path: where some have walked, and how that goes on if it is drawn on the
-        floor. Not all of what is drawn: there can be other paths, and the first pieces are the most useful."""
+        floor. Not all of what is drawn: there can be other paths, and the first pieces are the most useful. But as long as nobody
+        has walked here, that is all there is to go by."""
+        if not self.trail:
+            return set(self.drawn) if self.middle else set()
         gap = lambda p, q: max(abs(p[0] - q[0]), abs(p[1] - q[1]))
         ends = {min(self.drawn, key=lambda q: gap(p, q)) for p in self.trail} if self.drawn else set()
         path, rest = set(self.trail), set(self.drawn)
@@ -349,6 +353,7 @@ class Bot:
         self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader()
         self.tints = self.cards = False            # a green preview, or a unit's card, was seen here before: so they can be
         self.aside = False                         # and the cards are at the side of the screen, where they may slide in
+        self.misread = False                       # one of them said MAX, and there was another level all the same
         self.limits = {}                           # how many units of a slot, at that price, the game has let it place
         self.cut_short = False                     # the last step didn't get to its end
         self.screen, self.since, self.frame, self.hits = "none", time.monotonic(), None, {}
@@ -523,7 +528,7 @@ class Bot:
                     self.match.came, self.match.side.heat = time.monotonic(), PathHeat()
                 self.match.side.heat.add(img)
                 self._see_health(img)
-                if self.christmas and not self.match.units:
+                if not self.match.units and not self.match.view:
                     self._see_path(img)
                 if self.match.side.walked is None or self._left():
                     self._see_enemies(img)
@@ -759,8 +764,8 @@ class Bot:
         return m.still
 
     def _see_path(self, img):
-        """On the Christmas maps the path is drawn on the floor, so it can be seen before anybody walks on it."""
-        side, (right, ahead, sure) = self.match.side, drawn_path(img)
+        """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it."""
+        side, (right, ahead, sure) = self.match.side, (drawn_path if self.christmas else carpet)(img)
         if self.match.came is None or sure.any():
             side.drawn = set(zip(np.rint(right / CELL).astype(int).tolist(), np.rint(ahead / CELL).astype(int).tolist()))
             side.middle = (float(right[sure].mean()), float(ahead[sure].mean())) if sure.any() else None
@@ -904,33 +909,34 @@ class Bot:
                 return 0
             angle = m.view.to_last()
             return angle - math.copysign(math.degrees(math.atan((2 * TO - 1) * camera.HALF_HIGH * shape[1] / shape[0])), angle)
-        if not self.christmas:
-            return None if now - m.started < HEAT_WAIT_S or m.turns and now - m.came < NOTHING_S else 0
         beside = lambda x: not 0.2 < x < 0.8
+        in_view = side.middle and not beside(camera.on_screen(*side.middle, shape)[0])
         if m.came is None:                             # nobody is out yet: time to find the path
-            seen = side.middle and not beside(camera.on_screen(*side.middle, shape)[0])
-            if seen or m.stuck or m.looked >= TURNS:
-                return None if now - m.started < HEAT_WAIT_S else 0
+            if now - m.started >= LONGEST_S:
+                return 0
+            if in_view or m.stuck or m.looked >= TURNS or not side.middle and not self.christmas:      # not every map has one
+                return None                            # it goes on by where they walk, so that can't be a wall or a shadow
             if not m.looked and (now - m.started < LANDED_S or not side.heat.still):
                 return None                            # on a slow computer it takes longer
             return camera.direction(*side.middle) if side.middle else camera.SIDE
-        path, (x, y) = side.path(), max(_grid(0.5, 0.5), key=lambda p: side.heat.score(*p))
+        path, (x, y) = side.path() if side.trail else (), max(_grid(0.5, 0.5), key=lambda p: side.heat.score(*p))
         if len(path) >= TRAIL:
             x, y = camera.on_screen(*np.mean(list(path), axis=0) * CELL, shape)
-        if len(path) >= TRAIL or side.heat.score(x, y) >= CLEAR:       # turns to them if they are close and about to leave it
-            angle = math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW))))
+        if len(path) >= TRAIL or self.christmas and side.heat.score(x, y) >= CLEAR:        # turns to them if they are close and
+            angle = math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW))))             # about to leave it
             return float(angle) if y > 0.5 and beside(x) and m.turns < TURNS else 0
         back = (180 - m.facing) % 360 - 180
         if m.looked and not m.turns and not m.stuck and not side.trail and side.middle is None and abs(back) > 5:
             return back                                # it hasn't found any path. Most likely it begins where the match does
-        if now - m.came < NOTHING_S * (2 if side.middle else 1):       # they may still have to walk to where the path is in sight
+        long = 3 if not self.christmas and not m.turns else 2 if side.middle else 1
+        if now - m.came < NOTHING_S * long:            # they may still have to walk to where the path is in sight
             return None
-        return camera.SIDE if m.turns < TURNS and not side.trail else 0
+        return camera.SIDE if m.turns < TURNS and not side.trail and not in_view else 0
 
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
         m, after, done = self.match, self._turn_by(hands, angle), now + camera.hold(angle)
-        if self.christmas and m.came is None:
+        if m.came is None:
             m.looked += 1
         else:
             m.turns, m.came = m.turns + 1, done
@@ -1036,8 +1042,8 @@ class Bot:
             known, m.known, m.all_round = {round((a - m.facing) / camera.SIDE) % camera.SIDES for a in m.known}, [], False
             return [s for s in others if s in known]
         lost = m.losses >= LOSSES
-        if now < m.look_at or not lost and m.side.full < NO_PLACE:
-            return None
+        if now < m.look_at or not lost and (m.side.full < NO_PLACE or not m.hurt):
+            return None                                # while nobody gets through, more units would only stand around
         if not lost and self._pick_upgrade(money, now + SOON_S):
             return None                                # that helps for sure
         self.log(self.name, ("the base loses health" if lost else "no room left for a unit here") + ", so it looks at the other sides")
@@ -1372,6 +1378,11 @@ class Bot:
             m.to_sell.pop(0)
             m.tries = 0
 
+    def _read_card(self, img):
+        """The open card of a unit, or None. What is written on it doesn't count any more once that was wrong."""
+        card = unit_card(img) if img is not None else None
+        return replace(card, most=False, price=0) if card is not None and self.misread else card
+
     def _card(self, wanted, seconds=CARD_S):
         """Waits a moment for a unit's card to open (or to close). The card or None, and the last picture. At the side of the screen
         it may slide in, so there it has to be at the same place twice."""
@@ -1379,7 +1390,7 @@ class Bot:
         while looks:
             time.sleep(0.1)
             img = system.grab(self.win)
-            card = unit_card(img) if img is not None else None
+            card = self._read_card(img)
             if (card is not None) == wanted:
                 if not wanted or not card.aside or before and before.sell == card.sell:
                     break
@@ -1691,10 +1702,13 @@ class Bot:
         card, img = self._card(True)
         fresh = self.money.read(img) if img is not None else None
         money, cost, ups = money if fresh is None else fresh, 0, 0
-        more = not (u.most if card is None else card.most or card.price > money)
+        more = not (u.most if card is None else card.most and u.most or card.price > money)
         while more:
-            hands.key("E")                               # at first also without a card: it may have come up late, or not be readable
-            cost = self._paid(money, 0.6)
+            hands.key("E")                               # at first also without a card: it may have come up late, or not be readable,
+            cost = self._paid(money, 0.6)                # and once when it says MAX: that may be read wrong
+            if cost and card is not None and card.most:
+                self.misread = True
+                self.log(self.name, "a unit's card said MAX, but it could go up, so from now on it doesn't go by the cards")
             if cost:
                 card, money = self._went_up(u, cost)
                 ups += 1
@@ -1739,7 +1753,7 @@ class Bot:
         self.stats["upgrades"] += 1
         self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
         img = system.grab(self.win)
-        card, money = (unit_card(img), self.money.read(img)) if img is not None else (None, None)
+        card, money = self._read_card(img), self.money.read(img) if img is not None else None
         if card is not None and (card.most or card.price):             # it knows better: another one may stand in front
             u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
         return card, money

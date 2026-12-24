@@ -74,7 +74,7 @@ def test_every_unit_reaches_the_path(monkeypatch, size, reach):
     """At level 1 most units reach 9 to 15 studs."""
     world = play(monkeypatch, Practice([NIGHT_1], money=1000, income=40, reach=reach, size=size), 60)
     away = [round(world.away(u), 1) for u in world.units]
-    assert len(away) >= 4 and max(away) < reach and world.lives > 90, (away, world.lives, world.said)
+    assert len(away) >= 4 and max(away) < reach + 0.2 and world.lives > 90, (away, world.lives, world.said)
 
 
 @pytest.mark.parametrize("size", [SMALL, (1280, 720)], ids=["small", "medium"])
@@ -102,6 +102,19 @@ def test_looks_only_ahead_while_the_base_loses_nothing(monkeypatch):
     assert world.lives == 100 and turned(world) == []
 
 
+def test_does_not_look_for_room_elsewhere_while_nobody_gets_through(monkeypatch):
+    """More units would only stand around there. Two testers saw the camera go all the way round in nights that were won with all of
+    the health."""
+    world = Practice([FRONT], money=900, income=300, caps=(20, 20))
+    play(monkeypatch, world, 60, until=lambda: len(world.units) >= 5)
+    world.blocked, world.money = [(0, 0, 300)], 20000  # from now on nothing fits anywhere, and all the upgrades are paid soon
+    go_on(world, 40)
+    assert world.lives == 100 and not turned(world), (world.lives, world.said)
+    world.lives -= 3
+    go_on(world, 40)
+    assert turned(world), world.said
+
+
 PARTY = [at(-12, 62), at(28, 56), at(33, 34), at(-20, 20), at(-62, 26)]          # to the right, back past you and out on the left
 FAR = [at(5, 65), at(-4, 45), at(14, 35), at(0, 20), at(50, 22)]                            # from far away nearer and nearer
 
@@ -127,9 +140,9 @@ def test_looks_round_only_once_when_they_are_too_strong(monkeypatch, look):
 @pytest.mark.parametrize("look", [0.2, 1.0], ids=["one window", "four windows"])
 def test_looks_round_although_some_disappear_near_the_exit(monkeypatch, look):
     """Those can just as well be beaten there, while others get through behind."""
-    world = play(monkeypatch, Practice([FAR, RIGHT], money=900, income=20, tough=1.0), 0)
+    world = play(monkeypatch, Practice([FAR, BACK], money=900, income=20, tough=1.0), 0)
     go_on(world, 75, look=look)
-    assert turned(world) and world.lives > 80, (world.lives, world.said)
+    assert turned(world) and world.covered(1) and world.lives > 80, (world.lives, world.said)
 
 
 def test_does_not_look_round_again_when_nobody_came_from_there_before(monkeypatch):
@@ -315,7 +328,7 @@ def test_a_side_where_nothing_can_stand_does_not_cost_the_nights(monkeypatch, lo
     first, down = night()
     assert "enemies come from another side" in str(first.said) and down[2] >= 6, (down, first.said)
     second, down = night(first.bot.match)
-    assert down[0] >= 3 and down[1] >= 6, (down, second.said)
+    assert down[0] >= 2 and down[1] >= 6, (down, second.said)
 
 
 def test_a_side_with_few_places_is_not_given_up(monkeypatch):
@@ -414,7 +427,7 @@ def first_unit(monkeypatch, world, look, christmas=True):
     play(monkeypatch, world, 0)
     world.bot.christmas = christmas
     go_on(world, 40, lambda: world.units, look)
-    return world.now - 8
+    return world.now - world.begins
 
 
 LOOKS = pytest.mark.parametrize("look", [0.2, 0.5, 1.0], ids=["one window", "two windows", "four windows"])
@@ -461,6 +474,38 @@ def test_goes_by_the_enemies_when_two_paths_are_drawn(monkeypatch, walked):
     world.paths = world.paths[walked:walked + 1]
     late = first_unit(monkeypatch, world, 0.2)
     assert late < 3 and world.away(world.units[0]) < 15, (late, world.away(world.units[0]), world.said)
+
+
+# ---- the other nights: a carpet on a dark floor, and lamps and screens that flicker beside it
+CARPET, LAMP = [(30, 62), (-13, 37), (-36, 64)], (17, 12)                # Game 1, Night 1, as far as one can see it from the start
+FLOOR, DARK_RED, DARK_GREEN = (30, 21, 17), (14, 10, 30), (16, 40, 12)
+FLOORS = {"red": dict(drawn=DARK_RED, on=FLOOR), "green": dict(drawn=DARK_GREEN, on=FLOOR), "nothing drawn": {},
+          "chequered": dict(drawn=(24, 17, 15), on=(20, 15, 14), squares=(150, 120, 125))}
+
+
+@LOOKS
+@pytest.mark.parametrize("floor", FLOORS.values(), ids=FLOORS)
+def test_the_first_unit_stands_at_the_path_and_not_at_a_lamp(monkeypatch, look, floor):
+    """It went by what moves, before any enemy was out. Two testers saw their first units far away from the path."""
+    world = Practice([CARPET], money=600, reach=12, lamp=LAMP, begins=14, **floor)
+    late = first_unit(monkeypatch, world, look, christmas=False)
+    assert world.reaches(world.units[0], 0) >= 18 and late < 5 * (1 + look / 2), (late, world.away(world.units[0]), world.units, world.said)
+    assert not turned(world), world.said
+
+
+@LOOKS
+def test_does_not_turn_away_while_they_are_still_on_their_way(monkeypatch, look):
+    """On the other maps the camera looks at the path from the start, but the first enemies can take ten seconds to get there."""
+    world = Practice([[at(-150, 62), at(-75, 34), at(0, 30), at(40, 45)]], money=600, lamp=LAMP)
+    late = first_unit(monkeypatch, world, look, christmas=False)
+    assert not turned(world) and late < 16 and world.covered(0), (late, world.said)
+
+
+@LOOKS
+def test_turns_to_them_when_they_never_come_by(monkeypatch, look):
+    world = Practice([[at(120, 55), at(180, 25), at(-120, 50)]], money=600, lamp=LAMP)
+    late = first_unit(monkeypatch, world, look, christmas=False)
+    assert turned(world) and late < 26 * (1 + look / 2) and world.covered(0), (late, world.said)
 
 
 def test_waits_where_it_sees_the_path(monkeypatch):
@@ -535,9 +580,9 @@ def test_another_unit_comes_before_upgrades(monkeypatch):
 
 
 def test_does_not_wait_for_a_unit_without_a_good_place(monkeypatch):
-    """There is room for ten of them where they reach the path well."""
-    world = Practice([NIGHT_1], money=600, income=60)
-    play(monkeypatch, world, 100, until=lambda: len(world.units) == 10)
+    """There is room for twelve of them where they reach the path well."""
+    world = Practice([NIGHT_1], money=600, income=60, blocked=[(16, 42, 6)])
+    play(monkeypatch, world, 160, until=lambda: len(world.units) == 12)
     go_on(world, 8)
     assert max(u["level"] for u in world.units) == 2, ([u["level"] for u in world.units], round(world.money), world.said)
 

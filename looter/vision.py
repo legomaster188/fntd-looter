@@ -884,7 +884,8 @@ def _says(button):
 
 def _says_aside(button):
     """The same on a card at the side of the screen. There everything is as large as it can be, and $ may have a line of its own. The
-    letters are always as wide as high, with one part in eight left free, so a line tells how many it has."""
+    digits are always as wide as high, with one part in eight left free, so a line tells how many it has. Not with $ in it: that is
+    higher. But then there is a space, which MAX doesn't have."""
     lit = _lit(button)
     for _ in range(2):                                 # without its frame, first above and below, then on both sides
         line, end = lit.mean(axis=1) > FRAMED, len(lit) // 4
@@ -893,9 +894,14 @@ def _says_aside(button):
     if not len(rows):
         return False, 0
     lines = np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)
-    at = np.flatnonzero(lit[lines[-1][0]:lines[-1][-1] + 1].any(axis=0))
-    letters = round(((at[-1] - at[0] + 1) * 7 / len(lines[-1]) + 1) / 8)
-    return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else letters - 2 if letters >= 5 else 0
+    line = lines[-1]
+    at = np.flatnonzero(lit[line[0]:line[-1] + 1].any(axis=0))
+    words = np.split(at, np.flatnonzero(np.diff(at) > 0.7 * len(line)) + 1) if len(lines) == 1 else [at]
+    wide = words[-1][-1] - words[-1][0] + 1
+    if len(words) > 1:                                 # the first digit is 13.7 eighths of one behind the $, or 14.7 if it is a 1
+        return False, max(1, round((wide * 14.2 / (words[-1][0] - words[0][0]) + 1) / 8))
+    letters = round((wide * 7 / len(line) + 1) / 8)
+    return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else 0
 
 
 # ---------------------------------------------------------------- the enemy path, learned from motion
@@ -978,6 +984,12 @@ ABOVE, SIDEWAYS, AHEAD = 2, 45, 110     # the floor seen from above: so many pix
 CLOSE = 62                              # up to here it can be told how wide something is
 PATH_WIDE, PATH_LEAST = (3.8, 8.3), 130  # how wide the path can seem there, and how much of it has to be there, in square studs
 STRONG = (150, 130), (110, 100)         # its colour is stronger than the first, the one of the ground beside it weaker than the second
+AROUND = 22                             # studs: so much of the floor around a place tells what the ground looks like there
+DIFFERS = 13, 13, 24                    # so much redder, bluer or lighter than that, each from 0 to 255, is something else
+BOTH, BESIDE, GAP = 0.5, 2.5, 8         # so much of a path has ground on both sides, so many studs away from its edges. And there
+#                                         can be gaps in that of so many studs, at a corner or where somebody stands
+CARPET_WIDE = 3.8, 10.0                 # the camera can stand higher or lower than it does most of the time
+SQUARES, CHEQUERED = 4.4, 0.5           # studs: two squares of a chequered floor. So much of the floor nearby has to look like one
 _places = {}                            # where all of that is in a picture of some shape
 
 
@@ -995,13 +1007,77 @@ def drawn_path(img):
             near = np.abs((hue - tone + 90) % 180 - 90) <= 10
             if (near & coloured).sum() < much:
                 continue
-            band = sum((part for part, half, far in _parts(near & coloured) if _is_band(part, half, far, white)), np.zeros_like(path))
+            band = sum((part for part, half, far in _parts(near & coloured) if _is_band(part, half, far) and _ground_beside(part, white) >= 0.6),
+                       np.zeros_like(path))
             if band.sum() >= much:
                 much, path = band.sum(), band
                 alike = near & (np.abs(strong - np.median(strong[band])) <= 50) & (np.abs(light / np.median(light[band]) - 1) <= 0.35)
                 places = np.any([part & (far > 0.6 * half) for part, half, far in _parts(alike | band)], axis=0)
     rows, columns = np.nonzero(places)
     return columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE, path[rows, columns]
+
+
+def carpet(img):
+    """The same for the other maps. There it is a carpet on a floor that is just as dark, only redder, greener or bluer than the
+    ground around it. Or the floor is chequered, and the path a plain dark one: from far away the squares are grey. A path has
+    ground on both sides. A wall, or the red edge along its foot, only has some on one."""
+    top = _from_above(camera.small(img))
+    path, places = _other_ground(top, ((0, 1), (0, -1), (1, 1), (1, -1)))
+    if not path.any() and _chequered(top) >= CHEQUERED:
+        path, places = _other_ground(cv2.blur(top, (round(SQUARES * ABOVE),) * 2), ((2, -1),))
+    rows, columns = np.nonzero(places)
+    return columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE, path[rows, columns]
+
+
+def _tints(top):
+    """How red, how blue and how light each place is, from 0 to 255. A shadow only changes the last."""
+    b, g, r = cv2.split(top.astype(np.float32) + 4)
+    tints = 128 + 255 * (r - g) / (b + g + r), 128 + 255 * (b - (r + g) / 2) / (b + g + r), 40 * np.log2((b + g + r) / 12)
+    return [cv2.medianBlur(np.clip(one, 0, 255).astype(np.uint8), 3).astype(np.int16) for one in tints]
+
+
+def _other_ground(top, ways):
+    """(the path, the middle of it and of what looks like it further away) as masks of the floor. The ways are what it differs in
+    from the ground around it: which of the tints, and whether it has more or less of that."""
+    tints, known = _tints(top), top.max(axis=2) > 0
+    off = [one - cv2.medianBlur(one.astype(np.uint8), round(AROUND * ABOVE) | 1) for one in tints]
+    ground = known & np.all([np.abs(one) < 0.6 * least for one, least in zip(off, DIFFERS)], axis=0)
+    ground = cv2.morphologyEx(ground.astype(np.uint8), cv2.MORPH_CLOSE, _round(0.8)) > 0
+    much, path = PATH_LEAST * ABOVE ** 2, np.zeros(known.shape, bool)
+    places = path
+    for i, sign in ways:
+        differs = known & (off[i] * sign > DIFFERS[i])
+        solid = cv2.blur(differs.astype(np.float32), (3 * ABOVE + 1,) * 2) > 0.97             # chairs are not
+        near = differs.copy()
+        near[:(AHEAD - CLOSE) * ABOVE] = False
+        band = np.zeros_like(path)
+        for part, half, far in _parts(near):           # a beam of light is no carpet
+            if _is_band(part, half, far, CARPET_WIDE) and np.median(off[2][part]) < DIFFERS[2]:
+                middle = _between(part, half, far, ground)
+                if middle.sum() >= BOTH * _ridge(part, far).sum():
+                    band |= part & _around(middle & solid)
+        if band.sum() >= much:
+            much, path = band.sum(), band
+            alike = differs & np.all([np.abs(one - np.median(one[band])) <= most for one, most in zip(tints, (14, 14, 40))], axis=0)
+            places = np.any([part & (far > 0.6 * half) & _around(_between(part, half, far, ground) & solid)
+                             for part, half, far in _parts(alike | band)], axis=0)
+    return path, places
+
+
+def _around(middle):
+    return cv2.dilate(middle.astype(np.uint8), _round(GAP)) > 0
+
+
+def _chequered(top):
+    """How much of the floor nearby is made of light and dark squares: there every place is about as far from the middle of the two
+    as any other."""
+    light, size = _tints(top)[2].astype(np.float32), (round(SQUARES * ABOVE),) * 2
+    off = (light - cv2.blur(light, size)) ** 2
+    much = cv2.blur(off, size)
+    squares = (much > 14 ** 2) & (cv2.blur(off * off, size) < 2.2 * much * much)
+    near = slice((AHEAD - 45) * ABOVE, (AHEAD - 8) * ABOVE), slice((SIDEWAYS - 25) * ABOVE, (SIDEWAYS + 25) * ABOVE)
+    known = top.max(axis=2)[near] > 0
+    return squares[near][known].mean() if known.any() else 0.0
 
 
 def _from_above(img):
@@ -1030,19 +1106,35 @@ def _ridge(part, far):
     return part & (far >= cv2.dilate(far, np.ones((3, 3), np.uint8)) - 0.01)
 
 
-def _is_band(part, half, far, white):
-    """Whether that part of the floor is as wide as the path everywhere, and has white ground on both sides. What stands upright,
-    like a present, turns into a long streak that leads away from the camera."""
-    wide, grown = 2 * half / ABOVE, part.astype(np.uint8)
-    if not (PATH_WIDE[0] <= wide <= PATH_WIDE[1] and part.sum() >= 6.4 * half ** 2):
+def _is_band(part, half, far, wide=PATH_WIDE):
+    """Whether that part of the floor is as wide as the path everywhere. What stands upright, like a present, turns into a long
+    streak that leads away from the camera."""
+    if not (wide[0] <= 2 * half / ABOVE <= wide[1] and part.sum() >= 6.4 * half ** 2):
         return False
-    beside = cv2.dilate(grown, _round(4)) > cv2.dilate(grown, _round(1.5))
     rows, columns = np.nonzero(part)
     places = np.stack([columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE])
     (across, along), ways = np.linalg.eigh(np.cov(places))
     middle = places.mean(axis=1) / np.linalg.norm(places.mean(axis=1))
-    return (white[beside].mean() >= 0.6 and (np.abs(far[_ridge(part, far)] - half) < 0.3 * half).mean() >= 0.6
+    return ((np.abs(far[_ridge(part, far)] - half) < 0.3 * half).mean() >= 0.6
             and not (along > 9 * across and abs(ways[:, 1] @ middle) > np.cos(np.radians(12))))
+
+
+def _ground_beside(part, ground):
+    """How much of what is next to that part of the floor is ground."""
+    grown = part.astype(np.uint8)
+    return ground[cv2.dilate(grown, _round(4)) > cv2.dilate(grown, _round(1.5))].mean()
+
+
+def _between(part, half, far, ground):
+    """The places in the middle of that band that have ground to their left and to their right, as a mask."""
+    middle, away = _ridge(part, far), round(half + BESIDE * ABOVE)
+    rows, columns = np.nonzero(middle)
+    ground, has = np.pad(ground, away), np.zeros(len(rows), bool)
+    for way in np.arange(8) * np.pi / 8:
+        y, x = round(away * np.sin(way)), round(away * np.cos(way))
+        has |= ground[rows + away + y, columns + away + x] & ground[rows + away - y, columns + away - x]
+    middle[rows, columns] = has
+    return middle
 
 
 class PathHeat:

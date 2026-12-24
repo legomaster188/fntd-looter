@@ -325,16 +325,21 @@ WAVE = {"W": (198, 198, 214, 254, 254, 238, 198, 0), "a": (0, 0, 124, 6, 126, 19
         "e": (0, 0, 124, 198, 254, 192, 124, 0), "/": (2, 4, 8, 16, 32, 64, 128, 0), "∞": (0, 0, 108, 146, 146, 108, 0, 0)}
 
 
+HIGHER = 16, 126, 208, 208, 124, 22, 22, 252, 16             # the $ on a card: a dot higher than the digits, and one lower
+
+
 def _written(line, size):
-    """A line in the game's letters, 0 to 1. Every one of them is as wide as it is high."""
-    dots = np.array([[DOTS[c][y] >> (7 - x) & 1 for c in line for x in range(8)] for y in range(8)], np.float32)
+    """A line in the game's letters, 0 to 1. Every one of them is as wide as it is high, only a space is narrower. Above and below
+    there is room for the ends of the $."""
+    rows = {c: HIGHER + (0,) if c == "$" else (0, *DOTS[c], 0) for c in line}
+    dots = np.array([[rows[c][y] >> (7 - x) & 1 for c in line for x in range(6 if c == " " else 8)] for y in range(10)], np.float32)
     big = cv2.resize(dots, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
-    return cv2.resize(big, (round(size * len(line)), round(size)), interpolation=cv2.INTER_AREA)
+    return cv2.resize(big, (round(size * dots.shape[1] / 8), round(size * 10 / 8)), interpolation=cv2.INTER_AREA)
 
 
-def side_card(w, h, price="$ 2200", left=False):
+def side_card(w, h, price="$ 2200", left=False, many=None):
     """That card in a window of w x h: (its picture, where that begins, where the middle of its Sell button is). What is written on a
-    button is as large as it can be there, in two lines if that makes it larger."""
+    button is as large as it can be there, in two lines if that makes it larger, or the price in as many as `many` says."""
     wide, high = round(0.2505 * w), round(0.526 * h)
     out = np.full((high, wide, 3), 14, np.uint8)
     cv2.rectangle(out, (wide // 11, high // 10), (wide - wide // 11, round(0.73 * high)), (250, 250, 250), 3)
@@ -344,12 +349,12 @@ def side_card(w, h, price="$ 2200", left=False):
         cv2.rectangle(out, (x + 1, top + 1), (x + bw - 3, top + bh - 3), colour, 4)
         ways = [[text]] + ([text.rsplit(" ", 1)] if " " in text else [])
         fits = lambda lines: min(0.79 * bw / max(map(len, lines)), 0.55 * bh / 1.45 / len(lines))  # noqa: E731
-        lines = max(ways, key=fits)
+        lines = max(ways, key=fits) if x > 0.1 * wide or not many or len(ways) < many else ways[many - 1]
         size = fits(lines)
         for i, line in enumerate(lines):
             letters = _written(line, size)
             x0 = x + round(bw / 2 - letters.shape[1] / 2)
-            y0 = top + round(bh / 2 + (i - len(lines) / 2 + 0.5) * 1.45 * size - size / 2)
+            y0 = top + round(bh / 2 + (i - len(lines) / 2 + 0.5) * 1.45 * size - size * 5 / 8)
             part = out[y0:y0 + letters.shape[0], x0:x0 + letters.shape[1]]
             part[:] = np.maximum(part, (letters[..., None] * colour).astype(np.uint8))
     x0, y0 = (round(0.008 * w) if left else w - wide - round(0.008 * w)), round(0.275 * h)

@@ -407,17 +407,44 @@ def test_specks_of_the_three_colours_are_no_card():
 
 
 @pytest.mark.parametrize("left", [False, True], ids=["right", "left"])
+@pytest.mark.parametrize("many", [1, 2], ids=["one line", "two lines"])
 @pytest.mark.parametrize("price", ["MAX", "$ 800", "$ 2200", "$ 10000"])
 @pytest.mark.parametrize("size", [(683, 705), (801, 599), (958, 599), (1280, 720), (1366, 705), (1920, 1080), (2560, 1440), (3440, 1440)], ids=str)
-def test_reads_the_card_at_the_side_of_the_screen(size, price, left):
+def test_reads_the_card_at_the_side_of_the_screen(size, price, many, left):
     """A setting of the game moves it there from above the unit. Its buttons are nearly square, and no unit was ever sold with it."""
     img = cv2.resize(cv2.imread(str(SCREENS / "match_night_15x.jpg")), size)
     assert unit_card(img) is None
-    card, (x, y), sell = shapes.side_card(*size, price, left)
+    card, (x, y), sell = shapes.side_card(*size, price, left, many)
     img[y:y + card.shape[0], x:x + card.shape[1]] = card
     got = unit_card(img)
     assert got is not None and math.dist(got.sell, sell) <= max(3, size[0] / 300)
-    assert (got.most, got.price) == (price == "MAX", 0 if price == "MAX" else 10 ** (len(price) - 3))
+    least = 0 if price == "MAX" else 10 ** (len(price) - 3)
+    small = size[0] < 900 and many == 1 and len(price) > 6          # letters of 6 pixels. A digit less only means that it tries
+    assert got.most == (price == "MAX") and got.price in ([least, least // 10] if small else [least])
+
+
+@pytest.mark.parametrize("name, digits", [("1200", 4), ("1800", 4), ("1800", 3), ("10000_near", 5), ("max", 0)])
+@pytest.mark.parametrize("size", [(66, 54), (88, 65), (132, 97), (176, 130), (237, 123)], ids=str)
+def test_reads_real_letters_in_one_line_on_a_button_at_the_side(name, digits, size):
+    """The $ is higher than the digits, so in a large window every price was MAX, and no unit got better."""
+    card = cv2.imread(str(ROOT / "tests" / "unit_cards" / f"{name}.png"))
+    green = (card[..., 1] > 90) & (card[..., 2] < 60)
+    x, y, w, h, _ = max(cv2.connectedComponentsWithStats(green.astype(np.uint8))[2][1:].tolist(), key=lambda s: s[2] * s[3])
+    edge = max(3, round(h / 6))
+    text = card[y + edge:y + h - edge, x + edge:x + w - edge]
+    lit = vision._lit(text)
+    rows, columns = np.flatnonzero(lit.any(axis=1)), np.flatnonzero(lit.any(axis=0))
+    right = columns[-1]
+    if digits == 3:                                                 # without the last one
+        right = columns[np.flatnonzero(np.diff(columns) > 1)[-1]]
+    text = text[rows[0]:rows[-1] + 1, columns[0]:right + 1]
+    (wide, high), scale = size, (0.78 if digits else 0.5) * size[0] / text.shape[1]
+    text = cv2.resize(text, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    button = np.full((high, wide, 3), 14, np.uint8)
+    cv2.rectangle(button, (0, 0), (wide - 1, high - 1), (16, 250, 16), 7)
+    top, left = (high - text.shape[0]) // 2, (wide - text.shape[1]) // 2
+    button[top:top + text.shape[0], left:left + text.shape[1]] = text
+    assert vision._says_aside(button) == (not digits, digits)
 
 
 # ---------------------------------------------------------------- the base's health, enemies, and which way the camera looks
@@ -672,3 +699,35 @@ def test_sees_where_the_path_is_drawn_on_the_floor(path, size):
     assert sure.any() == (MIDDLE[what] is not None)
     if sure.any():
         assert np.allclose(camera.on_screen(right[sure].mean(), ahead[sure].mean(), img.shape), MIDDLE[what], atol=0.03)
+
+
+# ---------------------------------------------------------------- and on the other maps
+CARPETS = {"frames/match_5f0708.png": [(0.31, 0.34), (0.35, 0.40), (0.53, 0.34)], "screens/match_night_1x.jpg": [(0.31, 0.34), (0.35, 0.40), (0.53, 0.34)],
+           "screens/match_night_15x.jpg": [(0.17, 0.39), (0.26, 0.46), (0.42, 0.40)]}
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (960, 540)], ids=str)
+@pytest.mark.parametrize("name", CARPETS, ids=lambda n: n.split("/")[1])
+def test_sees_a_dark_carpet_on_a_dark_floor(name, size):
+    """Game 1, Night 1. Right of it are red stools, and a wall with dark squares and a red edge along the floor. Those are no path."""
+    img = cv2.resize(cv2.imread(str(ROOT / "tests" / name)), size, interpolation=cv2.INTER_AREA)
+    right, ahead, sure = vision.carpet(img)
+    for place in CARPETS[name]:
+        x, z = camera.ground(*place, img.shape)
+        assert np.hypot(right[sure] - x, ahead[sure] - z).min(initial=99) < 3, place
+    x, y = camera.on_screen(right, ahead, img.shape)
+    assert ((x > 0.58) & (y > 0.33)).mean() < 0.16 and x.max() < 0.71, (x.max(), ((x > 0.58) & (y > 0.33)).mean())
+
+
+POPUPS = [p for p in sorted((ROOT / "tests" / "frames").glob("match_*.png")) if p.stem[6:] not in ("5f0708", "e10b9e", "21d051")]
+
+
+@pytest.mark.parametrize("path", POPUPS, ids=lambda p: p.stem)
+def test_neither_a_window_of_the_game_nor_a_beam_of_light_is_a_path(path):
+    """There is a window in the middle of all of these. And some of the units shoot with light."""
+    img = cv2.imread(str(path))
+    right, ahead, sure = vision.carpet(img)
+    x, y = camera.on_screen(right[sure], ahead[sure], img.shape)
+    assert not ((abs(x - 0.5) < 0.15) & (y > 0.3) & (y < 0.8)).any()
+    colours = img[(y * img.shape[0]).astype(int), np.clip(x * img.shape[1], 0, img.shape[1] - 1).astype(int)]
+    assert len(colours) == 0 or np.median(colours.max(axis=1)) < 160, np.median(colours, axis=0)
