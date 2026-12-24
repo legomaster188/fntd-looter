@@ -243,7 +243,7 @@ class Match:
     view: object = None        # where the camera stands on the map of Endless,
     view_at: float = 0.0       # when it may look for that again,
     seen_at: float = 0.0       # when it was sure about it last,
-    map_in: object = None      # the picture it looked for that in,
+    map_in: int = 0            # the look it looked for that in,
     still: bool = False        # whether the camera stood still there,
     missed: int = 0            # how often in a row it didn't find it,
     within: float = 999.0      # and how far away from there units can be placed
@@ -323,6 +323,7 @@ class Bot:
         self.in_vain = 0                           # how often all the clicks it knows by now didn't pick one on this page
         self.others_did, self.turned = 0, None     # matches in a row that took the other clicks, and the ones it turned round
         self.row = 0                               # clicks since it began with those
+        self.looks = 0                             # how often it has seen something here
         self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
         self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait
@@ -421,6 +422,7 @@ class Bot:
             if self.win.minimized():
                 self._now_on("hidden", {})
             return
+        self.looks += 1
         screen, hits = classify(img, self.T, self.games)
         wave = self.waves.read(img) if screen == "match" else None
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
@@ -633,9 +635,9 @@ class Bot:
         """On Endless: where the camera stands. Whether it can go on: not while that changes, or while something is in front of the
         map. When it has changed, the units are somewhere else in the picture."""
         m = self.match
-        if self.frame is m.map_in or now < m.view_at:
+        if self.looks == m.map_in or now < m.view_at:
             return m.view is None or m.still
-        m.map_in = self.frame
+        m.map_in = self.looks
         before, view = m.view, endless.find(self.frame, m.view, m.still)
         if view is None:
             m.still, m.missed = False, m.missed + 1

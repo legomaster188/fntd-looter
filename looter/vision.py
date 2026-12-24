@@ -834,6 +834,7 @@ def _lost(rest, most):
 ABOVE, SIDEWAYS, AHEAD = 2, 45, 110     # the floor seen from above: so many pixels for a stud, and so many studs of it
 CLOSE = 62                              # up to here it can be told how wide something is
 PATH_WIDE, PATH_LEAST = (3.8, 8.3), 130  # how wide the path can seem there, and how much of it has to be there, in square studs
+STRONG = (150, 130), (110, 100)         # its colour is stronger than the first, the one of the ground beside it weaker than the second
 _places = {}                            # where all of that is in a picture of some shape
 
 
@@ -842,19 +843,20 @@ def drawn_path(img):
     Christmas maps it is: a band in a strong colour on white ground. From above it is equally wide everywhere, unlike walls, doors
     and trees. Whatever else has that colour may be part of the path as well, but isn't sure to be."""
     hue, strong, light = (one.astype(np.int16) for one in cv2.split(cv2.cvtColor(_from_above(camera.small(img)), cv2.COLOR_BGR2HSV)))
-    coloured, white = (strong > 150) & (light > 45), (strong < 130) & (light > 85)
-    coloured[:(AHEAD - CLOSE) * ABOVE] = False
     much, places = PATH_LEAST * ABOVE ** 2, np.zeros(hue.shape, bool)
     path = places
-    for tone in range(0, 180, 10):
-        near = np.abs((hue - tone + 90) % 180 - 90) <= 10
-        if (near & coloured).sum() < much:
-            continue
-        band = sum((part for part, half, far in _parts(near & coloured) if _is_band(part, half, far, white)), np.zeros_like(path))
-        if band.sum() >= much:
-            much, path = band.sum(), band
-            alike = near & (np.abs(strong - np.median(strong[band])) <= 50) & (np.abs(light / np.median(light[band]) - 1) <= 0.35)
-            places = np.any([part & (far > 0.6 * half) for part, half, far in _parts(alike | band)], axis=0)
+    for least, most in STRONG:
+        coloured, white = (strong > np.where(np.abs(hue - 65) < 30, 150, least)) & (light > 45), (strong < most) & (light > 85)
+        coloured[:(AHEAD - CLOSE) * ABOVE] = False         # a green that isn't strong is a tree
+        for tone in range(0, 180, 10):
+            near = np.abs((hue - tone + 90) % 180 - 90) <= 10
+            if (near & coloured).sum() < much:
+                continue
+            band = sum((part for part, half, far in _parts(near & coloured) if _is_band(part, half, far, white)), np.zeros_like(path))
+            if band.sum() >= much:
+                much, path = band.sum(), band
+                alike = near & (np.abs(strong - np.median(strong[band])) <= 50) & (np.abs(light / np.median(light[band]) - 1) <= 0.35)
+                places = np.any([part & (far > 0.6 * half) for part, half, far in _parts(alike | band)], axis=0)
     rows, columns = np.nonzero(places)
     return columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE, path[rows, columns]
 

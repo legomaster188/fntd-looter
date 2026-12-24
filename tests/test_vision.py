@@ -18,8 +18,8 @@ from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyp
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. On the maps of Christmas there are a fir tree
 #                                                                 and a wall of light, both green
-PATH = sorted((ROOT / "tests" / "path").glob("*.png"))          # what_x_y: pieces of pictures that were 640 wide, and where they
-#                                                                 were. Three paths, and what isn't one
+PATH = sorted((ROOT / "tests" / "path").glob("*_*_*.png"))      # what_x_y: pieces of pictures that were 640 wide, and where they
+#                                                                 were. Five paths, and what isn't one
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
 SCREENS = ROOT / "tests" / "screens"
 WAVES = json.loads((ROOT / "tests" / "frames" / "waves.json").read_text(encoding="utf-8"))      # read by eye
@@ -539,7 +539,8 @@ def test_path_heat_prefers_motion():
 
 
 # ---------------------------------------------------------------- the path on the maps of Christmas
-MIDDLE = {"red": (0.72, 0.37), "orange": (0.83, 0.43), "blue": (0.81, 0.52), "presents": None, "door": None}
+MIDDLE = {"red": (0.72, 0.37), "orange": (0.80, 0.42), "blue": (0.81, 0.52), "pale": (0.35, 0.43), "glow": (0.23, 0.46), "presents": None,
+          "door": None}
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (960, 540)], ids=str)
