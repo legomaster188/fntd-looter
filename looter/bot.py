@@ -86,6 +86,8 @@ CELL, REACH = 3.0, (8.0, 15.0)          # studs: the path is kept in pieces of t
 #                                         and maybe nothing further away than that: at level 1 it is 9 to 15 for most of them
 BESIDE = 4.0                            # and it has to stand so far from the middle of the path
 WAVERS = 0, -1, 1                       # degrees: it looks for the path as if the camera looked down so much more, in turns
+FLOOR_S, AGREES = 1.0, 5                # so often it looks at the floor, because that takes as long as the rest of a look. And how far down
+#                                         the camera looks is sure when it has read the same so often in a row
 FURTHEST = 24.0                         # some reach further than that. When all better places are taken it goes that far: money that
 #                                         is left at the end is worth nothing
 WIDE, TALL, APART_LEAST = 1.9, 6.5, 2.6 # studs: a unit is in the way of the mouse so far to its sides and up, and nothing can stand
@@ -257,7 +259,11 @@ class Side:
     leaving: list = field(default_factory=list)            # where the ones are that have got as far as anybody ever has
     drawn: set = field(default_factory=set)                # and those where the path is drawn on it
     middle: tuple = None       # the middle of that, in studs to the right and ahead, if it is there
-    seen: deque = field(default_factory=lambda: deque(maxlen=len(WAVERS)))                 # what the last looks made out of it
+    seen: deque = field(default_factory=lambda: deque(maxlen=len(WAVERS)))                 # what the last looks made out of it,
+    glances: int = 0           # how often it has looked for it,
+    hurry: int = len(WAVERS)   # how many of the next times come right away,
+    floor_at: float = 0.0      # when it may do so again after that,
+    agrees: int = 0            # and how often in a row the camera looked down as far as it had thought
     new: set = field(default_factory=set)                  # those of them that can't be seen from another side they walk on
     full: int = 0              # times in a row a unit found nothing but red
     heat: PathHeat = field(default_factory=PathHeat)
@@ -573,9 +579,8 @@ class Bot:
                     self.match.came, self.match.side.heat = time.monotonic(), PathHeat()
                 self.match.side.heat.add(img)
                 self._see_health(img)
-                if not self.match.units and not self.match.view:
-                    self._see_tilt(img)
-                    self._see_path(img)
+                if not self.match.units and not self.match.view and self.match.to_sell is None:
+                    self._see_floor(img)
                 if self.match.side.walked is None or self._left():
                     self._see_enemies(img)
         if screen == "votes":
@@ -810,12 +815,27 @@ class Bot:
                         u.side = m.at
         return m.still
 
+    def _see_floor(self, img):
+        """How the camera looks down on the floor, and where the path is. When it has just come to a stop, the first looks at that come one
+        after the other: at the beginning you fall down to the map, and until then the path is somewhere else."""
+        side, now = self.match.side, time.monotonic()
+        if not side.heat.still:
+            side.hurry, side.agrees = len(WAVERS), 0
+        elif side.hurry:
+            side.hurry, side.floor_at = side.hurry - 1, 0.0
+        if now >= side.floor_at:
+            side.floor_at = now + FLOOR_S
+            if side.agrees < AGREES:
+                self._see_tilt(img)
+            self._see_path(img)
+
     def _see_tilt(self, img):
         """How far the camera looks down. The game picks that anew for every match, and turning it doesn't change it."""
-        m = self.match
+        m, side = self.match, self.match.side
         m.upright[round(m.facing)] = camera.upright(img)
         down = camera.tilt(sum(m.upright.values()))
-        if down and abs(down - m.eye.down) >= 1:
+        side.agrees = side.agrees + 1 if down and abs(down - m.eye.down) < 1 else 0
+        if down and not side.agrees:
             self._set_eye(camera.Eye(down))
 
     def _set_eye(self, eye):
@@ -830,7 +850,8 @@ class Bot:
         """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it. Enemies on it or a chequered
         floor can hide some of it or all, but not from a little lower and higher as well. So the last few looks count together."""
         m, side = self.match, self.match.side
-        eye = camera.Eye(m.eye.down + WAVERS[self.looks % len(WAVERS)])
+        eye = camera.Eye(m.eye.down + WAVERS[side.glances % len(WAVERS)])
+        side.glances += 1
         right, ahead, sure = (drawn_path if self.christmas else carpet)(img, eye)
         side.seen.append((*m.eye.ground(*eye.on_screen(right, ahead, img.shape), img.shape), sure))
         right, ahead, sure = map(np.concatenate, zip(*side.seen))

@@ -118,6 +118,35 @@ def test_a_few_looks_are_enough_for_a_real_path(name, size):
     assert not look(black, 1).middle and not side.drawn, "it was only there while the camera was somewhere else"
 
 
+@pytest.mark.parametrize("floor", CORNERS)
+def test_looks_at_the_floor_once_a_second(monkeypatch, floor):
+    """That takes as long as all the rest of a look, and it goes on until the first unit is down: in a window that isn't chosen to play,
+    for ever. Only the first looks come one after the other, from all three angles, so that it knows the path right away."""
+    path, look = CORNERS[floor]
+    world, looks = Practice([path], begins=60, down=21, **look), {"path": [], "tilt": []}
+    for name in "carpet", "drawn_path":
+        real = getattr(B, name)
+        monkeypatch.setattr(B, name, lambda img, eye, real=real: looks["path"].append((world.now, eye.down)) or real(img, eye))
+    upright = camera.upright
+    monkeypatch.setattr(camera, "upright", lambda img: looks["tilt"].append(world.now) or upright(img))
+    play(monkeypatch, world, 0)
+    bot, world.bot.christmas = world.bot, floor == "snow"
+    monkeypatch.setattr(bot, "wants_hands", lambda now: False)                             # you haven't chosen it
+    for turned_at in 0, 25:
+        begun = world.now
+        go_on(world, 1.5)
+        first = [down - bot.match.eye.down for when, down in looks["path"] if when >= begun][-3:]
+        assert bot.match.side.middle and sorted(first) == [-1, 0, 1], (bot.match.side, looks)
+        go_on(world, 23.5)
+        assert 20 < len(looks["path"]) <= 30 and 5 <= len(looks["tilt"]) <= 12, (len(looks["path"]), looks["tilt"])
+        bot._turn(world.hands, 10, world.now)
+        for seen in looks.values():
+            seen.clear()
+    bot.match.to_sell = []                                                                 # and not while it sells everything
+    go_on(world, 3)
+    assert not looks["path"] and not looks["tilt"], looks
+
+
 # ---- where the units stand
 NIGHT_1 = [(-3, 53), (19, 34), (-11, 16), (-30, 37)]     # Game 1, Night 1 from above, as far as one can see it
 SMALL = (801, 599)                                       # Roblox's window when nobody has changed it
