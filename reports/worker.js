@@ -3,8 +3,9 @@
 // npx wrangler d1 execute fntd-looter-reports --remote --command "SELECT id, at, what, about FROM reports"
 
 const MOST = 1_000_000                                   // bytes, everything together
-const KEEP = 300                                         // reports, so that nobody can fill it up
-const DAY = 100                                          // reports, whoever sends them. LIMIT lets more through than it says
+const KEEP = 350                                         // reports, so that nobody can fill it up: the database takes 500 MB
+const DAY = 300                                          // reports, whoever sends them. LIMIT lets more through than it says
+const COPY = 12                                          // of them from one copy of the app, besides those sent by hand
 
 const no = (status, why) => new Response(why + "\n", { status })
 const line = text => String(text ?? "").replace(/[^!-~]+/g, " ").trim().slice(0, 300)
@@ -21,14 +22,17 @@ export default {
     try { form = await request.formData() } catch { return no(400, "not a report") }
     const log = form.get("log")
     if (!(log instanceof Blob) || !log.size) return no(400, "no log")
+    const what = line(form.get("what")), about = line(form.get("about"))
+    const copy = what === "sent by hand" ? undefined : /, copy ([0-9a-f]{4}),/.exec(about)?.[1]
     const picture = await jpeg(form.get("picture")), before = await jpeg(form.get("before"))
     if (picture === undefined || before === undefined) return no(400, "not a picture")
 
     try {
       const [added] = await env.DB.batch([
         env.DB.prepare(`INSERT INTO reports (what, about, log, picture, before) SELECT ?, ?, ?, ?, ? WHERE
-            coalesce((SELECT at FROM reports WHERE id = (SELECT max(id) FROM reports) + 1 - ?), '') < datetime('now', '-1 day')`)
-          .bind(line(form.get("what")), line(form.get("about")), await log.text(), picture, before, DAY),
+            coalesce((SELECT at FROM reports WHERE id = (SELECT max(id) FROM reports) + 1 - ?), '') < datetime('now', '-1 day') AND
+            (SELECT count(*) FROM reports WHERE about LIKE ? AND at >= datetime('now', '-1 day') AND what <> 'sent by hand') < ?`)
+          .bind(what, about, await log.text(), picture, before, DAY, copy ? `%, copy ${copy},%` : null, COPY),
         env.DB.prepare("DELETE FROM reports WHERE id <= (SELECT max(id) FROM reports) - ?").bind(KEEP)])
       if (!added.meta.changes) return no(429, "too many today")
     } catch (error) {
