@@ -380,6 +380,7 @@ def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=Non
     bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
     hands = FakeHands(world)
     for i in range(plays):
+        bot.frame = world.frame()
         turn(bot, hands, float(i * 2))
     return world, bot, hands
 
@@ -437,6 +438,75 @@ def test_a_unit_at_its_highest_level_is_left_alone(monkeypatch):
     """It got there without the bot noticing: E would be in vain, and so would be all the clicks."""
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=300, world=Carded, levels=[4])
     assert _e(hands) == 0 and hands.focused <= len(B.AIMS) and bot.match.units[0].maxed
+
+
+@pytest.mark.parametrize("money, level, presses", [(50000, 4, 3), (3000, 3, 2), (2500, 2, 1)],
+                         ids=["enough for all", "enough for two", "most likely not enough for a second one"])
+def test_goes_on_with_the_unit_that_is_open_while_there_is_money(monkeypatch, money, level, presses):
+    """Opening it anew for every level takes longer than the level itself. Its card only tells how many digits the next price has."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=1, world=Carded, money=money)
+    unit = bot.match.units[0]
+    assert world.levels == [level] and _e(hands) == presses and hands.focused == 1 and world.open is None
+    assert unit.level == level and unit.maxed == (level == 4) and bot.stats["upgrades"] == level - 1
+
+
+def test_stops_when_the_card_says_max(monkeypatch):
+    """It was at level 3 already, and the bot didn't know."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=1, world=Carded, levels=[3])
+    assert world.levels == [4] and _e(hands) == 1 and bot.match.units[0].maxed
+
+
+class Covered(Carded):
+    """As soon as the unit has gone up, something is in front of its card."""
+
+    def frame(self):
+        return super().frame() if self.levels == [1] else self.base.copy()
+
+
+def test_presses_nothing_a_second_time_without_a_card(monkeypatch):
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=1, world=Covered)
+    assert world.levels == [2] and _e(hands) == 1 and bot.match.units[0].level == 2
+
+
+class Lossy(Carded):
+    """The second time E is pressed, the game doesn't notice."""
+    presses = 0
+
+    def on_key(self, k):
+        self.presses += k == "E"
+        if k != "E" or self.presses != 2:
+            super().on_key(k)
+
+
+def test_a_key_that_gets_lost_does_not_mean_that_it_missed_the_unit(monkeypatch):
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=1, world=Lossy)
+    unit = bot.match.units[0]
+    assert world.levels == [2] and _e(hands) == 2 and (unit.level, unit.aim, unit.misses) == (2, 0, 0)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=2, world=Lossy)
+    assert world.levels == [4] and hands.focused == 2
+
+
+class Slow(Carded):
+    """After a card was closed, it is still in the next three pictures."""
+    late, last = 0, None
+
+    def on_key(self, k):
+        if k == "Q" and self.open is not None:
+            self.last, self.late = self.frame(), 3
+        super().on_key(k)
+
+    def frame(self):
+        if self.late:
+            self.late -= 1
+            return self.last
+        return super().frame()
+
+
+def test_the_next_step_does_not_see_the_card_of_the_unit_before(monkeypatch):
+    """It says MAX, and the next unit has all its upgrades to come."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=2, world=Slow)
+    assert world.levels == [4, 4] and hands.focused == 2
+    assert B.unit_card(world.frame()) is None
 
 
 def test_waits_for_the_money_an_upgrade_costs_at_least(monkeypatch):

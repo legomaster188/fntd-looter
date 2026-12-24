@@ -651,6 +651,14 @@ def test_a_slow_computer_gets_longer_breaks(desk, monkeypatch):
     monkeypatch.setattr(B.Bot, "act", lambda self, hands, now: desk.clock.sleep(2))
     runner.turn()
     assert runner.pause() == 0.15
+    for b in runner.bots.values():
+        b.screen, b.match = "match", B.Match(0.0, units=[B.Unit(0.5, 0.5, "1")])
+    for step, steps in ((0.8, 3), (0.1, 1)):                 # the looks between two steps count as well. With a long break to
+        monkeypatch.setattr(B.Bot, "act", lambda self, hands, now: desk.clock.sleep(step) or vars(self).update(fresh=True))
+        began = desk.clock.now                               # come it leaves it at one: nobody looks at the others meanwhile
+        runner.turn()
+        assert runner.working == pytest.approx(steps * step)
+        assert desk.clock.now - began + runner.pause() == pytest.approx(4 * runner.looking)
 
 
 def test_each_account_plays_with_its_own_settings(desk):
@@ -940,6 +948,97 @@ def test_units_that_are_too_dear_do_not_hold_up_the_others(desk, monkeypatch, pr
     tried = sum(e[0] == "key" and e[1] in "12345" for e in game.events)
     # with the price on the card it only tries what it can pay for, and each of the two cheap ones twice at its limit
     assert len(game.units) >= 5 and tried <= (len(game.units) + 4 if card == "readable" else 60)
+
+
+# ---------------------------------------------------------------- several steps in a row
+
+def _rich(desk, windows=1, look=0.0, **more):
+    """Games with money for everything. Every look takes a while."""
+    games = [desk.open(hwnd, Game("night", NIGHT, seconds=4000)) for hwnd in range(1, windows + 1)]
+    for game in games:
+        game.money = 1000000
+        vars(game).update(more)
+    grab = desk.grab
+    desk.grab = lambda win: desk.clock.sleep(look) or grab(win)
+    runner = _runner(all_windows=True, vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    return games, runner
+
+
+def _go_on(desk, runner, seconds, until=lambda: False):
+    """Like _play, with the breaks that it really makes."""
+    end = desk.clock.now + seconds
+    while desk.clock.now < end and not until():
+        runner.turn()
+        desk.clock.sleep(runner.pause())
+
+
+def test_four_windows_get_on_quickly(desk):
+    """They share one mouse. With a single step for each in turn, and one level a step, it was 60 units and levels."""
+    games, runner = _rich(desk, windows=4, look=0.1, CAP=9)
+    _go_on(desk, runner, 180)
+    assert sum(u[3] for game in games for u in game.units) > 85               # a unit that was just placed is at level 1
+    assert not [text for _, text in runner.said if "failed" in text]
+
+
+def test_no_window_keeps_the_mouse_for_long(desk):
+    games, runner = _rich(desk, windows=2, CAP=9)
+    _go_on(desk, runner, 60)
+    at = [when for when, _ in desk.switches]
+    assert max(b - a for a, b in zip(at, at[1:])) < R.VISIT_S + 4             # looking for a place takes up to 3.5 seconds
+    steps = sum(len(game.units) + sum(u[3] - 1 for u in game.units) for game in games)
+    assert steps > 2 * len(at)
+
+
+def _in_the_middle(desk, monkeypatch, act):
+    """A window that would never let go of the mouse by itself, and a second one, in which no unit can be paid for yet. act() happens
+    while the first one is raising a unit."""
+    monkeypatch.setattr(R, "VISIT_S", 1000)
+    (busy, other), runner = _rich(desk, windows=2, CAP=30)
+    other.money, other.PAYS, happened = 100, 0, []
+    pressed = busy.on_key
+
+    def on_key(name):
+        pressed(name)
+        if name == "E" and not happened and len(busy.units) > 6:
+            happened.append(desk.clock.now)
+            act(runner, other)
+    busy.on_key = on_key
+    _go_on(desk, runner, 200, until=lambda: happened)
+    assert happened
+    return busy, other, runner, happened[0]
+
+
+def test_a_visit_ends_when_a_match_is_over_elsewhere(desk, monkeypatch):
+    busy, other, runner, when = _in_the_middle(desk, monkeypatch, lambda runner, other: other.go("end"))
+    _go_on(desk, runner, 9, until=lambda: other.yes)
+    assert other.yes and other.missed == 0 and desk.clock.now - when < 5
+
+
+def test_a_visit_ends_when_another_window_can_place_its_first_unit(desk, monkeypatch):
+    busy, other, runner, when = _in_the_middle(desk, monkeypatch, lambda runner, other: vars(other).update(money=700))
+    _go_on(desk, runner, 30, until=lambda: other.units)
+    assert other.units and desk.clock.now - when < 6
+
+
+def test_a_visit_ends_when_you_take_the_mouse(desk, monkeypatch):
+    """It has just paid for a level. Later it goes on from there."""
+    def take(runner, other):
+        desk.at = 900, 650
+    busy, other, runner, when = _in_the_middle(desk, monkeypatch, take)
+    done, known = len(busy.events), runner.bots[1].match.units
+    _go_on(desk, runner, 4)
+    assert len(busy.events) == done and sum(u.level for u in known) == sum(u[3] for u in busy.units)
+    _go_on(desk, runner, 15)
+    assert busy.events[done] == ("key", "Q") and len(busy.events) > done + 10
+    assert [u.level for u in known] == [u[3] for u in busy.units]
+
+
+def test_a_visit_ends_when_you_stop_it(desk, monkeypatch):
+    busy, other, runner, when = _in_the_middle(desk, monkeypatch, lambda runner, other: runner.toggle())
+    done = len(busy.events)
+    _go_on(desk, runner, 10)
+    assert not runner.running and len(busy.events) == done
 
 
 # ---------------------------------------------------------------- a game that doesn't do what it should

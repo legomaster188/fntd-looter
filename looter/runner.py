@@ -15,6 +15,8 @@ from .inputs import Hands, HandsOff
 from .picker import name_of
 
 BEGIN_S = 5.0                          # so long after Start it doesn't rest on a slow computer
+VISIT_S = 3.0                          # so long a window in a match may keep the mouse. Four of them share it, and the way to the
+                                       # next one hardly counts any more after two or three steps
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 
 
@@ -168,34 +170,59 @@ class Runner(threading.Thread):
         others = [b for b in bots if b.win.hwnd not in self.chosen]
         if others:                                     # the rest only get a new picture, one window each round
             playing.append(others[next(self.glances) % len(others)])
-        began = time.monotonic()
+        self.looking = self.working = 0.0
         for b in playing:
-            try:
-                b.observe()
-            except Exception as ex:                    # a window closing mid-grab
-                self.failed("look", ex, b)
-            if b.win.hwnd in self.chosen:
-                self._remember(b)
-            self._check(b)
-        self.looking, self.working = time.monotonic() - began, 0.0
+            self._look(b)
         if not self.running or self.hands.user_active():
             return
-        began = now = time.monotonic()
+        now = time.monotonic()
         ready = [b for b in playing if b.win.hwnd in self.chosen and b.wants_hands(now)]
         ready.sort(key=lambda b: (b.screen != "end", self.last_act.get(b.win.hwnd, 0)))
         for b in [b for b in ready if b.screen == "end"] or ready[:1]:
-            now = time.monotonic()
-            self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
-            try:
-                b.act(self.hands, now)
-            except HandsOff as why:                    # it goes on from there later
-                if why.args:
-                    b.say_once("covered", *why.args)
-            except Exception as ex:
-                self.failed("step", ex, b)
-                b.next_at = time.monotonic() + 2
+            came = time.monotonic()
+            while self._step(b) and b.screen == "match" and time.monotonic() - came < VISIT_S and self._goes_on(b):
+                pass
             self.acting = None
-        self.working = time.monotonic() - began
+
+    def _look(self, b):
+        began = time.monotonic()
+        try:
+            b.observe()
+        except Exception as ex:                        # a window closing mid-grab
+            self.failed("look", ex, b)
+        if b.win.hwnd in self.chosen:
+            self._remember(b)
+        self._check(b)
+        self.looking += time.monotonic() - began
+
+    def _step(self, b):
+        """Gives the mouse to a window for one step. Whether that worked."""
+        now = time.monotonic()
+        self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
+        try:
+            b.act(self.hands, now)
+            return True
+        except HandsOff as why:                        # it goes on from there later
+            if why.args:
+                b.say_once("covered", *why.args)
+        except Exception as ex:
+            self.failed("step", ex, b)
+            b.next_at = time.monotonic() + 2
+        finally:
+            self.working += time.monotonic() - now
+        return False
+
+    def _goes_on(self, b):
+        """Whether a window in a match keeps the mouse for another step. It doesn't when another one needs it more: when a match is
+        over there, or no unit is down yet. Nor when a long break is due, on a slow computer: nobody looks at the others then."""
+        if not self.running or self.stop_flag or b.win.hwnd not in self.chosen or self.hands.user_active() or self.pause() > 1:
+            return False
+        for o in [o for o in list(self.bots.values()) if o is not b and o.win.hwnd in self.chosen]:
+            self._look(o)
+            if o.wants_hands(time.monotonic()) and not (o.screen == "match" and o.match and o.match.units):
+                return False
+        self._look(b)
+        return b.fresh and b.screen == "match" and b.wants_hands(time.monotonic())
 
     def _others_need(self, b):
         """Whether the mouse is needed in another window right now."""

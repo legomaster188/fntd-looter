@@ -166,6 +166,11 @@ class Unit:
     def maxed(self):
         return self.level >= MAX_LEVEL
 
+    @property
+    def next_cost(self):
+        """What its next level most likely costs at least."""
+        return max(self.needs, int(self.last_cost * 1.4))
+
 
 @dataclass
 class Slot:
@@ -1277,11 +1282,10 @@ class Bot:
                 continue
             if u.side == self.match.at and not _in_reach(u) or u.side != self.match.at and not everywhere:
                 continue
-            guess = max(u.needs, int(u.last_cost * 1.4))
-            if guess > money:
+            if u.next_cost > money:
                 continue
-            if best is None or guess < best[0]:
-                best = (guess, u)
+            if best is None or u.next_cost < best[0]:
+                best = (u.next_cost, u)
         return best[1] if best else None
 
     def _by_the_chat(self, p):
@@ -1433,27 +1437,29 @@ class Bot:
         return screen not in ("match", "loading") or "popup" in hits
 
     def _upgrade(self, hands, u, money, now):
-        """Clicks a unit, so that its card opens, and presses E unless it says there that this is in vain."""
+        """Clicks a unit, so that its card opens, and presses E unless it says there that this is in vain. It goes on with the next
+        level for as long as the card tells what that costs and there is enough for it."""
         self.match.turn = "place"
         h, w = self.frame.shape[:2]
         self._click(hands, int(u.fx * w), int(u.fy * h + AIMS[u.aim] * h / REF_H))
         card, img = self._card(True)
         fresh = self.money.read(img) if img is not None else None
-        money, cost = money if fresh is None else fresh, 0
-        if not (u.most if card is None else card.most or card.price > money):
-            hands.key("E")                               # also without a card: it may have come up late, or not be readable
+        money, cost, ups = money if fresh is None else fresh, 0, 0
+        more = not (u.most if card is None else card.most or card.price > money)
+        while more:
+            hands.key("E")                               # at first also without a card: it may have come up late, or not be readable
             cost = self._paid(money, 0.6)
-        after = system.grab(self.win) if cost else None
+            if cost:
+                card, money = self._went_up(u, cost)
+                ups += 1
+            more = cost and card is not None and card.price and money is not None and u.next_cost <= money
         hands.key("Q")
+        if card is not None:
+            self._card(False)                            # the next step may come right away, and has to see the map without it
         self.next_at = now + 0.4
-        if cost:
-            u.last_cost, u.level, u.needs, u.misses, u.most = cost, u.level + 1, 0, 0, 0
-            self.stats["upgrades"] += 1
-            self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
-            card = unit_card(after) if after is not None else None
-            if card is not None and (card.most or card.price):         # it knows better: another one may stand in front
-                u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
-        elif card is not None and money < 10 * card.price:
+        if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
+            return
+        if card is not None and money < 10 * card.price:
             u.needs = card.price if money < card.price else min(10 * card.price, round(money * MORE_MONEY))
             u.most = 0
         elif u.most or card is not None and card.most:   # it, or one that stands in front of it
@@ -1468,6 +1474,17 @@ class Bot:
             if u.misses % len(AIMS) == 0:
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** (u.misses // len(AIMS) - 1))
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units, trying it again later")
+
+    def _went_up(self, u, cost):
+        """Notes the new level of a unit. What its card says now, and the money that is left."""
+        u.last_cost, u.level, u.needs, u.misses, u.most = cost, u.level + 1, 0, 0, 0
+        self.stats["upgrades"] += 1
+        self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
+        img = system.grab(self.win)
+        card, money = (unit_card(img), self.money.read(img)) if img is not None else (None, None)
+        if card is not None and (card.most or card.price):             # it knows better: another one may stand in front
+            u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
+        return card, money
 
     def _paid(self, before, seconds):
         """The money that went away within `seconds`, or 0. New money keeps coming in and would soon hide what a unit
