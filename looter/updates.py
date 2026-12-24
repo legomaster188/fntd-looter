@@ -29,6 +29,7 @@ SINGLE, SETUP = "FNTD-Looter-2.exe", "FNTD-Looter-2-Setup.exe"
 FOLDER = config.HOME / "update"         # in here: the newer version until it goes in, and before that while it is downloaded
 PART, HERE = "FNTD-Looter-2.part.exe", "here"           # and with HERE the new one says that it is there
 OLD, NEW = ".before-update.exe", ".new-version"         # what is next to the exe while that is replaced
+MOST = 300_000_000                      # bytes. No file of ours is near that
 EVERY_S = 3600
 RUNS_S = 300                            # how long a new version may take to show that it runs here. A slow computer whose
                                         # virus scanner looks at it for the first time can need more than a minute
@@ -36,7 +37,7 @@ RUNS_S = 300                            # how long a new version may take to sho
 
 def number(version):
     """2.0.10 as (2, 0, 10), so that it is more than 2.0.9."""
-    return tuple(int(n) for n in version.split(".")) if re.fullmatch(r"\d+(\.\d+)*", version) else ()
+    return tuple(int(n) for n in version.split(".")) if re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){0,5}", version) else ()
 
 
 def trusted():
@@ -53,10 +54,21 @@ def _open(address):
     return urllib.request.urlopen(ask, timeout=30, context=trusted())
 
 
+def _read(address, most):
+    """What is at one of our addresses on GitHub, in pieces."""
+    if not address.startswith((LATEST, FILES)):
+        raise ValueError("it isn't one of ours")
+    with _open(address) as answer:
+        while piece := answer.read(1 << 16):
+            most -= len(piece)
+            if most < 0:
+                raise ValueError("it is too big")
+            yield piece
+
+
 def newest():
     """The newest release: its version, and for each file its address and checksum."""
-    with _open(LATEST) as answer:
-        told = json.load(answer)
+    told = json.loads(b"".join(_read(LATEST, 1_000_000)))
     return told["tag_name"].lstrip("v"), {a["name"]: (a["browser_download_url"], a.get("digest") or "") for a in told["assets"]}
 
 
@@ -77,12 +89,15 @@ def same(path, checksum):
 
 
 def fetch(address, path):
-    """Downloads a file of a release."""
-    if not address.startswith(FILES):
-        raise ValueError("it isn't one of ours")
+    """Downloads a file of a release. What stops halfway isn't left there."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _open(address) as answer, open(path, "wb") as out:
-        shutil.copyfileobj(answer, out)
+    try:
+        with open(path, "wb") as out:
+            for piece in _read(address, MOST):
+                out.write(piece)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def _start(*command, **how):
@@ -99,8 +114,9 @@ def _start(*command, **how):
 
 
 def _stop(program):
-    """Ends a program, with the ones it has started."""
-    subprocess.run(["taskkill", "/T", "/F", "/PID", str(program.pid)], creationflags=subprocess.CREATE_NO_WINDOW,
+    """Ends a program, with the ones it has started. By the name alone, Windows would take a taskkill.exe next to this app."""
+    kill = Path(os.environ["SystemRoot"], "System32", "taskkill.exe")
+    subprocess.run([str(kill), "/T", "/F", "/PID", str(program.pid)], creationflags=subprocess.CREATE_NO_WINDOW,
                    capture_output=True)
 
 
@@ -201,7 +217,7 @@ class Updates(threading.Thread):
     def __init__(self, cfg, log, playing):
         super().__init__(daemon=True)
         self.cfg, self.log, self.playing = cfg, log, playing
-        self.ready = None                               # (version, file) that can go in
+        self.ready = self.checksum = None               # (version, file) that can go in, and what that file has to be
         self.waited = False                             # it was here before the app opened
         self.coming = None                              # a newer version that isn't here yet
         self.by_hand = None                             # a newer version you have to download yourself
@@ -236,7 +252,7 @@ class Updates(threading.Thread):
 
     def get(self, version, name, address, checksum):
         """The newer version, ready to go in, or None. Mostly it is there since the last time."""
-        file, new = FOLDER / f"{version} {name}", FOLDER / PART
+        file, new, self.checksum = FOLDER / f"{version} {name}", FOLDER / PART, checksum
         self.waited = file.exists() and same(file, checksum)
         if self.waited:
             return version, file
@@ -266,6 +282,8 @@ class Updates(threading.Thread):
     def _go(self):
         version, file = self.ready
         try:
+            if not same(file, self.checksum):           # it can have been there for hours
+                raise OSError("somebody has changed the file")
             put_in(file)
             self.there = True
         except Exception as ex:

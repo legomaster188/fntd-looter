@@ -49,6 +49,7 @@ def github(monkeypatch, tmp_path):
     monkeypatch.setattr(U, "FILES", f"{at}/files/")
     monkeypatch.setattr(U, "FOLDER", tmp_path / "update")
     monkeypatch.setattr(U, "__version__", "2.0.2")
+    monkeypatch.setattr(U, "trusted", lambda: None)             # this one has no certificate, and it takes a while
     threading.Thread(target=github.serve_forever, daemon=True).start()
     yield github
     github.shutdown(), github.server_close()
@@ -61,6 +62,7 @@ def test_says_what_went_wrong(github, monkeypatch):
     u.wrong = lambda what, bot=None, more="": wrong.append(what)
     u.look()
     u.ready = "2.0.3", Path("2.0.3 new.exe")
+    monkeypatch.setattr(U, "same", lambda path, checksum: True)
     monkeypatch.setattr(U, "put_in", lambda file: 1 / 0)
     u._go()
     assert wrong == ["version 2.0.3 doesn't run", "version 2.0.3 could not go in"]
@@ -118,7 +120,8 @@ def test_what_is_there_is_not_taken_on_trust(github, monkeypatch):
     assert not u.waited and u.ready == ("2.0.3", file) and file.read_bytes() == EXE
 
 
-@pytest.mark.parametrize("version", ["2.0.2", "2.0.1", "nonsense"])
+@pytest.mark.parametrize("version", ["2.0.2", "2.0.1", "nonsense", "9" * 5000, "9." * 99 + "9", "\u0669.\u0669.\u0669"],
+                         ids=["the same", "older", "nonsense", "a number without end", "numbers without end", "other digits"])
 def test_nothing_newer(github, monkeypatch, version):
     github.release(version)
     u = _updates(monkeypatch)
@@ -216,6 +219,26 @@ def test_an_answer_it_cannot_use(monkeypatch, answer):
     assert (u.ready, u.by_hand, len(u.said)) == (None, None, 1)
 
 
+def test_an_answer_without_end(github, monkeypatch):
+    github.release("2.0.3")
+    github.files["/latest"] += b" " * 5_000_000
+    u = _updates(monkeypatch)
+    u.look()
+    assert (u.ready, u.by_hand, github.asked) == (None, None, ["/latest"]) and "too big" in u.said[0]
+
+
+def test_a_file_without_end(github, monkeypatch):
+    """It would fill the disk."""
+    github.release("2.0.3")
+    monkeypatch.setattr(U, "MOST", len(EXE) - 1)
+    u = _updates(monkeypatch)
+    u.look()
+    assert u.ready is None and u.by_hand == "2.0.3" and not list(U.FOLDER.iterdir())
+    monkeypatch.setattr(U, "MOST", len(EXE))
+    u.look()
+    assert u.ready[0] == "2.0.3"
+
+
 def test_a_virus_scanner_that_takes_the_download_away(github, monkeypatch):
     """It would do that again every time, with a warning each time. So once is enough."""
     github.release("2.0.3")
@@ -240,10 +263,13 @@ def test_a_virus_scanner_that_takes_it_away_later(github, monkeypatch):
     assert u.ready is None and u.by_hand == "2.0.3" and github.asked == ["/latest"]
 
 
-def test_trusts_what_the_browser_trusts():
+def test_trusts_what_the_browser_trusts(monkeypatch):
     """Python is stricter with certificates than browsers are. Some virus scanners and schools put one of their own in between
     that a browser takes and Python doesn't, and then nobody there would ever get a newer version."""
-    context = U.trusted()
+    asked = []
+    monkeypatch.setattr(U.urllib.request, "urlopen", lambda ask, **how: asked.append(how["context"]))
+    U._open("https://github.example/")
+    context = asked[0]
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname and context.get_ca_certs()
     assert not context.verify_flags & ssl.VERIFY_X509_STRICT
 
@@ -378,12 +404,29 @@ def test_an_installer_that_does_not_come(frozen):
     assert frozen.here.read_bytes() == b"old"
 
 
+def test_looks_at_it_once_more_before_it_goes_in(github, monkeypatch):
+    """It can have been there for hours, where other programs get at it."""
+    github.release("2.0.3")
+    u, put = _updates(monkeypatch), []
+    monkeypatch.setattr(U, "put_in", put.append)
+    u.look()
+    file, content = u.ready[1], u.ready[1].read_bytes()
+    file.write_bytes(b"something else")
+    u._go()
+    assert put == [] and u.ready is None and u.by_hand == "2.0.3" and not u.there
+    file.write_bytes(content)
+    u.ready = "2.0.3", file
+    u._go()
+    assert put == [file] and u.there
+
+
 def test_whatever_goes_wrong_there_is_the_download(monkeypatch):
     u = _updates(monkeypatch)
     u.ready, u.going = ("2.0.3", Path("2.0.3 new.exe")), True
 
     def broken(file):
         raise RuntimeError("nobody thought of this")
+    monkeypatch.setattr(U, "same", lambda path, checksum: True)
     monkeypatch.setattr(U, "put_in", broken)
     u._go()
     assert u.ready is None and u.by_hand == "2.0.3" and not u.going
@@ -393,7 +436,7 @@ def test_whatever_goes_wrong_there_is_the_download(monkeypatch):
 def test_the_window_goes_on_while_it_goes_in(frozen, monkeypatch, comes):
     frozen.comes, frozen.ends = comes, None if comes else 1
     u = _updates(monkeypatch)
-    u.ready = "2.0.3", _new(U.SINGLE)
+    u.ready, u.checksum = ("2.0.3", _new(U.SINGLE)), "sha256:" + hashlib.sha256(b"new").hexdigest()
     u.go()
     until = time.monotonic() + 10
     while u.going and not u.there and time.monotonic() < until:
@@ -446,6 +489,15 @@ def test_whether_it_runs_here(tmp_path, monkeypatch, does, good):
     exe.write_text(f'@if not "%1"=="--check" exit /b 5\n@{does}\n')
     began = time.monotonic()
     assert U.runs(exe) is good and time.monotonic() - began < 8
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="on a Mac nothing is put in")
+def test_ends_a_program_with_what_belongs_to_windows(monkeypatch):
+    """By its name alone, Windows would first take one that lies next to this exe. That can be somebody's downloads."""
+    ran = []
+    monkeypatch.setattr(U.subprocess, "run", lambda command, **how: ran.append(Path(command[0])))
+    U._stop(SimpleNamespace(pid=1))
+    assert ran[0].is_absolute() and ran[0].exists() and ran[0].stem == "taskkill"
 
 
 def test_a_new_start_forgets_that_it_came_from_this_one(monkeypatch):
