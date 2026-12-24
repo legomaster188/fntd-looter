@@ -328,6 +328,14 @@ def let_the_game_go_first():
     os.nice(5)
 
 
+def from_screen(on):
+    """Nothing to do: looking at a window doesn't disturb it on a Mac."""
+
+
+def stay_awake(on):
+    """Not on a Mac yet: there it depends on the settings for the battery and the screen."""
+
+
 def move(x, y):
     """The cursor to a spot. In two steps: Roblox updates what is under the cursor on a real move."""
     _mouse(Q.kCGEventMouseMoved, x + 1, y)

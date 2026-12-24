@@ -25,6 +25,7 @@ class Runner(threading.Thread):
         self.bots = {}                 # hwnd -> Bot, in the order they were found
         self.chosen = set()            # the windows that play
         self.running = False
+        self.awake = False             # whether it keeps the computer from going to sleep
         self.stop_flag = False
         self.hands = Hands(lambda: self.running)
         self.lock = threading.Lock()
@@ -160,6 +161,10 @@ class Runner(threading.Thread):
         with self.lock:
             bots = list(self.bots.values())
         playing = [b for b in bots if b.win.hwnd in self.chosen]
+        system.from_screen(self.cfg.get("from_screen", False))
+        if self.awake != (self.running and bool(playing)):
+            self.awake = not self.awake
+            system.stay_awake(self.awake)
         others = [b for b in bots if b.win.hwnd not in self.chosen]
         if others:                                     # the rest only get a new picture, one window each round
             playing.append(others[next(self.glances) % len(others)])

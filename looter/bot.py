@@ -360,7 +360,7 @@ class Bot:
             return "Stuck? Have a look"
         if self.screen == "error":
             return "Reconnecting" if self._stays_out() is None else "Disconnected"
-        return {"hidden": "Minimized", "lobby": "In the lobby", "choose": "Picking a night", "votes": "About to start",
+        return {"hidden": "Minimized", "covered": "Something is on top", "lobby": "In the lobby", "choose": "Picking a night", "votes": "About to start",
                 "end": "Match over", "none": "Looking"}.get(self.screen, "Loading")
 
     def story(self):
@@ -413,6 +413,9 @@ class Bot:
         if img is None:
             if self.win.minimized():
                 self._now_on("hidden", {})
+            elif getattr(self.win, "under", False):
+                self._now_on("covered", {})
+                self.say_once("under", "something is on top of Roblox, so it can't see the game")
             return
         screen, hits = classify(img, self.T, self.games)
         wave = self.waves.read(img) if screen == "match" else None

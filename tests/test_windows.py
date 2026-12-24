@@ -1,13 +1,17 @@
 """Freeing Roblox's one-window lock on Windows. A small program stands in for Roblox and the lock gets a
 made-up name, so no real Roblox window is ever touched."""
+import ctypes
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from ctypes import wintypes
 from pathlib import Path
 from types import SimpleNamespace
 
+import cv2
+import numpy as np
 import pytest
 
 if sys.platform != "win32":
@@ -120,6 +124,14 @@ def test_the_game_gets_the_processor_first():
            "print(hex(ctypes.WinDLL('kernel32').GetPriorityClass(ctypes.c_void_p(-1))))")
     done = subprocess.run([sys.executable, "-c", ask], cwd=ROOT, text=True, capture_output=True)
     assert done.stdout.strip() == "0x4000", done.stderr
+
+
+def test_the_computer_does_not_fall_asleep():
+    ask = ("import ctypes, sys; sys.path.insert(0, '.')\nfrom looter import windows\nask = ctypes.WinDLL('kernel32').SetThreadExecutionState\n"
+           "ask.restype = ctypes.c_uint\nwindows.stay_awake(True); on = ask(0x80000000)\n"
+           "windows.stay_awake(True); windows.stay_awake(False); print(hex(on), hex(ask(0x80000000)))")
+    done = subprocess.run([sys.executable, "-c", ask], cwd=ROOT, text=True, capture_output=True)
+    assert done.stdout.split() == ["0x80000003", "0x80000000"], done.stdout + done.stderr
 
 
 def test_notices_a_click_once(monkeypatch):
@@ -283,6 +295,109 @@ def test_knows_when_another_program_is_on_top_of_a_window(monkeypatch):
         WindowFromPoint=lambda at: there[at.x, at.y],
         GetWindowThreadProcessId=lambda hwnd, out: setattr(out._obj, "value", programs[hwnd])))
     assert [windows.covered(7, *at) for at in there] == [False, False, True, False]
+
+
+# ---- pictures of a window. Being asked for one makes Roblox turn white for a moment on some computers
+class Desk:
+    """A window with a game in it: what the game shows, and what each way of taking a picture gives."""
+
+    def __init__(self, monkeypatch, draws_into_window):
+        self.now, self.asked, self.into, self.rng = 100.0, 0, draws_into_window, np.random.default_rng(3)
+        self.window, self.above, self.old = windows.Window(77, 1, "Roblox"), set(), None
+        self.next_frame()
+        monkeypatch.setattr(windows, "_own", {})
+        monkeypatch.setattr(windows, "_copy", self.copy)
+        monkeypatch.setattr(windows, "covered", lambda hwnd, x, y: (x > 700) in self.above)
+        monkeypatch.setattr(windows.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(windows.Window, "alive", lambda w: True)
+        monkeypatch.setattr(windows.Window, "minimized", lambda w: False)
+        monkeypatch.setattr(windows.Window, "client_rect", lambda w: (300, 200, 640, 360))
+
+    def next_frame(self):
+        self.game = cv2.resize(self.rng.integers(0, 255, (9, 16, 3), np.uint8), (640, 360), interpolation=cv2.INTER_CUBIC)
+
+    def copy(self, w, h, hwnd=None, at=(0, 0), ask=False):
+        if ask:
+            self.asked += 1
+            return self.game.copy()
+        if hwnd is None:
+            assert at == (300, 200)
+            return self.game.copy()
+        return self.game.copy() if self.into else np.full((h, w, 3), 255, np.uint8) if self.old is None else self.old.copy()
+
+    def look(self, times=1, every=0.5):
+        """Whether each picture is what the game shows."""
+        right = []
+        for _ in range(times):
+            self.now += every
+            self.next_frame()
+            img = windows.grab(self.window)
+            right.append(img is not None and np.array_equal(img, self.game))
+        return all(right)
+
+
+def test_doesnt_ask_a_window_for_its_picture_when_it_can_copy_it(monkeypatch):
+    desk = Desk(monkeypatch, draws_into_window=True)
+    assert desk.look(100) and desk.asked == 1
+
+
+def test_asks_a_window_that_has_nothing_drawn_into_it(monkeypatch):
+    """That is how it is on most computers: the game hands its pictures over, and the window itself stays white."""
+    desk = Desk(monkeypatch, draws_into_window=False)
+    assert desk.look(100) and desk.asked == 100
+
+
+def test_isnt_fooled_by_what_was_drawn_there_before(monkeypatch):
+    """The picture from while it was starting can still be in the window, under the game."""
+    desk = Desk(monkeypatch, draws_into_window=False)
+    desk.old = desk.game.copy()
+    assert desk.look(60)
+
+
+def test_notices_when_the_game_no_longer_draws_into_the_window(monkeypatch):
+    desk = Desk(monkeypatch, draws_into_window=True)
+    assert desk.look(20)
+    desk.into, desk.old = False, desk.game.copy()
+    desk.look(12)
+    assert desk.look(40)
+
+
+def test_a_game_that_stands_still_is_rarely_asked(monkeypatch):
+    """While it loads, or when the connection is gone."""
+    desk = Desk(monkeypatch, draws_into_window=True)
+    for _ in range(120):
+        desk.now += 0.5
+        assert np.array_equal(windows.grab(desk.window), desk.game)
+    assert desk.asked <= 13
+
+
+def test_only_looks_at_the_screen_when_it_is_told_to(monkeypatch):
+    desk = Desk(monkeypatch, draws_into_window=False)
+    windows.from_screen(True)
+    try:
+        assert desk.look(50) and desk.asked == 0 and not desk.window.under
+        desk.above = {True}                            # something is over its right part
+        assert not desk.look() and desk.asked == 0 and desk.window.under
+        desk.above = set()
+        assert desk.look() and not desk.window.under
+    finally:
+        windows.from_screen(False)
+
+
+def test_copies_the_right_part_of_the_screen_and_of_a_window():
+    """With a window of our own that something is drawn into."""
+    ours = _window()
+    try:
+        dc = windows.u32.GetDC(ours)
+        rect, brush = wintypes.RECT(40, 30, 140, 90), windows.g32.CreateSolidBrush(0x2050C0)
+        windows.u32.FillRect(ctypes.c_void_p(dc), ctypes.byref(rect), ctypes.c_void_p(brush))
+        windows.g32.GdiFlush()
+        img = windows._copy(300, 200, ours)
+        assert img.shape == (200, 300, 3) and (img[31:89, 41:139] == (0x20, 0x50, 0xC0)).all(), img[60, 90]
+        assert not (img[100:, 150:] == (0x20, 0x50, 0xC0)).all(axis=2).any()
+        windows.u32.ReleaseDC(ours, dc)
+    finally:
+        windows.u32.DestroyWindow(ours)
 
 
 def test_the_work_area_ends_above_the_taskbar():

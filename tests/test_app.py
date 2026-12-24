@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, picker, reports, runner as runmod, updates  # noqa: E402
+from looter import bot as botmod, config, picker, reports, runner as runmod, ui, updates  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -100,7 +100,7 @@ def desk(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     for name, stand_in in (("roblox_windows", lambda: [Win(h) for h in d.open]), ("grab", lambda win: FRAME),
                            ("hotkeys", d.hotkeys.update), ("log_of", lambda win: d.logs.get(win.hwnd)), ("several_windows", lambda on: d.free if on else None),
-                           ("to_allow", lambda: []), ("front", lambda: 0), ("undisturbed", lambda: True)):
+                           ("to_allow", lambda: []), ("front", lambda: 0), ("undisturbed", lambda: True), ("stay_awake", lambda on: None)):
         monkeypatch.setattr(app.system, name, stand_in)
     make = app.tk.Tk.__init__
 
@@ -139,7 +139,7 @@ def desk(monkeypatch, tmp_path):
 
 def test_every_setting_has_a_control_and_is_kept(desk):
     w = desk.window
-    before = {k: w.cfg[k] for k in ("upgrade", "speed", "several", "all_windows", "updates")}
+    before = {k: w.cfg[k] for k in ("upgrade", "speed", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
     for name in before:
         w.controls[name].press()
     assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}

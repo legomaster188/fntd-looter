@@ -1,7 +1,8 @@
 """Everything that talks to Windows: finding the Roblox windows and taking their picture, letting several
 of them run, the mouse, the keys and the F keys. mac.py has the same functions for a Mac.
 
-Pictures come from PrintWindow, so a window can be watched while it sits behind other windows.
+Windows is asked for the picture of a window (PrintWindow), so that one can be watched while it sits behind other windows.
+On some computers the game turns white for a moment then, so there it is copied where that can be done, see `grab`.
 Input is SendInput, the way Roblox wants it: the window in front, the cursor really moved there,
 keys as scan codes."""
 import ctypes
@@ -26,6 +27,10 @@ except Exception:
     pass
 
 PW_RENDERFULLCONTENT = 2
+STILL_S, OWN_AGAIN_S = 5.0, 10.0        # a copied picture that doesn't change for so long gets compared, and one that was wrong again
+#                                         after that long
+ALIKE, FLAT = 6.0, 4.0                  # so far apart the brightness of two pictures of the same game can be, and with less contrast
+#                                         than that there is nothing to compare
 ROBLOX = "robloxplayerbeta.exe"
 LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
 
@@ -41,6 +46,7 @@ for fn, res, args in (
     (g32.SelectObject, _vp, [_vp, _vp]),
     (g32.DeleteObject, wt.BOOL, [_vp]),
     (g32.DeleteDC, wt.BOOL, [_vp]),
+    (g32.BitBlt, wt.BOOL, [_vp, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, _vp, ctypes.c_int, ctypes.c_int, wt.DWORD]),
     (g32.GetDIBits, ctypes.c_int, [_vp, _vp, wt.UINT, wt.UINT, _vp, _vp, wt.UINT]),
     (k32.OpenProcess, _vp, [wt.DWORD, wt.BOOL, wt.DWORD]),
     (k32.CloseHandle, wt.BOOL, [_vp]),
@@ -69,6 +75,7 @@ class Window:
     hwnd: int
     pid: int
     title: str
+    under: bool = False        # something is on top of it, so there is no picture of it on the screen
 
     def alive(self) -> bool:
         return bool(u32.IsWindow(self.hwnd))
@@ -123,35 +130,96 @@ def _exe(pid):
         k32.CloseHandle(h)
 
 
+@dataclass
+class Own:
+    """What is known about a window's own surface: whether the game draws right into it."""
+    size: tuple
+    works: bool = False
+    again_at: float = 0.0      # when to find out next
+    last: object = None        # some of its points, and since when they are like that
+    since: float = 0.0
+
+
+_own, _screen = {}, False                            # window -> Own, and whether pictures only come from the screen
+
+
+def from_screen(on):
+    """With this on no window is ever asked for its picture. It is copied from the screen, so nothing may be on top of it."""
+    global _screen
+    _screen = on
+
+
 def grab(win: Window):
-    """The window's client area as a BGR array, or None (minimized, gone, or a black frame)."""
+    """The window's client area as a BGR array, or None (minimized, gone, or a black frame).
+
+    Where the game draws into its window the old way, the window's own surface has the picture, too, and that gets copied: such
+    a game shows white for a moment whenever Windows is asked for the picture."""
     if not win.alive() or win.minimized():
         return None
-    r = wt.RECT()
-    u32.GetClientRect(win.hwnd, ctypes.byref(r))
-    w, h = r.right, r.bottom
+    x, y, w, h = win.client_rect()
     if w < 100 or h < 100:
         return None
-    wdc = u32.GetDC(win.hwnd)
-    mdc = g32.CreateCompatibleDC(wdc)
-    bmp = g32.CreateCompatibleBitmap(wdc, w, h)
+    if _screen:
+        win.under = _is_under(win.hwnd, x, y, w, h)
+        img = None if win.under else _copy(w, h, at=(x, y))
+    else:
+        win.under, img = False, _its_picture(win.hwnd, w, h)
+    if img is None or img.max() < 8:                 # a black frame: the window isn't drawing
+        return None
+    return img
+
+
+def _its_picture(hwnd, w, h):
+    now, own = time.monotonic(), _own.get(hwnd)
+    if own is None or own.size != (w, h):
+        own = _own[hwnd] = Own((w, h))
+    if own.works:
+        img = _copy(w, h, hwnd)
+        some = None if img is None else img[::16, ::16]
+        if some is not None and not np.array_equal(some, own.last):
+            own.last, own.since = some.copy(), now
+        if some is not None and now - own.since < STILL_S:
+            return img
+    img = _copy(w, h, hwnd, ask=True)
+    if img is not None and (own.works or now >= own.again_at):
+        own.works = _alike(img, _copy(w, h, hwnd))
+        own.again_at, own.since = now + OWN_AGAIN_S, now
+    return img
+
+
+def _alike(img, other):
+    """Whether two pictures taken right after each other show the same."""
+    if other is None or img.std() < FLAT:
+        return False
+    a, b = (one[::4, ::4].astype(np.int16) for one in (img, other))
+    return float(np.abs(a - b).mean()) < ALIKE
+
+
+def _is_under(hwnd, x, y, w, h) -> bool:
+    """Whether another window is on top of some of it."""
+    return any(covered(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16))
+
+
+def _copy(w, h, hwnd=None, at=(0, 0), ask=False):
+    """What a window has drawn itself, or what is there on the screen, as a BGR array. With `ask` the window is asked for its
+    picture instead, that also has what the game hands over without drawing it into the window."""
+    dc = u32.GetDC(hwnd)
+    mdc = g32.CreateCompatibleDC(dc)
+    bmp = g32.CreateCompatibleBitmap(dc, w, h)
     old = g32.SelectObject(mdc, bmp)
     try:
         # flag 1 = client area only, 2 = render DirectX content too
-        if not u32.PrintWindow(win.hwnd, mdc, 1 | PW_RENDERFULLCONTENT):
+        if not (u32.PrintWindow(hwnd, mdc, 1 | PW_RENDERFULLCONTENT) if ask else g32.BitBlt(mdc, 0, 0, w, h, dc, *at, 0x00CC0020)):
             return None
         bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
         buf = (ctypes.c_ubyte * (w * h * 4))()
         g32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0)
-        img = np.frombuffer(buf, np.uint8).reshape(h, w, 4)[:, :, :3].copy()
+        return np.frombuffer(buf, np.uint8).reshape(h, w, 4)[:, :, :3].copy()
     finally:
         g32.SelectObject(mdc, old)
         g32.DeleteObject(bmp)
         g32.DeleteDC(mdc)
-        u32.ReleaseDC(win.hwnd, wdc)
-    if img.max() < 8:          # a black frame: the window isn't drawing
-        return None
-    return img
+        u32.ReleaseDC(hwnd, dc)
 
 
 _wrote = {}                                          # log file -> the thread that wrote its first line
@@ -341,6 +409,12 @@ def clicked() -> bool:
 def let_the_game_go_first():
     """When the processor is busy, Roblox gets it before this does."""
     k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)                    # BELOW_NORMAL_PRIORITY_CLASS
+
+
+def stay_awake(on):
+    """As long as this is on, the computer doesn't go to sleep and the screen doesn't switch off by itself, as with a video. It
+    counts for the thread that asks, and ends with it."""
+    k32.SetThreadExecutionState(0x80000003 if on else 0x80000000)            # ES_CONTINUOUS, with _SYSTEM_ and _DISPLAY_REQUIRED
 
 
 def focus(hwnd) -> bool:
