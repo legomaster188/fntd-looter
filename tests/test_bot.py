@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import shapes  # noqa: E402
-from looter import bot as B, inputs  # noqa: E402
+from looter import bot as B, camera, inputs  # noqa: E402
 from looter.vision import Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
@@ -702,6 +702,32 @@ def test_a_card_that_says_max_by_mistake_does_not_stop_the_upgrades(monkeypatch)
     monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), most=True, price=0))
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=60, world=AtTheSide)
     assert world.levels == [4, 4] and _e(hands) == 6 and all(u.maxed for u in bot.match.units)
+
+
+def test_goes_by_the_cards_again_in_the_next_match(thinks):
+    """Money that went away for another reason is enough to think that a card was wrong. After that it didn't believe any of them until
+    the app was started anew."""
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    shapes.owned(img, "TestFox_12", "MAX")
+    assert thinks._read_card(img).most
+    thinks.misread = True
+    assert not thinks._read_card(img).most
+    thinks._start(img)
+    assert thinks._read_card(img).most
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (1366, 705), (816, 638), (958, 599), (960, 1017), (3440, 1369)], ids=str)
+def test_no_click_on_a_unit_hits_the_speed_button(size):
+    """That is at the bottom left, near the first units there, and a click changes the speed. So they aren't clicked on their left half."""
+    (w, h), leans = size, tuple((-0.02, down) for _, down in B.AIMS)
+    for tilt in np.arange(18, 30.5, 0.5):
+        eye = camera.Eye(float(tilt))
+        for x, y in B._free(eye.on_floor(B.PLAY_AREA, (h, w), B.APART, B.LEAST)):
+            for aims, way, i in ((aims, way, i) for aims in (B.AIMS, leans) for way in range(5) for i in range(len(B.AIMS))):
+                right, down = B.Unit(x, y, "1", aims=aims).aimed(i, way, float(eye.stud(y)) * h / w)
+                away = math.dist(((x + right) * w, (y + down) * h), (46 / 1280 * w, 575 / 720 * h))
+                assert away > 34 / 1280 * w, (tilt, x, y, aims, way, i)
+    assert B.Unit(0.3, 0.8, "1").aimed(0, 3, 0.02) == B.Unit(0.07, 0.6, "1").aimed(0, 3, 0.02) == (-0.02 * B.HALF, 0)
 
 
 @pytest.mark.parametrize("seen", [True, False], ids=["cards can be seen", "cards can't be seen"])

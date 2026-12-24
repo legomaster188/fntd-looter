@@ -40,6 +40,7 @@ from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, 
                      is_name, is_there, name_in, no_more, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
+BUTTON = 0.7                            # the round one for the speed is to the left of that, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
 APART, LEAST = 4.0, 0.02                # candidate spots are so many studs apart, and at least this fraction of the picture
 LOW, YOU = 0.60, (0.40, 0.60)           # further down than that, the middle isn't free: you stand there, over the hotbar
@@ -211,11 +212,13 @@ class Unit:
     def aimed(self, i, way, stud):
         """How far away from its spot to click next, or i clicks after that. It turns to the enemies, so it can lean the other way
         by now (1). And if that wasn't its body (2), where units usually are. Or somebody else's stands in front of it, and only its left
-        (3) or its right half (4) can be seen. stud: how large one is where it stands, as a fraction of the picture's width."""
+        (3) or its right half (4) can be seen. But never where the speed button is. stud: how large one is where it stands, as a fraction
+        of the picture's width."""
         right, down = (AIMS if way == 2 else self.aims)[(self.aim + i) % len(AIMS)]
         if way > 2:
             right += (HALF if way == 4 else -HALF) * stud
-        return -right if way == 1 else right, down
+        right = -right if way == 1 else right
+        return right if self.fy + down < BUTTON else max(right, PLAY_AREA[0] - self.fx), down
 
     @property
     def next_cost(self):
@@ -865,6 +868,7 @@ class Bot:
             if last.rounds and not self.match.known and last.night == self.match.night:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
         self.said.discard("lobby")
+        self.misread = False                           # that may have been money that went away for another reason
         self.speed_left = max(self.speed_left, SPEED_AGAIN)
         self.speed_at = min(self.speed_at, time.monotonic() + SPEED_COOL_S)        # it may just have clicked there
         self.log(self.name, "match started, window %d x %d" % img.shape[1::-1])
@@ -2022,7 +2026,7 @@ def _aims(body, x, y, w, h):
 def _in_reach(u):
     """Whether a unit is where a click hits it and nothing else. Coming back to a side can move one to the edge."""
     x0, y0, x1, y1 = PLAY_AREA
-    more = 0.03 if u.fy < 0.7 else 0                   # the speed button is further down
+    more = 0.03 if u.fy < BUTTON else 0
     return x0 - more <= u.fx <= x1 + more and y0 <= u.fy <= y1
 
 
