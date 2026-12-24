@@ -1,0 +1,12 @@
+# What the app needs on Intel Macs before macOS 12, instead of requirements.txt: the newest versions that were made for such old
+# ones. Newer ones often say so as well, but parts inside them need macOS 11 or 12. With Python 3.12.11: later ones have a Tk 9.
+# Every Mac with an Apple chip can get macOS 12. Apple's newer way to take pictures doesn't exist here, so it is left out.
+opencv-python-headless==4.6.0.66
+numpy==1.26.4
+certifi>=2024.8
+pyobjc-core==11.1
+pyobjc-framework-Cocoa==11.1
+pyobjc-framework-Quartz==11.1
+pyobjc-framework-CoreText==11.1
+pyobjc-framework-ApplicationServices==11.1
+quickmachotkey==2025.7.28

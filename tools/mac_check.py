@@ -230,8 +230,11 @@ def main(full):
         time.sleep(0.2)
         mac.clicked()
         mac.button(True), mac.button(False)
+        until = time.monotonic() + 3                        # a busy computer can be late to tell about it
+        while not (noticed := mac.clicked()) and time.monotonic() < until:
+            time.sleep(0.02)
         time.sleep(0.3)
-        checks["notices a click, once"] = mac.clicked() and not mac.clicked()
+        checks["notices a click, once"] = noticed and not mac.clicked()
         hands, taken = inputs.Hands(), []
         hands.click()
         for _ in range(60):
