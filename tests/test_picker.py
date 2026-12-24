@@ -141,20 +141,63 @@ def test_another_difficulty_than_nightmare():
         assert did == ["back", "back", ("night", 5), "vote"]
 
 
-def test_the_first_nights_are_covered():
-    """Something is in front of them. The numbers of the others say which ones they are."""
-    page, draw = Night(), Night.draw
+def behind(page, *nights, shade=0):
+    """The page with something in front of these nights, such as another window."""
+    draw = page.draw
     def covered():
-        img = draw(page)
-        img[240:300, 830:1030] = 60
+        img = draw()
+        for n in nights if page.game else ():
+            x0, y0, x1, y1 = page.places["night", n]
+            img[y0 - 2:y1 + 2, x0 - 9:x1 + 9] = shade
         return img
     page.draw = covered
-    p, did = pick(page, night=4)
-    assert page.voted == dict(game=1, night=4, level="Easy"), (did, p.failed)
-    page = Night()
-    page.draw = covered
+    return page
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (801, 599), (828, 1000)], ids=lambda s: f"{s[0]}x{s[1]}")
+@pytest.mark.parametrize("nights", [(1,), (1, 2), (2, 3)], ids=str)
+@pytest.mark.parametrize("want", [1, 2, 4])
+def test_some_nights_are_covered(size, nights, want):
+    """In a small window no number can be read alone. The first row it saw was Night 1 for it then, and it picked Night 2."""
+    page = behind(Night(size), *nights)
+    p, did = pick(page, night=want, level="Nightmare")
+    assert page.voted == dict(game=1, night=want, level="Nightmare"), (did, p.failed)
+    assert did == [("game", 1), "back", ("night", want), "vote"]
+
+
+def test_a_covered_night_that_is_picked_already():
+    """Nothing else is green, and VOTE is lit. A click on it would undo that."""
+    page = behind(Night((828, 1000)), 2)
+    page.game, page.night = 1, 2
+    p, did = pick(page, night=2)
+    assert page.voted == dict(game=1, night=2, level="Easy") and did == ["vote"], (did, p.failed)
+
+
+def test_something_stays_in_front_of_the_night():
+    """The clicks go to that. So this one can't be picked."""
+    page = behind(Night(locked=[1]), 1)
+    page.game, page.night = 1, 3
     p, did = pick(page, night=1)
-    assert not page.voted and did == [("game", 1)] and p.failed == "This game has no Night 1."
+    assert not page.voted and p.failed == "Night 1 can't be picked. Is it unlocked on this account?" and set(did) == {("night", 1)}
+
+
+@pytest.mark.parametrize("wide", [1280, 1100, 958, 888, 828, 801, 700])
+@pytest.mark.parametrize("hidden", [(), (1,), (1, 2), (1, 2, 3), (2,), (3, 4), (1, 4)], ids=str)
+def test_knows_the_rows_of_the_real_page(wide, hidden):
+    """Night 3 and Nightmare are picked on it."""
+    k, part = wide / 1280, cv2.imread(str(ROOT / "tests" / "nights" / "christmas.png"))
+    img = np.zeros((672, 1280, 3), np.uint8)
+    img[140:510, 480:1040] = part
+    for n in hidden:
+        img[int(184.5 + 28.8 * n):int(212 + 28.8 * n), 830:1025] = 0
+    img = cv2.resize(img, (wide, round(672 * k)), interpolation=cv2.INTER_AREA)
+    page = picker.read(img, T.find(img, "choose_game"))
+    assert [box.colour for box in page.nights] == ["hidden" if n in hidden else "green" if n == 3 else "white" for n in range(1, 6)]
+    for n, box in enumerate(page.nights, 1):
+        assert abs(box.center[0] / k - 927) < 5 and abs(box.center[1] / k - (198 + 28.8 * n)) < 4, (n, box)
+    assert page.vote and page.level is None
+    for (x, y), right in zip(page.arrows, (853, 1001)):
+        assert abs(x / k - right) < 12 and abs(y / k - 435) < 10, page.arrows
 
 
 @pytest.mark.parametrize("slow", [1.0, 2.0, 3.0])

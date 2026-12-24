@@ -26,6 +26,9 @@ CLICKS, LIMIT_S = 15, 90.0              # in all. If it isn't done by then, it i
 SETTLE_S = 0.5                          # after a change, before the next click
 ENDLESS_S = 2.5                         # a page without a difficulty for this long is one of Endless
 ARROWS_X, ARROWS_Y = (0.06, 0.94), 1.3  # where the arrows are below the first night, in widths of its row
+STEP = 0.17                             # from one night to the next, in widths of a row
+ALIKE, AHEAD = 0.35, 0.2                # the numbers on the rows have to look so much like those from there on, and so much more than
+#                                         like any others. In windows of all sizes it was 0.6 and 0.4 at least, with up to 3 rows hidden
 # "Night 1" is in the font of all the game's texts, and these are the 5 rows of dots of the digits in the boxes of the games
 BIG_DIGITS = {0: (6, 9, 9, 9, 6), 1: (6, 2, 2, 2, 7), 2: (14, 1, 6, 8, 15), 3: (14, 1, 6, 1, 14), 4: (10, 10, 15, 2, 2),
               5: (15, 8, 14, 1, 14), 6: (6, 8, 14, 9, 6), 7: (15, 1, 2, 4, 4), 8: (6, 9, 6, 9, 6)}
@@ -49,6 +52,7 @@ def _dots(rows, wide=8):
 
 
 SHAPES = [(d, _dots(rows)) for font in (DIGITS, BIG_DIGITS) for d, rows in font.items()]
+ON_ROWS = [_dots(BIG_DIGITS[d]) for d in range(1, NIGHTS + 1)]
 
 
 def name_of(night):
@@ -63,7 +67,7 @@ class Box:
     y: int
     w: int
     h: int
-    colour: str                         # of its outline: white, green or red
+    colour: str                         # of its outline: white, green or red. Or hidden: something is in front of it
 
     @property
     def center(self):
@@ -85,7 +89,7 @@ class Box:
 @dataclass
 class Page:
     games: list = field(default_factory=list)
-    nights: list = field(default_factory=list)          # from top to bottom
+    nights: list = field(default_factory=list)          # from the first one on
     level: str | None = None            # None also for Nightmare, which is black
     arrows: tuple | None = None         # where to click for the difficulty before and after this one
     vote: tuple | None = None           # where to click, as soon as the button is lit
@@ -150,6 +154,47 @@ def _rows(img, title):
         else:
             over = x, y, w, h
     return out
+
+
+def _last_sign(img, row):
+    """What stands on a row after the last wide space, by how bright it is, up to 1. None if there is nothing like that."""
+    edge = max(2, round(0.12 * row.h))
+    part = img[row.y + edge:row.y + row.h - edge, row.x + 3 * edge:row.x + row.w - 3 * edge].max(axis=2).astype(np.float32)
+    lit = part > 0.45 * max(THIN, part.max())
+    at = np.flatnonzero(lit.any(axis=0))
+    spaces = np.diff(at)
+    if not len(spaces) or spaces.max() < 2:
+        return None
+    left = at[np.flatnonzero(spaces == spaces.max())[-1] + 1]
+    down = np.flatnonzero(lit[:, left:at[-1] + 1].any(axis=1))
+    return part[down[0]:down[-1] + 1, left:at[-1] + 1] / part.max()
+
+
+def _similar(sign, dots):
+    """How much that looks like a digit in dots, up to 1. It can be so small that no dot is as big as one of the picture."""
+    if sign is None or np.ptp(sign) < 0.1:
+        return 0.0
+    (h, w), size = sign.shape, (24, 28)
+    seen = cv2.resize(sign, size, interpolation=cv2.INTER_AREA if h > size[1] else cv2.INTER_LINEAR)
+    dots, wide = cv2.resize(dots, size, interpolation=cv2.INTER_NEAREST), w / h * dots.shape[0] / dots.shape[1]
+    dots = cv2.GaussianBlur(dots, (0, 0), size[1] / 2 / h)
+    return float(np.corrcoef(seen.ravel(), dots.ravel())[0, 1]) - abs(np.log(wide)) / 2
+
+
+def _from_the_first(img, rows):
+    """The rows of all nights from the first one on. Something can be in front of some: another window, or the mouse. Where those
+    are is known by the others, and which ones these are by their numbers. In a small window none of them can be read alone, but
+    they go up by one from row to row, so together they tell it."""
+    step, signs = STEP * rows[0].w, [_last_sign(img, row) for row in rows]
+    at = [round((row.y - rows[0].y) / step) for row in rows]
+    like = sorted(((np.mean([_similar(sign, ON_ROWS[first + k]) for k, sign in zip(at, signs)]), first)
+                   for first in range(NIGHTS - at[-1])), reverse=True)
+    if not like:
+        return rows
+    first = like[0][1] if like[0][0] > ALIKE and (len(like) < 2 or like[0][0] > like[1][0] + AHEAD) else 0
+    there = {first + k: row for k, row in zip(at, rows)}
+    x, y, w, h = rows[0].x, rows[0].y - first * step, rows[0].w, rows[0].h
+    return [there.get(n) or Box(x, round(y + n * step), w, h, "hidden") for n in range(first + at[-1] + 1)]
 
 
 def _glyphs(part):
@@ -314,6 +359,7 @@ def read(img, title=None, known=()):
         buttons += [box for box in boxes if box.y > below and 1.7 < box.w / box.h < 5]
         votes = [box.center for box in buttons if len(_glyphs(box.inside(img))) == 4]        # VOTE has four letters, Units has five
     else:
+        page.nights = _from_the_first(img, page.nights)
         first, last = page.nights[0], page.nights[-1]
         page.level, page.arrows = _level(img, last.y + last.h, first.x, first.x + first.w)
         page.arrows = page.arrows or tuple((first.x + int(x * first.w), first.y + int(ARROWS_Y * first.w)) for x in ARROWS_X)
@@ -330,13 +376,6 @@ def is_beside(img, title, known, x, y):
     if page.nights:                                      # below them are the difficulty and VOTE
         return aside(page.nights[0])
     return all(box.colour != "green" for box in page.games)
-
-
-def _numbered(img, nights):
-    """The boxes of the nights by their number. They are in order, so it is enough when two of them can be read."""
-    starts = Counter(n - i for i, n in enumerate(_number(_glyphs(box.inside(img))) for box in nights) if n is not None)
-    start, times = starts.most_common(1)[0] if starts else (1, 0)
-    return dict(enumerate(nights, start if times > 1 else 1))
 
 
 def _has_level(page):
@@ -498,9 +537,11 @@ class Picker:
             steps = (LEVELS.index(want["level"]) - LEVELS.index(self.level)) % len(LEVELS)
             self.next_level = LEVELS[(LEVELS.index(self.level) + (1 if steps <= 2 else -1)) % len(LEVELS)]
             return "level", page.arrows[1 if steps <= 2 else 0], "game"
-        box = _numbered(img, page.nights).get(want["night"])
-        if box is not None and box.colour == "green":
-            return ("vote" if page.vote else "look"), page.vote, "night"
-        if box is None:
+        if len(page.nights) < want["night"]:
             return "missing" if page.nights else "look", None, "level"
+        box, colours = page.nights[want["night"] - 1], [box.colour for box in page.nights]
+        if box.colour == "hidden" and page.vote and "green" not in colours and (self.clicks["night"] or colours.count("hidden") == 1):
+            return "vote", page.vote, "night"            # VOTE is only lit when one is picked, and it is none of the others
+        if box.colour == "green":
+            return ("vote" if page.vote else "look"), page.vote, "night"
         return "night", box.center, "level"
