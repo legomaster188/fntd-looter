@@ -30,6 +30,19 @@ def ground(x, y, shape):
     return away * right, away * (np.cos(DOWN) - below * np.sin(DOWN))
 
 
+def on_screen(right, ahead, shape):
+    """The other way round: where a place on the floor is in the picture. It has to be in front of the camera."""
+    h, w = shape[:2]
+    away = ahead * np.cos(DOWN) + HIGH * np.sin(DOWN)
+    x, y = right / away / (HALF_HIGH * w / h), (HIGH * np.cos(DOWN) - ahead * np.sin(DOWN)) / away / HALF_HIGH
+    return (x + 1) / 2, (y + 1) / 2
+
+
+def direction(right, ahead):
+    """How far the camera has to turn to the right to have that place on the floor in the middle."""
+    return float(np.degrees(np.arctan2(right, ahead - BEHIND)))
+
+
 def on_floor(area, shape, apart, least):
     """Places in that part of the picture (x0, y0, x1, y1) that are as far apart on the floor as `apart` says, in studs. Far away
     that is next to nothing in the picture: there they are `least` of its height apart."""

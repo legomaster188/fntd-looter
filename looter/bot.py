@@ -33,7 +33,7 @@ import numpy as np
 from . import camera, system
 from .config import night_of
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_christmas, name_of, two_games
-from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, enemies, health, preview_verdict,
+from .vision import (REF_H, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, drawn_path, enemies, health, preview_verdict,
                      roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
@@ -45,7 +45,8 @@ GAP, SMALLER = (0.055, 0.088), (25, 45) # fractions of the width and the height 
 FIRST_UNITS = 6
 HEAT_WAIT_S = 10.0                      # look at the path this long before the first unit (unless a spot is marked)
 CLEAR = 400                             # so much has moved around the best spot: that is where they walk
-# On the Christmas maps the path is often out of sight.
+# On the Christmas maps the path is often out of sight, but it is drawn on the floor.
+LANDED_S = 1.0                          # so long after a match has begun the camera stands still: you fall from above
 NOTHING_S, TURNS = 4.0, camera.SIDES    # how long without anybody before it turns the camera, and how often: once round
 VIEW = 51.0                             # degrees from the middle of the picture to its edge
 LOSSES = 2                              # so often the base loses health before it looks at the other sides: the very first
@@ -65,6 +66,8 @@ CELL, REACH = 3.0, (8.0, 15.0)          # studs: the path is kept in pieces of t
 #                                         and maybe nothing further away than that: at level 1 it is 9 to 15 for most of them
 BESIDE = 4.0                            # and it has to stand so far from the middle of the path
 TRAIL = 4                               # with fewer pieces of the path it goes by what moves
+AT_DOOR, GOES_ON = 4, 6                 # pieces: the drawn path begins that close to where the enemies come out, and up to twice so
+#                                         many of it count beyond the places where some have been
 SPOTS = 10                              # so many spots it tries with a unit, before it does something else
 CHAT, PLAYERS = (500, 350), 200         # pixels from the top left that Roblox's chat window may cover, at any window size. This game
 #                                         begins with it closed. And how wide the list of players on the right is
@@ -179,6 +182,8 @@ class Side:
     looks: int = 0
     bars: list = None          # the enemies at the last look
     trail: set = field(default_factory=set)                # pieces of the floor they have walked on
+    drawn: set = field(default_factory=set)                # and those where the path is drawn on it
+    middle: tuple = None       # the middle of that, in studs to the right and ahead, if it is there
     new: set = field(default_factory=set)                  # those of them that can't be seen from another side they walk on
     full: int = 0              # times in a row a unit found nothing but red
     heat: PathHeat = field(default_factory=PathHeat)
@@ -187,13 +192,26 @@ class Side:
     picture: object = None     # what it looked like when the camera turned away
     astray: bool = False       # it has turned back here, but doesn't know yet where the units are now
 
+    def path(self):
+        """The pieces of the floor that are the enemies' path: where some have walked, and how that goes on if it is drawn on the
+        floor. Not all of what is drawn: there can be other paths, and the first pieces are the most useful."""
+        gap = lambda p, q: max(abs(p[0] - q[0]), abs(p[1] - q[1]))
+        ends = {min(self.drawn, key=lambda q: gap(p, q)) for p in self.trail} if self.drawn else set()
+        path, rest = set(self.trail), set(self.drawn)
+        more = {q for q in ends if any(gap(p, q) <= AT_DOOR for p in self.trail)}
+        for _ in range(GOES_ON):
+            path, rest = path | more, rest - more
+            more = {q for q in rest if any(gap(p, q) <= 2 for p in more)}
+        return path
+
 
 @dataclass
 class Match:
     started: float
     sig: object = None
     came: float = None         # since when enemies are out, or since the camera was turned after that
-    turns: int = 0             # before the first unit was down
+    looked: int = 0            # how often it was turned before that, to find the path,
+    turns: int = 0             # and after it, before the first unit was down
     facing: float = 0.0        # how far it has turned until then
     at: int = 0                # the side it looks at. They are counted from where it looked when the first unit was placed
     sides: dict = field(default_factory=lambda: {0: Side(walked=True)})
@@ -395,6 +413,8 @@ class Bot:
                     self.match.came, self.match.side.heat = time.monotonic(), PathHeat()
                 self.match.side.heat.add(img)
                 self._see_health(img)
+                if self.christmas and not self.match.units:
+                    self._see_path(img)
                 if self.match.side.walked is None or self._left():
                     self._see_enemies(img)
         if screen == "votes":
@@ -558,6 +578,13 @@ class Bot:
             m.health = left
         m.glance = left
 
+    def _see_path(self, img):
+        """On the Christmas maps the path is drawn on the floor, so it can be seen before anybody walks on it."""
+        side, (right, ahead, sure) = self.match.side, drawn_path(img)
+        if self.match.came is None or sure.any():
+            side.drawn = set(zip(np.rint(right / CELL).astype(int).tolist(), np.rint(ahead / CELL).astype(int).tolist()))
+            side.middle = (float(right[sure].mean()), float(ahead[sure].mean())) if sure.any() else None
+
     def _see_enemies(self, img):
         """Learns where the enemies walk. What stays where it is, isn't one."""
         m, side, bars = self.match, self.match.side, enemies(img)
@@ -637,7 +664,7 @@ class Bot:
             may = m.blind and not m.stuck and abs(m.aside) < ASIDES * ASIDE
             return self._aside if may and now >= max(m.blind + ASIDE_S, m.aside_at) else None
         m.aside = 0.0
-        marked = [] if m.turns or m.at else self._marked_spots()   # they are for the view it began with
+        marked = [] if m.looked or m.turns or m.at else self._marked_spots()           # they are for the view it began with
         if not marked and not m.units:
             angle = self._watch(now)
             if angle != 0:                             # watching where the enemies walk
@@ -668,30 +695,44 @@ class Bot:
     def _watch(self, now):
         """How many degrees to turn the camera (less than 0: to the left) so that it shows where the enemies walk. 0 when the
         first unit can go down, None to go on watching."""
-        m = self.match
-        if not self.christmas or m.came is None:
+        m, side, shape = self.match, self.match.side, self.frame.shape
+        if not self.christmas:
             return None if now - m.started < HEAT_WAIT_S or m.turns and now - m.came < NOTHING_S else 0
-        heat = m.side.heat
-        x, y = max(_grid(0.5, 0.5), key=lambda p: heat.score(*p))
-        if heat.score(x, y) >= CLEAR:                  # turns to them if they are close and about to leave the picture
-            beside = y > 0.5 and not 0.2 < x < 0.8 and m.turns < TURNS
-            return math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW)))) if beside else 0
-        if now - m.came < NOTHING_S:
+        beside = lambda x: not 0.2 < x < 0.8
+        if m.came is None:                             # nobody is out yet: time to find the path
+            seen = side.middle and not beside(camera.on_screen(*side.middle, shape)[0])
+            if seen or m.stuck or m.looked >= TURNS:
+                return None if now - m.started < HEAT_WAIT_S else 0
+            return None if now - m.started < LANDED_S else camera.direction(*side.middle) if side.middle else camera.SIDE
+        path, (x, y) = side.path(), max(_grid(0.5, 0.5), key=lambda p: side.heat.score(*p))
+        if len(path) >= TRAIL:
+            x, y = camera.on_screen(*np.mean(list(path), axis=0) * CELL, shape)
+        if len(path) >= TRAIL or side.heat.score(x, y) >= CLEAR:       # turns to them if they are close and about to leave it
+            angle = math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW))))
+            return float(angle) if y > 0.5 and beside(x) and m.turns < TURNS else 0
+        back = (180 - m.facing) % 360 - 180
+        if m.looked and not m.turns and not m.stuck and not side.trail and side.middle is None and abs(back) > 5:
+            return back                                # it hasn't found any path. Most likely it begins where the match does
+        if now - m.came < NOTHING_S * (2 if side.middle else 1):       # they may still have to walk to where the path is in sight
             return None
-        return camera.SIDE if m.turns < TURNS else 0
+        return camera.SIDE if m.turns < TURNS and not side.trail else 0
 
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
-        m, after = self.match, self._turn_by(hands, angle)
-        m.turns, m.facing = m.turns + 1, m.facing + angle
+        m, after, done = self.match, self._turn_by(hands, angle), now + camera.hold(angle)
+        if self.christmas and m.came is None:
+            m.looked += 1
+        else:
+            m.turns, m.came = m.turns + 1, done
+        m.facing += angle
         if not has_turned(self.frame, after):          # it can't be turned here
             m.turns, m.stuck = TURNS, True
-        elif m.turns == 1:
+        elif m.looked + m.turns == 1:
             self.log(self.name, why)
-        m.sides, m.came = {0: Side(walked=True)}, now + camera.hold(angle)             # nothing was tried here yet
+        m.sides = {0: Side(walked=True)}               # nothing was tried here yet
         for s in m.slots.values():
             s.refused, s.cool_until = 0, 0.0
-        self.next_at = m.came + 0.3
+        self.next_at = done + 0.3
 
     def _aside(self, hands, now):
         """Turns the camera a little, so that something else is behind the money. The units stay in sight."""
@@ -1170,24 +1211,24 @@ class Bot:
 
     def _spots(self, marked, slot):
         """Candidate spots as fractions, best first. Those this slot already tried in vain come after the others."""
-        side, tried = self.match.side, self.match.side.tries[slot.key].spots
+        side, tried, path = self.match.side, self.match.side.tries[slot.key].spots, self.match.side.path()
         taken = [(u.fx, u.fy) for u in self.match.units if u.side == self.match.at]
         taken = [(x, y, *(gap * min(1, far / camera.ground(0.5, y, self.frame.shape)[1]) for gap, far in zip(GAP, SMALLER)))
                  for x, y in taken]
         free = lambda p: (p not in side.bad and not self._covered(p) and
                           all(abs(p[0] - x) > across or abs(p[1] - y) > down for x, y, across, down in taken))
         grid = _free(camera.on_floor(PLAY_AREA, self.frame.shape, APART, LEAST))
-        worth = self._worth(grid)
-        grid = [p for p in grid if free(p) and (worth[p][0] or len(side.trail) < TRAIL)]         # it has to reach the path
+        worth = self._worth(grid, path)
+        grid = [p for p in grid if free(p) and (worth[p][0] or len(path) < TRAIL)]               # it has to reach the path
         grid.sort(key=lambda p: (-worth[p][0], -worth[p][1], abs(p[0] - 0.5) + abs(p[1] - 0.4)))       # nothing known yet: centre out
         return sorted([p for p in marked if free(p)] + grid, key=lambda p: tried[p])
 
-    def _worth(self, spots):
+    def _worth(self, spots, path):
         """What each of these spots is good for: how much of the enemies' path a unit there would reach, in fifths of the most,
         then how much moves around it."""
         side, reached = self.match.side, np.zeros(len(spots))
-        if len(side.trail) >= TRAIL and spots:
-            path = np.array(list(side.trail)) * CELL
+        if len(path) >= TRAIL and spots:
+            path = np.array(list(path)) * CELL
             there = np.stack(camera.ground(*np.array(spots).T, self.frame.shape), axis=1)
             far = np.linalg.norm(path[None] - there[:, None], axis=2)
             reached = np.clip((REACH[1] - far) / (REACH[1] - REACH[0]), 0, 1).sum(axis=1)

@@ -18,6 +18,8 @@ from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyp
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. On the maps of Christmas there are a fir tree
 #                                                                 and a wall of light, both green
+PATH = sorted((ROOT / "tests" / "path").glob("*.png"))          # what_x_y: pieces of pictures that were 640 wide, and where they
+#                                                                 were. Three paths, and what isn't one
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
 SCREENS = ROOT / "tests" / "screens"
 WAVES = json.loads((ROOT / "tests" / "frames" / "waves.json").read_text(encoding="utf-8"))      # read by eye
@@ -514,3 +516,19 @@ def test_path_heat_prefers_motion():
         f[500:540, x:x + 40] = 220          # something walking along y ~ 0.72
         heat.add(f)
     assert heat.score(0.5, 0.72) > heat.score(0.5, 0.2)
+
+
+# ---------------------------------------------------------------- the path on the maps of Christmas
+MIDDLE = {"red": (0.72, 0.37), "orange": (0.83, 0.43), "blue": (0.81, 0.52), "presents": None, "door": None}
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (960, 540)], ids=str)
+@pytest.mark.parametrize("path", PATH, ids=lambda p: p.stem.split("_")[0])
+def test_sees_where_the_path_is_drawn_on_the_floor(path, size):
+    (what, x, y), piece = path.stem.split("_"), cv2.imread(str(path))
+    img = np.full((360, 640, 3), 215, np.uint8)
+    img[int(y):int(y) + piece.shape[0], int(x):int(x) + piece.shape[1]] = piece
+    right, ahead, sure = vision.drawn_path(cv2.resize(img, size, interpolation=cv2.INTER_CUBIC))
+    assert sure.any() == (MIDDLE[what] is not None)
+    if sure.any():
+        assert np.allclose(camera.on_screen(right[sure].mean(), ahead[sure].mean(), img.shape), MIDDLE[what], atol=0.03)
