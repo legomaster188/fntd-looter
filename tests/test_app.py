@@ -100,7 +100,7 @@ def desk(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     for name, stand_in in (("roblox_windows", lambda: [Win(h) for h in d.open]), ("grab", lambda win: FRAME),
                            ("hotkeys", d.hotkeys.update), ("log_of", lambda win: d.logs.get(win.hwnd)), ("several_windows", lambda on: d.free if on else None),
-                           ("to_allow", lambda: []), ("front", lambda: 0), ("undisturbed", lambda: True)):
+                           ("to_allow", lambda: []), ("front", lambda: 0), ("undisturbed", lambda: True), ("stay_awake", lambda on: None)):
         monkeypatch.setattr(app.system, name, stand_in)
     make = app.tk.Tk.__init__
 

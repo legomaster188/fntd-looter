@@ -46,7 +46,7 @@ class Desk:
 
     def __init__(self, clock):
         self.clock, self.games, self.in_front, self.at = clock, {}, None, (5, 5)
-        self.switches, self.lock, self.logs, self.pressed = [], [], {}, False
+        self.switches, self.lock, self.logs, self.pressed, self.awake = [], [], {}, False, []
         self.late = False           # whether your clicks are noticed late
 
     def open(self, hwnd, game):
@@ -61,6 +61,9 @@ class Desk:
     def several_windows(self, on):
         self.lock.append(on)
         return on
+
+    def stay_awake(self, on):
+        self.awake.append(on)
 
     def log_of(self, win):
         return self.logs.get(win.hwnd)
@@ -1049,6 +1052,25 @@ def test_start_switches_the_only_window_on(desk):
     assert runner.chosen == set()
     runner.toggle()
     assert runner.chosen == {12} and runner.said[-1] == ("", "started")
+
+
+def test_the_computer_stays_awake_while_it_plays(desk):
+    """Overnight nobody touches the mouse, and asleep it plays nothing."""
+    desk.open(11, Idle("lobby_1")), desk.open(12, Idle("lobby_1"))
+    runner = _runner()
+    _play(desk, runner, 2)
+    runner.toggle()
+    _play(desk, runner, 2)
+    assert True not in desk.awake                         # no account is switched on yet
+    runner.play(11, True)
+    _play(desk, runner, 2)
+    assert desk.awake == [True]
+    del desk.games[11]                                    # that Roblox is gone
+    _play(desk, runner, 8)
+    assert desk.awake == [True, False]
+    runner.play(12, True)
+    _play(desk, runner, 2), runner.toggle(), _play(desk, runner, 2)
+    assert desk.awake == [True, False, True, False]
 
 
 def test_start_leaves_off_what_you_switched_off(desk):

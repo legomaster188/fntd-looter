@@ -343,6 +343,12 @@ def let_the_game_go_first():
     k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)                    # BELOW_NORMAL_PRIORITY_CLASS
 
 
+def stay_awake(on):
+    """As long as this is on, the computer doesn't go to sleep and the screen doesn't switch off by itself, as with a video. It
+    counts for the thread that asks, and ends with it."""
+    k32.SetThreadExecutionState(0x80000003 if on else 0x80000000)            # ES_CONTINUOUS, with _SYSTEM_ and _DISPLAY_REQUIRED
+
+
 def focus(hwnd) -> bool:
     """Bring the window in front. Windows only lets a background program do this right after
     a key event, so an Alt tap goes first (the classic workaround)."""

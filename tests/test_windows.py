@@ -122,6 +122,14 @@ def test_the_game_gets_the_processor_first():
     assert done.stdout.strip() == "0x4000", done.stderr
 
 
+def test_the_computer_does_not_fall_asleep():
+    ask = ("import ctypes, sys; sys.path.insert(0, '.')\nfrom looter import windows\nask = ctypes.WinDLL('kernel32').SetThreadExecutionState\n"
+           "ask.restype = ctypes.c_uint\nwindows.stay_awake(True); on = ask(0x80000000)\n"
+           "windows.stay_awake(True); windows.stay_awake(False); print(hex(on), hex(ask(0x80000000)))")
+    done = subprocess.run([sys.executable, "-c", ask], cwd=ROOT, text=True, capture_output=True)
+    assert done.stdout.split() == ["0x80000003", "0x80000000"], done.stdout + done.stderr
+
+
 def test_notices_a_click_once(monkeypatch):
     """0x8000: the button is down. 1: it went down since the last look, also when it is up again already."""
     states = iter([0, 0x8001, 0x8000, 0x8000, 0, 1, 0, 0x8000, 0])
