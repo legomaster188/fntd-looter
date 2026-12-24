@@ -10,7 +10,7 @@ and uses the mouse and keyboard like a player: no memory reading, no injected sc
 | | |
 |---|---|
 | **Windows** | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe), or a [single exe](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2.exe) that runs without installing |
-| **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Mac-Intel.zip) |
+| **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/download/v2.0.5/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/download/v2.0.5/FNTD-Looter-2-Mac-Intel.zip). On a Mac 2.0.5 is still the newest |
 
 It isn't signed, so your computer asks once before it runs:
 
@@ -44,8 +44,8 @@ It then, every match:
 - waits when Roblox itself asks something, such as whether you want to buy an item, until you have answered
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (you can change it) it sells
-every unit, the run ends and the next one starts. It never sells at any other time, and never presses Back To Lobby or
-Notify Me.
+every unit, the run ends and the next one starts: after Play Again it picks the same game and votes, also with
+**Pick it for me** switched off. It never sells at any other time, and never presses Back To Lobby or Notify Me.
 
 Your mouse wins: move it and the macro waits 5 seconds.
 
