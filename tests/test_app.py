@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, picker, reports, runner as runmod, updates  # noqa: E402
+from looter import bot as botmod, config, picker, reports, runner as runmod, ui, updates  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -139,7 +139,7 @@ def desk(monkeypatch, tmp_path):
 
 def test_every_setting_has_a_control_and_is_kept(desk):
     w = desk.window
-    before = {k: w.cfg[k] for k in ("upgrade", "speed", "several", "all_windows", "updates")}
+    before = {k: w.cfg[k] for k in ("upgrade", "speed", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
     for name in before:
         w.controls[name].press()
     assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}

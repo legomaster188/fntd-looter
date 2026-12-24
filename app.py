@@ -25,10 +25,11 @@ UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac yo
            ("Automatic updates", "Says when there is a newer version. It goes in when you press Update now, or the next time "
             "you open this."))
 SEND = "Send this log"
+FLASHES = "Only if Roblox flashes white while this is open. Nothing may be on top of Roblox then."
 REPORTS = "When something goes wrong, the log and pictures of the game go to the maker of this, without your account names."
 MENU = ("Settings", "Nights", "Log", "Help")
 NOBODY = "No account is switched on. Click on the switch beside its name."
-NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox")            # how the lines begin that ask you for something
+NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Something")            # how the lines begin that ask you for something
 NIGHT = "Night to play"
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
@@ -483,6 +484,8 @@ class App(tk.Tk):
                  "Lets more than one Roblox run at a time, one for each account."),
                 ("all_windows", "New windows play too", lambda: self.runner.play_all(not self.cfg["all_windows"]) or
                  self.refresh(), "Every Roblox window plays, also those you open later."),
+                *([("from_screen", "Stop white flashes", lambda: self.options._set("from_screen", not self.cfg["from_screen"]), FLASHES)]
+                  if not ui.MAC else []),
                 ("updates", UPDATES[0], lambda: self.options._set("updates", not self.cfg["updates"]), UPDATES[1]),
                 *([("reports", "Report problems", lambda: self._may_report(not self.cfg["reports"]), REPORTS)]
                   if reports.ADDRESS else [])):
@@ -608,7 +611,7 @@ class App(tk.Tk):
         on["start"].set(text="Stop" if r.running else "Start", look="red" if r.running else "blue")
         self.options.show(self.cfg)
         on["night to play"].set(below=night_in_words(self.cfg))
-        for name in ("several", "all_windows", "updates", "reports"):
+        for name in ("several", "all_windows", "from_screen", "updates", "reports"):
             if name in on:
                 on[name].set(on=bool(self.cfg[name]))
         if "send" in on:

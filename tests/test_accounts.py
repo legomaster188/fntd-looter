@@ -65,6 +65,9 @@ class Desk:
     def stay_awake(self, on):
         self.awake.append(on)
 
+    def from_screen(self, on):
+        self.only_screen = on
+
     def log_of(self, win):
         return self.logs.get(win.hwnd)
 
@@ -74,7 +77,7 @@ class Desk:
         self.logs[hwnd].write_text(f'joinScriptUrl x?ticket={{"UserId"%3a1%2c"UserName"%3a"{name}"%2c"DisplayName"%3a"D"}}')
 
     def grab(self, win):
-        return None if win.hidden else self.games[win.hwnd].fitted()
+        return None if win.hidden or getattr(win, "under", False) else self.games[win.hwnd].fitted()
 
     def focus(self, hwnd):
         if self.in_front != hwnd:
@@ -1052,6 +1055,28 @@ def test_start_switches_the_only_window_on(desk):
     assert runner.chosen == set()
     runner.toggle()
     assert runner.chosen == {12} and runner.said[-1] == ("", "started")
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_takes_its_pictures_from_the_screen_when_that_is_switched_on(desk, on):
+    desk.open(11, Idle("lobby_1"))
+    _play(desk, _runner(from_screen=on), 2)
+    assert desk.only_screen is on
+
+
+def test_says_that_something_is_on_top_of_the_game(desk):
+    """Then there is no picture of it on the screen."""
+    game = desk.open(11, Idle("lobby_1"))
+    runner = _runner(from_screen=True)
+    runner.toggle()
+    _play(desk, runner, 2)
+    game.win.under = True
+    _play(desk, runner, 6)
+    assert runner.bots[11].state() == "Something is on top"
+    assert [text for _, text in runner.said].count("something is on top of Roblox, so it can't see the game") == 1
+    game.win.under = False
+    _play(desk, runner, 2)
+    assert runner.bots[11].state() == "In the lobby"
 
 
 def test_the_computer_stays_awake_while_it_plays(desk):

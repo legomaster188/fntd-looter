@@ -161,6 +161,7 @@ class Runner(threading.Thread):
         with self.lock:
             bots = list(self.bots.values())
         playing = [b for b in bots if b.win.hwnd in self.chosen]
+        system.from_screen(self.cfg.get("from_screen", False))
         if self.awake != (self.running and bool(playing)):
             self.awake = not self.awake
             system.stay_awake(self.awake)

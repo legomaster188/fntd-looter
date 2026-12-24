@@ -26,6 +26,7 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "endless_end": 150,              # the Endless wave to sell everything at and start over, 0 for never
             "several": True,                 # keep Roblox's one-window lock open
             "all_windows": False,            # windows opened later play too
+            "from_screen": False,            # copy the pictures of the game from the screen, for computers where it flashes white
             "updates": True,                 # look for a newer version, and put it in where that can be done
             "reports": None,                 # tell the maker of this what goes wrong. None: nobody was asked yet
             "copy": "",                      # a random number, so that reports from this copy can be told from others
