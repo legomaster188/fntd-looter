@@ -38,8 +38,8 @@ It then, every match:
 - watches where enemies walk, then places units on the free spots from which they reach most of the path, only clicking
   where the unit's range preview turns green. What the enemies have yet to walk counts more than the entrance. On Endless it
   knows the map: there the units go near the exit, because every enemy comes by there, and the camera stands still
-- turns the camera when the base loses health to enemies it can't see, or no unit fits there any more. Where it finds some,
-  it places units as well, and in the next match it looks there early on
+- turns the camera when the base keeps losing health, sooner if it can't see to whom, or when no unit fits there any more.
+  Where it finds enemies it places units as well, and in the next match it looks there early on
 - reads what each unit costs, so you can leave all of them switched on
 - after 6 units, takes turns placing and upgrading, until every unit is at level 4
 - keeps the computer and the screen awake, on Windows
