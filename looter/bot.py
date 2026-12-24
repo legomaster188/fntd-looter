@@ -801,7 +801,7 @@ class Bot:
         this = self.christmas, night.get("game"), night.get("night")
         tilt = camera.tilt(sum(m.upright.values())) if m.upright else None
         chosen, others = [one for one in MAPS if this in one.nights], [one for one in MAPS if this not in one.nights]
-        found = maps.find(self.frame, chosen, tilt, m.facing) or maps.find(self.frame, others, tilt, m.facing)
+        found = maps.find(self.frame, chosen, tilt) or maps.find(self.frame, others, tilt)
         if not found:
             return None
         m.map, view = found

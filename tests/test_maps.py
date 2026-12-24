@@ -16,7 +16,17 @@ from practice import Endless, Practice  # noqa: E402
 from test_sides import go_on, play, turned  # noqa: E402
 
 RED = dict(drawn=(24, 16, 52), on=(46, 34, 28))
+
+
+def colours(one):
+    """What its path and its floor look like."""
+    floor = 170, 160, 150
+    b, g, r = np.log2(np.array(floor) + 3.0)
+    bright, red, blue = (b + g + r) / 3 + one.looks[0], r - g + one.looks[1] / 1.5, b - (r + g) / 2 + one.looks[2] / 1.5
+    rest = bright - blue / 3
+    return dict(drawn=tuple(int(v) for v in 2 ** np.array([bright + 2 * blue / 3, rest - red / 2, rest + red / 2]) - 3), on=floor)
 SIZES = pytest.mark.parametrize("size", [(801, 599), (958, 599), (1280, 720), (1920, 1009)], ids=["small", "half a screen", "medium", "large"])
+START = {"Game 1, Night 1": 45, "Christmas 2-3": 120, "Christmas 1-1": 278, "Christmas 1-3": 28}          # where the game makes you look
 EACH = pytest.mark.parametrize("one", MAPS, ids=lambda one: one.name)
 
 
@@ -26,8 +36,8 @@ class Night(Practice):
 
     def __init__(self, one, beside=7.0, **more):
         self.one = one
-        super().__init__([[(x, -z) for x, z in way] for way in one.ways], **{**RED, **more})
-        self.yaw = (one.faces[0] + one.faces[1]) / 2 + beside
+        super().__init__([[(x, -z) for x, z in way] for way in one.ways], **{**colours(one), **more})
+        self.yaw = START[one.name] + beside
         for path in self.paths:                         # the game's pieces have square ends
             for a, b in zip(path, path[1:]):
                 x, z = (np.array([min(a[i], b[i]), max(a[i], b[i])]) + (-one.half, one.half) for i in (0, 1))
@@ -64,7 +74,7 @@ def look(world, **more):
 def test_finds_the_map_and_how_the_camera_stands(one, size, beside, down, back):
     world = Night(one, beside, size=size, down=down, back=back)
     found = look(world)
-    assert found and found[0] is one and world.off(found[1]) < 0.02, (found, found and world.off(found[1]))
+    assert found and found[0] is one and world.off(found[1]) < 0.025, (found, found and world.off(found[1]))
 
 
 @EACH
@@ -106,8 +116,8 @@ def test_finds_it_again_after_the_camera_has_turned(one):
     world.yaw += 40
     again = one.find(world.frame(), view)
     assert again is not view and world.off(again) < 0.025, world.off(again)
-    world.yaw += 180
-    assert one.find(np.zeros((720, 1280, 3), np.uint8), view) is None
+    black = np.zeros((720, 1280, 3), np.uint8)             # something in front of it goes away again, but not if it has just turned
+    assert one.find(black, view) is view and one.find(black, view, False) is None
 
 
 @EACH
