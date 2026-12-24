@@ -325,13 +325,13 @@ WAVE = {"W": (198, 198, 214, 254, 254, 238, 198, 0), "a": (0, 0, 124, 6, 126, 19
         "e": (0, 0, 124, 198, 254, 192, 124, 0), "/": (2, 4, 8, 16, 32, 64, 128, 0), "∞": (0, 0, 108, 146, 146, 108, 0, 0)}
 
 
-HIGHER = 16, 126, 208, 208, 124, 22, 22, 252, 16             # the $ on a card: a dot higher than the digits, and one lower
+HIGHER = 16, 126, 208, 208, 124, 22, 22, 252, 16, 16         # the $ on a card: nearly half as high again as the digits
 
 
 def _written(line, size):
     """A line in the game's letters, 0 to 1. Every one of them is as wide as it is high, only a space is narrower. Above and below
     there is room for the ends of the $."""
-    rows = {c: HIGHER + (0,) if c == "$" else (0, *DOTS[c], 0) for c in line}
+    rows = {c: HIGHER if c == "$" else (0, *DOTS[c], 0) for c in line}
     dots = np.array([[rows[c][y] >> (7 - x) & 1 for c in line for x in range(6 if c == " " else 8)] for y in range(10)], np.float32)
     big = cv2.resize(dots, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
     return cv2.resize(big, (round(size * dots.shape[1] / 8), round(size * 10 / 8)), interpolation=cv2.INTER_AREA)

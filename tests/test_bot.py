@@ -457,11 +457,19 @@ class AtTheSide(Carded):
         return img
 
 
+class InOneLine(AtTheSide):
+    """The larger the window, the more often the $ stands beside the price and not above it."""
+    CARDS = {name: shapes.side_card(1280, 720, price, many=1) for name, price in (("1800", "$ 1800"), ("10000", "$ 10000"), ("max", "MAX"))}
+
+
 def _e(hands):
     return hands.events.count(("key", "E"))
 
 
-@pytest.mark.parametrize("world", [Carded, AtTheSide], ids=["above the unit", "at the side"])
+WHERE = pytest.mark.parametrize("world", [Carded, AtTheSide, InOneLine], ids=["above the unit", "at the side", "there in one line"])
+
+
+@WHERE
 def test_a_unit_at_its_highest_level_is_left_alone(monkeypatch, world):
     """It got there without the bot noticing: E would be in vain, and so would be all the clicks. It tries once, to be sure."""
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=300, world=world, levels=[4])
@@ -470,7 +478,7 @@ def test_a_unit_at_its_highest_level_is_left_alone(monkeypatch, world):
 
 @pytest.mark.parametrize("money, level, presses", [(50000, 4, 3), (3000, 3, 2), (2500, 2, 1)],
                          ids=["enough for all", "enough for two", "most likely not enough for a second one"])
-@pytest.mark.parametrize("world", [Carded, AtTheSide], ids=["above the unit", "at the side"])
+@WHERE
 def test_goes_on_with_the_unit_that_is_open_while_there_is_money(monkeypatch, money, level, presses, world):
     """Opening it anew for every level takes longer than the level itself. Its card only tells how many digits the next price has."""
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=1, world=world, money=money)

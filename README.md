@@ -52,12 +52,14 @@ or it can't see or click anything. On Windows it keeps them awake while it plays
 
 In every match it then:
 - closes Roblox's pop-ups and turns on 1.5x speed, if your account has unlocked that
-- watches where the enemies walk and places units on the free spots from which they reach most of the path. It only clicks
-  where the unit's range preview turns green. The end of the path counts more than the entrance, which the first enemies have
-  already passed by then. On Endless it knows the map and places them near the exit, because every enemy comes by there
-- turns the camera when it sees no enemies at first, when the base keeps losing health, or when no more units fit on that
-  side. Where it finds enemies it places units as well, and in the next match it looks there early on. If it finds none on the
-  two nearest sides, it first spends its money and then looks at the others
+- finds the path by its floor, watches where the enemies walk on it, and places units on the free spots next to it from which
+  they reach most of it. It only clicks where the unit's range preview turns green. The end of the path counts more than the
+  entrance, which the first enemies have already passed by then. On Endless it knows the map and places them near the exit,
+  because every enemy comes by there
+- turns the camera towards the path at the beginning, and later only when enemies get through: to look at the other sides
+  if the base keeps losing health or no more units fit on this one. Where it finds enemies it places units as well, and in the
+  next match it looks there early on. If it finds none on the two nearest sides, it first spends its money and then looks at
+  the others
 - buys units first and upgrades them with what is left over: for the same money another unit does more than twice as much.
   With enough for both it takes turns, until the game allows no more units and all of them are at level 4
 - presses **Play Again? YES** at the end, wins or losses

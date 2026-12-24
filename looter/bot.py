@@ -444,8 +444,10 @@ class Bot:
         many = Counter(u.side for u in m.units)
         lines = [f"side {s}: {'enemies' if it.walked else 'nobody'}, {len(it.trail)} pieces of their path, {many[s]} units"
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
-        lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + (f", missed {u.misses}" if u.misses else "")
-                  for u in m.units]
+        lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
+                  + (f", missed {u.misses}" if u.misses else "") for u in m.units]
+        lines.append("cards of units: " + ("none seen" if not self.cards else "at the side of the screen" if self.aside else "above the unit")
+                     + (", one said MAX by mistake" if self.misread else ""))
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   for s in m.slots.values()]
         lines.append("money " + (", ".join(f"${much:,} after {after:.0f} s" for after, much in m.cash) or "never seen"))
@@ -457,6 +459,15 @@ class Bot:
             lines.append(f"YES: {m.asked} clicks, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
                          "no end screen seen")
         return "\n".join(lines), [it.picture for s, it in sorted(m.sides.items()) if it.picture is not None and s != m.at]
+
+    @staticmethod
+    def _how_far(m, u):
+        """How far that unit stands from where the enemies walk, as far as it knows."""
+        path = m.sides[u.side].path() if u.side in m.sides else ()
+        if not path or not m.shape:
+            return ""
+        right, ahead = camera.ground(u.fx, u.fy, m.shape)
+        return f", {min(math.hypot(x * CELL - right, y * CELL - ahead) for x, y in path):.0f} studs from the path"
 
     def problem(self):
         """What is wrong with a window that is played, or None."""

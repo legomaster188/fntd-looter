@@ -1,4 +1,5 @@
 """Enemies that come from several sides. Played on the small 3D map in practice.py, with a camera that turns like the real one."""
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -298,6 +299,13 @@ def test_tells_what_it_knew_about_a_match(monkeypatch):
     assert len(walked) >= 2 and all(f"side {s}: enemies" in text for s in walked)
     assert text.count("slot ") == len(world.bot.match.units) + 2 and "health" in text
     assert "slot 1: $200" in text and "slot 2: $800" in text and "money $924 after 0 s, " in text and world.bot.match.money > 0
+    studs = [int(n) for n in re.findall(r"(\d+) studs from the path", text)]
+    assert len(studs) == len(world.bot.match.units) and max(studs) <= 16, text
+    assert "cards of units: none seen" in text
+    world.bot.cards = True
+    assert "cards of units: above the unit" in world.bot.story()[0]
+    world.bot.aside = world.bot.misread = True
+    assert "cards of units: at the side of the screen, one said MAX by mistake" in world.bot.story()[0]
     assert pictures and all(p.shape == (360, 640, 3) for p in pictures)
 
 
