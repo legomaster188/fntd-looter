@@ -20,14 +20,15 @@ class Hands:
     move, click and key is refused with HandsOff. So is what would go into another window than the
     one that focus() brought to the front."""
 
-    PAUSE_S = 5.0
+    PAUSE_S, SHORT_S = 5.0, 1.0      # the short one is for Play Again, which is there for ten seconds only
 
     def __init__(self, go=lambda: True):
         self.go = go
         self.window = None           # the one that all of it is for
         self.left_at = ()            # where the macro last sent the cursor, and where it was right after
         self.user_at = -self.PAUSE_S
-        self.why = YOURS             # it waits after that
+        self.why = YOURS             # it waits after that,
+        self.pause_s = self.PAUSE_S  # and that long
         self.clicking = threading.RLock()        # held while it clicks, so that nobody takes that for a click of yours
         self.last_click = -1.0, (0, 0)           # when that was, and where
 
@@ -37,7 +38,7 @@ class Hands:
 
     def waits(self):
         """Why it does nothing for these few seconds, or None."""
-        return self.why if time.monotonic() - self.user_at < self.PAUSE_S else None
+        return self.why if time.monotonic() - self.user_at < self.pause_s else None
 
     def user_active(self) -> bool:
         now = time.monotonic()
@@ -46,7 +47,7 @@ class Hands:
             if all(abs(x - a) > 3 or abs(y - b) > 3 for a, b in self.left_at):
                 self.user_at, self.why = now, YOURS
                 self.left_at = ()
-        return now - self.user_at < self.PAUSE_S
+        return now - self.user_at < self.pause_s
 
     def _may(self):
         if not self.go() or self.user_active():

@@ -42,6 +42,18 @@ def test_the_end_screen_in_another_language(size, won):
         assert ("you_lost" in hits) is not won, how
 
 
+@pytest.mark.parametrize("won", [False, True], ids=["lost", "won"])
+def test_the_end_screen_in_a_very_large_window(won):
+    """The title is further up there. Where it is in others, only something that is behind the end screen can be seen: on the
+    Christmas map often a red door, and won nights were counted as lost because of that."""
+    for foreign in (False, True):
+        img = shapes.end(2560, 1440, won=won, foreign=foreign, at=0.14)
+        for x in (725, 1700):
+            cv2.circle(img, (x, 364), 44, (14, 10, 51), -1)
+        screen, hits = B.classify(img, T)
+        assert screen == "end" and ("you_lost" in hits) is not won, foreign
+
+
 @SHAPES
 def test_whether_yes_was_pressed(size):
     """It is lit up then, and Back To Lobby is dim. Before that it is the other way round, and on Endless both stay dim."""
@@ -66,6 +78,16 @@ def test_the_night_picker(size):
     for how in TEXTS:
         assert B.classify(shapes.choose(*size, how), T)[0] == "choose", how
         assert B.classify(shapes.votes(*size, how), T)[0] == "votes", how
+
+
+@SHAPES
+def test_the_place_where_you_get_rewards_for_being_away(size):
+    """It has a green button there, too: RETURN. It is almost twice as wide as YES, so a part of it is as large as that."""
+    img, (w, h) = np.zeros((*size[::-1], 3), np.uint8), size
+    x0, y0, x1, y1, line = round(0.3859 * w), round(0.7653 * h), round(0.607 * w), round(0.8486 * h), max(2, round(6 * h / 720))
+    img[y0:y1, x0:x1] = 62, 253, 38
+    img[y0 + line:y1 - line, x0 + line:x1 - line] = 0
+    assert vision.yes_button(img) is None and B.classify(img, T)[0] == "loading"
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / "tests").glob("*/match_*.*")) + sorted((ROOT / "tests" / "screens").glob("lo*.jpg")),

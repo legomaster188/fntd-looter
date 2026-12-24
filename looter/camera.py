@@ -30,6 +30,11 @@ def ground(x, y, shape):
     return away * right, away * (np.cos(DOWN) - below * np.sin(DOWN))
 
 
+def stud(y):
+    """About how large a stud on the floor is at that height of the picture, as a fraction of the height."""
+    return max(FAR, float(np.sin(DOWN) + (2 * y - 1) * HALF_HIGH * np.cos(DOWN))) / (2 * HALF_HIGH * HIGH)
+
+
 def on_screen(right, ahead, shape):
     """The other way round: where a place on the floor is in the picture. It has to be in front of the camera."""
     h, w = shape[:2]

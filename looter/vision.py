@@ -4,6 +4,7 @@ area at any size; positions come back in that frame's pixels.
 
 The game's UI scales with the window: at 1280x720 it is 1.0. In a window of another shape a box stretches with it, while
 a text or an icon keeps its proportions and gets as big as one side allows: at 800x600 anything from 0.62 to 0.83."""
+import functools
 import json
 import re
 from dataclasses import dataclass
@@ -445,11 +446,11 @@ def yes_place(img) -> Hit:
 def yes_button(img):
     """YES under "Play Again?", known by its green outline, or None. In a match nothing green is that big there."""
     want = yes_place(img)
-    x0, y0 = want.x - want.w // 4, want.y - want.h // 2
-    b, g, r = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + want.w * 3 // 2])
+    x0, y0, wide = want.x - want.w // 4, want.y - want.h // 2, want.w * 3 // 2
+    b, g, r = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + wide])
     _, _, boxes, _ = cv2.connectedComponentsWithStats(_mostly(g, (r, b), 60, 255), connectivity=8)
-    for x, y, w, h, _ in boxes[1:]:              # the first one is the background
-        if 0.88 < w / want.w < 1.12 and 0.8 < h / want.h < 1.25:
+    for x, y, w, h, _ in boxes[1:]:              # the first one is the background. What goes on at an edge is a wider button
+        if 0.88 < w / want.w < 1.12 and 0.8 < h / want.h < 1.25 and 0 < x < wide - w:
             return Hit(int(x0 + x), int(y0 + y), int(w), int(h), 1.0)
     return None
 
@@ -639,6 +640,73 @@ class Templates:
 
 # ---------------------------------------------------------------- the placement preview
 
+NEAR_IT = 75, 125, 16                   # so far to each side of the spot, above and below it the unit in hand is looked for: some fly.
+PAINTED = 100, 12, 14                   # So many pixels in one piece, in so many rows, are it, and no further beside the spot than that
+
+
+def in_hand(before, after, x, y, scale):
+    """("green", "red" or None, its body): the unit in your hand, held over a spot. The game paints all of it green if it can
+    stand there, and red if not. The body is where that is in the picture, (y, x) of each pixel. Not the colour round it: there
+    is a red block round every other unit, as long as one is in hand. `before` is the same picture without it."""
+    h, w = after.shape[:2]
+    beside, above, below = (round(size * scale) for size in NEAR_IT)
+    left, top = max(0, x - beside), max(0, y - above)
+    a, b = (img[top:min(h, y + below), left:min(w, x + beside)].astype(np.int16) for img in (after, before))
+    for colour, c, least in ("green", 1, 45), ("red", 2, 110):
+        others = [i for i in range(3) if i != c]
+        more = (a - b)[..., c] - (a - b)[..., others].sum(axis=2) // 2
+        painted = (more >= least) & (a[..., c] >= 60) & (10 * a[..., c] >= 17 * a[..., others].max(axis=2))
+        whole = cv2.morphologyEx(painted.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        _, parts, stats, _ = cv2.connectedComponentsWithStats(whole, connectivity=8)
+        i = 1 + int(np.argmax(stats[1:, 4])) if len(stats) > 1 else 0
+        px, _, wide, high, _ = stats[i]
+        body = np.argwhere((parts == i) & painted)
+        if i and len(body) >= PAINTED[0] * scale ** 2 and high >= PAINTED[1] * scale and (
+                px - PAINTED[2] * scale <= x - left <= px + wide + PAINTED[2] * scale):
+            return colour, body + (top, left)
+    return preview_verdict(before, after, x, y, round(45 * scale)), np.zeros((0, 2), int)
+
+
+def is_there(before, after, body):
+    """Whether something stands where the body of the unit in hand was, and it isn't in hand any more: that is green."""
+    if not len(body):
+        return False
+    y, x = body.T
+    a = after[y, x].astype(np.int16)
+    new = np.abs(a - before[y, x]).max(axis=1) > 40
+    return float((new & (10 * a[:, 1] < 17 * a[:, (0, 2)].max(axis=1))).mean()) >= 0.3
+
+
+SAYS = 0.15, 0.17, 0.85, 0.42           # where the game writes what is wrong, in red letters
+
+
+@functools.lru_cache(100)
+def _no_more(size):
+    """These letters, white on black. At 1 they are as large as in a window 720 high."""
+    return cv2.resize(load(ASSETS / "no_more.png", cv2.IMREAD_GRAYSCALE), None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
+
+
+def _says_no_more(img):
+    h, w = img.shape[:2]
+    part = img[round(SAYS[1] * h):round(SAYS[3] * h), round(SAYS[0] * w):round(SAYS[2] * w)]
+    red, size = ((part[..., 2] > 180) & (part[..., :2].max(axis=2) < 90)).astype(np.uint8), ui_scale(img)
+    if red.sum() < 1200 * size ** 2:
+        return False
+    red = cv2.resize(red * 255, None, fx=0.5 / size, fy=0.5 / size, interpolation=cv2.INTER_AREA)
+    sizes = np.arange(0.6, 1.1 * max(1.15, stretch(img)), 0.015)       # how large a text is can't be told from the window
+    for size in sorted(sizes.tolist(), key=lambda size: abs(size - 1)):
+        text = _no_more(size / 2)
+        if text.shape[1] < red.shape[1] and cv2.matchTemplate(red, text, cv2.TM_CCOEFF_NORMED).max() >= 0.65:
+            return True
+    return False
+
+
+def no_more(before, after):
+    """Whether the game says "You can't place any more of this unit!" now, and didn't before. It says other things there, too:
+    "You need more money to upgrade this unit"."""
+    return _says_no_more(after) and not _says_no_more(before)
+
+
 def preview_verdict(before, after, cx, cy, radius):
     """'green', 'red' or None: how the range ball's tint changed the area round the cursor
     between a frame before the unit was picked and one with its preview there."""
@@ -685,10 +753,12 @@ class Card:
     sell: tuple                # the middle of its Sell button (x, y). None if that is out of the picture
     most: bool                 # MAX: there are no more upgrades for this unit
     price: int                 # the next one costs at least that much, going by how many digits it has. 0 if that can't be told
+    aside: bool = False        # it is at the side of the screen, not above the unit: a setting of the game
 
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
 FRAMED = 0.6                            # and so much of all of it has to be there
+SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
 
 
 def _buttons(mask):
@@ -699,7 +769,8 @@ def _buttons(mask):
     out = []
     for x, y, w, h, _ in stats[1:][(stats[1:, 2] >= 10) & (stats[1:, 3] >= 4) & (stats[1:, 2] < 10 * stats[1:, 3])].tolist():
         sides = np.flatnonzero(mask[y:y + h, x:x + w].mean(axis=0) > 255 * FRAMED).tolist() or [0]
-        out += [(x + x0, y, x1 - x0 + 1, h) for x0, x1 in {(0, w - 1), (sides[0], sides[-1])} if 2 * h <= x1 - x0 + 1 <= 5 * h]
+        out += [(x + x0, y, x1 - x0 + 1, h) for x0, x1 in {(0, w - 1), (sides[0], sides[-1])}
+                if max(10, 0.6 * h) <= x1 - x0 + 1 <= 5 * h]
     return out
 
 
@@ -716,7 +787,7 @@ def _framed(mask, x, y, w, h, off=1):
 
 def _beside(mask, x, y, w, h, way):
     """(how much of its frame is there, its x) for the button next to that one, on the left if `way` is -1, on the right if 1."""
-    places = [x + way * (w + gap) for gap in range(-2, w // 9 + 3)]
+    places = [x + way * (w + gap) for gap in range(-2, w // 8 + 3)]
     like = [_framed(mask, at, y, w, h) for at in places]
     return max(like), max((at for at, much in zip(places, like) if much == max(like)), key=lambda at: _framed(mask, at, y, w, h, 0))
 
@@ -739,23 +810,42 @@ def unit_card(img):
     if max(found, default=(0,))[0] < FRAMED:
         return None
     _, upgrade, sell, y, w, h = max(found)
-    wide = _text_width(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else 0.0
-    digits = next((n for n, least in ((6, 0.81), (5, 0.67), (4, 0.53), (3, 0.42)) if wide >= least), 0)
+    aside = w < SQUARE * h
+    most, digits = (_says_aside if aside else _says)(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, bool(0.2 < wide < 0.42), 10 ** (digits - 1) if digits else 0)
+    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside)
 
 
-def _text_width(button):
-    """How much of the width of a green button is written on. On small ones no letter can be read, but MAX takes up a third,
-    and with every digit of a price it is more."""
+def _lit(button):
+    """What is green on a button."""
+    b, g, r = cv2.split(button)
+    return (g > g.max() // 2) & (g > cv2.add(r, r)) & (g > cv2.add(b, b))
+
+
+def _says(button):
+    """(whether a green button says MAX, how many digits the price on it has, or 0). On small ones no letter can be read, but MAX takes
+    up a third of the width, and with every digit of a price it is more."""
     edge = max(2, round(button.shape[0] / 7))
     inside = button[edge:-edge, edge + 1:-edge - 1]
-    if not inside.size:
-        return 0.0
-    b, g, r = cv2.split(inside)
-    lit = (g > g.max() // 2) & (g > cv2.add(r, r)) & (g > cv2.add(b, b))
-    at = np.flatnonzero(lit.any(axis=0))
-    return (at[-1] - at[0] + 1) / button.shape[1] if len(at) else 0.0
+    at = np.flatnonzero(_lit(inside).any(axis=0)) if inside.size else ()
+    wide = (at[-1] - at[0] + 1) / button.shape[1] if len(at) else 0.0
+    return 0.2 < wide < 0.42, next((n for n, least in ((6, 0.81), (5, 0.67), (4, 0.53), (3, 0.42)) if wide >= least), 0)
+
+
+def _says_aside(button):
+    """The same on a card at the side of the screen. There everything is as large as it can be, and $ may have a line of its own. The
+    letters are always as wide as high, with one part in eight left free, so a line tells how many it has."""
+    lit = _lit(button)
+    for _ in range(2):                                 # without its frame, first above and below, then on both sides
+        line, end = lit.mean(axis=1) > FRAMED, len(lit) // 4
+        lit = lit[line[:end].cumsum().argmax() + 2:len(lit) - line[:-end - 1:-1].cumsum().argmax() - 2].T
+    rows = np.flatnonzero(lit.any(axis=1))
+    if not len(rows):
+        return False, 0
+    lines = np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)
+    at = np.flatnonzero(lit[lines[-1][0]:lines[-1][-1] + 1].any(axis=0))
+    letters = round(((at[-1] - at[0] + 1) * 7 / len(lines[-1]) + 1) / 8)
+    return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else letters - 2 if letters >= 5 else 0
 
 
 # ---------------------------------------------------------------- the enemy path, learned from motion
@@ -912,11 +1002,12 @@ class PathHeat:
 
     def __init__(self):
         self.prev, self.heat = None, None
+        self.still = False                 # whether the camera stood still between the last two pictures
 
     def add(self, img):
         small = cv2.cvtColor(cv2.resize(img, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         small = small.astype(np.float32)
-        before, self.prev = self.prev, small
+        before, self.prev, self.still = self.prev, small, False
         if before is None:
             return
         moved = np.abs(small - before) > 18
@@ -924,6 +1015,7 @@ class PathHeat:
             moved = np.abs(cv2.medianBlur(small, 5) - cv2.medianBlur(before, 5)) > 18
             if moved.mean() > 0.07:        # the camera: this pair says nothing
                 return
+        self.still = True
         moved = moved.astype(np.float32)
         for x0, y0, x1, y1 in self.OTHERS:
             moved[round(90 * y0):round(90 * y1), round(160 * x0):round(160 * x1)] = 0

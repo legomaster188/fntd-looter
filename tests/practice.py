@@ -6,7 +6,7 @@ import math
 import cv2
 import numpy as np
 
-from looter.vision import Card
+from looter.vision import ASSETS, Card, load
 
 EYES = 4.5                                              # the camera turns round your head
 KEY_LATE, KEY_SPEED = 0.026, 120.0
@@ -31,7 +31,12 @@ class Practice:
     last_ones = None                                    # the background is the same for all of them
 
     def __init__(self, paths, money=600, income=25.0, slip=0.0, turns=True, strong=True, caps=(4, 9), down=24, back=16.0,
-                 hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=(), drawn=None, tough=None):
+                 hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=(), drawn=None, tough=None, flies=(), late=0.0,
+                 shy=0.0, falls=0.0):
+        self.falls = falls                              # it takes you so long to fall down to the map, from high above it
+        self.flies, self.late, self.shy = flies, late, shy                  # slots whose unit hovers above its place. So much later
+        #                                                 than the mouse the one in hand gets somewhere, and so long after a click nobody
+        #                                                 can read the money
         self.tough = tough                              # so many seconds of one unit's fire it takes, or one is enough for all at once
         self.hidden = hidden                            # between these two angles the money can't be read
         (self.w, self.h), self.k = size, size[1] / 720
@@ -45,7 +50,8 @@ class Practice:
         self.turns, self.strong, self.cap = turns, strong, dict(zip("12", caps))
         self.now, self.yaw, self.wave, self.waves, self.lives = 0.0, 0.0, 0, 15, 100.0
         self.enemies, self.units, self.born = [], [], 0.0
-        self.cursor, self.holding, self.selected, self.held, self.lost_at = (0, 0), None, None, 0.0, []
+        self.been, self.holding, self.selected, self.held, self.lost_at = [(0.0, (0, 0))], None, None, 0.0, []
+        self.told, self.placed = [], -100.0             # when the game said that a unit is at its limit, and when one was placed last
         if Practice.last_ones is None:
             rng = np.random.default_rng(8)
             Practice.last_ones = _noise(rng, 1024, 1024) + 120, _noise(rng, 256, 2048) + 90, {}
@@ -59,7 +65,16 @@ class Practice:
     def purse(self):
         """The money, as far as it can be read."""
         looks = (self.yaw + 180) % 360 - 180
-        return None if self.hidden and self.hidden[0] <= looks <= self.hidden[1] else int(self.money)
+        lost = self.hidden and self.hidden[0] <= looks <= self.hidden[1] or self.now - self.placed < self.shy
+        return None if lost else int(self.money)
+
+    @property
+    def cursor(self):
+        return self.been[-1][1]
+
+    @cursor.setter
+    def cursor(self, place):
+        self.been = [*self.been[-20:], (self.now, place)]
 
     # ---- time
     def advance(self, seconds):
@@ -121,7 +136,11 @@ class Practice:
         ahead = np.array([math.sin(a) * math.cos(down), -math.sin(down), math.cos(a) * math.cos(down)])
         right = np.array([math.cos(a), 0.0, -math.sin(a)])
         up = np.array([math.sin(a) * math.sin(down), math.cos(down), math.cos(a) * math.sin(down)])
-        return np.array([0.0, EYES, 0.0]) - self.back * ahead, ahead, right, up
+        return np.array([0.0, EYES + self._high(), 0.0]) - self.back * ahead, ahead, right, up
+
+    def _high(self):
+        """How far above the map you still are."""
+        return round(25 * max(0.0, 1 - self.now / self.falls), 1) if self.falls else 0.0
 
     def to_screen(self, x, y, z):
         """(x, y, depth) in the picture, or None behind the camera."""
@@ -132,16 +151,29 @@ class Practice:
                 if deep > 1 else None)
 
     def to_floor(self, sx, sy):
-        """The place on the floor under a point of the picture, or None on the wall and the sky."""
+        """The place on the floor under a point of the picture, or None on the wall and the sky, and where a unit is in front of it."""
         eye, ahead, right, up = self._camera()
         ray = ahead + (sx - self.w / 2) / self.lens * right - (sy - self.h / 2) / self.lens * up
         if ray[1] >= 0:
             return None
         x, _, z = eye - ray * eye[1] / ray[1]
-        return (float(x), float(z)) if math.hypot(x, z) < self.WALL else None
+        return (float(x), float(z)) if math.hypot(x, z) < self.WALL and not self._hides(eye, x, z) else None
+
+    def _hides(self, eye, x, z):
+        """Whether a unit stands between that place on the floor and the camera, so that the mouse is on the unit."""
+        dx, dz, long = x - eye[0], z - eye[2], math.dist((x, 0, z), eye)
+        for u in self.units:
+            fx, fz, a = eye[0] - u["x"], eye[2] - u["z"], dx * dx + dz * dz
+            b, room = fx * dx + fz * dz, 1.9 ** 2 - fx * fx - fz * fz
+            if b * b + a * room >= 0:
+                root = math.sqrt(b * b + a * room)
+                enters, leaves = max(0.0, (-b - root) / a), min(1 - 1.2 / long, (-b + root) / a)
+                if enters <= leaves and eye[1] * (1 - leaves) <= 6.5:
+                    return True
+        return False
 
     def _background(self):
-        key = round(self.yaw % 360, 1), self.down, self.back, self.w, self.h
+        key = round(self.yaw % 360, 1), self.down, self.back, self.w, self.h, self._high()
         if key not in self.seen:
             eye, ahead, right, up = self._camera()
             px, py = np.meshgrid(np.arange(1, self.w, 2, np.float32), np.arange(1, self.h, 2, np.float32))
@@ -170,9 +202,9 @@ class Practice:
     def _paint(self, img, x, z, floor):
         """What else is on the ground. x and z are the places in the picture at half its size."""
 
-    def _box(self, x, z, tall, wide):
+    def _box(self, x, z, tall, wide, above=0.0):
         """The rectangle something that stands there fills in the picture, and how large a stud is there."""
-        foot, head = self.to_screen(x, 0, z), self.to_screen(x, tall, z)
+        foot, head = self.to_screen(x, above, z), self.to_screen(x, above + tall, z)
         if foot is None or head is None:
             return None
         stud = self.lens / foot[2]
@@ -182,13 +214,28 @@ class Practice:
         """The place of something in the middle of the picture that is there in a window of 1280 x 720."""
         return round(self.w / 2 + (x - 640) * self.k), round(y * self.k)
 
+    def _body(self, x, z, slot):
+        return self._box(x, z, 2, 5, 3.5) if slot in self.flies else self._box(x, z, 5, 2.2)
+
     def frame(self):
         img, things = self._background(), []
         for u in self.units:
-            things.append((self._box(u["x"], u["z"], 5, 2.2), (150, 60, 170) if u["slot"] == "1" else (40, 120, 230), False))
+            things.append((self._body(u["x"], u["z"], u["slot"]), (150, 60, 170) if u["slot"] == "1" else (40, 120, 230), False))
+            block = self._box(u["x"], u["z"], 6.5, 3.8) if self.holding else None
+            if block:                                   # as long as a unit is in hand there is a red one round every other
+                things.append(((block[0], block[1], block[2] - 0.01), None, False))
+        if self.holding:                                # and the one in hand is all green or all red
+            over = next((p for t, p in reversed(self.been) if t <= self.now - self.late), None) or self.been[0][1]
+            spot = self.to_floor(*over)
+            body = self._body(*spot, self.holding) if spot else ([over[0] - 9, over[1] - 40, over[0] + 9, over[1]], 8, 60)
+            things.append((body, (40, 225, 30) if self.free(spot) else (25, 20, 235), False))
         for path, far, hit in self.enemies:
             things.append((self._box(*self.along(path, far), 6.2, 2.6), (25, 215, 235), True))
         for (box, stud, deep), colour, enemy in sorted([t for t in things if t[0]], key=lambda t: -t[0][2]):
+            if colour is None:
+                part = img[max(0, box[1]):max(0, box[3]), max(0, box[0]):max(0, box[2])]
+                part[:] = (0.62 * part + (0, 0, 0.38 * 255)).astype(np.uint8)
+                continue
             cv2.rectangle(img, tuple(box[:2]), tuple(box[2:]), colour, -1)
             cv2.rectangle(img, tuple(box[:2]), tuple(box[2:]), (20, 20, 20), max(1, round(stud / 12)))
             high = round(0.3 * stud)
@@ -198,15 +245,13 @@ class Practice:
                 cv2.rectangle(img, (x - wide // 2, y), (x + wide // 2 - 1, y + high - 1), (60, 205, 45), -1)
                 cv2.rectangle(img, (x - wide // 6, y), (x + wide // 6, y + high - 1), (235, 235, 235), -1)
         cv2.rectangle(img, self._hud(612, 340), self._hud(668, 480), (60, 190, 230), -1)        # you
-        if self.holding:
-            x, y = self.cursor
-            channel = 1 if self.free(self.to_floor(x, y)) else 2
-            far = round(60 * self.k)
-            patch = img[max(0, y - far):y + far, max(0, x - far):x + far]
-            patch[..., channel] = np.minimum(255, patch[..., channel].astype(int) + 60)
         cv2.rectangle(img, self._hud(396, 108), self._hud(883, 144), (10, 10, 10), -1)          # what the base has left
         (x, y), (right, bottom) = self._hud(400, 112), self._hud(399 + 4.8 * self.lives, 140)
         cv2.rectangle(img, (x, y), (right, bottom), (70, 235, 90), -1)
+        if self.told and self.now - self.told[-1] < 1:
+            text = cv2.resize(load(ASSETS / "no_more.png", 0), None, fx=self.k, fy=self.k)
+            x, y = self._hud(349, 177)
+            img[y:y + text.shape[0], x:x + text.shape[1]][text > 127] = 0, 0, 255
         return img
 
     # ---- what the keys and the mouse do
@@ -262,12 +307,16 @@ class Practice:
             return
         if k:
             spot = self.to_floor(x, y)
-            if self.free(spot) and self.money >= self.PRICES[k] and sum(u["slot"] == k for u in self.units) < self.cap[k]:
-                self.money -= self.PRICES[k]
-                self.units.append({"x": spot[0], "z": spot[1], "slot": k, "level": 1})
+            if self.free(spot) and self.money >= self.PRICES[k]:
+                if sum(u["slot"] == k for u in self.units) < self.cap[k]:
+                    self.money -= self.PRICES[k]
+                    self.units.append({"x": spot[0], "z": spot[1], "slot": k, "level": 1})
+                    self.placed = self.now
+                else:
+                    self.told.append(self.now)          # and it is out of your hand
                 self.holding = None
             return
-        hit = [(b[2], u) for u in self.units for b in [self._box(u["x"], u["z"], 5, 2.2)]
+        hit = [(b[2], u) for u in self.units for b in [self._body(u["x"], u["z"], u["slot"])]
                if b and b[0][0] <= x <= b[0][2] and b[0][1] <= y <= b[0][3]]
         self.selected = min(hit, key=lambda h: h[0])[1] if hit else None
 

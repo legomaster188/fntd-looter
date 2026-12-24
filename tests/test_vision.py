@@ -1,5 +1,6 @@
 """Vision checks on real FNTD Legacy frames (tests/frames, tests/money). Run: python -m pytest tests"""
 import json
+import math
 import shutil
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import camera, vision  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
-                           preview_verdict, ui_scale, unit_card)
+                           in_hand, is_there, no_more, preview_verdict, ui_scale, unit_card)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. On the maps of Christmas there are a fir tree
@@ -361,6 +362,28 @@ def test_reads_a_unit_card_that_the_picture_cuts_off(name):
     assert (got.sell, got.most, got.price) == (None, name == "max", 0 if name == "max" else 10 ** (len(name) - 1))
 
 
+def test_specks_of_the_three_colours_are_no_card():
+    """Fairy lights, say. This is a blue line with a bit hanging down from it, between a green speck and a red one."""
+    img = np.zeros((40, 60, 3), np.uint8)
+    img[10, 14:32] = img[10:14, 20:23] = 200, 130, 0
+    img[10:14, 17:20], img[10:14, 23:26] = (0, 200, 0), (0, 0, 200)
+    assert unit_card(img) is None
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["right", "left"])
+@pytest.mark.parametrize("price", ["MAX", "$ 800", "$ 2200", "$ 10000"])
+@pytest.mark.parametrize("size", [(683, 705), (801, 599), (958, 599), (1280, 720), (1366, 705), (1920, 1080), (2560, 1440), (3440, 1440)], ids=str)
+def test_reads_the_card_at_the_side_of_the_screen(size, price, left):
+    """A setting of the game moves it there from above the unit. Its buttons are nearly square, and no unit was ever sold with it."""
+    img = cv2.resize(cv2.imread(str(SCREENS / "match_night_15x.jpg")), size)
+    assert unit_card(img) is None
+    card, (x, y), sell = shapes.side_card(*size, price, left)
+    img[y:y + card.shape[0], x:x + card.shape[1]] = card
+    got = unit_card(img)
+    assert got is not None and math.dist(got.sell, sell) <= max(3, size[0] / 300)
+    assert (got.most, got.price) == (price == "MAX", 0 if price == "MAX" else 10 ** (len(price) - 3))
+
+
 # ---------------------------------------------------------------- the base's health, enemies, and which way the camera looks
 
 LEFT = {1.0: "121017e 21d051a 2900a70 2f70978 35208b0 5f0708 6b09e8 950882 df0bd0", 0.9: "4740aac", 0.8: "23f0704",
@@ -458,6 +481,58 @@ def test_preview_verdict_tints():
     assert preview_verdict(before, green, 640, 360, 50) == "green"
     assert preview_verdict(before, red, 640, 360, 50) == "red"
     assert preview_verdict(before, before, 640, 360, 50) is None
+
+
+IN_HAND = ROOT / "tests" / "in_hand"      # cut out of real matches: the picture before, and the one after
+
+
+@pytest.mark.parametrize("scale", [0.83, 1.0, 1.5])
+@pytest.mark.parametrize("path", sorted(IN_HAND.glob("green_*.jpg")) + sorted(IN_HAND.glob("red_*.jpg")), ids=lambda p: p.stem)
+def test_the_colour_of_a_unit_in_hand(path, scale):
+    """The game paints all of it green or red. Others can stand in front of it, and then there is a red block round each of them,
+    as long as a unit is in hand. Whatever else changes near it doesn't count: health bars, money, the eye of a boss."""
+    before, after = (cv2.resize(one, None, fx=scale, fy=scale) for one in np.hsplit(cv2.imread(str(path)), 2))
+    colour, body = in_hand(before, after, round(90 * scale), round(140 * scale), scale)
+    if path.stem.startswith("green"):
+        assert colour == "green" and len(body) >= 100 * scale ** 2
+    else:
+        assert colour != "green"
+
+
+def test_a_unit_that_flies_is_in_hand_as_well():
+    """A plane is a good way above the place it is held over."""
+    before = np.full((720, 1280, 3), 200, np.uint8)
+    for colour, painted in (("green", (30, 225, 40)), ("red", (25, 20, 235))):
+        after = before.copy()
+        cv2.ellipse(after, (640, 330), (45, 16), 0, 0, 360, painted, -1)
+        found, body = in_hand(before, after, 640, 410, 1.0)
+        assert found == colour and abs(np.median(body[:, 0]) - 330) < 4
+    after = before.copy()                                # and this one isn't above it
+    cv2.circle(after, (700, 330), 14, (30, 225, 40), -1)
+    assert in_hand(before, after, 640, 410, 1.0)[0] is None
+
+
+@pytest.mark.parametrize("scale", [0.83, 1.0, 1.5])
+@pytest.mark.parametrize("path", sorted(IN_HAND.glob("down_*.jpg")) + sorted(IN_HAND.glob("refused_*.jpg")), ids=lambda p: p.stem)
+def test_what_came_of_the_click(path, scale):
+    """Either the unit stands where it was held, or nothing does. There can be a fight, a red block, or something the game says."""
+    before, held, after = (cv2.resize(one, None, fx=scale, fy=scale) for one in np.hsplit(cv2.imread(str(path)), 3))
+    body = in_hand(before, held, round(90 * scale), round(140 * scale), scale)[1]
+    assert is_there(before, after, body) == path.stem.startswith("down")
+    assert not is_there(before, held, body)              # it is still in hand
+
+
+@pytest.mark.parametrize("scale, wide", [(0.83, 1280), (1.0, 1280), (1.5, 1280), (0.83, 960)], ids=["0.83", "1.0", "1.5", "4:3"])
+@pytest.mark.parametrize("path", sorted(IN_HAND.glob("said_*.jpg")), ids=lambda p: p.stem)
+def test_the_game_says_when_a_unit_is_at_its_limit(path, scale, wide):
+    """In red letters below the money. It says other things there as well, and those can still be fading away."""
+    shown = []
+    for part in np.vsplit(cv2.imread(str(path)), 2):
+        img = np.full((720, 1280, 3), 90, np.uint8)
+        img[140:250, 200:1080] = part
+        img = img[:, (1280 - wide) // 2:(1280 + wide) // 2]
+        shown.append(cv2.resize(img, None, fx=scale, fy=scale))
+    assert no_more(*shown) == path.stem.startswith("said_at_the_limit")
 
 
 def _snow(img, rng, flakes, size=4):

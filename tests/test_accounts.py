@@ -1,6 +1,7 @@
 """Several accounts at once: which windows play, and a whole evening of three of them through the real runner.
 Every window is a small game drawn with pieces of real screenshots, stacked on top of each other like on a full desk.
 Nothing here touches a real window, mouse or keyboard."""
+import json
 import sys
 from pathlib import Path
 
@@ -156,12 +157,16 @@ class Idle:
         self.events.append(("key", k))
 
 
+NO_MORE = cv2.imread(str(ROOT / "assets" / "no_more.png"), cv2.IMREAD_GRAYSCALE)
+
+
 class Game(Idle):
     """A night or an Endless run: units to place, upgrade and sell, waves that go by, the end screen, the vote."""
     PRICES = {"1": 600, "2": 1000}
     CAP = 3
-    AT_LIMIT = "green"          # the preview of a unit too many: "green", "red" or "none"
-    TOO_DEAR = "green"          # and of one you can't pay for
+    AT_LIMIT = "said"           # a unit too many is green in your hand, and gone with a click: then the game says that there can't be
+    #                             any more. Or there is only its colour to go by: "green", "red", or "none" in your hand
+    TOO_DEAR = "green"          # and the colour of one you can't pay for
     PAYS = 150                  # money every second
     CARD = cv2.imread(str(ROOT / "tests" / "unit_cards" / "2000.png"))       # a real unit card, and where Sell is on it
     CARD[14:21, 31:38] = CARD[14, 22]                                    # these cost three digits
@@ -186,7 +191,7 @@ class Game(Idle):
     def new_match(self):
         self.runs += 1
         self.wave, self.units, self.card, self.holding, self.money, self.voted = 0, [], None, None, 900, 0
-        self.fallen, self.page_at = None, 0
+        self.fallen, self.page_at, self.told = None, 0, -100.0
 
     # ---- time
     def go(self, screen):
@@ -236,8 +241,9 @@ class Game(Idle):
                               "choose": "choose_1", "votes": "votes_endless"}[self.screen])
         ok = self.holding and self.fits(*self.cursor) and "red" not in (
             self.full(self.holding) and self.AT_LIMIT, self.dear(self.holding) and self.TOO_DEAR)
+        said = self.clock.now - self.told < 1
         key = (self.wave, tuple(self.units and [tuple(u[:2]) for u in self.units]),
-               self.card and (*self.card[:2], self.card[3] == 4), self.holding and (self.holding, self.cursor, ok))
+               self.card and (*self.card[:2], self.card[3] == 4), self.holding and (self.holding, self.cursor, ok), said)
         if key not in self.cache:
             img = self.image.copy()
             img[self.COUNTER] = self.waves[self.wave][1]
@@ -249,8 +255,9 @@ class Game(Idle):
                 img[y:y + card.shape[0], x:x + card.shape[1]] = card
             if self.holding:
                 x, y = self.cursor
-                spot = img[max(0, y - 60):y + 60, max(0, x - 60):x + 60, 1 if ok else 2]
-                spot[:] = np.minimum(spot.astype(int) + 60, 255)
+                cv2.rectangle(img, (x - 14, y - 22), (x + 14, y + 22), (40, 225, 30) if ok else (25, 20, 235), -1)
+            if said:
+                img[177:177 + NO_MORE.shape[0], 349:349 + NO_MORE.shape[1]][NO_MORE > 127] = 0, 0, 255
             self.cache[key] = img
         img = self.cache[key]
         img[0, :3] = np.frombuffer(int(self.money).to_bytes(9, "little"), np.uint8).reshape(3, 3)
@@ -315,6 +322,8 @@ class Game(Idle):
                 self.money -= price
                 self.units.append([x, y, self.holding, 1, price])
                 self.holding = None
+            elif self.fits(x, y) and self.full(self.holding) and self.AT_LIMIT == "said":
+                self.holding, self.told = None, self.clock.now
             return
         if self.card:
             cx, cy = self.corner()
@@ -632,6 +641,69 @@ def test_the_night_you_pick_belongs_to_the_account_if_it_has_its_own_settings(de
     assert runner.bots[11].cfg["vote_steps"] == [] and _where(runner.cfg) == _steps()
 
 
+OTHER = [(595, 277), *Game.VOTES]                       # another night
+
+
+def _two_nights(desk, *more):
+    """You pick one night in the window of Kiki_77, and then another one in that of Momo88."""
+    for hwnd, name in ((11, "Kiki_77"), (12, "Momo88"), (13, "Lulu_5")):
+        desk.sign_in(hwnd, name)
+    _, runner = _picking(desk, 11, 12, *more)
+    for hwnd, clicks in ((11, OTHER), (12, Game.VOTES)):
+        for x, y in clicks:
+            desk.you_click(runner, hwnd, x, y)
+    _play(desk, runner, 3)
+    return runner
+
+
+def test_every_account_goes_on_with_the_night_you_picked_in_its_window(desk):
+    """The last one picked used to count for all of them, and when that didn't work in a window, the one from before that: so an
+    account was sent to the night of another one."""
+    runner = _two_nights(desk, 13)
+    for hwnd, clicks in ((11, OTHER), (12, Game.VOTES)):
+        assert runner.bots[hwnd]._ways() == [runner.bots[hwnd].cfg["vote_steps"]] and _where(runner.bots[hwnd].cfg) == _steps(clicks)
+    assert _where(runner.bots[13].cfg) == _steps()       # you haven't picked one there, so it goes by the last one
+    kept = json.loads(json.dumps(runner.cfg))
+    runner = _runner(**kept)                             # also when the app is opened again
+    runner.refresh()
+    assert [_where(runner.bots[hwnd].cfg) for hwnd in (11, 12, 13)] == [_steps(OTHER), _steps(), _steps()]
+
+
+def test_its_own_settings_begin_with_the_night_you_picked_there(desk):
+    runner = _two_nights(desk)
+    runner.own(11, True)
+    assert _where(runner.bots[11].cfg) == _steps(OTHER)
+    runner.own(11, False)
+    assert _where(runner.bots[11].cfg) == _steps(OTHER)
+
+
+def test_f7_forgets_the_nights_of_all_accounts(desk):
+    runner = _two_nights(desk)
+    desk.games[12].go("choose"), _play(desk, runner, 1)
+    desk.in_front = 12
+    runner.clear()
+    assert not any(b.cfg["vote_steps"] or b.cfg["steps_before"] for b in runner.bots.values())
+
+
+def test_a_night_you_picked_before_its_name_was_known(desk):
+    """The account had another one until then."""
+    _, runner = _picking(desk, 11, accounts={"Kiki_77": {"picked": {"vote_steps": _steps(OTHER), "steps_before": []}}})
+    for x, y in Game.VOTES:
+        desk.you_click(runner, 11, x, y)
+    _play(desk, runner, 1)
+    desk.sign_in(11, "Kiki_77")
+    runner.refresh()
+    assert runner.bots[11].name == "Kiki_77" and _where(runner.bots[11].cfg) == _steps()
+
+
+def test_another_account_in_the_same_window_has_its_own_night(desk):
+    runner = _two_nights(desk)
+    desk.sign_in(11, "Lulu_5"), runner.names.forget(11)
+    runner.refresh()
+    assert runner.bots[11].name == "Lulu_5" and _where(runner.bots[11].cfg) == _steps()
+    assert _where(runner.cfg["accounts"]["Kiki_77"]["picked"]) == _steps(OTHER)
+
+
 def test_f6_while_picking_says_where_the_night_is_chosen(desk):
     _, runner = _picking(desk, 1)
     desk.in_front, desk.at = 1, (640, 360)
@@ -908,9 +980,9 @@ def test_a_window_with_nothing_to_do_stays_in_the_background(desk):
     assert set(game.events[before:]) == {("key", "Q")} and set(other.events) == {("key", "Q")}
 
 
-@pytest.mark.parametrize("preview", ["green", "red", "none"])
+@pytest.mark.parametrize("preview", ["said", "green", "red", "none"])
 def test_upgrades_although_only_two_units_fit(desk, monkeypatch, preview):
-    """What the game shows for a unit too many isn't known. Whichever it is: no trying it over and over again."""
+    """The game says so when a unit is at its limit. But whatever it shows: no trying it over and over again."""
     monkeypatch.setattr(Game, "CAP", 1)
     monkeypatch.setattr(Game, "AT_LIMIT", preview)
     games = [desk.open(hwnd, Game("night", NIGHT, seconds=400)) for hwnd in (1, 2)]
@@ -2312,6 +2384,43 @@ def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):
     runner.wrong = lambda what, bot=None, more="": wrong.append((what, bot, "in turn" in more))
     runner.run()
     assert len(turns) == 3 and wrong[0] == ("round failed: OSError", None, True)
+
+
+@pytest.mark.parametrize("seen", [True, False], ids=["seen", "not seen"])
+def test_a_report_from_the_lobby_says_what_became_of_play_again(desk, seen):
+    """Maybe the game took none of the clicks, or there was no end screen to be seen at all."""
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=5))
+    go, game.DEAF = game.go, 99
+    game.go = lambda screen: go("lobby" if screen == "end" and not seen else screen)
+    while "back in the lobby after a match" not in [what for what, *_ in wrong] and desk.clock.now < 1100:
+        _play(desk, runner, 1)
+    story = runner.bots[1].story()[0].split("\n")
+    assert story[-1] == ("YES: 7 clicks, the last look at it: waiting" if seen else "no end screen seen")
+
+
+@pytest.mark.parametrize("busy, why", [("your mouse", inputs.YOURS), ("a window in front", "Another window is in front of this one")])
+@pytest.mark.parametrize("rests", [(2, 4), (6, 8), (7.5, 9.5), (99, 99)], ids=["early", "in the middle", "late", "never"])
+def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why):
+    """You are doing something else. The end screen is there for ten seconds, and it needs only a moment of them."""
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    _until(desk, runner, lambda: game.since and desk.clock.now > game.since + 44)
+    over = game.since + 45
+    rest = lambda: rests[0] < desk.clock.now - over < rests[1]
+
+    def cursor():
+        if not rest():
+            desk.at = 100 + round(desk.clock.now * 997) % 900, 300
+        return desk.at
+    if busy == "your mouse":
+        desk.cursor = cursor
+    else:
+        desk.covered = lambda hwnd, x, y: not rest()
+    _play(desk, runner, 14)
+    if rests[1] < 10:
+        assert game.screen != "lobby" and wrong == []
+    else:
+        story = runner.bots[1].story()[0]
+        assert wrong == [("back in the lobby after a match", "Account 1", "")] and "YES: 0 clicks, the last look at it: waiting. " + why in story
 
 
 def test_the_lobby_is_no_problem_when_you_went_there(desk):

@@ -70,7 +70,10 @@ class Runner(threading.Thread):
         name, hwnd = self.names.of(b.win), b.win.hwnd
         if not name or name == b.name:
             return
-        b.name, b.own = name, self.cfg["accounts"].setdefault(name, b.own)
+        new = b.own if b.name not in self.cfg["accounts"] else {}          # else another account was in this window until now
+        b.name, b.own = name, self.cfg["accounts"].setdefault(name, new)
+        if new.get("picked"):                          # before anybody knew whose window it is
+            b.own["picked"] = new["picked"]
         self._settle(b)
         plays = b.own.get("plays")
         if plays:
@@ -79,16 +82,17 @@ class Runner(threading.Thread):
             self.chosen.discard(hwnd)
 
     def _settle(self, b):
-        """Its own settings if it has them, and the general ones for the rest."""
-        b.cfg = ChainMap(b.own if b.own.get("own") else {}, self.cfg)
+        """Its own settings if it has them, and the general ones for the rest. But the night you picked in its window stays its
+        own either way: only the accounts where you haven't picked one go by the last one of another."""
+        b.cfg = ChainMap(b.own if b.own.get("own") else b.own.get("picked", {}), self.cfg)
 
     def own(self, hwnd, on):
-        """Whether an account has settings of its own. They begin as a copy of the general ones, and switched off they
+        """Whether an account has settings of its own. They begin as a copy of those it has gone by, and switched off they
         are kept for later."""
         b = self.bots[hwnd]
         if on:
             for k in config.PER_ACCOUNT:
-                b.own.setdefault(k, copy.deepcopy(self.cfg[k]))
+                b.own.setdefault(k, copy.deepcopy(b.cfg[k]))
         b.own["own"] = on
         self._settle(b)
         config.save(self.cfg)
@@ -178,9 +182,16 @@ class Runner(threading.Thread):
         self.looking = self.working = 0.0
         for b in playing:
             self._look(b)
-        if not self.running or self.hands.user_active():
+        if not self.running:
             return
         now = time.monotonic()
+        ends = [b for b in playing if b.screen == "end" and b.win.hwnd in self.chosen and b.wants_hands(now)]
+        self.hands.pause_s = self.hands.SHORT_S if ends else self.hands.PAUSE_S
+        if self.hands.user_active():
+            for b in ends:
+                if b.last is not None:
+                    b.last.held = self.hands.why
+            return
         ready = [b for b in playing if b.win.hwnd in self.chosen and b.wants_hands(now)]
         ready.sort(key=lambda b: (b.screen != "end", self.last_act.get(b.win.hwnd, 0)))
         for b in [b for b in ready if b.screen == "end"] or ready[:1]:
@@ -277,11 +288,13 @@ class Runner(threading.Thread):
     def _remember(self, b):
         """How you have just picked a night is how it gets picked from now on."""
         steps, b.learned = b.learned, None
-        cfg = b.own if b.own.get("own") else self.cfg
-        if steps and steps != cfg.get(b.learned_as):
-            if b.learned_as == "vote_steps":
-                cfg["steps_before"] = cfg["vote_steps"]
-            cfg[b.learned_as] = steps
+        if steps and steps != b.cfg.get(b.learned_as):
+            before = b.cfg["vote_steps"] if len(self.bots) == 1 else []           # else that may be the night of another account
+            for cfg in (b.own,) if b.own.get("own") else (b.own.setdefault("picked", {}), self.cfg):
+                if b.learned_as == "vote_steps":
+                    cfg["steps_before"] = cfg.get("vote_steps", before)
+                cfg[b.learned_as] = steps
+            self._settle(b)
             self.log(b.name, f"after Play Again it picks {name_of(b.wanted())}" if b.picks_itself() else
                      "remembered the night you picked: after Play Again it picks the same")
             config.save(self.cfg)
@@ -324,8 +337,12 @@ class Runner(threading.Thread):
         else:
             own = b is not None and b.own.get("own")
             (b.own if own else self.cfg).update(vote_steps=[], steps_before=[], endless_steps=[])
+            if not own:
+                for one in [*self.cfg["accounts"].values(), *[one.own for one in self.bots.values()]]:
+                    one.pop("picked", None)
             for one in [b] if own else [one for one in self.bots.values() if not one.own.get("own")]:
                 one.endless_game, one.yours = None, True
+                self._settle(one)
             self.log(b.name if own else "", "forgot which night to pick")
         config.save(self.cfg)
 

@@ -335,7 +335,7 @@ def test_waits_for_the_money_to_stop_counting_down(sim, monkeypatch):
 def test_places_even_when_the_tint_cannot_be_seen(sim, monkeypatch):
     """If the real game's range ball is too faint to read, clicks still place and the money drop decides."""
     bot, world, hands = sim
-    monkeypatch.setattr(B, "preview_verdict", lambda *a, **k: None)
+    monkeypatch.setattr(B, "in_hand", lambda *a, **k: (None, ()))
     for i in range(3):
         turn(bot, hands, float(i * 10))
         bot.frame = world.frame()
@@ -430,21 +430,36 @@ class Hidden(Carded):
         self.open = 0 if abs(x - 768) < 14 or y > 270 else 1
 
 
+class AtTheSide(Carded):
+    """Its card is at the side of the screen: the game's settings can put it there."""
+    CARDS = {name: shapes.side_card(1280, 720, price) for name, price in (("1800", "$ 1800"), ("10000", "$ 10000"), ("max", "MAX"))}
+
+    def frame(self):
+        img = self.base.copy()
+        if self.open is not None:
+            level = self.levels[self.open]
+            card, (x, y), _ = self.CARDS["max" if level == 4 else "10000" if self.COSTS[level - 1] >= 10000 else "1800"]
+            img[y:y + card.shape[0], x:x + card.shape[1]] = card
+        return img
+
+
 def _e(hands):
     return hands.events.count(("key", "E"))
 
 
-def test_a_unit_at_its_highest_level_is_left_alone(monkeypatch):
+@pytest.mark.parametrize("world", [Carded, AtTheSide], ids=["above the unit", "at the side"])
+def test_a_unit_at_its_highest_level_is_left_alone(monkeypatch, world):
     """It got there without the bot noticing: E would be in vain, and so would be all the clicks."""
-    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=300, world=Carded, levels=[4])
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=300, world=world, levels=[4])
     assert _e(hands) == 0 and hands.focused <= len(B.AIMS) and bot.match.units[0].maxed
 
 
 @pytest.mark.parametrize("money, level, presses", [(50000, 4, 3), (3000, 3, 2), (2500, 2, 1)],
                          ids=["enough for all", "enough for two", "most likely not enough for a second one"])
-def test_goes_on_with_the_unit_that_is_open_while_there_is_money(monkeypatch, money, level, presses):
+@pytest.mark.parametrize("world", [Carded, AtTheSide], ids=["above the unit", "at the side"])
+def test_goes_on_with_the_unit_that_is_open_while_there_is_money(monkeypatch, money, level, presses, world):
     """Opening it anew for every level takes longer than the level itself. Its card only tells how many digits the next price has."""
-    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=1, world=Carded, money=money)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=1, world=world, money=money)
     unit = bot.match.units[0]
     assert world.levels == [level] and _e(hands) == presses and hands.focused == 1 and world.open is None
     assert unit.level == level and unit.maxed == (level == 4) and bot.stats["upgrades"] == level - 1
@@ -791,6 +806,40 @@ class EndlessWorld(World):
         self.open = None
 
 
+class Sideways(EndlessWorld):
+    """The card is at the side of the screen, and slides in there. When it is still on its way its buttons are somewhere else."""
+    CARD, (LEFT, TOP), SELL = shapes.side_card(1280, 720)
+    WAY = 330, 200, 60                  # so many pixels to the right of its place in the first pictures
+
+    def __init__(self, units, theirs=()):
+        super().__init__(units, theirs)
+        self.seen = 0
+
+    def off(self):
+        return self.WAY[self.seen] if self.seen < len(self.WAY) else 0
+
+    def frame(self):
+        off = self.off()
+        self.seen += 1
+        if self.open is None or self.LEFT + off >= 1280:
+            return self.base
+        if off not in self.pictures:
+            img = self.pictures[off] = self.base.copy()
+            part = img[self.TOP:self.TOP + self.CARD.shape[0], self.LEFT + off:self.LEFT + off + self.CARD.shape[1]]
+            part[:] = self.CARD[:, :part.shape[1]]
+        return self.pictures[off]
+
+    def on_click(self):
+        (x, y), sell = self.cursor, (self.SELL[0] + self.off(), self.SELL[1])
+        if self.open and x >= self.LEFT + self.off() and self.TOP <= y < self.TOP + self.CARD.shape[0]:
+            if abs(x - sell[0]) <= 40 and abs(y - sell[1]) <= 25 and self.open in self.units:
+                self.units.remove(self.open)
+                self.open = None
+            return
+        was, self.open = self.open, next((u for u in self.units + self.theirs if abs(x - u[0]) <= 18 and abs(y - u[1]) <= 24), None)
+        self.seen = self.seen if was else 0
+
+
 def _endless(monkeypatch, once, world, known, wave=150, total=None, end=150):
     """A bot in the middle of a match that placed the units at `known` itself."""
     said = []
@@ -809,8 +858,9 @@ def _endless(monkeypatch, once, world, known, wave=150, total=None, end=150):
 UNITS = [(400, 300), (560, 260), (560, 262), (900, 380)]        # two of them stand in the same place
 
 
-def test_sells_every_unit_at_wave_150(monkeypatch, once):
-    world = EndlessWorld(UNITS)
+@pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
+def test_sells_every_unit_at_wave_150(monkeypatch, once, world):
+    world = world(UNITS)
     bot, hands, said = _endless(monkeypatch, once, world, UNITS)
     turns = 0
     while world.units:
@@ -840,6 +890,18 @@ def test_also_sells_units_it_did_not_place(monkeypatch, once):
     while world.units:
         assert turn(bot, hands, float(t)) and t < 400
         t += 1
+
+
+@pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
+def test_sells_yours_also_after_some_that_belong_to_others(monkeypatch, once, world):
+    """At the side of the screen every unit's Sell button is at the same place, so that doesn't tell whose it is."""
+    world = world([(900, 420), (400, 450)], theirs=[(200, 250), (700, 300)])
+    bot, hands, _ = _endless(monkeypatch, once, world, [])
+    for t in range(300):
+        if not world.units:
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and len(world.theirs) == 2
 
 
 def test_gives_the_mouse_back_when_the_rest_belong_to_others(monkeypatch, once):

@@ -1,5 +1,6 @@
 """Enemies that come from several sides. Played on the small 3D map in practice.py, with a camera that turns like the real one."""
 import sys
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -214,6 +215,17 @@ def test_goes_on_where_it_was_when_you_take_the_mouse_on_the_way_back(monkeypatc
             assert abs(u.fx * 1280 - x) < 15 and abs(u.fy * 720 - y) < 15
 
 
+def test_does_not_look_for_the_way_back_once_the_match_is_over(monkeypatch):
+    """Play Again is there for ten seconds only, and a round of looking takes almost half of them."""
+    world = Practice([FRONT, BACK], money=900, income=40)
+    play(monkeypatch, world, 90, until=lambda: world.covered(1))
+    before, dark = len(turned(world)), np.zeros_like(world.frame())
+    monkeypatch.setattr(B, "classify", lambda img, T, games=(): ("end", {}))
+    monkeypatch.setattr(B.system, "grab", lambda win: dark)
+    world.bot._face(world.hands, 0)
+    assert len(turned(world)) == before + 1
+
+
 def test_a_camera_that_does_not_turn_is_left_alone(monkeypatch):
     world = play(monkeypatch, Practice([FRONT, BACK], money=900, income=40, turns=False), 90)
     assert len(turned(world)) == 1 and len(world.units) >= 3
@@ -367,6 +379,19 @@ def test_turns_to_the_path_before_anybody_walks_on_it(monkeypatch, look, angle):
     assert late < 3 * (1 + look / 2) and world.covered(0), (late, world.yaw, world.said)
 
 
+NIGHT_3 = [(-4, 44), (2, 30), (18, 37), (28, 20), (46, 29), (46, 17), (28, 9), (9, -1), (0, 18), (-12, 11)]        # Game 1, Night 3
+
+
+@LOOKS
+@pytest.mark.parametrize("falls", [2.0, 4.0])
+def test_stays_where_it_is_while_you_fall(monkeypatch, look, falls):
+    """A match begins high above the map, and on a slow computer it takes a while to get down. There is no path to be seen until
+    then, or it seems to be somewhere else. Six times it turned away from the best view, and hardly placed a unit after that."""
+    world = Practice([NIGHT_3], money=600, drawn=BLUE, falls=falls, size=(958, 599))
+    late = first_unit(monkeypatch, world, look)
+    assert not turned(world) and late < 3 * (1 + look / 2), (late, world.yaw, world.said)
+
+
 @pytest.mark.parametrize("walked", [0, 1], ids=["left", "right"])
 def test_goes_by_the_enemies_when_two_paths_are_drawn(monkeypatch, walked):
     """They only walk on one of them at first."""
@@ -381,3 +406,102 @@ def test_waits_where_it_sees_the_path(monkeypatch):
     world = Practice([[at(-140, 45), at(-62, 26), at(0, 30), at(40, 45)]], money=600, drawn=RED)
     late = first_unit(monkeypatch, world, 0.2)
     assert not turned(world) and late < 9 and world.covered(0), (late, world.yaw, world.said)
+
+
+# ---- nothing stays unspent
+SIDEWAYS = [(-32, 54), (-32, 16), (-10, 16), (-10, 39), (-48, 39), (-48, -1), (-32, -1), (-32, -10)]    # Christmas, Game 1, Night 1,
+#                                         as far as the lines on its floor show it: all of it is on one side of you
+
+
+def _all_of_it(world):
+    """Every unit there can be is down, known to the bot, and at its highest level."""
+    known = len(world.bot.match.units) if world.bot.match else 0
+    return (len(world.units) == sum(world.cap.values()) == known and all(u["level"] == 4 for u in world.units)
+            or (Counter(u["slot"] for u in world.units), sorted(u["level"] for u in world.units), known, round(world.money), world.said))
+
+
+@pytest.mark.parametrize("yaw", [-120, -75, -30])
+def test_spends_its_money_wherever_there_is_room(monkeypatch, yaw):
+    """The best places are soon taken. There are others, and money that is left when the night is over is worth nothing."""
+    world = Practice([SIDEWAYS], money=600, income=300, drawn=RED)
+    world.yaw = yaw
+    play(monkeypatch, world, 170, until=lambda: _all_of_it(world) is True)
+    assert _all_of_it(world) is True, _all_of_it(world)
+
+
+def test_places_where_nothing_fits_are_no_limit(monkeypatch):
+    """Houses stand all along the path, and there is only room further away."""
+    houses = [(x, z, 7.5) for a, b in zip(NIGHT_1, NIGHT_1[1:]) for t in np.arange(0, 1.01, 0.2) for x, z in [np.array(a) + (np.array(b) - a) * t]]
+    world = Practice([NIGHT_1], money=600, income=300, blocked=houses)
+    play(monkeypatch, world, 120, until=lambda: len(world.units) == 13)
+    assert len(world.units) == 13, (len(world.units), world.said)
+
+
+def test_one_click_tells_that_a_unit_is_at_its_limit(monkeypatch):
+    """The game says so, and the unit is out of your hand."""
+    world = play(monkeypatch, Practice([NIGHT_1], money=600, income=300), 100)
+    assert len(world.units) == 13 and 1 <= len(world.told) <= 2, (len(world.units), world.told, world.said)
+    assert all(s.capped for s in world.bot.match.slots.values())
+
+
+def test_a_unit_counts_although_nobody_saw_what_it_cost(monkeypatch):
+    """What is new on the map right after the click tells it as well. Nobody would upgrade a unit it doesn't know of."""
+    world = Practice([NIGHT_1], money=600, income=300, shy=1.5)
+    play(monkeypatch, world, 170, until=lambda: _all_of_it(world) is True)
+    assert _all_of_it(world) is True, _all_of_it(world)
+
+
+@pytest.mark.parametrize("size", [SMALL, (1280, 720), (1920, 1009)], ids=["small", "medium", "large"])
+def test_a_unit_that_flies(monkeypatch, size):
+    """A plane is above the place it was put on, and that is where one has to click to upgrade it."""
+    world = Practice([NIGHT_1], money=600, income=300, flies=("2",), size=size, caps=(4, 5))
+    play(monkeypatch, world, 170, until=lambda: _all_of_it(world) is True)
+    assert _all_of_it(world) is True, _all_of_it(world)
+
+
+def test_a_slow_computer_shows_the_unit_in_hand_late(monkeypatch):
+    world = play(monkeypatch, Practice([NIGHT_1], money=600, income=300, late=0.3), 60)
+    assert len(world.units) >= 10, (len(world.units), world.said)
+
+
+# ---- for the same money another unit helps more than an upgrade
+def test_another_unit_comes_before_upgrades(monkeypatch):
+    """There is enough for the next one every 13 seconds, and for an upgrade long before that."""
+    world = Practice([NIGHT_1], money=600, income=60, caps=(4, 5))
+    play(monkeypatch, world, 100, until=lambda: len(world.units) == 9)
+    assert [u["level"] for u in world.units] == [1] * 9 and world.now < 85, (world.now, [u["level"] for u in world.units], world.said)
+
+
+def test_does_not_wait_for_a_unit_without_a_good_place(monkeypatch):
+    """There is room for ten of them where they reach the path well."""
+    world = Practice([NIGHT_1], money=600, income=60)
+    play(monkeypatch, world, 100, until=lambda: len(world.units) == 10)
+    go_on(world, 8)
+    assert max(u["level"] for u in world.units) == 2, ([u["level"] for u in world.units], round(world.money), world.said)
+
+
+def test_upgrades_while_the_next_unit_is_far_away(monkeypatch):
+    """Money that lies about for a minute could have helped by then."""
+    world = play(monkeypatch, Practice([NIGHT_1], money=600, income=12, caps=(2, 9)), 75)
+    assert sum(u["level"] - 1 for u in world.units) >= 2, ([u["level"] for u in world.units], round(world.money), world.said)
+
+
+def test_with_upgrades_switched_off_it_only_places_units(monkeypatch):
+    """And it never turns for an upgrade, not even to a unit of which nobody saw what it cost."""
+    world = play(monkeypatch, Practice([FRONT, BACK], money=900, income=150), 120, upgrade=False)
+    m = world.bot.match
+    assert len(world.units) == 13 and {u["level"] for u in world.units} == {1}, (world.units, world.said)
+    assert len({u.side for u in m.units}) > 1
+    for u in m.units:
+        u.last_cost *= u.side == m.at
+    assert world.bot._where(0, world.now + B.STAY_S) == m.at
+
+
+def test_does_not_wait_for_a_unit_that_finds_no_place(monkeypatch):
+    """The dear one is red wherever it is held."""
+    class Picky(Practice):
+        def free(self, spot):
+            return self.holding != "2" and super().free(spot)
+    world = Picky([NIGHT_1], money=600, income=60)
+    play(monkeypatch, world, 170, until=lambda: [u["level"] for u in world.units] == [4] * 4)
+    assert [u["level"] for u in world.units] == [4] * 4, ([u["level"] for u in world.units], round(world.money), world.said)

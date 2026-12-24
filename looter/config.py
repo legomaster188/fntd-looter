@@ -37,7 +37,8 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "steps_before": [],              # those from before that, in case the last ones don't pick one
             "endless_steps": [],             # and how you did it on Endless, that has another page for it
             "maps": [],
-            "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those}
+            "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those, "picked": without its own
+#                                              settings, how you picked a night in its window}
 FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play
 # what they can be
 PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps", "steps_before", "endless_steps")

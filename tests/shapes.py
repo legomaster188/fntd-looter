@@ -9,6 +9,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from looter.vision import DIGITS, DOLLAR
+
 SCREENS = Path(__file__).parent / "screens"
 BOXES = Path(__file__).parent / "boxes"                 # Roblox's own error messages, as they were on a screen
 W, H = 1280, 720
@@ -71,8 +73,9 @@ def buttons(img, pressed):
     return out
 
 
-def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=True, foreign=False):
-    """The end screen in a w x h window. `how`: what holds the size of its texts back. foreign: the title is in another language."""
+def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=True, foreign=False, at=169 / H):
+    """The end screen in a w x h window. `how`: what holds the size of its texts back. foreign: the title is in another language.
+    at: how far down that is, as a part of the height."""
     src = cv2.imread(str(SCREENS / "end_lost_1.jpg"))
     s, sx, sy = _sizes(w, h, how), w / W, h / H
     bare = src.copy()
@@ -86,7 +89,7 @@ def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=
             title = np.hstack([title[:, 200:], title[:, :200]])[:, :, [2, 2, 0]]
         if foreign:                                                 # letters that stand on their heads, and fewer of them
             title = title[::-1, 60:330].copy()
-        _put(out, _bigger(title, s), 0.5, 169 / H)
+        _put(out, _bigger(title, s), 0.5, at)
         _text(out, src, (600, 214, 690, 234), s)
     if "again" in shown:
         _text(out, src, (527, 505, 750, 533), s)
@@ -248,3 +251,41 @@ def popup(img, size=1.0):
     piece = _bigger(cv2.imread(str(SCREENS / "match_popup_over_end.jpg"))[176:602, 438:842], size)
     _put(out, piece, 0.5, max((h + 58) / 2, piece.shape[0] / 2) / h)
     return out
+
+
+# ---- the card of a unit at the side of the screen: the game's settings can put it there. Seen in one window of 958 x 599
+DOTS = {"M": (198, 238, 254, 254, 214, 198, 198, 0), "A": (56, 108, 198, 198, 254, 198, 198, 0), "X": (198, 238, 124, 56, 124, 238, 198, 0),
+        "F": (254, 192, 192, 252, 192, 192, 192, 0), "I": (126, 24, 24, 24, 24, 24, 126, 0), "R": (252, 198, 198, 206, 248, 220, 206, 0),
+        "S": (120, 204, 192, 124, 6, 198, 124, 0), "T": (126, 24, 24, 24, 24, 24, 24, 0), "E": (254, 192, 192, 252, 192, 192, 254, 0),
+        "L": (96, 96, 96, 96, 96, 96, 126, 0), ":": (0, 24, 24, 0, 24, 24, 0, 0), " ": (0,) * 8, "$": DOLLAR, **{str(n): rows for n, rows in DIGITS.items()}}
+
+
+def _written(line, size):
+    """A line in the game's letters, 0 to 1. Every one of them is as wide as it is high."""
+    dots = np.array([[DOTS[c][y] >> (7 - x) & 1 for c in line for x in range(8)] for y in range(8)], np.float32)
+    big = cv2.resize(dots, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
+    return cv2.resize(big, (round(size * len(line)), round(size)), interpolation=cv2.INTER_AREA)
+
+
+def side_card(w, h, price="$ 2200", left=False):
+    """That card in a window of w x h: (its picture, where that begins, where the middle of its Sell button is). What is written on a
+    button is as large as it can be there, in two lines if that makes it larger."""
+    wide, high = round(0.2505 * w), round(0.526 * h)
+    out = np.full((high, wide, 3), 14, np.uint8)
+    cv2.rectangle(out, (wide // 11, high // 10), (wide - wide // 11, round(0.73 * high)), (250, 250, 250), 3)
+    bw, bh, top = round(0.275 * wide), round(0.171 * high), round(0.771 * high)
+    for x, text, colour in ((0.054, price, (16, 250, 16)), (0.3625, "FIRST", (250, 184, 22)), (0.671, "SELL: $ 1700", (14, 10, 240))):
+        x = round(x * wide)
+        cv2.rectangle(out, (x + 1, top + 1), (x + bw - 3, top + bh - 3), colour, 4)
+        ways = [[text]] + ([text.rsplit(" ", 1)] if " " in text else [])
+        fits = lambda lines: min(0.79 * bw / max(map(len, lines)), 0.55 * bh / 1.45 / len(lines))  # noqa: E731
+        lines = max(ways, key=fits)
+        size = fits(lines)
+        for i, line in enumerate(lines):
+            letters = _written(line, size)
+            x0 = x + round(bw / 2 - letters.shape[1] / 2)
+            y0 = top + round(bh / 2 + (i - len(lines) / 2 + 0.5) * 1.45 * size - size / 2)
+            part = out[y0:y0 + letters.shape[0], x0:x0 + letters.shape[1]]
+            part[:] = np.maximum(part, (letters[..., None] * colour).astype(np.uint8))
+    x0, y0 = (round(0.008 * w) if left else w - wide - round(0.008 * w)), round(0.275 * h)
+    return out, (x0, y0), (x0 + round(0.671 * wide) + bw // 2, y0 + top + bh // 2)

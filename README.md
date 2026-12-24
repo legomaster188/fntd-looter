@@ -41,7 +41,8 @@ It then, every match:
 - turns the camera when the base keeps losing health, sooner if it can't see to whom, or when no unit fits there any more.
   Where it finds enemies it places units as well, and in the next match it looks there early on
 - reads what each unit costs, so you can leave all of them switched on
-- after 6 units, takes turns placing and upgrading, until every unit is at level 4
+- buys units first and upgrades them with what is left over: for the same money another unit does more than twice as much.
+  With enough for both it takes turns, until every unit is at level 4
 - keeps the computer and the screen awake, on Windows
 - presses **Play Again? YES** at the end, wins or losses
 - presses **Reconnect** when the connection was lost, unless you opened the account somewhere else. If that doesn't help,
@@ -53,6 +54,7 @@ every unit, the run ends and the next one starts: after Play Again it picks the 
 **Pick it for me** switched off. It never sells at any other time, and never presses Back To Lobby or Notify Me.
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it and the macro waits 5 seconds.
+While **Play Again?** is on the screen it only waits 1, because that is gone after 10.
 It only clicks and types while Roblox is in front, never into another window. **F1** stops it.
 
 On some computers Roblox flashes white whenever a picture is taken of it. The app notices that and copies the picture from
@@ -65,6 +67,7 @@ your screen instead. **Stop white flashes** in Settings is on then, and you can 
   clock, then open them again. Roblox doesn't support this, so it is at your own risk.
 - Click an account's name to give it settings of its own: the night to play, which slots for nights and for Endless,
   upgrades, speed and the Endless wave. It remembers them, and whether the account plays.
+- With **Pick it for me** switched off, every account goes on with the night you picked in its own window.
 - The names come from the log file Roblox keeps for each window. They stay on your computer. A window without such a file
   is called Account 1, 2 and so on.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
