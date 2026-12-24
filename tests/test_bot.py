@@ -367,7 +367,7 @@ class Placed(World):
             self.levels[i] += 1
 
 
-def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=None, costs=None):
+def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=None, costs=None, places=None):
     """Plays `plays` turns with units placed at (768, 288), (960, 288)...; `bodies` is where each can be clicked."""
     world = (world or Placed)(money, bodies)
     world.levels, world.COSTS = levels or world.levels, costs or world.COSTS
@@ -376,7 +376,7 @@ def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=Non
     bot = B.Bot(FakeWin(), {"slots": [], "upgrade": True, "speed": True, "maps": []}, lambda *a: None)
     bot.money.read = lambda img: world.money
     bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)))
-    bot.match.units = [B.Unit(0.6 + 0.15 * i, 0.4, "1", last_cost=600) for i in range(len(bodies))]
+    bot.match.units = [B.Unit(*(places[i] if places else (0.6 + 0.15 * i, 0.4)), "1", last_cost=600) for i in range(len(bodies))]
     bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
     hands = FakeHands(world)
     for i in range(plays):
@@ -522,6 +522,31 @@ def test_a_unit_behind_another_one_is_upgraded_as_well(monkeypatch):
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 258)], plays=60, world=Hidden)
     assert world.levels == [4, 4] and _e(hands) == 6 and all(u.maxed for u in bot.match.units)
     assert hands.focused <= 6 + 2 * len(B.AIMS)
+
+
+class Close(Carded):
+    """Two units, and one of them hides the other one up to its head."""
+    near = 0
+
+    def on_click(self):
+        self.open = self.near if self.cursor[1] > 250 else 1 - self.near
+
+
+@pytest.mark.parametrize("near", [0, 1], ids=["the one in front first", "the one behind first"])
+def test_a_unit_gets_its_levels_when_they_went_to_the_one_in_front_of_it(monkeypatch, near):
+    """The first clicks on it open the other one."""
+    monkeypatch.setattr(Close, "near", near)
+    places = [(0.6, 0.45), (0.61, 0.4)]
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 324), (781, 288)], plays=60, world=Close, places=places[::-1] if near else places)
+    assert world.levels == [4, 4] and _e(hands) == 6 and all(u.maxed for u in bot.match.units)
+    assert hands.focused <= 2 + 3 * len(B.AIMS)
+
+
+def test_does_not_look_for_lost_levels_for_ever(monkeypatch):
+    """Both are at their highest level already, or one can't be opened at all."""
+    monkeypatch.setattr(Close, "on_click", lambda self: setattr(self, "open", 0))
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 324), (781, 288)], plays=60, world=Close, places=[(0.6, 0.45), (0.61, 0.4)])
+    assert world.levels == [4, 1] and all(u.maxed for u in bot.match.units) and hands.focused <= 2 + 2 * len(B.AIMS)
 
 
 def test_a_card_whose_price_cannot_be_read_changes_nothing(monkeypatch):

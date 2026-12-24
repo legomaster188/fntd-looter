@@ -97,6 +97,7 @@ NEXT_PRICE = 2.5                        # no upgrade costs more than this many t
 AIMS = (0, -28, -48)                    # where to click a unit: its spot, then higher up its body (pixels in a window 720 high)
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
 MISSED_COOL_MAX_S = 300.0
+BEHIND = 0.08                           # so near in the picture somebody can stand whose click opens another unit instead
 YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks on YES. After a night it counts for 10 s only
 SPEED_COOL_S = 5.0                      # after a click on the speed button that did nothing, then twice as long each time
 SPEED_TRIES, SPEED_AGAIN = 6, 2         # so many of them, before it leaves it alone for this match, and in the next one
@@ -160,6 +161,7 @@ class Unit:
     aim: int = 0               # which of AIMS to click
     misses: int = 0            # times in a row no card opened
     most: int = 0              # tries since a card there said MAX, without finding one that doesn't
+    sure: bool = False         # nothing else can be opened there
     again_at: float = 0.0
 
     @property
@@ -1465,7 +1467,7 @@ class Bot:
         elif u.most or card is not None and card.most:   # it, or one that stands in front of it
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
             if u.most == len(AIMS):
-                u.level = MAX_LEVEL
+                self._levels_went_there(u, h / w)
         elif money < u.last_cost * NEXT_PRICE and (card or not self.cards):
             u.needs = round(money * MORE_MONEY)          # may just be too dear yet
         else:                                            # money enough or no card, so the click missed: aim higher
@@ -1474,6 +1476,15 @@ class Bot:
             if u.misses % len(AIMS) == 0:
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** (u.misses // len(AIMS) - 1))
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units, trying it again later")
+
+    def _levels_went_there(self, u, high):
+        """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.
+        So the nearest one that seems to have more is back at what this one seemed to have, and gets clicked somewhere else."""
+        had, u.level, u.sure = u.level, MAX_LEVEL, True
+        far = lambda o: math.hypot(o.fx - u.fx, (o.fy - u.fy) * high)
+        o = min((o for o in self.match.units if o.side == u.side and o.level > had and not o.sure), key=far, default=None)
+        if o and far(o) < BEHIND:
+            o.level, o.last_cost, o.needs, o.most, o.aim = had, u.last_cost, 0, 0, (o.aim + 1) % len(AIMS)
 
     def _went_up(self, u, cost):
         """Notes the new level of a unit. What its card says now, and the money that is left."""
