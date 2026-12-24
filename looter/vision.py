@@ -12,6 +12,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import camera
+
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 REF_W, REF_H = 1280, 720
 GLYPH = (12, 16)            # (w, h) a glyph is compared at
@@ -827,6 +829,75 @@ def _lost(rest, most):
             break                                      # that is the next one's
         end = x + 1
     return end
+
+
+ABOVE, SIDEWAYS, AHEAD = 2, 45, 110     # the floor seen from above: so many pixels for a stud, and so many studs of it
+CLOSE = 62                              # up to here it can be told how wide something is
+PATH_WIDE, PATH_LEAST = (3.8, 8.3), 130  # how wide the path can seem there, and how much of it has to be there, in square studs
+_places = {}                            # where all of that is in a picture of some shape
+
+
+def drawn_path(img):
+    """(right, ahead, sure) for places along the middle of the path where it is drawn on the floor, the first two in studs. On the
+    Christmas maps it is: a band in a strong colour on white ground. From above it is equally wide everywhere, unlike walls, doors
+    and trees. Whatever else has that colour may be part of the path as well, but isn't sure to be."""
+    hue, strong, light = (one.astype(np.int16) for one in cv2.split(cv2.cvtColor(_from_above(camera.small(img)), cv2.COLOR_BGR2HSV)))
+    coloured, white = (strong > 150) & (light > 45), (strong < 130) & (light > 85)
+    coloured[:(AHEAD - CLOSE) * ABOVE] = False
+    much, places = PATH_LEAST * ABOVE ** 2, np.zeros(hue.shape, bool)
+    path = places
+    for tone in range(0, 180, 10):
+        near = np.abs((hue - tone + 90) % 180 - 90) <= 10
+        if (near & coloured).sum() < much:
+            continue
+        band = sum((part for part, half, far in _parts(near & coloured) if _is_band(part, half, far, white)), np.zeros_like(path))
+        if band.sum() >= much:
+            much, path = band.sum(), band
+            alike = near & (np.abs(strong - np.median(strong[band])) <= 50) & (np.abs(light / np.median(light[band]) - 1) <= 0.35)
+            places = np.any([part & (far > 0.6 * half) for part, half, far in _parts(alike | band)], axis=0)
+    rows, columns = np.nonzero(places)
+    return columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE, path[rows, columns]
+
+
+def _from_above(img):
+    h, w = img.shape[:2]
+    if (h, w) not in _places:
+        right, ahead = np.meshgrid(np.arange(-SIDEWAYS, SIDEWAYS, 1 / ABOVE), np.arange(AHEAD, 4, -1 / ABOVE))
+        x, y = camera.on_screen(right, ahead, img.shape)
+        _places[h, w] = (x * w).astype(np.float32), (y * h).astype(np.float32)
+    return cv2.remap(img, *_places[h, w], cv2.INTER_LINEAR)
+
+
+def _round(studs):
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (round(studs * ABOVE) | 1,) * 2)
+
+
+def _parts(mask):
+    """(it, half of how wide it is, how far each place is from its edge) for all parts of a mask but the tiny ones."""
+    mask = cv2.morphologyEx(cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, _round(1.5)), cv2.MORPH_OPEN, _round(1.5))
+    n, parts, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+    far = cv2.distanceTransform(cv2.copyMakeBorder(mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT), cv2.DIST_L2, 5)[1:-1, 1:-1]
+    for i in np.flatnonzero(stats[1:, 4] >= 12 * ABOVE ** 2) + 1:
+        yield parts == i, np.median(far[_ridge(parts == i, far)]), far
+
+
+def _ridge(part, far):
+    return part & (far >= cv2.dilate(far, np.ones((3, 3), np.uint8)) - 0.01)
+
+
+def _is_band(part, half, far, white):
+    """Whether that part of the floor is as wide as the path everywhere, and has white ground on both sides. What stands upright,
+    like a present, turns into a long streak that leads away from the camera."""
+    wide, grown = 2 * half / ABOVE, part.astype(np.uint8)
+    if not (PATH_WIDE[0] <= wide <= PATH_WIDE[1] and part.sum() >= 6.4 * half ** 2):
+        return False
+    beside = cv2.dilate(grown, _round(4)) > cv2.dilate(grown, _round(1.5))
+    rows, columns = np.nonzero(part)
+    places = np.stack([columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE])
+    (across, along), ways = np.linalg.eigh(np.cov(places))
+    middle = places.mean(axis=1) / np.linalg.norm(places.mean(axis=1))
+    return (white[beside].mean() >= 0.6 and (np.abs(far[_ridge(part, far)] - half) < 0.3 * half).mean() >= 0.6
+            and not (along > 9 * across and abs(ways[:, 1] @ middle) > np.cos(np.radians(12))))
 
 
 class PathHeat:

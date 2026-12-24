@@ -31,7 +31,7 @@ class Practice:
     last_ones = None                                    # the background is the same for all of them
 
     def __init__(self, paths, money=600, income=25.0, slip=0.0, turns=True, strong=True, caps=(4, 9), down=24, back=16.0,
-                 hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=()):
+                 hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=(), drawn=None):
         self.hidden = hidden                            # between these two angles the money can't be read
         (self.w, self.h), self.k = size, size[1] / 720
         self.lens = self.h / 2 / math.tan(math.radians(35))
@@ -49,6 +49,11 @@ class Practice:
             rng = np.random.default_rng(8)
             Practice.last_ones = _noise(rng, 1024, 1024) + 120, _noise(rng, 256, 2048) + 90, {}
         self.floor, self.wall, self.seen = Practice.last_ones
+        self.drawn = drawn                              # the colour of the paths on white ground, like on the maps of Christmas
+        if drawn:
+            self.seen, self.ground = {}, np.full((1024, 1024, 3), (225, 229, 233), np.uint8)
+            for path in self.paths:
+                cv2.polylines(self.ground, [np.int32((path / WALL + 1) * 511)], False, drawn, 34)
 
     def purse(self):
         """The money, as far as it can be read."""
@@ -147,6 +152,11 @@ class Practice:
             grey = np.where(down < out, grey, wall)
             grey = cv2.resize(np.clip(grey, 25, 215).astype(np.uint8), (self.w, self.h), interpolation=cv2.INTER_LINEAR)
             self.seen[key] = np.dstack([grey, (grey * 0.9).astype(np.uint8), (grey * 0.8).astype(np.uint8)])
+            if self.drawn:
+                ground = cv2.remap(self.ground, ((x / WALL + 1) * 511).astype(np.float32), ((z / WALL + 1) * 511).astype(np.float32),
+                                   cv2.INTER_LINEAR)
+                near = cv2.resize((down < out).astype(np.uint8), (self.w, self.h), interpolation=cv2.INTER_NEAREST) > 0
+                self.seen[key][near] = cv2.resize(ground, (self.w, self.h), interpolation=cv2.INTER_LINEAR)[near]
         return self.seen[key].copy()
 
     def _box(self, x, z, tall, wide):

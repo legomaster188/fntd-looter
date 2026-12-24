@@ -30,10 +30,10 @@ def play(monkeypatch, world, seconds, until=lambda: False, **settings):
     return go_on(world, seconds - world.now, until)
 
 
-def go_on(world, seconds, until=lambda: False):
+def go_on(world, seconds, until=lambda: False, look=0.2):
     end = world.now + seconds
     while world.now < end and not until():
-        world.advance(0.2)
+        world.advance(look)
         world.bot.observe()
         turn(world.bot, world.hands, world.now)
     return world
@@ -285,3 +285,52 @@ def test_does_not_turn_on_and_on_when_it_cannot_be_read_anywhere(monkeypatch):
     world = play(monkeypatch, Practice([FRONT], money=900, income=40, hidden=(-180, 180)), 120)
     assert 3 <= len(turned(world)) <= 6 and len(set(turned(world))) == 1 and world.units == []
     assert world.bot.problem() == "can't read the money"
+
+
+# ---- Christmas: the path is drawn on white ground, and nobody waits for you there
+def first_unit(monkeypatch, world, look, christmas=True):
+    """Plays until the first unit is down. Gives back how long the first enemies were out by then."""
+    play(monkeypatch, world, 0)
+    world.bot.christmas = christmas
+    go_on(world, 40, lambda: world.units, look)
+    return world.now - 8
+
+
+LOOKS = pytest.mark.parametrize("look", [0.2, 0.5, 1.0], ids=["one window", "two windows", "four windows"])
+RED, ORANGE, BLUE = (28, 24, 145), (12, 84, 170), (170, 120, 20)
+
+
+@LOOKS
+@pytest.mark.parametrize("colour", [RED, BLUE, None], ids=["red", "blue", "not drawn"])
+def test_the_first_unit_is_down_soon_after_the_first_enemies(monkeypatch, look, colour):
+    """Six of them at once can end a night, ten seconds after they came out. The camera must not turn away from them, however
+    seldom it looks."""
+    world = Practice([NIGHT_1], money=600, drawn=colour)
+    late = first_unit(monkeypatch, world, look)
+    assert late < (3 if colour else 5.5) * (1 + look / 2) and round(world.yaw / 5) % 72 == 0, (late, world.yaw, world.said)
+    assert world.covered(0)
+
+
+@LOOKS
+@pytest.mark.parametrize("angle", [75, 150, -100])
+def test_turns_to_the_path_before_anybody_walks_on_it(monkeypatch, look, angle):
+    path = [at(angle - 45, 45), at(angle - 12, 22), at(angle + 30, 26), at(angle + 40, 50)]
+    world = Practice([path], money=600, drawn=ORANGE)
+    late = first_unit(monkeypatch, world, look)
+    assert late < 3 * (1 + look / 2) and world.covered(0), (late, world.yaw, world.said)
+
+
+@pytest.mark.parametrize("walked", [0, 1], ids=["left", "right"])
+def test_goes_by_the_enemies_when_two_paths_are_drawn(monkeypatch, walked):
+    """They only walk on one of them at first."""
+    world = Practice([[at(-40, 55), at(-32, 32), at(-65, 26)], [at(40, 55), at(32, 32), at(65, 26)]], money=600, drawn=BLUE)
+    world.paths = world.paths[walked:walked + 1]
+    late = first_unit(monkeypatch, world, 0.2)
+    assert late < 3 and world.away(world.units[0]) < 15, (late, world.away(world.units[0]), world.said)
+
+
+def test_waits_where_it_sees_the_path(monkeypatch):
+    """The first enemies can come from behind you. It takes them a while to get to where the path is in sight."""
+    world = Practice([[at(-140, 45), at(-62, 26), at(0, 30), at(40, 45)]], money=600, drawn=RED)
+    late = first_unit(monkeypatch, world, 0.2)
+    assert not turned(world) and late < 9 and world.covered(0), (late, world.yaw, world.said)

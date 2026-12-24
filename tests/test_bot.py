@@ -223,7 +223,8 @@ class Around(World):
 
 
 def _first_unit(monkeypatch, world, christmas=True, seconds=60, marked=()):
-    """Plays until the first unit is down. Gives back when that was and which keys turned the camera."""
+    """Plays until the first unit is down. Gives back when that was and which keys turned the camera after the first enemies were
+    out. No path is drawn here, so before that it has gone round once in vain."""
     monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
     monkeypatch.setattr(B.time, "sleep", lambda s: None)
     monkeypatch.setattr(B.time, "monotonic", lambda: world.now)
@@ -233,7 +234,9 @@ def _first_unit(monkeypatch, world, christmas=True, seconds=60, marked=()):
     monkeypatch.setattr(B.Bot, "_marked_spots", lambda self: list(marked))
     while world.now < seconds and not sum(world.down.values()):
         world.now += 0.25
-        world.wave = int(world.now > 6)
+        if world.now > 6 and not world.wave:
+            assert abs((world.facing + 180) % 360 - 180) < 20
+            world.wave, world.facing, hands.events = 1, 0.0, []
         bot.observe()
         turn(bot, hands, world.now)
     return world.now, [k for what, k in hands.events if what == "key" and k in ("LEFT", "RIGHT")]
@@ -262,7 +265,7 @@ def test_turns_round_until_it_sees_the_enemies(monkeypatch, walk):
 
 def test_a_camera_that_does_not_turn(monkeypatch):
     at, turned = _first_unit(monkeypatch, Around((70, 110), turns=False))
-    assert turned == ["RIGHT"] and at < 20
+    assert not turned and at < 20                    # it has tried that before
 
 
 def test_turns_the_camera_only_where_it_has_to(monkeypatch):
