@@ -27,17 +27,20 @@ It isn't signed, so your computer asks once before it runs:
 3. Walk into an elevator, for the nights or for Endless. From there it does everything by itself.
 
 There is nothing to record or to set up. Until you choose another night it plays Game 1, Night 1 on Easy. The **Christmas**
-nights work the same way: in the event's elevators, Game 1 and 2 are the two of the event. If you would rather pick the
-night in the game, switch off **Pick it for me**: then it remembers what you click there and picks the same after Play Again.
+nights work the same way: for Christmas 1-1 choose Game 1, Night 1 and walk into the event's elevator. If you would rather
+pick the night in the game, switch off **Pick it for me**: then it remembers what you click there and picks the same after
+Play Again.
 
 It then, every match:
 - closes Roblox's pop-ups and turns on 1.5x speed
-- watches where enemies walk, then places units on the free spots from which they reach most of that path, only clicking
-  where the unit's range preview turns green. On the Christmas maps it turns the camera when the enemies walk out of sight
-- turns the camera when the base loses health or no unit fits there any more. Where it finds enemies that it couldn't see
-  before, it places units as well, and in the next match it looks there early on
+- watches where enemies walk, then places units on the free spots from which they reach most of the path, only clicking
+  where the unit's range preview turns green. What the enemies have yet to walk counts more than the entrance. On Endless it
+  knows the map: there the units go near the exit, because every enemy comes by there, and the camera stands still
+- turns the camera when the base loses health to enemies it can't see, or no unit fits there any more. Where it finds some,
+  it places units as well, and in the next match it looks there early on
 - reads what each unit costs, so you can leave all of them switched on
 - after 6 units, takes turns placing and upgrading, until every unit is at level 4
+- keeps the computer and the screen awake, on Windows
 - presses **Play Again? YES** at the end, wins or losses
 - presses **Reconnect** when the connection was lost, unless you opened the account somewhere else. If that doesn't help,
   it tries again every 5 minutes
@@ -49,6 +52,9 @@ every unit, the run ends and the next one starts: after Play Again it picks the 
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it and the macro waits 5 seconds.
 It only clicks and types while Roblox is in front, never into another window. **F1** stops it.
+
+If Roblox flashes white while the app is open, switch on **Stop white flashes** in Settings. It then only looks at your
+screen, so nothing may be on top of Roblox.
 
 ## Several accounts
 

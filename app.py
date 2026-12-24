@@ -31,6 +31,7 @@ MENU = ("Settings", "Nights", "Log", "Help")
 NOBODY = "No account is switched on. Click on the switch beside its name."
 NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Something")            # how the lines begin that ask you for something
 NIGHT = "Night to play"
+CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
 SQUARE, GAP = 29, 4.6                                    # buttons with a digit: six of them fit into WIDE at any scaling
@@ -41,8 +42,9 @@ HELP = (
      f"2. Choose the night under Night to play, and press Start or {F1}.",
      "3. Walk into an elevator. From there it does everything: it picks the night, places units near the path the enemies "
      "take, upgrades them to level 4, sets 1.5x speed and presses Play Again.",
-     "When the base loses health, it turns the camera to look at the other sides, and puts units there as well if enemies "
-     "come from there.",
+     CHRISTMAS,
+     "When the base loses health to enemies it can't see, it turns the camera to look at the other sides, and puts units there "
+     "as well if enemies come from there.",
      "It uses your mouse and brings Roblox to the front while it plays. Move the mouse yourself and it waits 5 seconds, "
      "and F1 stops it. With several accounts, the switches say which of them play, and a "
      "click on a name opens that account's own settings.",
@@ -53,6 +55,7 @@ HELP = (
      ("F6 in a match", "Mark the spot under the cursor for this map. Marked spots are used first."),
      ("F7", "Forget the marked spots of this map. While you pick a night: forget the last one you picked.")),
     ("Endless",
+     "The units go near the exit, because all enemies come by there.",
      "At the wave you set, it sells every unit so the run ends, then plays again. The last present comes at wave 150.",
      "In a match with other players, the run goes on until their units are gone too."),
     ("Several accounts",
@@ -216,7 +219,7 @@ class Night(tk.Frame):
                                        SQUARE if key != "level" else None, 30, tell=tell)
                     button.pack(side="left", padx=(0, px(GAP) if value != values[-1] else 0))
                     self.controls[value if key == "level" else f"{key} {value}"] = button
-        ui.label(self.choice, "On Endless only the game counts.", 12, ui.DIM, wraplength=px(WIDE), justify="left"
+        ui.label(self.choice, CHRISTMAS + "\n\nOn Endless only the game counts.", 12, ui.DIM, wraplength=px(WIDE), justify="left"
                  ).pack(anchor="w", pady=px(10))
 
     def _set(self, night):
