@@ -32,6 +32,7 @@ import numpy as np
 
 from . import camera, endless, system
 from .config import night_of
+from .inputs import YOURS
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, two_games
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, drawn_path, enemies, health, in_hand,
                      is_there, no_more, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
@@ -387,6 +388,17 @@ class Bot:
         self.trouble = None                        # what was wrong at the last look
         self.played = None                         # the last picture that it took for a match
 
+    def _in_lobby(self):
+        """What to do there, and after a night also why it wasn't played again."""
+        m = self.last
+        if m is None or self.page != "end" or m.yes not in ("waiting", "pressed"):
+            return "in the lobby: walk into an elevator, it takes over from there"
+        why = ("Play Again was pressed, but the game went back anyway" if m.yes == "pressed" else
+               f"Play Again didn't react to {m.asked} click" + "s" * (m.asked != 1) if m.asked else
+               "you used the mouse while Play Again was there" if m.held == YOURS else
+               "another window was in front of Play Again" if m.held else "it was too late for Play Again")
+        return f"back in the lobby: {why}. Walk into an elevator"
+
     def say_once(self, key, text):
         if key not in self.said:
             self.said.add(key)
@@ -517,7 +529,7 @@ class Bot:
             self.christmas = False
         self._see_endless(img)
         if self.screen == "lobby":
-            self.say_once("lobby", "in the lobby: walk into an elevator, it takes over from there")
+            self.say_once("lobby", self._in_lobby())
         if self.screen == "choose" and self._knows_page() and not self._both() and not self.wanted():
             self.say_once("novote", "pick a night yourself: it remembers it, difficulty too, and picks the same next time")
         if screen in LEFT:
@@ -657,10 +669,12 @@ class Bot:
     def _now_on(self, screen, hits):
         self.hits = hits
         if screen != self.screen:
+            self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
             self.said -= {"error", "question", "pick"}
             self.asks = 0
 
+    page = None                                # the last end screen, or page for picking a night, that it has come from
     signs = None                               # since when there is a counter, or money and cards, while no match has begun
 
     def _see_wave(self, img, got):

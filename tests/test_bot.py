@@ -1283,6 +1283,18 @@ def test_says_only_once_that_it_is_in_the_lobby(watch):
     assert sum("in the lobby" in text for text in watch.said) == 2
 
 
+@pytest.mark.parametrize("pages, says", [
+    ([], "back in the lobby: Play Again didn't react to 1 click. Walk into an elevator"),
+    (["loading_grey"], "back in the lobby: Play Again didn't react to 1 click. Walk into an elevator"),
+    (["loading_grey", "choose_1"], "in the lobby: walk into an elevator, it takes over from there")],
+    ids=["right away", "after a black moment", "you left when it was about to go on"])
+def test_blames_play_again_only_when_it_came_from_there(watch, pages, says):
+    bot = watch("choose_1", "match_night_15x", "end_lost_2")
+    bot.last.yes, bot.last.asked = "waiting", 1
+    watch(*pages, "lobby_1")
+    assert watch.said[-1] == says
+
+
 def test_goes_where_enemies_came_from_the_last_time_whatever_there_is_to_buy(thinks):
     m = thinks.match
     m.units, m.known, m.came = [B.Unit(.4, .5, "1", last_cost=200)], [2 * B.camera.SIDE], 90.0

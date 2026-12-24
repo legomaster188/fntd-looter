@@ -2579,21 +2579,27 @@ def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):
     assert len(turns) == 3 and wrong[0] == ("round failed: OSError", None, True)
 
 
-@pytest.mark.parametrize("seen", [True, False], ids=["seen", "not seen"])
-def test_a_report_from_the_lobby_says_what_became_of_play_again(desk, seen):
-    """Maybe the game took none of the clicks, or there was no end screen to be seen at all."""
+@pytest.mark.parametrize("deaf, away, story_says, says", [
+    (99, None, "YES: 7 clicks, the last look at it: waiting", "back in the lobby: Play Again didn't react to 7 clicks. Walk into an elevator"),
+    (0, "teleport", "YES: 1 clicks, the last look at it: pressed",
+     "back in the lobby: Play Again was pressed, but the game went back anyway. Walk into an elevator"),
+    (99, "end", "no end screen seen", "in the lobby: walk into an elevator, it takes over from there")], ids=["deaf", "taken", "not seen"])
+def test_a_report_from_the_lobby_says_what_became_of_play_again(desk, deaf, away, story_says, says):
+    """Maybe the game took none of the clicks, or it took one and went to the lobby. Or there was no end screen to be seen at all."""
     game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=5))
-    go, game.DEAF = game.go, 99
-    game.go = lambda screen: go("lobby" if screen == "end" and not seen else screen)
+    go, game.DEAF = game.go, deaf
+    game.go = lambda screen: go("lobby" if screen == away else screen)
     while "back in the lobby after a match" not in [what for what, *_ in wrong] and desk.clock.now < 1100:
         _play(desk, runner, 1)
     story = runner.bots[1].story()[0].split("\n")
-    assert story[-1] == ("YES: 7 clicks, the last look at it: waiting" if seen else "no end screen seen")
+    assert story[-1] == story_says and runner.said[-1][1] == says
 
 
-@pytest.mark.parametrize("busy, why", [("your mouse", inputs.YOURS), ("a window in front", "Another window is in front of this one")])
+@pytest.mark.parametrize("busy, why, told", [
+    ("your mouse", inputs.YOURS, "you used the mouse while Play Again was there"),
+    ("a window in front", "Another window is in front of this one", "another window was in front of Play Again")])
 @pytest.mark.parametrize("rests", [(2, 4), (6, 8), (7.5, 9.5), (99, 99)], ids=["early", "in the middle", "late", "never"])
-def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why):
+def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why, told):
     """You are doing something else. The end screen is there for ten seconds, and it needs only a moment of them."""
     game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
     _until(desk, runner, lambda: game.since and desk.clock.now > game.since + 44)
@@ -2614,6 +2620,7 @@ def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why):
     else:
         story = runner.bots[1].story()[0]
         assert wrong == [("back in the lobby after a match", "Account 1", "")] and "YES: 0 clicks, the last look at it: waiting. " + why in story
+        assert runner.said[-1][1] == f"back in the lobby: {told}. Walk into an elevator"
 
 
 def test_the_lobby_is_no_problem_when_you_went_there(desk):
