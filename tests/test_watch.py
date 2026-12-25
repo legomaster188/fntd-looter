@@ -98,30 +98,31 @@ def test_no_window_open(eyes):
 
 
 def test_saves_the_picture_that_is_there(eyes, monkeypatch, tmp_path):
-    w, there = eyes.see(), tmp_path / "José 日本.png"
-    asked = []
-
-    def ask(**more):
-        w.look()
-        asked.append(w.runner.hands.user_active())                   # else Roblox comes to the front while you type a name
-        w.snap = None                                                # and the game goes on meanwhile
-        return str(there)
-    monkeypatch.setattr(watch.filedialog, "asksaveasfilename", ask)
+    w = eyes.see()
+    monkeypatch.setattr(watch, "pictures", lambda: tmp_path / "José 日本")
     monkeypatch.setattr("looter.system.cursor", lambda: (0, 0))
-    snap = w.snap
-    w.save.press()
+    snap, caption = w.snap, w.line["text"]
+    w.save.press()                                                   # no window asks where to: the bot would have to wait for it
+    (there,) = (tmp_path / "José 日本" / "FNTD Looter 2").glob("What it sees *.png")
     img = cv2.imdecode(np.fromfile(there, np.uint8), cv2.IMREAD_COLOR)
-    assert np.array_equal(img, seen.with_words(snap)) and img.shape[1] == FRAME.shape[1] and asked == [True] and not w.saving
+    assert np.array_equal(img, seen.with_words(snap)) and img.shape[1] == FRAME.shape[1]
+    assert w.line["text"] == f"Saved to {there.parent}" and not w.runner.hands.user_active()
+    w.said_until = 0.0                                               # some seconds later
+    w.look()
+    assert w.line["text"] == caption
+
+
+def test_knows_your_folder_for_pictures():
+    assert watch.pictures().is_absolute()
 
 
 def test_says_so_when_it_can_not_be_saved(eyes, monkeypatch, tmp_path):
     w = eyes.see()
-    monkeypatch.setattr(watch.filedialog, "asksaveasfilename", lambda **more: "")
-    w.save.press()                                                   # you have changed your mind
-    monkeypatch.setattr(watch.filedialog, "asksaveasfilename", lambda **more: str(tmp_path / "gone" / "a.png"))
+    (tmp_path / "taken").write_text("")                              # a file where the folder would have to be
+    monkeypatch.setattr(watch, "pictures", lambda: tmp_path / "taken")
     w.save.press()
     eyes.window.refresh()
-    assert "couldn't save the picture" in eyes.window.log_box.get("1.0", "end")
+    assert w.line["text"] == "Couldn't save the picture." and "couldn't save the picture" in eyes.window.log_box.get("1.0", "end")
 
 
 def test_goes_on_after_a_mistake(eyes, monkeypatch):

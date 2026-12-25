@@ -1,9 +1,10 @@
 """The window "What it sees": the last picture of the game with what the bot has made out of it. What that is, and how it is drawn, is in
 looter/seen.py."""
+import os
+import sys
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog
 
 import cv2
 
@@ -12,9 +13,21 @@ from .ui import px
 
 NAME = "What it sees"
 ROOM, EVERY_MS = (640, 480), 500        # so large the picture is at most, and so often there is a new one
-SAVE_S = 60.0                           # so long it leaves you the mouse at most while you choose where a picture goes
+SAID_S = 8.0                            # so long it says where a saved picture went
 NOTHING = seen.Snapshot()
 FOLLOWS, STAYS = "Press a name to stay with that account.", "Press the name again to see the account it is working on."
+
+
+def pictures():
+    """Your folder for pictures. Windows knows where that is, also when it was moved, to OneDrive for one."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+                return Path(os.path.expandvars(winreg.QueryValueEx(key, "My Pictures")[0]))
+        except OSError:
+            pass
+    return Path.home() / "Pictures"
 
 
 class Watch(tk.Toplevel):
@@ -27,7 +40,7 @@ class Watch(tk.Toplevel):
         self.resizable(False, False)
         self.runner, self.pinned, self.shown, self.names, self.rows = runner, None, None, {}, []
         self.snap = self.drawn = self.next = None
-        self.saving = 0.0                                # until when the mouse is yours, because you choose a file
+        self.said, self.said_until = "", 0.0             # where a picture went, and until when it says so
         self.accounts = tk.Frame(self, bg=ui.BG)
         self.hint = ui.label(self.accounts, FOLLOWS, 12, ui.DIM)
         self.hint.pack(side="bottom", anchor="w")
@@ -66,8 +79,6 @@ class Watch(tk.Toplevel):
         if self.state() == "iconic":                     # nobody sees it
             return
         r = self.runner
-        if time.monotonic() < self.saving:
-            r.hands.yours()
         with r.lock:
             bots = dict(r.bots)
         self.pinned = self.pinned if self.pinned in bots else None
@@ -83,6 +94,8 @@ class Watch(tk.Toplevel):
                 words = ("" if r.running and self.shown in r.chosen else "Not playing. ") + self.snap.caption
             if len(bots) > 1:
                 words = f"{bots[self.shown].name}: {words}"
+        if time.monotonic() < self.said_until:
+            words = self.said
         self._show(self.snap)
         if words != self.line["text"]:
             self.line.configure(text=words)
@@ -129,21 +142,21 @@ class Watch(tk.Toplevel):
         self.look()
 
     def _save(self):
-        """The picture that is there now, as large as in the game."""
+        """The picture that is there now, as large as in the game. It goes to your pictures without a question: a window that asks
+        where to would lie on the game, and the bot would have to wait until it is gone."""
         snap = self.snap
         if snap is None or snap.img is None:
             return
-        self.saving = time.monotonic() + SAVE_S
+        folder = pictures() / "FNTD Looter 2"
         try:
-            path = filedialog.asksaveasfilename(parent=self, title="Save picture", initialfile=f"{NAME}.png", defaultextension=".png",
-                                                filetypes=[("PNG picture", "*.png")])
-        finally:
-            self.saving = 0.0
-        if path:
-            try:
-                Path(path).write_bytes(cv2.imencode(".png", seen.with_words(snap))[1])
-            except OSError as ex:                        # a full disk, or a folder nobody may write to
-                self.runner.log("", f"couldn't save the picture: {ex.strerror or ex}")
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{NAME} {time.strftime('%Y-%m-%d %H.%M.%S')}.png").write_bytes(cv2.imencode(".png", seen.with_words(snap))[1])
+            self.said = f"Saved to {folder}"
+        except OSError as ex:                            # a full disk, or a folder nobody may write to
+            self.said = "Couldn't save the picture."
+            self.runner.log("", f"couldn't save the picture: {ex.strerror or ex}")
+        self.said_until = time.monotonic() + SAID_S
+        self.look()
 
     def destroy(self):
         """Closed, or the app is. From now on nobody makes pictures any more."""
