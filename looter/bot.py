@@ -530,6 +530,7 @@ class Bot:
         self.speed_left = SPEED_TRIES
         self.bare_at = None                        # since when the match has had neither waves, nor money, nor cards
         self.trouble = None                        # what was wrong at the last look
+        self.reported = {}                         # and in which match it last told of each trouble
         self.played = None                         # the last picture that it took for a match
         self.seen = Seen()                         # for the window that shows what it sees
 

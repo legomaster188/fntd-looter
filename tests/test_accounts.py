@@ -3279,6 +3279,24 @@ def test_a_break_in_the_middle_of_a_match_hides_nothing(desk):
     assert wrong == [("back in the lobby after a match", "Account 1", "")]
 
 
+def test_a_trouble_that_comes_back_is_told_once_for_each_match(desk):
+    """One visit to the lobby was reported again every hour, because the lobby looked like something else now and then."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    for matches in 1, 2:
+        for shot in "match_night_15x", "lobby_1", "loading_waiting", "lobby_1", "loading_waiting", "lobby_1":
+            game.image = _shot(shot)
+            _play(desk, runner, 5)
+        assert wrong == [("back in the lobby after a match", "Account 1", "")] * matches
+
+
+def test_a_trouble_before_the_first_match_is_told_once(desk):
+    game, runner, wrong = _watched(desk, Idle("loading_waiting"))
+    for shot, wait in ("loading_waiting", B.STUCK_S + 5), ("lobby_1", 5), ("loading_waiting", B.STUCK_S + 5):
+        game.image = _shot(shot)
+        _play(desk, runner, wait)
+    assert runner.bots[1].trouble and wrong == [("stuck on a screen it doesn't know", "Account 1", "")]
+
+
 @pytest.mark.parametrize("shot, what", [("loading_waiting", "stuck on a screen it doesn't know"),
                                         ("choose_1", "picking the night doesn't work")])
 def test_a_screen_that_stays_is_a_problem(desk, shot, what):

@@ -318,14 +318,18 @@ class Runner(threading.Thread):
 
     # ---- what goes wrong
     def _check(self, b):
-        """A window can be in trouble for a while, so that counts when it begins. What you do yourself doesn't."""
+        """A window can be in trouble for a while, so that counts when it begins, and only once for each match: it can go
+        away for a moment and come back. What you do yourself doesn't count."""
         if not self.running or b.win.hwnd not in self.chosen:
             b.left = b.screen not in ("match", "end")
         elif b.screen == "match":
             b.left = False
         before, b.trouble = b.trouble, b.problem()
         if b.trouble and b.trouble != before and self.running and b.win.hwnd in self.chosen:
-            self.wrong(b.trouble, b)
+            match = b.match or b.last
+            if b.reported.get(b.trouble, "never") is not match:
+                b.reported[b.trouble] = match
+                self.wrong(b.trouble, b)
 
     def failed(self, what, ex, b=None):
         """A mistake in the app itself. It may come back many times a second, so it is only said once a minute."""
