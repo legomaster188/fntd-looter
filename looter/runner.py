@@ -16,6 +16,8 @@ from .picker import name_of
 
 BEGIN_S = 5.0                          # so long after Start it doesn't rest on a slow computer
 MISTAKES, ANEW_S = 20, 300.0           # after so many mistakes without a step that worked it forgets the match, but not again so soon
+STUMBLES, SAME_S = ("look", "plan", "step"), 30.0      # in these it can be over what it has noted about a match. And mistakes that
+#                                        are further apart than this are not one that comes again and again
 ROUND_S = 4.0                          # later its looks begin so far apart at most, or as long as they take. Play Again is only
                                        # there for ten seconds
 OVER_S = 15.0                          # so long an end screen goes before everything else. One that is still there then can wait
@@ -66,7 +68,8 @@ class Runner(threading.Thread):
                     b.hurry = lambda b=b: self._others_need(b)
                     b.others = lambda b=b: [o for o in list(self.bots.values()) if o is not b]
                     b.copied = {}                      # what its own settings began with
-                    b.mistakes, b.anew_at = 0, -ANEW_S           # in a row, and when it last forgot a match because of them
+                    b.mistakes, b.mistake_at, b.anew_at = 0, 0.0, -ANEW_S        # in a row, when the last one was, and when it last
+                    #                                    forgot a match because of them
                     if len(wins) == 1 or self.cfg.get("all_windows"):
                         self.chosen.add(hwnd)
             for hwnd, b in self.bots.items():
@@ -326,7 +329,7 @@ class Runner(threading.Thread):
 
     def failed(self, what, ex, b=None):
         """A mistake in the app itself. It may come back many times a second, so it is only said once a minute."""
-        if b is not None:
+        if b is not None and what in STUMBLES:
             self._begin_anew(b)
         now, line = time.monotonic(), (b.name if b else "", f"{what} failed: {type(ex).__name__}: {ex}")
         first = now - self.failures.get(line, -60) >= 60
@@ -341,10 +344,15 @@ class Runner(threading.Thread):
 
     def _begin_anew(self, b):
         """Something it has noted about a match can be what it stumbles over at every look. It would do nothing until that one is over,
-        and a run of Endless can take hours. Without its notes it goes on like after a Start in the middle of a match."""
-        b.mistakes += 1
-        if b.mistakes >= MISTAKES and b.match is not None and time.monotonic() - b.anew_at >= ANEW_S:
-            b.last, b.match, b.mistakes, b.anew_at = b.match, None, 0, time.monotonic()
+        and a run of Endless can take hours. Without its notes it goes on like after a Start in the middle of a match. That has its
+        price: it doesn't know its units any more, and at the end of Endless it can't sell them all. So only an account that plays
+        does this, and only for mistakes that come one right after the other."""
+        now = time.monotonic()
+        if not (self.running and b.win.hwnd in self.chosen):
+            return
+        b.mistakes, b.mistake_at = (b.mistakes if now - b.mistake_at <= SAME_S else 0) + 1, now
+        if b.mistakes >= MISTAKES and b.match is not None and now - b.anew_at >= ANEW_S:
+            b.last, b.match, b.mistakes, b.anew_at, b.forgot = b.match, None, 0, now, True
             self.log(b.name, "it makes the same mistake again and again in this match, so it begins anew with it")
 
     # ---- the night you pick

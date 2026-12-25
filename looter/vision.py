@@ -699,7 +699,8 @@ def _error(box, x, y):
         return "question", None, None
     white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
     for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
-        if (120 < wide < 240 or 330 < wide < 390) and 28 < high < 46:
+        only = 330 < wide < 390 and by > len(box) / 2    # an OK is the last thing in its box: nothing above the text is one
+        if (120 < wide < 240 or only) and 28 < high < 46:
             return "error", Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
     return "error", None, number
 

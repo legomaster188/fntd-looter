@@ -364,6 +364,7 @@ class Side:
 class Match:
     started: float
     sig: object = None
+    partly: bool = False       # it has forgotten what it knew of this one, so there can be more of its units than it knows
     shape: tuple = None        # how high and wide the picture is
     left: list = field(default_factory=list)               # when somebody got to the end of the path and was gone then
     night: object = None       # what it plays, if that was chosen in the app
@@ -435,7 +436,8 @@ class Match:
     deaf: int = 0              # and so many units of its own didn't sell
     button: bool = False       # a click on Sell has sold a unit that X didn't, so that comes first for the next ones
     told: int = None           # how many were sold when it last said so
-    said_at: float = None      # when it last said how far it has got,
+    said_at: float = None      # when it last said how far it has got, after how many seconds it says so again,
+    say_s: float = STILL_SELLS_S
     saw: str = "nothing yet"   # and what came of the last click
     doubted: set = field(default_factory=set)              # what stood on cards of others that it has tried to sell all the same
     sales: Counter = field(default_factory=Counter)        # how often another card opened at a place where it had just sold one
@@ -471,6 +473,7 @@ class Bot:
         self.limits = {}                           # how many units of a slot, at that price, the game has let it place
         self.known = {}                            # and for the same night and loadout: [that number, how many matches in a row the game
         #                                            itself has said so, and how many have gone by it since]
+        self.forgot = False                        # it has dropped what it knew of a match that still goes on: the next one is that one
         self.cut_short = False                     # the last step didn't get to its end
         self.screen, self.since, self.frame, self.hits = "none", time.monotonic(), None, {}
         self.match = self.last = None              # the match being played, and the one before
@@ -1075,7 +1078,8 @@ class Bot:
 
     def _start(self, img):
         last = self.match or self.last
-        self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img), night=self.wanted()), True
+        self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img), night=self.wanted(), partly=self.forgot), True
+        self.forgot = False
         if last is not None:
             used = {u.side for u in last.units}
             self.match.known = [last.facing + s * camera.SIDE for s, side in last.sides.items()
@@ -1682,8 +1686,8 @@ class Bot:
         m, began, quick = self.match, time.monotonic(), []
         h, w = self.frame.shape[:2]
         m.said_at = began if m.said_at is None else m.said_at
-        if began - m.said_at >= STILL_SELLS_S:
-            m.said_at = began
+        if began - m.said_at >= m.say_s:                 # twice as long every time: an hour of these would leave no room in a report
+            m.said_at, m.say_s = began, 2 * m.say_s
             self.log(self.name, f"still selling: {m.sold} sold, {len(m.units)} of those it has placed are left, {len(m.to_sell)} places to "
                                 f"click. The last click: {m.saw}")
         while m.to_sell and time.monotonic() - began < HURRY_S:
@@ -2407,7 +2411,10 @@ class Bot:
         return slot.key, m.endless, m.total, self.plays, str(m.night), together, tuple(sorted((s.key, s.price) for s in m.slots.values()))
 
     def _know_limit(self, slot):
-        """The game has just said that there can't be more of them."""
+        """The game has just said that there can't be more of them. Not in a match of which it has forgotten units: then it would count
+        too few."""
+        if self.match.partly:
+            return
         many, known = sum(u.slot == slot.key for u in self.match.units), self.known.get(self._same_game(slot))
         self.known[self._same_game(slot)] = [many, known[1] + 1 if known and known[0] == many else 1, 0]
 

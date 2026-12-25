@@ -1528,6 +1528,19 @@ def test_forgets_a_limit_when_the_game_is_another(change):
     few = match(2)
     b._at_known_limit(few)
     assert not few.capped
+
+
+def test_learns_no_limit_in_a_match_of_which_it_has_forgotten_units():
+    """After it has begun anew with a match, it counts too few of its units there."""
+    b = B.Bot(Win(1), {**config.DEFAULTS}, lambda *a: None)
+    for partly in (True, True, False):
+        b.plays = 1, 1
+        m = b.match = B.Match(0.0, partly=partly)
+        m.wave, m.total = 3, 15
+        slot = m.slots["1"] = B.Slot("1", price=600)
+        m.units = [B.Unit(.1, .5, "1")]
+        b._know_limit(slot)
+    assert [known[:2] for known in b.known.values()] == [[1, 1]]
     if change == "one more fits":
         match(4)                                         # one more could be placed after all
         b._know_limit(b.match.slots["1"])
@@ -2979,6 +2992,17 @@ def _only_ok(number, behind="match_teleport_hud"):
     return shapes.error(_shot(behind), number, words="(Error Code: #)", base=267)
 
 
+def test_an_ok_is_only_at_the_bottom_of_its_box():
+    """There is no button above the text of an error. Something white and as wide up there is not one to click."""
+    img = _only_ok(769).copy()
+    kind, ok, number = B.roblox_box(img)
+    assert (kind, number) == ("error", 769) and B.is_ok(ok)
+    bar = img[ok.y:ok.y + ok.h, ok.x:ok.x + ok.w].copy()
+    img[ok.y - 2:ok.y + ok.h + 2, ok.x - 2:ok.x + ok.w + 2] = (61, 59, 58)
+    img[ok.y - 140:ok.y - 140 + ok.h, ok.x:ok.x + ok.w] = bar
+    assert B.roblox_box(img) == ("error", None, 769)
+
+
 PRESSED = "so it pressed OK and looks whether the game is still there"
 NO_BAN = "Roblox couldn't move this account to its next server (error 769). That's no ban, just join again"
 
@@ -3206,6 +3230,28 @@ def test_goes_on_when_it_stumbles_over_its_notes(desk, monkeypatch):
     monkeypatch.setattr(B.Bot, "_next_in_match", stumbles)
     _go_on(desk, runner, 60)
     assert len(game.units) > 5 and sum("begins anew" in text for _, text in runner.said) == 1
+
+
+def test_only_begins_anew_for_a_mistake_that_comes_again_and_again(desk):
+    """That has its price: it doesn't know its units any more. So not for a mistake now and then, for one while it is stopped, or for
+    one that has nothing to do with the match."""
+    _, runner = _rich(desk, windows=1, CAP=9)
+    _go_on(desk, runner, 5)
+    b, oops = runner.bots[1], ValueError("oops")
+    match = b.match
+    for _ in range(3 * R.MISTAKES):
+        runner.failed("name", oops, b)
+    for _ in range(3 * R.MISTAKES):
+        desk.clock.sleep(R.SAME_S + 1)
+        runner.failed("look", oops, b)
+    runner.toggle()
+    for _ in range(3 * R.MISTAKES):
+        runner.failed("look", oops, b)
+    assert match is not None and b.match is match and not [text for _, text in runner.said if "begins anew" in text]
+    runner.toggle()
+    for _ in range(R.MISTAKES):
+        runner.failed("look", oops, b)
+    assert b.match is None and b.forgot and sum("begins anew" in text for _, text in runner.said) == 1
 
 
 def test_does_not_begin_anew_all_the_time(desk, monkeypatch):
