@@ -214,6 +214,8 @@ class Runner(threading.Thread):
             for b in playing:
                 if b.match is not None and not b.trouble:
                     b.match.blind = None               # it doesn't look for the money until you are done
+                if layout.now.touch:
+                    b.touched_by_you(self.hands.user_at)
             for b in ends:
                 if b.last is not None:
                     b.last.held = self.hands.why

@@ -276,6 +276,8 @@ class Change:
         found = _on_a_phone(at, to, lens) if layout.now.touch else self._found(at, to, lens)
         self.angle = found and _angle(found[0])
         if self.angle is None:
+            if layout.now.touch:                       # a finger tilts the camera as well: no turn around you, but the floor is still there
+                self._on_the_floor(at, to)
             return
         fits = found[1].ravel() > 0
         self.at, self.moved = at[fits], (to - at)[fits]
@@ -290,6 +292,13 @@ class Change:
         if how is None or fits is None or fits.sum() < ENOUGH:
             return None
         return cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())[1], fits
+
+    def _on_the_floor(self, at, to):
+        """Keeps the things that have moved together as what lies on one plane does. That says where a place on the floor is now, however
+        the camera was moved, but not how far it has turned."""
+        how, fits = cv2.findHomography(at, to, cv2.RANSAC, 3.0)
+        if how is not None and fits is not None and fits.sum() >= ENOUGH:
+            self.at, self.moved = at[fits.ravel() > 0], (to - at)[fits.ravel() > 0]
 
     def _spread(self, places):
         """In how many parts of the picture there are some of these places."""
