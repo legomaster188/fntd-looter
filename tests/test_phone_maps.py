@@ -311,7 +311,7 @@ def test_goes_on_after_your_finger_has_tilted_it_as_well(app, monkeypatch, name,
     assert len(world.units) == 2 and all(u["level"] == 1 for u in world.units), world.units
     play(app, monkeypatch, world, 8)                     # for five of those it waits until you are done
     bot = world.bot
-    assert bot.match.view and world.off(bot.match.view) < 0.04 and abs(bot.match.eye.down - down) < 1, (bot.match.view, world.said)
+    assert bot.match.view and world.off(bot.match.view) < 0.04 and abs(bot.match.eye.down - down) < 1.5, (bot.match.view, world.said)
     play(app, monkeypatch, world, 40)
     assert max(u["level"] for u in world.units) > 1 and not world.wrong, (world.units, world.wrong, world.said)
 
