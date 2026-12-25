@@ -250,6 +250,11 @@ def test_money_in_front_of_all_kinds_of_green_things(size):
     assert sum(right == got for right, got in read) >= 0.8 * len(read)
 
 
+def test_the_bar_of_an_enemy_beside_the_money_is_no_minus():
+    """It is green as well, and where it goes on behind the money only its left end can be seen, right in front of the $."""
+    assert reader.read(cv2.imread(str(ROOT / "tests" / "frames" / "match_6b09e8.png"))) == 156975
+
+
 def test_money_none_on_black():
     assert reader.read(np.zeros((720, 1280, 3), np.uint8)) is None
 
@@ -578,6 +583,36 @@ def test_reads_it_in_a_window_of_any_shape(size, name, real):
     """Two of them side by side are nearly square, and there are very wide screens. The bar is as wide and high as the window makes it."""
     img = cv2.imread(str(ROOT / "tests" / "frames" / f"{name}.png"))
     assert vision.health(cv2.resize(img, size, interpolation=cv2.INTER_AREA)) == pytest.approx(real, abs=0.02)
+
+
+def _with_an_empty_bar(name):
+    """That frame with nothing left of the green in the bar, only the black and the number."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / f"{name}.png"))
+    h, w = img.shape[:2]
+    bar = img[int(0.145 * h):int(0.215 * h), int(0.31 * w):int(0.69 * w)]
+    b, g, r = (bar[:, :, i].astype(int) for i in range(3))
+    bar[(g > 40) & (g - np.maximum(b, r) > 25)] = 0
+    return img
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (960, 1009), (683, 697), (800, 918), (2560, 1080), (3440, 1369)], ids="{0[0]}x{0[1]}".format)
+@pytest.mark.parametrize("name", ["match_17609d4", "match_1c90a22", "match_4740aac"])
+def test_an_empty_bar_is_a_base_with_nothing_left(size, name):
+    """Not one that can't be seen: else a base that goes from full to nothing has never lost any health."""
+    assert vision.health(cv2.resize(_with_an_empty_bar(name), size, interpolation=cv2.INTER_AREA)) == 0.0
+
+
+def test_other_black_things_are_no_empty_bar():
+    img = _with_an_empty_bar("match_17609d4")
+    h, w = img.shape[:2]
+    for box in (0, h, 0, w), (0, h // 3, 0, w), (int(0.14 * h), int(0.21 * h), 0, w):          # a black screen, or black bands with a text
+        black = img.copy()
+        number = black[int(0.15 * h):int(0.2 * h), int(0.45 * w):int(0.55 * w)].copy()
+        black[box[0]:box[1], box[2]:box[3]] = 0
+        black[int(0.15 * h):int(0.2 * h), int(0.45 * w):int(0.55 * w)] = number
+        assert vision.health(black) is None, box
+    img[int(0.15 * h):int(0.2 * h), int(0.42 * w):int(0.58 * w)] = 0                           # the bar has a number on it
+    assert vision.health(img) is None
 
 
 def test_something_else_that_is_green_is_not_the_base():
