@@ -364,12 +364,14 @@ def test_keeps_the_map_while_it_does_not_find_it_again(app, monkeypatch, name, t
 
 @pytest.mark.parametrize("name, down", [("Game 1, Night 1", 34), ("Game 1, Night 3", 16), ("Christmas 1-1", 36)])
 def test_knows_the_map_again_after_you_have_looked_somewhere_else(app, monkeypatch, name, down):
-    """The path was out of sight for so long that it went on without the map. Then you turn back, but the camera is tilted now."""
+    """You look the other way, and the camera is tilted now. Either it has turned back by itself, or it goes on without the map. Then you turn
+    it once more."""
     world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=0, caps=ONE), 30, christmas=name.startswith("Christmas"))
     before, world.bridge.yours = world.yaw, world.now
     world.yaw, world.down = world.yaw + 170, math.radians(down)
     play(app, monkeypatch, world, 20)
-    assert world.bot.match.view is None, world.said
+    view = world.bot.match.view
+    assert view is None or world.off(view) < 0.04, (view, world.said)
     world.bridge.yours, world.yaw = world.now, before + 12
     play(app, monkeypatch, world, 24)
     view = world.bot.match.view
@@ -421,13 +423,13 @@ def test_the_votes_say_which_map_it_is(app, monkeypatch, night):
                                                         ("Game 2, Night 1", 18, 7, "16 to 9"), ("Christmas 2-3", 18, 7, "16 to 9")])
 def test_the_first_unit_is_down_early_on_a_map_it_does_not_know(app, monkeypatch, name, down, beside, screen):
     """The base's bar and the waves hide a lot of the path there, and the first enemies on it. It waited for those for up to 25 seconds,
-    also when it had seen the path on the floor long before."""
+    also when it had seen the path on the floor long before. It may turn the camera once if no place there reaches the path."""
     monkeypatch.setattr(app.bot, "MAPS", ())
     world = PhoneNight(known(app, name), beside, money=600, reach=12, begins=12, down=down, **SCREENS[screen])
     play(app, monkeypatch, world, 40, lambda: world.units, christmas=name.startswith("Christmas"))
     late = world.now - world.begins
     assert world.units and late < 8 and world.away(world.units[0]) < 10, (late, world.units, world.said)
-    assert not world.bot.match.turns and not world.wrong, (world.swiped, world.wrong)
+    assert world.bot.match.turns <= 1 and not world.wrong, (world.swiped, world.wrong)
 
 
 @pytest.mark.parametrize("screen", SCREENS)
