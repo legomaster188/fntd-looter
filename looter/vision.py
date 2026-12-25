@@ -131,16 +131,30 @@ class MoneyReader:
                     best = ln[i:]
         return mask, best, (x0, y0)
 
+    below = False               # whether the last picture showed less than nothing: then there is a minus in front of the $
+
     def read(self, img):
         """The money on screen, or None when it can't be read. Every letter of the font is equally wide, so a digit that
-        got lost leaves a hole. That is None as well: a part of the number must not pass for all of it."""
+        got lost leaves a hole. That is None as well: a part of the number must not pass for all of it. And so is money below zero."""
+        self.below = False
         for behind in (False, True):                 # with something green behind it: a fir tree, or a wall of light
             for exact in (True, False):              # a screen with other colours can make it another green
                 mask, line, (x0, _) = self.find_line(img, exact=exact, behind=behind)
                 number = self.number(mask, line, middle=img.shape[1] / 2 - x0 if behind else None) if line else None
                 if number is not None:
-                    return number
+                    self.below = self._minus(img[:mask.shape[0]], line[0], x0)
+                    return None if self.below else number
         return None
+
+    @staticmethod
+    def _minus(img, dollar, x0):
+        """Whether there is a minus right in front of the $. The bar over an enemy is green as well, but its end is longer or shorter, or
+        higher up."""
+        x, y, w, h = dollar
+        left = max(0, x0 + x - round(1.2 * w))
+        n, _, stats, _ = cv2.connectedComponentsWithStats(green_text(img[y:y + h, left:x0 + x]), connectivity=8)
+        return any(0.45 * w < wide < 0.75 * w and 0.1 * h < high < 0.35 * h and 0.4 * h < top + high / 2 < 0.7 * h
+                   and x0 + x - left - at - wide < 0.35 * w and at > 0 for at, top, wide, high, _ in stats[1:].tolist())
 
     def number(self, mask, line, comma=True, middle=None):
         """The number on a line that starts with $, with a comma in front of every three digits or without any. middle: where

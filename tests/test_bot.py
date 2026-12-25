@@ -2050,6 +2050,17 @@ def test_thinking_takes_less_time_than_looking(thinks, units):
     assert (time.process_time() - began) / 8 < 0.03
 
 
+def test_money_below_zero_is_no_money_it_cannot_read(thinks, monkeypatch):
+    """Turning the camera to get something else behind it would be in vain."""
+    m, thinks.counter = thinks.match, (3, 15)
+    monkeypatch.setattr(thinks.money, "read", lambda img: None)
+    thinks.money.below = False
+    thinks._next_in_match(100.0)
+    assert m.blind == 100.0
+    thinks.money.below = True
+    assert thinks._next_in_match(110.0) is None and m.blind is None and thinks._went(m).endswith("$0 left")
+
+
 def test_marked_spots_come_in_the_order_you_marked_them(thinks):
     marks, slot = [(.3, .7), (.3, .6), (.3, .5), (.62, .45)], thinks.match.slots["1"]
     assert thinks._spots(marks, slot)[0][:4] == marks

@@ -293,6 +293,28 @@ def test_money_in_front_of_all_kinds_of_green_things(size):
     assert sum(right == got for right, got in read) >= 0.8 * len(read)
 
 
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (960, 540), (800, 600)], ids=str)
+@pytest.mark.parametrize("path", MONEY, ids=lambda p: p.stem)
+def test_money_below_zero_is_not_the_same_money_above_it(path, size):
+    """A real one was -$2,028, with a minus of 7 x 2 pixels in front of a $ that was 12 x 11."""
+    img = np.zeros((720, 1280, 3), np.uint8)
+    img[140:190, 510:770] = cv2.imread(str(path))
+    _, line, (x0, _) = reader.find_line(img)
+    x, y, w, h = line[0]
+    x += x0
+    wide, high = round(0.58 * w), round(0.18 * h)
+    at = x - round(0.17 * w) - wide, y + round(0.45 * h)
+    text = img[y + 1:y + h - 1, x:x + w].reshape(-1, 3)
+    cv2.rectangle(img, (at[0] - 2, at[1] - 2), (at[0] + wide + 1, at[1] + high + 1), (0, 0, 0), -1)
+    img[at[1]:at[1] + high, at[0]:at[0] + wide] = text[text[:, 1].argmax()]
+    img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    own = vision.MoneyReader()
+    assert own.read(img) is None
+    if size[0] >= 1280:
+        assert own.below
+    assert own.read(np.zeros((720, 1280, 3), np.uint8)) is None and not own.below
+
+
 def test_the_bar_of_an_enemy_beside_the_money_is_no_minus():
     """It is green as well, and where it goes on behind the money only its left end can be seen, right in front of the $."""
     assert reader.read(cv2.imread(str(ROOT / "tests" / "frames" / "match_6b09e8.png"))) == 156975

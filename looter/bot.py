@@ -1112,6 +1112,9 @@ class Bot:
             m.money, after = money, now - m.started
             if not m.cash or after - m.cash[-1][0] >= CASH_S:
                 m.cash.append((after, money))
+        if money is None and self.money.below:         # nothing can be bought, and nothing is in front of it
+            m.blind, m.money = None, 0
+            return None
         if money is None:
             may = m.blind and self.counter and not m.stuck and abs(m.aside) < ASIDES * ASIDE
             return self._aside if may and now >= max(m.blind + ASIDE_S, m.aside_at) else None
