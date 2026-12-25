@@ -394,8 +394,8 @@ def test_a_picture_is_used_until_the_next_touch(app, holds):
 
 
 # ---- nothing blind
-def bot_with(app, holds, *names, **cfg):
-    hands, bridge = holds(names[0] if isinstance(names[0], phone.PhoneMap) else phone.Shown(*names))
+def bot_with(app, holds, *names, ready=True, **cfg):
+    hands, bridge = holds(names[0] if isinstance(names[0], phone.PhoneMap) else phone.Shown(*names), ready)
     said = []
     bot = app.bot.Bot(app.android.GAME, {**app.config.DEFAULTS, **cfg}, lambda who, text: said.append(text))
     return bot, hands, bridge, said
@@ -453,6 +453,19 @@ def test_nothing_while_the_game_is_away(app, holds):
 def test_presses_the_yes_it_sees(app, holds):
     bot, hands, bridge, said = bot_with(app, holds, "end_lost")
     looks(bot, hands, bridge, 1)
+    assert near(taps(bridge)[:1], (672, 614)), (bridge.done, said)
+
+
+@pytest.mark.parametrize("cut_short", [False, True])
+@pytest.mark.parametrize("piece, light", [("card_800", 0.3), ("card_800", 1), ("confirm", 1)])
+def test_what_shows_behind_the_end_screen_does_not_matter(app, holds, piece, light, cut_short):
+    """The card of a unit that was open when the base fell, or the button for one in hand. Nothing there reacts any more, and Play Again is gone after
+    ten seconds."""
+    img, (x0, y0, x1, y1) = phone.shot("end_lost"), phone.PIECES[piece][1]
+    img[y0:y1, x0:x1] = phone._piece(piece, 1) * light
+    bot, hands, bridge, said = bot_with(app, holds, img, ready=False)
+    bot.cut_short = cut_short
+    looks(bot, hands, bridge, 2)
     assert near(taps(bridge)[:1], (672, 614)), (bridge.done, said)
 
 

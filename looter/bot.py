@@ -1555,6 +1555,7 @@ class Bot:
     def act(self, hands, now):
         """Does the step wants_hands() came up with."""
         self.fresh = False
+        hands.over = over = layout.now.touch and self.screen == "end"
         if not hands.focus(self.win.hwnd):
             self.say_once("front", "couldn't bring the window to the front, so it keeps trying")
             self.next_at = now + 3
@@ -1562,7 +1563,7 @@ class Bot:
             return
         self.said.discard("front")
         self.touched = now
-        if self.cut_short:
+        if self.cut_short and not over:
             hands.key("Q")                             # a unit may still be in hand, or a card open
         self.cut_short = True
         self.todo(hands, now)
