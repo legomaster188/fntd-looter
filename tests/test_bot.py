@@ -1242,7 +1242,7 @@ def test_never_clicks_beside_the_map_to_open_a_unit(sim, size, x, y, placed):
     stud, at = bot._stud(unit) * w, (w / 2 if placed == "in the middle" else x * w)
     body = np.argwhere(np.ones((round(6 * stud), round(2 * stud)))) + (y * h - 6 * stud, at - stud)
     unit.aims = B._aims(body, at, y * h, w, h, stud)
-    x0, y0, x1, y1 = B.PLAY_AREA
+    x0, y0, x1, y1 = B.layout.now.play
     for way in unit.ways:
         for i in range(len(B.AIMS)):
             right, down = unit.aimed(i, way, stud / w)

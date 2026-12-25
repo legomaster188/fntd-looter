@@ -19,6 +19,7 @@ FRONT = [at(-45, 45), at(-15, 20), at(40, 24)]
 CARPET, LAMP = [(30, 62), (-13, 37), (-36, 64)], (17, 12)                # Game 1, Night 1, as far as one can see it from the start
 FLOOR, DARK_RED = (30, 21, 17), (14, 10, 30)
 ONE = {**dict.fromkeys(PhoneMap.PRICES, 1), "1": 0, "4": 0}                 # so many of each unit can stand there
+THREE = {**ONE, "2": 2, "5": 0}                                            # without the one that only makes others stronger: it would wait
 FINGERS = pytest.mark.parametrize("turn, tilt", [(25, 2), (-30, 6), (0, 8)], ids=["turned, hardly tilted", "turned and tilted", "only tilted"])
 
 
@@ -102,7 +103,7 @@ def test_a_tap_keeps_the_view_while_units_and_enemies_hide_the_path(app, monkeyp
 @pytest.mark.parametrize("turn, tilt", [(25, 0), (25, 3), (-30, 6), (0, 8)], ids=["turned", "turned, hardly tilted", "turned and tilted", "only tilted"])
 def test_finds_its_units_again_after_your_finger_has_moved_the_camera(app, monkeypatch, turn, tilt):
     """It turns back as far as it can measure that, and the floor tells where the units are then."""
-    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=40, caps=ONE), 45)
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=40, caps=THREE), 45)
     there, world.income = list(world.units), 70
     finger(world, turn, tilt)
     play(app, monkeypatch, world, 70)
@@ -111,7 +112,7 @@ def test_finds_its_units_again_after_your_finger_has_moved_the_camera(app, monke
 
 
 def test_a_touch_that_moves_nothing_changes_nothing(app, monkeypatch):
-    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=40, caps=ONE), 45)
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=40, caps=THREE), 45)
     there, world.income = list(world.units), 70
     finger(world, 0, 0)
     play(app, monkeypatch, world, 70)
@@ -120,7 +121,7 @@ def test_a_touch_that_moves_nothing_changes_nothing(app, monkeypatch):
 
 def test_leaves_its_units_alone_when_it_cannot_tell_where_the_camera_looks(app, monkeypatch):
     """Rather than tapping where they were. It says so once, and goes on with new units."""
-    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=40, caps={**ONE, "3": 2}), 45)
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=40, caps={**THREE, "3": 3}), 45)
     there, world.income, taps = list(world.units), 70, len(world.bridge.done)
     monkeypatch.setattr(app.camera, "Change", lambda *a: SimpleNamespace(angle=None, share=0.0, floor=None, at=(), place=lambda x, y: (x, y)))
     finger(world, 100, 0)
