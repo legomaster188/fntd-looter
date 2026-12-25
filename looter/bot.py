@@ -70,6 +70,9 @@ BEST, POOR = 0.9, 2                     # some places that are worth so much hav
 SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
 #                                         them may be next to it as well
 OFF_MAP, SEEN_ON_MAP = 7.0, 8           # it was the wrong map if most enemies walk so many studs beside the path, at so many pieces
+TALLER, TOO_FLAT = 1.0, 8.0             # where somebody walks is only known by the height of the bar over their head, and that may be so many studs
+#                                         more or less than thought. Pieces so many times as far away as the camera is high don't count:
+#                                         there each stud of that is as many on the floor, and those who jump seem to be even further away
 LOSSES = 2                              # so often the base loses health before it looks at the other sides: the very first
 #                                         enemy may just have been past the first unit already
 WATCH_S, WATCH, ENOUGH_S = 3.0, 6, 8.0  # so long, and for so many looks, it looks for enemies there, but on a slow computer no longer
@@ -879,9 +882,13 @@ class Bot:
         if m.proven or not m.view or m.map is endless or len(m.side.trail) < SEEN_ON_MAP:
             return
         right, ahead = np.array(list(m.side.trail)).T * CELL
-        x, z = m.view.x + ahead * math.sin(m.view.turn) + right * math.cos(m.view.turn), m.view.z - ahead * math.cos(m.view.turn) + right * math.sin(
-            m.view.turn)
-        m.proven = float(np.median([m.map.away(*p) for p in zip(x, z)])) < OFF_MAP
+        fine = np.hypot(right, ahead) <= TOO_FLAT * m.view.high
+        if fine.sum() < SEEN_ON_MAP:
+            return
+        right, ahead = right[fine], ahead[fine]
+        x, z = ahead * math.sin(m.view.turn) + right * math.cos(m.view.turn), right * math.sin(m.view.turn) - ahead * math.cos(m.view.turn)
+        nearer = 1 + np.linspace(-TALLER, TALLER, 9) / m.view.high                  # or further away, on the line from the camera to there
+        m.proven = float(np.median([min(m.map.away(m.view.x + k * a, m.view.z + k * b) for k in nearer) for a, b in zip(x, z)])) < OFF_MAP
         if not m.proven:
             self._not_this_map("the enemies walk somewhere else, so it goes by that")
 
