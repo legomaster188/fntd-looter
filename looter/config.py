@@ -53,11 +53,40 @@ def night_of(cfg):
     return dict(FIRST) if night is None and not cfg.get("vote_steps") else night or None
 
 
+def _read():
+    """What is in the file. A virus scanner can hold it for a moment, and with the settings it began with it would soon save those
+    over yours."""
+    for _ in range(30):
+        try:
+            return FILE.read_text(encoding="utf-8-sig")  # an editor may have put a mark in front of it
+        except PermissionError:
+            time.sleep(0.1)
+    return FILE.read_text(encoding="utf-8-sig")
+
+
+def _usable(kept, account=False):
+    """Those of the settings that can be what they are for. One that was damaged must not cost all of the others."""
+    good = {}
+    for name, value in kept.items():
+        usual = DEFAULTS.get(name)
+        fine = usual is None or isinstance(value, type(usual)) and not (isinstance(value, bool) and type(usual) is int)
+        if name == "night" and value:
+            fine = isinstance(value, dict) and value.keys() >= FIRST.keys()
+        if name in ("slots", "endless_slots"):
+            fine = fine and all(isinstance(key, str) for key in value)
+        if fine:
+            good[name] = value
+    if not account:
+        everybody = good.get("accounts", {}).items()
+        good["accounts"] = {who: _usable(own, True) for who, own in everybody if isinstance(own, dict)}
+    return good
+
+
 def load():
     cfg = copy.deepcopy(DEFAULTS)
     if FILE.exists():
         try:
-            kept = json.loads(FILE.read_text(encoding="utf-8"))
+            kept = _usable(json.loads(_read()))
             for one in (kept, *kept.get("accounts", {}).values()):
                 if "slots" in one:                       # before 2.0.4 there was one choice for nights and Endless
                     one.setdefault("endless_slots", one["slots"][:])

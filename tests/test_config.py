@@ -83,6 +83,48 @@ def test_a_broken_file_does_not_stop_it(monkeypatch, tmp_path):
         assert config.load() == config.DEFAULTS
 
 
+@pytest.mark.parametrize("name, value", [("slots", 7), ("slots", None), ("slots", [1, 2]), ("vote_steps", None), ("endless_end", "150"),
+                                         ("endless_end", None), ("night", {"game": 1}), ("night", "Easy"), ("maps", {}), ("speed", None)])
+def test_one_damaged_setting_costs_no_other(monkeypatch, tmp_path, name, value):
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    fine = {"upgrade": False, "copy": "ab12"}
+    config.FILE.write_text(json.dumps({**fine, name: value, "accounts": {"Kiki_77": {"plays": True, "own": True, name: value}, "Momo88": 5}}))
+    cfg = config.load()
+    assert cfg == {**config.DEFAULTS, **fine, "accounts": {"Kiki_77": {"plays": True, "own": True}}}
+
+
+def test_every_setting_there_can_be_is_kept(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    for night in None, False, config.FIRST:
+        own = {"plays": False, "own": True, "slots": ["1"], "endless_slots": [], "steps_before": [], "endless_steps": [], "night": night,
+               "picked": {"vote_steps": [[0.1, 0.2, 1.5]], "steps_before": []}}
+        cfg = {**config.DEFAULTS, "endless_end": 0, "reports": True, "night": night, "accounts": {"Kiki_77": own}, "from later": 1}
+        config.save(cfg)
+        assert config.load() == cfg
+
+
+def test_settings_with_a_mark_in_front(monkeypatch, tmp_path):
+    """Windows' own editor and PowerShell can put one there. All of them were gone then."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    config.FILE.write_text(json.dumps({"slots": ["2"], "endless_slots": ["3"]}), encoding="utf-8-sig")
+    assert config.load()["slots"] == ["2"] and config.load()["endless_slots"] == ["3"]
+
+
+def test_waits_for_a_file_that_somebody_holds(monkeypatch, tmp_path):
+    """It opened with the settings of somebody new, and saved them over yours."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    config.save({**config.DEFAULTS, "slots": ["2"]})
+    tries, real = [], type(config.FILE).read_text
+
+    def held(self, *how, **more):
+        tries.append(1)
+        if len(tries) < 4:
+            raise PermissionError(13, "The process cannot access the file")
+        return real(self, *how, **more)
+    monkeypatch.setattr(type(config.FILE), "read_text", held)
+    assert config.load()["slots"] == ["2"]
+
+
 def test_a_full_disk_costs_no_settings(monkeypatch, tmp_path):
     """There a file can still be made, or emptied, but nothing fits into it."""
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
