@@ -26,6 +26,9 @@ TEXT, DIM, WHITE = (238, 237, 236), (166, 161, 155), (255, 255, 255)
 PARTS, SHIFT = 16, 4                    # a mark is drawn to a 16th of a pixel, so that a small one isn't a little off
 SIGN = 20                               # how wide the place of a mark is in the list of what they mean
 FACES = {}                              # the fonts it has asked for
+SMALL, FINE, MORE = 3.0, 4, 8           # OpenCV gives a disc of less than about that many pixels four corners. Those are put
+STAMPS = {}                             # together here instead, to a quarter of a pixel, and kept. It also draws every disc
+#                                         half a pixel larger than it was asked to, so these are that much larger too
 OLD_S = 5.0                             # so long the places it has weighed stay, if it doesn't weigh any again
 CLICK_S = 10.0                          # and so long the last click does
 MOST = 120                              # so many of those places are drawn, the best ones: all of them hide the floor
@@ -302,6 +305,20 @@ def _along(line, img, gap):
     return np.round(np.stack([x[inside], y[inside]], axis=1) * PARTS).astype(int).tolist()
 
 
+def _once(rows, least):
+    """The dots of several ways as one row. Where a way runs together with one before it, its own dots would lie between the
+    others: those nearer than that to a dot of another way are left out."""
+    kept, cells = [], {}
+    for row in rows:
+        new = [(x, y) for x, y in row
+               if not any((x - a) ** 2 + (y - b) ** 2 < least ** 2
+                          for i in (-1, 0, 1) for j in (-1, 0, 1) for a, b in cells.get((x // least + i, y // least + j), ()))]
+        for x, y in new:                               # only now: the dots of one way are as far apart as they should be
+            cells.setdefault((x // least, y // least), []).append((x, y))
+        kept += new
+    return kept
+
+
 def _face(bold):
     """The font of the app, for OpenCV. None where it can't draw with one, as before its version 5: then the letters are thin lines."""
     if bold not in FACES:
@@ -348,11 +365,38 @@ def _wide(text, s, bold=False, size=12):
     return cv2.getTextSize(text, FONT, *_thin(size * s, bold))[0][0]
 
 
+def _stamp(inner, outer, colour, right, down):
+    """A small dot as it lies on the pixels: how much of each one stays, and what comes on top. inner, outer: how large the dot
+    and its dark edge are, in parts of a pixel (no edge: 0). right, down: how far its middle is from the middle of a pixel."""
+    key = inner, outer, colour, right, down
+    if key not in STAMPS:
+        if len(STAMPS) > 2000:                         # each size of picture has its own
+            STAMPS.clear()
+        half, each = (max(inner, outer) + MORE) // PARTS + 2, 8
+        at = (np.arange((2 * half + 1) * each) + 0.5) / each - 0.5 - half      # 8 x 8 places in each pixel
+        far = np.hypot(at[None, :] - right / FINE, at[:, None] - down / FINE)
+        dot, edge = ((far * PARTS <= r + MORE if r else far < 0).reshape(2 * half + 1, each, 2 * half + 1, each).mean(axis=(1, 3))
+                     for r in (inner, outer))
+        paint = dot[..., None] * np.array(colour, float) + ((1 - dot) * edge)[..., None] * np.array(EDGE, float)
+        STAMPS[key] = half, ((1 - dot) * (1 - edge))[..., None].astype(np.float32), (paint + 0.5).astype(np.float32)
+    return STAMPS[key]
+
+
 def _disc(img, at, r, colour, s, rim=True):
     """A dot with a dark edge, so that it is seen on any ground. at: in parts of a pixel. r: where the marks are 1 large."""
-    if rim:
-        cv2.circle(img, at, round((r * s + max(1.0, 0.8 * s)) * PARTS), EDGE, -1, cv2.LINE_AA, SHIFT)
-    cv2.circle(img, at, round(r * s * PARTS), colour, -1, cv2.LINE_AA, SHIFT)
+    inner, outer = round(r * s * PARTS), round((r * s + max(1.0, 0.8 * s)) * PARTS) if rim else 0
+    if inner >= SMALL * PARTS:
+        if rim:
+            cv2.circle(img, at, outer, EDGE, -1, cv2.LINE_AA, SHIFT)
+        cv2.circle(img, at, inner, colour, -1, cv2.LINE_AA, SHIFT)
+        return
+    x, y = (round(part * FINE / PARTS) for part in at)
+    half, keep, paint = _stamp(inner, outer, colour, x % FINE, y % FINE)
+    x, y, (h, w) = x // FINE - half, y // FINE - half, img.shape[:2]
+    x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + 2 * half + 1, w), min(y + 2 * half + 1, h)
+    if x0 < x1 and y0 < y1:
+        there = img[y0:y1, x0:x1]
+        there[:] = there * keep[y0 - y:y1 - y, x0 - x:x1 - x] + paint[y0 - y:y1 - y, x0 - x:x1 - x]
 
 
 def _strokes(img, s, colour, thick, rings=(), lines=()):
@@ -396,7 +440,10 @@ def _unit(img, x, y, slot, level, s, r=7.4):
         size *= 1.5 * r * s / wide
         wide = _wide(slot, s, True, size)
     _write(img, slot, round(x - wide / 2), round(y + 0.36 * size * s), WHITE, s, True, size)
-    dots = min(int(level or 0), 6)
+    try:
+        dots = max(0, min(int(level or 0), 6))
+    except (TypeError, ValueError, OverflowError):     # it is only shown
+        dots = 0
     if dots:
         step, low = 3.8 * s * PARTS, at[1] + round((white + 3.8) * s * PARTS)
         row = [(round(at[0] + (i - (dots - 1) / 2) * step), low) for i in range(dots)]
@@ -445,9 +492,8 @@ def draw(snap, room=None):
     else:
         out = snap.img.copy()
     s = size_of(out)
-    for line in snap.lines:
-        for at in _along(line, out, 9 * s):
-            _disc(out, at, 2.3, PATH, s)
+    for at in _once([_along(line, out, 9 * s) for line in snap.lines], round(0.6 * 9 * s * PARTS)):
+        _disc(out, at, 2.3, PATH, s)
     for at in _at(snap.pieces, out, PARTS):
         _disc(out, at, 2.3, PATH, s)
     for at in _at(snap.spots[snap.good:MOST], out, PARTS):

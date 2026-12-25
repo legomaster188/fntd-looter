@@ -22,8 +22,8 @@ FOLLOWS, STAYS = "Press a name to stay with that account.", "Press the name agai
 def room_on(wide, high):
     """How large the picture is on a screen of that size, in its pixels: half as wide as the screen, as far as the screen is high
     enough for the rest of the window below it."""
-    w = min(px(ROOM[0]), max(px(LEAST), wide // 2), max(px(LEAST), (high - px(REST)) * 16 // 9))
-    return w, w * 9 // 16
+    w = min(px(ROOM[0]), max(px(LEAST), wide // 2), max(px(LEAST), (high - px(REST)) * 16 // 9)) // 16 * 16
+    return w, w * 9 // 16                                # so that a picture of the game that is 16 wide and 9 high fills it
 
 
 def pictures():

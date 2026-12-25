@@ -355,6 +355,73 @@ def test_the_path_is_dots_that_are_evenly_apart():
     assert 50 < cv2.connectedComponents(green)[0] - 1 < 64 and not green[:, :60].any() and not green[:, 580:].any()
 
 
+def test_ways_that_run_together_have_one_row_of_dots():
+    """Two ways of a map often share a stretch. There the dots of the second would lie between those of the first."""
+    first = np.array([(0.1, 0.5), (0.9, 0.5)])
+    second = np.array([(0.3, 0.92), (0.3, 0.5), (0.9, 0.5)])        # comes from below and goes on with the first
+
+    def dots(*lines):
+        out = S.draw(S.Snapshot(img=grey(), lines=lines), (640, 360))
+        green = (np.abs(out.astype(int) - S.PATH).max(axis=2) < 40).astype(np.uint8)
+        return out, cv2.connectedComponents(green)[0] - 1
+    (alone, a), (_, own), (both, n), (_, turned) = dots(first), dots(second[:2]), dots(first, second), dots(second, first)
+    assert own > 12 and abs(n - (a + own)) <= 2 and abs(turned - n) <= 2
+    assert np.array_equal(both[:, 220:], alone[:, 220:])              # past where they meet it is as with the first alone
+    assert not np.array_equal(both[:, :220], alone[:, :220])
+
+
+def much(out, colour):
+    """How much of each pixel has that colour, on a ground that has the colour of the marks' edges."""
+    return ((out[..., 2].astype(float) - S.EDGE[2]) / (colour[2] - S.EDGE[2])).clip(0, 1)
+
+
+def lot(out, colour):
+    """How many pixels of that colour there are: a pixel between the two colours counts as the part of it that is the colour."""
+    return much(out, colour).sum()
+
+
+@pytest.mark.parametrize("wide", [640, 800, 960, 1280, 1920])
+def test_dots_are_round_however_small(wide):
+    """OpenCV draws a disc of less than some pixels with four corners. A place for a unit is one, and each dot of a level. It
+    also draws every disc half a pixel larger than asked, and the small ones are as large as that would be."""
+    dark = np.full((wide * 9 // 16, wide, 3), S.EDGE, np.uint8)
+    s = S.size_of(dark)
+    for spots, good, colour, r in ((((0.5, 0.5),), 1, S.SPOT, 2.3), (((0.5, 0.5),), 0, S.POOR, 1.6)):
+        out = S.draw(S.Snapshot(img=dark, spots=spots, good=good))
+        assert lot(out, colour) == pytest.approx(np.pi * (r * s + 0.5) ** 2, rel=0.1), (colour, lot(out, colour))
+        y, x = dark.shape[0] // 2, wide // 2
+        near = much(out[y - 12:y + 13, x - 12:x + 13], colour)
+        for across, straight in ((np.trace(near), near[12].sum()), (np.trace(near[::-1]), near[:, 12].sum())):
+            assert 0.86 < across * 2 ** 0.5 / straight < 1.2          # with four corners it is 0.7: not as wide from corner to corner
+    levels = [lot(S.draw(S.Snapshot(img=dark, units=((0.5, 0.5, "1", level),))), S.WHITE) for level in (None, 1, 4)]
+    assert levels[1] - levels[0] == pytest.approx(np.pi * (1.3 * s + 0.5) ** 2, rel=0.12)
+    assert levels[2] - levels[0] == pytest.approx(4 * np.pi * (1.3 * s + 0.5) ** 2, rel=0.12)
+
+
+def test_a_small_dot_is_where_it_should_be_to_a_part_of_a_pixel():
+    """Else the dots of a path are in a row that isn't quite even."""
+    dark = np.full((360, 640, 3), S.EDGE, np.uint8)
+    for x, y in ((320.5, 180.0), (100.25, 50.75), (7.75, 300.5)):
+        got = much(S.draw(S.Snapshot(img=dark, spots=((x / 640, y / 360),), good=1)), S.SPOT)
+        rows, columns = np.indices(got.shape)
+        assert (columns * got).sum() / got.sum() == pytest.approx(x, abs=0.13)
+        assert (rows * got).sum() / got.sum() == pytest.approx(y, abs=0.13)
+
+
+def test_small_dots_at_the_edge_of_the_picture():
+    """Half of one is in the picture then, and the rest of it nowhere."""
+    edges = ((0.0, 0.0), (1.0, 1.0), (0.0, 0.5), (0.5, 1.0), (1.002, 0.3), (-0.002, 0.7), (0.4, -0.004))
+    out = S.draw(S.Snapshot(img=grey(640, 360), spots=edges, good=len(edges), pieces=np.array(edges)))
+    assert out.shape == (360, 640, 3) and (out[0, 0] != GREY).any() and (out[-1, -1] != GREY).any() and (out[180, 0] != GREY).any()
+    assert (out[40:320, 8:632] == GREY).all()
+
+
+@pytest.mark.parametrize("level", [-1, 0, float("nan"), float("inf"), -float("inf"), 10 ** 30, "3", "x", (), object()])
+def test_the_level_of_a_unit_can_be_anything(level):
+    out = S.draw(S.Snapshot(img=grey(), units=((0.5, 0.5, "1", level),)), (640, 480))
+    assert there(out, 0.5, 0.5, S.UNIT)
+
+
 def test_a_unit_shows_its_slot_and_a_dot_for_each_level():
     def one(slot, level):
         return S.draw(S.Snapshot(img=grey(), units=((0.5, 0.5, slot, level),)), (640, 480)).astype(int)
@@ -442,10 +509,14 @@ def test_round_corners_for_the_window():
 
 
 def test_drawing_is_quick():
-    """In the largest window there is. It happens twice a second, on slow computers as well. What else runs here doesn't count."""
-    snap = replace(FULL, img=grey(3440, 1440), spots=tuple((x / 40, y / 20) for x in range(40) for y in range(20)))
-    S.draw(snap, (640, 480))
-    began = time.process_time()
-    for _ in range(20):
-        S.draw(snap, (640, 480))
-    assert (time.process_time() - began) / 20 < 0.1
+    """In the largest window there is, and with all there can be on it. It happens twice a second, on slow computers as well. What
+    else runs here doesn't count."""
+    ways = tuple(np.stack([np.linspace(0.02, 0.98, 300), 0.3 + 0.1 * way + 0.05 * np.sin(np.linspace(0, 9, 300))], axis=1) for way in range(3))
+    snap = replace(FULL, img=grey(3440, 1440), spots=tuple((x / 40, y / 20) for x in range(40) for y in range(20)), good=60, lines=ways,
+                   units=tuple((0.1 + 0.08 * i, 0.8, str(i % 5 + 1), i % 7) for i in range(10)))
+    for room in ((640, 360), (1920, 1080)):
+        S.draw(snap, room)
+        began = time.process_time()
+        for _ in range(10):
+            S.draw(snap, room)
+        assert (time.process_time() - began) / 10 < 0.1, room
