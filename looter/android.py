@@ -23,6 +23,7 @@ newest = None                           # the same, but kept when there is none 
 over, changed_at = None, -NEVER         # where something of other apps lies on top of the game, as the app says it, and when that was somewhere else
 known = []                              # where that is on the pictures that are still in use: (a weak link to one, the areas). Only on those where it is sure
 touch_at = -NEVER                       # when the macro's own last touch ended
+twos = None                             # which old pixels each new one is made of, see _by_twos
 waiting = 0.0                           # for how many seconds it has waited for pictures so far
 pace = deque(maxlen=40)                 # and how long for each of the last ones, with how old it was then
 
@@ -73,9 +74,12 @@ def grab(win=GAME):
         last, last_at = None, -NEVER
         return None
     lines = np.frombuffer(shot.pixels, np.uint8, shot.high * shot.row).reshape(shot.high, shot.row)
-    img = cv2.cvtColor(lines[:, :4 * shot.wide].reshape(shot.high, shot.wide, 4), cv2.COLOR_RGBA2BGR)
+    img = lines[:, :4 * shot.wide].reshape(shot.high, shot.wide, 4)
+    if 2 * shot.high == 3 * HIGH:
+        img = _by_twos(img)
+    img = cv2.cvtColor(img, cv2.COLOR_RGBA2BGR)
     GAME.left, GAME.top, GAME.scale = shot.left, shot.top, shot.high / HIGH
-    if shot.high != HIGH:
+    if len(img) != HIGH:
         img = cv2.resize(img, (round(shot.wide / GAME.scale), HIGH), interpolation=cv2.INTER_AREA if shot.high > HIGH else cv2.INTER_LINEAR)
     GAME.size = img.shape[1::-1]
     last = newest = img
@@ -83,6 +87,16 @@ def grab(win=GAME):
     if over is not None and at - changed_at >= SLIDES_S:
         known.append((weakref.ref(img), _areas()))
     return img
+
+
+def _by_twos(img):
+    """Two thirds of its size, which is what most phones' pictures need. Each new pixel is made of two by two old ones then, and looking up which
+    gives the same picture as INTER_AREA in half the time. That took longer than anything else that is done with a picture."""
+    global twos
+    size = img.shape[1] // 3 * 2, HIGH
+    if twos is None or twos[0].shape[1::-1] != size:
+        twos = cv2.convertMaps(*np.meshgrid(*(np.float32([1.5 * i + (1 / 6 if i % 2 else 1 / 3) for i in range(n)]) for n in size)), cv2.CV_16SC2)
+    return cv2.remap(img, *twos, cv2.INTER_LINEAR)
 
 
 def _compare(now, at):

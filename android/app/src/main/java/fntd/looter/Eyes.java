@@ -96,7 +96,9 @@ final class Eyes {
         Rect game = new Rect(before.at);                        // beside another app it doesn't have the whole screen
         if (!before.there() || !game.intersect(0, 0, img.getWidth(), img.getHeight())) return "the game isn't on it";
         if (game.width() != img.getWidth() || game.height() != img.getHeight()) {
-            img = Bitmap.createBitmap(img, game.left, game.top, game.width(), game.height());
+            Bitmap whole = img;
+            img = Bitmap.createBitmap(whole, game.left, game.top, game.width(), game.height());
+            whole.recycle();
         }
         if (pixels.length < img.getByteCount()) pixels = new byte[img.getByteCount()];
         img.copyPixelsToBuffer(ByteBuffer.wrap(pixels));

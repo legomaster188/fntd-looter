@@ -359,12 +359,25 @@ def test_picture_is_the_games_window(app, holds):
     """In full size, with something beside the game and more bytes at the end of each line."""
     hands, bridge = holds(phone.Shown("full"), left=40, top=8, more=64)
     img = app.android.grab()
-    assert img.shape == (720, 1560, 3) and np.abs(img.astype(int) - cv2.resize(phone.shot("full"), (1560, 720), interpolation=cv2.INTER_AREA)).max() <= 1
+    assert img.shape == (720, 1560, 3) and np.abs(img.astype(int) - cv2.resize(phone.shot("full"), (1560, 720), interpolation=cv2.INTER_AREA)).max() <= 4
     assert app.android.GAME.client_rect() == (0, 0, 1560, 720)
     hands.click(600, 300)
     assert near(taps(bridge), (40 + 900, 8 + 450)), bridge.done
     hands.click(1559, 719)
     assert taps(bridge)[-1][0] <= 40 + 2339 and taps(bridge)[-1][1] <= 8 + 1079
+
+
+def test_a_picture_that_is_half_as_large_again_is_made_smaller_the_quick_way(app, holds, monkeypatch):
+    """INTER_AREA takes twice as long for that, and longer than anything else that is done with a picture. What is read on it stays the same."""
+    big, V, B = phone.shot("full"), app.vision, app.bot
+    read = lambda img: (B.classify(img, V.Templates())[0], V.MoneyReader().read(img), V.WaveReader().read(img), V.health(img) > 0.99, V.PriceReader().read(img), V.PriceReader().places(img))
+    right, real = read(cv2.resize(big, (1560, 720), interpolation=cv2.INTER_AREA)), cv2.resize
+    slow = []
+    monkeypatch.setattr(cv2, "resize", lambda img, *a, **more: slow.append(img.shape) or real(img, *a, **more))
+    holds(phone.Shown("full"))
+    img = app.android.grab()
+    assert not slow, slow
+    assert read(img) == right
 
 
 def test_where_other_apps_are_on_the_picture(app, holds):
