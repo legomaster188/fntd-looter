@@ -331,6 +331,22 @@ def front():
     return u32.GetForegroundWindow()
 
 
+def front_program() -> str:
+    """The file name of the program whose window is in front, or "" where Windows doesn't tell, as on its lock screen."""
+    pid = wt.DWORD()
+    u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(pid))
+    return _exe(pid.value) if pid.value else ""
+
+
+def zoom(win) -> float:
+    """How much larger than usual Windows shows everything on the screen that window is on: 1.25 where it is set to 125%. Roblox
+    draws its chat and its own buttons that much larger too. 1 where Windows doesn't tell."""
+    try:
+        return min(3.0, max(1.0, u32.GetDpiForWindow(win.hwnd) / 96))
+    except (AttributeError, OSError):                # a Windows from before 2016
+        return 1.0
+
+
 def covered(hwnd, x, y) -> bool:
     """Whether a click there would go to another program, because a window of that one is on top."""
     return bool(_on_top(hwnd, x, y))

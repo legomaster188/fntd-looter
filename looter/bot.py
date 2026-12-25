@@ -116,6 +116,8 @@ SPOTS_S, PATIENT = 1.0, 5               # and goes on so much later, as long as 
 LATE_PREVIEW_S = 0.18                   # a slow computer shows the unit in hand so much later
 CHAT, PLAYERS = (500, 350), 200         # pixels from the top left that Roblox's chat window may cover, at any window size. This game
 #                                         begins with it closed. And how wide the list of players on the right is
+SEND = 27                               # pixels across the round blue button of the chat that sends what was typed. All three are
+#                                         for a screen at 100%: where Windows is set to more, Roblox makes them that much larger
 SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alone this long, then twice as long each time
 SLOT_COOL_MAX_S = 300.0
 MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
@@ -203,10 +205,13 @@ STUCK_S = 180.0
 LATER_S = 300.0                         # before it tries again what didn't work: picking the chosen night, reconnecting, closing a pop-up
 RECONNECTS = 3                          # times it presses Reconnect in a row, before it only does so every LATER_S
 RECONNECT_S = 20.0                      # between them
+FADES_S = 2.0                           # and so long after it the message can still be on its way out, already without its button
 CLOSES = 4                              # clicks on the X of a pop-up in a row
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
 LEFT = "votes", "match", "lobby", "end", "error"        # on these, the page for picking a night is gone
-ELSEWHERE, OUT = (264, 273), (267, 268)  # error numbers: you opened the account on another device, the game threw it out,
+FRONT_S = 60.0                          # and so is a window that can't be brought to the front for so long
+SHUT = 523, 524                         # error numbers: Roblox doesn't let the account onto that server, most often after Reconnect,
+ELSEWHERE, OUT = (264, 273), (267, 268)  # you opened it on another device, the game threw it out,
 MOVING = range(769, 774)                # and it couldn't get from one of the game's servers to the next one
 FAILED, OK_S = 769, 4.0                 # Roblox only says OK about this one, and the game may still be there behind it. So long it leaves
 #                                         the game time to throw the account out by itself, before that click and after it
@@ -408,7 +413,7 @@ class Match:
     failed: int = 0
     odd: Counter = field(default_factory=Counter)          # how many digits the prices had that can't be right, and the green button
     odd_button: object = None  # of the last such card
-    row: object = None         # the buttons of the last card that kept it from an upgrade, as they were in the window
+    row: object = None         # the buttons of the last card that did nothing, as they were in the window
     spent: int = 0             # what it has paid,
     bought: tuple = None       # when it saw that change last, and to what,
     idle: float = 0.0          # and how many seconds ago that was
@@ -516,6 +521,9 @@ class Bot:
         self.plays = None                          # (game, night) that gets played, by the page with the votes
         self.before = None                         # the picker that was on this page before it
         self.came_up = False                       # whether it has brought this page to the front only to see all of it. "due": it will
+        self.chat_open = False                     # whether Roblox's chat is known to lie open over the top left corner, until Start
+        self.behind_at = None                      # since when it can't be brought to the front, and when that failed last
+        self.behind = 0.0
         self.gave_up, self.again_at = None, 0.0    # the night it couldn't pick, and when it tries that one again
         self.again = None                          # when you pressed Start, so it tries that at once
         self.other_nights = 0                      # how often in a row another night got played than the one it voted for
@@ -528,10 +536,11 @@ class Bot:
     def _in_lobby(self):
         """What to do there, and after a night also why it wasn't played again."""
         m = self.last
-        if m is None or self.page != "end" or m.yes not in ("waiting", "pressed"):
+        if m is None or self.page != "end" or m.yes not in ("waiting", "pressed") and not (m.asked or m.held):
             return "in the lobby: walk into an elevator, it takes over from there"
         why = ("Play Again was pressed, but the game went back anyway" if m.yes == "pressed" else
-               f"Play Again didn't react to {m.asked} click" + "s" * (m.asked != 1) if m.asked else
+               f"Play Again didn't react to {m.asked} click" + "s" * (m.asked != 1) if m.asked and m.yes == "waiting" else
+               f"Play Again was clicked {m.asked} time" + "s" * (m.asked != 1) + ", but the game went back anyway" if m.asked else
                "you used the mouse while Play Again was there" if m.held == YOURS else
                "another window was in front of Play Again" if m.held else "it was too late for Play Again")
         return f"back in the lobby: {why}. Walk into an elevator"
@@ -621,7 +630,7 @@ class Bot:
         return lines
 
     def close_up(self):
-        """The buttons of the last card that kept it from an upgrade, for a report: what they say is too small in its other pictures."""
+        """The buttons of the last card that did nothing, for a report: what they say is too small in its other pictures."""
         m = self.match or self.last
         return m.row if m is not None else None
 
@@ -643,6 +652,8 @@ class Bot:
             return "Roblox asks something in front of the game"
         if self.closes >= CLOSES and now >= self.next_at:
             return "one of Roblox's pop-ups doesn't close"
+        if self.behind_at is not None and self.behind - self.behind_at > FRONT_S > now - self.behind:
+            return "can't bring the window to the front"
         if self.screen == "lobby" and self.last is not None and not self.left:
             return "back in the lobby after a match"
         if self.screen == "error" and self.hits.get("number") not in ELSEWHERE:
@@ -660,6 +671,8 @@ class Bot:
                 return "lost the night" + ("" if self.last.units else " without placing a unit")
         if self.match is not None and self.match.blind is not None and now - self.match.blind > BLIND_S:
             return "can't read the money"
+        if self.match is not None and self.match.told == 0 == self.match.sold and self.match.units:
+            return "can't sell its units"
         if self.screen == "match" and self.match is not None and self.match.wave_at and now - self.match.wave_at > STILL_S:
             return "the wave hasn't changed for 5 minutes"
         if self.waits is not None and now - self.waits > STUCK_S and self.screen in ("choose", "loading") and (
@@ -747,6 +760,7 @@ class Bot:
         failed = self.picker is not None and self.picker.failed
         if self.again or failed and self.picker.want != self.wanted():
             begun, self.again, self.gave_up, self.came_up = self.again, None, None, False
+            self.chat_open = self.chat_open and not begun
             self.said.discard("pick")
             if begun and self.clicked_at < begun and self.picks_itself():      # so you are done with your own clicks there
                 self.vote_at = 0.0
@@ -1117,6 +1131,8 @@ class Bot:
             return self._close_popup if now >= self.close_at else None
         if s == "error":
             why, waited = self._stays_out(), now - self.reconnect_at
+            if waited < FADES_S:
+                return None
             if why:
                 self.say_once(f"error {self.hits.get('number')}", why)         # the next one can come right after it
             elif self.hits.get("ok"):
@@ -1420,11 +1436,17 @@ class Bot:
         """Does the step wants_hands() came up with."""
         self.fresh = False
         if not hands.focus(self.win.hwnd):
-            self.say_once("front", "couldn't bring the window to the front, so it keeps trying")
+            if self.came_up == "due":                  # that was only to see all of a page. Once is enough: it goes on with what it sees
+                self.came_up = True
+            if self.behind_at is None or now - self.behind > FRONT_S:          # else that one was an hour ago, and this is a new one
+                self.behind_at = now
+            self.behind, who = now, system.front_program()
+            self.say_once("front", "couldn't bring the window to the front" + (f": {who} stays there" if who else "") + ", so it keeps trying")
             self.next_at = now + 3
             self.open_at = now + OPEN_COOL_S
             return
         self.said.discard("front")
+        self.behind_at = None
         self.touched = now
         if self.cut_short:
             hands.key("Q")                             # a unit may still be in hand, or a card open
@@ -1477,6 +1499,8 @@ class Bot:
             return None                                # that click is still to come, or it has just been
         if number in MOVING and self.hits.get("button") is None:
             return f"Roblox couldn't move this account to its next server (error {number}). That's no ban, just join again"
+        if number in SHUT:
+            return f"Roblox doesn't let this account back onto that server (error {number}). That's no ban, just join the game again"
         if number in OUT or self.hits.get("button") is None:
             return f"the game has thrown this account out (error {number}). Its window says why, and most often you can just join again"
 
@@ -1526,6 +1550,9 @@ class Bot:
             self.uncounted = False
             if self.hits.get("strange"):
                 self.log(self.name, "the match is over, but its end screen looks different: pressing where Play Again always is")
+            elif not self.hits.get("you_lost") and self.last is not None and self.last.wave is None and not self.last.units:
+                # on its way to another server the game can pass for a match that has begun, and this is still the end of the one before
+                self.log(self.name, "an end screen, but it saw no wave of that match and placed no unit: that isn't counted as a win")
             else:
                 self._count("losses" if self.hits.get("you_lost") else "wins")
         self._click(hands, *self.hits["yes"].center)
@@ -1557,7 +1584,7 @@ class Bot:
     def _pick(self, now):
         """The next click towards the night it wants, or None while there is nothing to click."""
         night = self.wanted()
-        if self.came_up == "due":
+        if self.came_up == "due" and self.cfg.get("from_screen"):
             return self._come_up
         if self.picker is None or self.picker.want != night or self.picker.failed:
             self.picker = Picker(dict(night), self.picker or self.before)
@@ -1568,8 +1595,10 @@ class Bot:
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
-        if self.picker.failed == UNREAD and self.cfg.get("from_screen") and not self.came_up:
-            self.came_up, self.picker = "due", None    # the app itself can be in front of the nights, and that is black in such a picture
+        if self.picker.failed and self.cfg.get("from_screen") and not self.came_up:
+            # the app itself can be in front of the nights, and that is black in such a picture. Over all of them it can't read the
+            # page, over some it misses a night. What this picker has read so far is kept for the next one
+            self.came_up, self.before, self.picker = "due", self.picker, None
             return self._come_up
         if self.picker.failed:
             if "choose_game" not in self.hits and self.picker.failed == UNREAD:
@@ -1791,6 +1820,7 @@ class Bot:
         if not closed or mine:
             how = " and after ".join(dict.fromkeys("a click on Sell" if way == "Sell" else way for way in by))
             why = f"its card closed {len(by)} times, after {how}, and each time a click there opened the same one again" if closed else self.stays
+            self._keep(card, img)
             self.say_once(f"unsold {bool(closed)} {m.started}", f"can't sell one of the {f'slot {u.slot} ' if u.slot else ''}units: {why}")
         self._leave(hands, card, mine)
         if mine:                                       # it isn't sold with a click somewhere else on it either
@@ -1803,23 +1833,30 @@ class Bot:
         on its Sell button. What closed it, "X" or "Sell", or None. button: the click comes first, because X has closed a card
         before and the unit was still there. Not on a button that something of another program lies on: that click would be
         refused every time."""
-        did = []
+        did, but = [], ""
         for way in ("Sell", "X") if button else ("X", "Sell"):
             if way == "X":
                 if not hands.sell(lambda: self._is_open(card)):
                     continue
                 did.append(way)
                 closed = self._card(False)[0] is None
-            elif card.sell and self._is_open(card) and not self._in_the_way(hands, *card.sell):
+            elif not card.sell:
+                but = ", and its Sell button is out of the picture"
+                continue
+            elif not self._is_open(card):
+                but = ", and then it was somewhere else"
+                continue
+            elif self._in_the_way(hands, *card.sell):
+                but = ", and something of another program is on top of its Sell button"
+                continue
+            else:
                 h, w = self.frame.shape[:2]
                 did.append(f"a click on Sell at {card.sell[0] / w:.2f} {card.sell[1] / h:.2f}")
                 self._click(hands, *card.sell)
                 closed = self._card(False, SOLD_S)[0] is None
-            else:
-                continue
             if closed:
                 return way
-        self.stays = "its card stayed open after " + " and after ".join(did) if did else "its card wasn't at the same place any more"
+        self.stays = "its card stayed open after " + " and after ".join(did) + but if did else "its card wasn't at the same place any more"
         return None
 
     def _is_open(self, card):
@@ -2174,15 +2211,43 @@ class Bot:
                 best = (cost, u)
         return best[1] if best else None
 
+    def _chat(self):
+        """How far Roblox's chat window can reach from the top left corner of this window, in pixels."""
+        zoom = system.zoom(self.win)
+        return CHAT[0] * zoom, CHAT[1] * zoom
+
     def _by_the_chat(self, p):
         """Whether a spot may be under the chat window, if that is open."""
-        h, w = self.frame.shape[:2]
-        return p[0] * w < CHAT[0] and p[1] * h < CHAT[1]
+        (x, y), (h, w) = self._chat(), self.frame.shape[:2]
+        return p[0] * w < x and p[1] * h < y
 
     def _covered(self, p, chat=None):
         """Whether it is known to be, or so close below it that a click higher up on a unit there is."""
+        if self.chat_open and self._by_the_chat((p[0], p[1] + AIMS[-1][1])):
+            return True
         x, y = chat or self.match.chat
         return p[0] <= x and p[1] <= y - AIMS[-1][1]
+
+    def _keys_back(self, hands):
+        """A click at the top between the chat and the list of players, where nothing is: after it the keys go to the game again.
+        Not in a window so narrow that the two leave no room there."""
+        (h, w), zoom = self.frame.shape[:2], system.zoom(self.win)
+        left, right = CHAT[0] * zoom, w - PLAYERS * zoom
+        if left < right:
+            self._click(hands, int(left + right) // 2, h // 10)
+
+    def _typed(self, hands, before):
+        """Whether the E for a unit went into Roblox's chat: that lies open over the unit, and the click was one on its box. From then
+        on every key is a letter in there, and a click on its round button would send them to everybody. So it takes the keys back,
+        and leaves alone what is under the chat until you press Start again."""
+        img = system.grab(self.win)
+        if img is None or not typed_in_chat(before, img, system.zoom(self.win)):
+            return False
+        self.chat_open = True
+        self._keys_back(hands)
+        self.say_once("chat", "Roblox's chat is open over some units, and a click on one of them went into it. It leaves those alone "
+                              "now. Close the chat and press Start again, then it upgrades them too")
+        return True
 
     def _spots(self, marked, slot):
         """(places for a unit from that slot as fractions, the best first, how many of them are good ones it hasn't tried). After
@@ -2389,7 +2454,7 @@ class Bot:
                 break
             chat = p if green else chat                  # that may be why. Tries it somewhere else
         if chat:                                         # takes the keys back from it
-            self._click(hands, (CHAT[0] + w - PLAYERS) // 2, h // 10)
+            self._keys_back(hands)
         hands.key("Q")                                   # let go of the preview
         if green or slot.price and money >= slot.price:
             side.bad.update(red)
@@ -2465,7 +2530,7 @@ class Bot:
         first = u.ways.index(2) if u.most >= len(AIMS) and 2 in u.ways else 0
         aimed = self._own_place(u, u.ways[(first + u.misses // len(AIMS)) % len(u.ways)])
         at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
-        if self._in_the_way(hands, *at):
+        if self._in_the_way(hands, *at) or self.chat_open and self._by_the_chat((at[0] / w, at[1] / h)):
             u.again_at = now + MISSED_COOL_S             # the others don't wait for that, and it may lie there for the whole match
             u.aim, u.misses = (u.aim + 1) % len(AIMS), u.misses + 1
             return
@@ -2516,6 +2581,10 @@ class Bot:
                 self._is_own(letters)
                 card, money = self._went_up(u, cost)
                 front, ups = self._is_in_front(card, u), ups + 1
+        if pressed and not ups and card is None and self._by_the_chat((at[0] / w, at[1] / h)) and self._typed(hands, img):
+            u.again_at, u.aim, u.misses = now + MISSED_COOL_S, (u.aim + 1) % len(AIMS), u.misses + 1
+            self.next_at = now + 0.4
+            return                                       # without Q: that would be the next letter
         hands.key("Q")
         if card is not None:
             self._card(False)                            # the next step may come right away, and has to see the map without it
@@ -2599,6 +2668,12 @@ class Bot:
             hands.key("E")
         return False
 
+    def _keep(self, card, img):
+        """The buttons of a card that did nothing, for a report."""
+        if card is not None and card.buttons and img is not None:
+            x, _, last, y, w, h = map(round, card.buttons)
+            self.match.row = img[max(0, y - h // 2):y + h + h // 2, max(0, x - w // 4):last + w + w // 4].copy()
+
     def _in_vain(self, opened, theirs, front, pressed, clicked, enough):
         """Notes for a report what it saw when it tried to upgrade a unit and nothing came of it, and keeps the card's buttons. When
         that goes on and no unit got better in this match, though there is enough money, the log says it, too."""
@@ -2608,9 +2683,7 @@ class Bot:
         saw += " of another player" if theirs else " of a unit in front" if front else ""
         self.match.vain[saw + (", E and a click on its button took nothing" if clicked else ", E took nothing" if pressed
                                else ", E not pressed")] += 1
-        if card is not None and card.buttons and img is not None:
-            x, _, last, y, w, h = map(round, card.buttons)
-            self.match.row = img[max(0, y - h // 2):y + h + h // 2, max(0, x - w // 4):last + w + w // 4].copy()
+        self._keep(card, img)
         m = self.match
         m.failed += enough and not m.ups
         if m.failed == NO_UPGRADES and not m.ups:
@@ -2673,6 +2746,22 @@ class Bot:
             if d < best:
                 best, pts = d, [tuple(p) for p in entry["spots"]]
         return pts
+
+
+def typed_in_chat(before, img, zoom=1.0):
+    """Whether Roblox's chat has just got a key: in the top left corner its round blue button for sending has come up, which is only
+    there while something stands in its box. before: the picture from before the key."""
+    def buttons(picture):
+        h, w = picture.shape[:2]
+        b, g, r = (picture[:min(h, round(CHAT[1] * zoom)), :min(w, round(CHAT[0] * zoom)), i].astype(np.int16) for i in range(3))
+        count, _, boxes, _ = cv2.connectedComponentsWithStats(((b > 150) & (b - r > 90) & (b - g > 70)).astype(np.uint8))
+        least, most = 0.7 * SEND * zoom, 1.35 * SEND * zoom
+        return [(x, y, wide, high) for x, y, wide, high, area in boxes[1:count]           # all of it in the corner: not the end of
+                if least <= wide <= most and least <= high <= most and area >= 0.4 * wide * high             # something longer
+                and x + wide < b.shape[1] and y + high < b.shape[0]]
+
+    old = buttons(before) if before is not None and before.shape == img.shape else []
+    return any(all(abs(x - a) > wide / 2 or abs(y - c) > high / 2 for a, c, _, _ in old) for x, y, wide, high in buttons(img))
 
 
 def has_turned(before, after):

@@ -185,11 +185,12 @@ def test_knows_when_a_window_is_minimized(mac, monkeypatch):
 
 def test_front_is_the_game_even_with_another_strip_of_it_on_top(mac, monkeypatch):
     looter = mac.load(monkeypatch)
-    looter.roblox_windows()
-    assert looter.front() == 0                          # the browser is in front
+    win, = looter.roblox_windows()
+    assert looter.front() == 0 and looter.front_program() == f"App {mac.windows[0].pid}"                     # the browser is in front
+    assert looter.zoom(win) == 1
     mac.to_front(GAME)
     mac.windows.insert(0, mac.windows.pop(mac.windows.index(mac.window(11))))
-    assert looter.front() == 10
+    assert looter.front() == 10 and looter.front_program() == f"App {GAME}"
 
 
 @pytest.mark.parametrize("keeps_focus", [False, True])

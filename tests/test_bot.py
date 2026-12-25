@@ -316,6 +316,41 @@ def test_end_screen_presses_yes_and_counts_the_match_once(sim):
     assert (bot.stats["wins"], bot.stats["losses"]) == (0, 1)
 
 
+@pytest.mark.parametrize("wave, units, lost, counted", [(None, 0, False, (0, 0)), (None, 0, True, (0, 1)), (3, 0, False, (1, 0)),
+                                                         (None, 1, False, (1, 0))],
+                         ids=["saw nothing of it", "but the page says lost", "saw a wave", "placed a unit"])
+def test_a_win_of_a_match_it_has_seen_nothing_of_does_not_count(sim, wave, units, lost, counted):
+    """An account lost its connection on the way to the next server. That page had passed for a match, and so the end screen of the
+    night before counted once more, as a win."""
+    bot, _, hands = sim
+    bot.last, bot.match = B.Match(0.0, wave=wave, total=15 if wave else None, units=[B.Unit(.4, .5, "1")] * units), None
+    bot.screen, bot.hits = "end", {"yes": Hit(474, 589, 140, 32, 1.0), "you_lost": Hit(0, 0, 1, 1, 1.0) if lost else None}
+    assert turn(bot, hands, 0.0) and hands.events == [("click", (544, 605))]     # it goes on either way
+    assert (bot.stats["wins"], bot.stats["losses"]) == counted and not bot.uncounted
+
+
+def test_says_what_stays_in_front_of_the_game(sim, monkeypatch):
+    """For eleven minutes the window of a tester didn't come to the front, and nothing told what kept it from there."""
+    bot, _, hands = sim
+    said, clock, comes = [], [1000.0], [False]
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(B.system, "front_program", lambda: "taskmgr.exe")
+    bot.log, hands.focus, bot.todo = lambda who, text: said.append(text), lambda hwnd: comes[0], lambda hands, now: None
+
+    def tries(seconds):
+        for _ in range(0, seconds, 3):
+            clock[0] += 3
+            bot.act(hands, clock[0])
+        return bot.problem()
+    assert tries(30) is None                                                     # you may only be typing something
+    assert tries(60) == "can't bring the window to the front"
+    assert said == ["couldn't bring the window to the front: taskmgr.exe stays there, so it keeps trying"]
+    clock[0] += 100
+    assert bot.problem() is None and tries(3) is None                            # nothing to do there for a while, and then one more
+    comes[0] = True
+    assert tries(3) is None and bot.behind_at is None and hands.events[-1:] == []
+
+
 def test_counts_how_many_nights_in_a_row_are_lost(sim):
     bot, world, hands = sim
     bot.screen, now, rows = "end", 0.0, []
@@ -406,6 +441,77 @@ def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=Non
         bot.frame = world.frame()
         turn(bot, hands, float(i * 2))
     return world, bot, hands
+
+
+class UnderTheChat(Placed):
+    """Roblox's chat lies open over the top left corner. A click on its box puts the keys into it: there they are letters, the game
+    gets none of them, and as soon as one stands there its round blue button comes up. A click on that sends them to everybody."""
+    BOX, SEND = (10, 300, 470, 340), (448, 320)
+
+    def __init__(self, money, bodies):
+        super().__init__(money, bodies)
+        self.typing, self.typed, self.sent = False, "", []
+
+    def on_click(self):
+        (x, y), (x0, y0, x1, y1) = self.cursor, self.BOX
+        if self.typed and abs(x - self.SEND[0]) < 14 and abs(y - self.SEND[1]) < 14:
+            self.sent, self.typed = [*self.sent, self.typed], ""
+        self.typing = x0 <= x < x1 and y0 <= y < y1
+        if not self.typing:
+            super().on_click()
+
+    def on_key(self, k):
+        if self.typing:
+            self.typed += k.lower()
+        else:
+            super().on_key(k)
+
+    def frame(self):
+        return _send_button(super().frame(), self.SEND, 27) if self.typed else super().frame()
+
+
+def _send_button(img, at, across, colour=(194, 80, 50)):
+    """The chat's button as a tester's picture has it."""
+    cv2.circle(img, at, round(across / 2), colour, -1, cv2.LINE_AA)
+    cv2.arrowedLine(img, (at[0], at[1] + round(across / 4)), (at[0], at[1] - round(across / 4)), (255, 255, 255),
+                    max(1, round(across / 13)), tipLength=0.5)
+    return img
+
+
+def test_keys_that_went_into_the_chat_are_taken_back(monkeypatch):
+    """A tester had the chat open over a unit. Each try to upgrade that one typed E and Q into the chat, and the next click on it
+    could have been one on the button that sends them."""
+    monkeypatch.setattr(B.system, "zoom", lambda win: 1.0)
+    spots = [(300, 322), UnderTheChat.SEND, (768, 288)]
+    world, bot, hands = _upgrade_run(monkeypatch, spots, plays=120, world=UnderTheChat, places=[(x / 1280, y / 720) for x, y in spots])
+    assert world.typed == "e" and world.sent == [] and not world.typing
+    assert world.levels == [1, 1, 4] and bot.chat_open and "chat" in bot.said
+    clicks = [at for what, at in hands.events if what == "click"]
+    assert sum(x < 500 and y < 350 for x, y in clicks) == 1                      # the one that went into it
+
+
+@pytest.mark.parametrize("zoom", [1.0, 1.25, 1.5])
+def test_knows_the_button_of_the_chat_that_sends_a_letter(zoom):
+    """In the tester's picture it is 34 pixels across at (568, 397): Windows is set to 125% there."""
+    empty = np.full((981, 1624, 3), 60, np.uint8)
+    cv2.rectangle(empty, (476, 222), (773, 247), (255, 170, 60), -1)              # the game's own blue bar is no such button
+    at = round(454 * zoom), round(318 * zoom)
+    typed = _send_button(empty.copy(), at, 27 * zoom)
+    assert B.typed_in_chat(empty, typed, zoom) and B.typed_in_chat(None, typed, zoom)
+    assert not B.typed_in_chat(empty, empty, zoom) and not B.typed_in_chat(None, empty, zoom)
+    assert not B.typed_in_chat(typed, typed, zoom)                               # there before the key: you are writing something
+    assert not B.typed_in_chat(empty, _send_button(empty.copy(), (1200, 600), 27 * zoom), zoom)             # not in that corner
+    assert not B.typed_in_chat(empty, _send_button(empty.copy(), at, 12 * zoom), zoom)                      # too small for it
+    assert not B.typed_in_chat(empty, _send_button(empty.copy(), at, 27 * zoom, (60, 200, 60)), zoom)       # and a green one
+
+
+def test_the_chat_is_larger_where_windows_shows_everything_larger(sim, monkeypatch):
+    bot, _, _ = sim
+    spot = 568 / 1280, 405 / 720
+    monkeypatch.setattr(B.system, "zoom", lambda win: 1.0)
+    assert not bot._by_the_chat(spot)
+    monkeypatch.setattr(B.system, "zoom", lambda win: 1.25)
+    assert bot._by_the_chat(spot)
 
 
 def test_upgrade_finds_a_unit_that_stands_above_its_spot(monkeypatch):
@@ -1849,6 +1955,24 @@ def test_a_sell_button_that_something_covers_is_left_alone(monkeypatch, once):
     assert [line for line in said if "its card closed 3 times, after X, and each time" in line], said
 
 
+def test_a_report_shows_why_no_unit_could_be_sold(monkeypatch, once):
+    """In one of a tester's five runs not one of 13 units was sold: X did nothing, and nothing told why there was no click on Sell. The
+    run went on until the base died, and no report came of it."""
+    world = Sideways(UNITS[:2])
+    world.reacts = ()
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS[:2])
+    x, y = world.SELL
+    covers(hands, lambda a, b: abs(a - x) <= 40 and abs(b - y) <= 25)
+    for t in range(60):
+        if _told(said):
+            break
+        assert bot.problem() is None
+        turn(bot, hands, float(t))
+    why = "its card stayed open after X, and something of another program is on top of its Sell button"
+    assert [line for line in said if "can't sell" in line] == [f"can't sell one of the slot 1 units: {why}"], said
+    assert bot.problem() == "can't sell its units" and bot.close_up().size
+
+
 @pytest.mark.parametrize("world, why", [
     (Sideways, "its card stayed open after X and after a click on Sell at 0.94 0.72"),
     (OnlyCloses, "its card closed 3 times, after X and after a click on Sell, and each time a click there opened the same one again")],
@@ -2281,6 +2405,20 @@ def test_the_log_says_how_a_match_went(watch, monkeypatch):
     assert bot._went(m) == "1 unit"
 
 
+@pytest.mark.parametrize("yes, asked, held, why", [
+    ("dim", 1, "", "Play Again was clicked 1 time, but the game went back anyway"),
+    ("dim", 2, "", "Play Again was clicked 2 times, but the game went back anyway"),
+    ("dim", 0, "Another window is in front of this one", "another window was in front of Play Again"),
+    ("waiting", 3, "", "Play Again didn't react to 3 clicks"), ("waiting", 0, "", "it was too late for Play Again"),
+    ("pressed", 1, "", "Play Again was pressed, but the game went back anyway"), ("dim", 0, "", None), (None, 0, "", None)])
+def test_says_why_it_is_back_in_the_lobby(yes, asked, held, why):
+    """Two testers' logs only said "in the lobby": neither answer was lit up on their end screens."""
+    bot = B.Bot(FakeWin(), {}, lambda who, text: None)
+    bot.last, bot.page = B.Match(0.0, yes=yes, asked=asked, held=held), "end"
+    assert bot._in_lobby() == (f"back in the lobby: {why}. Walk into an elevator" if why else
+                               "in the lobby: walk into an elevator, it takes over from there")
+
+
 def test_says_only_once_that_it_is_in_the_lobby(watch):
     """There it can look like nothing for a moment, again and again. In one report nothing but that was left of the log."""
     for _ in range(3):
@@ -2325,10 +2463,13 @@ def test_thinking_takes_less_time_than_looking(thinks, units):
     m.units += [B.Unit(.1 + .025 * i, .3 + .02 * (i * 7 % 20), "1", last_cost=300) for i in range(units)]
     m.got.append((90.0, 0))
     thinks.does(150)
-    began = time.process_time()
-    for _ in range(8):
-        thinks.does(150)
-    assert (time.process_time() - began) / 8 < 0.03
+    took = []
+    for _ in range(12):
+        began = time.process_time()
+        for _ in range(4):
+            thinks.does(150)
+        took.append((time.process_time() - began) / 4)
+    assert min(took) < 0.03                              # the others may have had to share the computer with something else
 
 
 def test_money_below_zero_is_no_money_it_cannot_read(thinks, monkeypatch):

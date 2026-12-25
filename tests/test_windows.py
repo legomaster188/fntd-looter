@@ -78,6 +78,29 @@ def test_knows_a_program_by_its_file_name(monkeypatch):
     assert os.getpid() in windows._roblox_processes()
 
 
+def test_names_the_program_in_front(monkeypatch):
+    """And has no name for it where Windows doesn't tell, as on its lock screen."""
+    class User:
+        def GetForegroundWindow(self):
+            return 7
+
+        def GetWindowThreadProcessId(self, hwnd, pid):
+            pid._obj.value = owner if hwnd == 7 else 0
+    monkeypatch.setattr(windows, "u32", User())
+    owner = os.getpid()
+    assert windows.front_program() == os.path.basename(sys.executable).lower()
+    owner = 0
+    assert windows.front_program() == ""
+
+
+@pytest.mark.parametrize("dpi, zoom", [(96, 1.0), (120, 1.25), (144, 1.5), (480, 3.0), (0, 1.0), (72, 1.0)])
+def test_knows_how_much_larger_windows_shows_everything(monkeypatch, dpi, zoom):
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(GetDpiForWindow=lambda hwnd: dpi))
+    assert windows.zoom(SimpleNamespace(hwnd=7)) == zoom
+    monkeypatch.setattr(windows, "u32", SimpleNamespace())                       # older than that
+    assert windows.zoom(SimpleNamespace(hwnd=7)) == 1.0
+
+
 def test_without_help_a_second_window_clashes(lock):
     assert [lock.open().window, lock.open().window] == ["first", "second"]
 

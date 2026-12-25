@@ -95,6 +95,12 @@ class Desk:
     def front(self):
         return self.in_front
 
+    def zoom(self, win):
+        return 1.0
+
+    def front_program(self):
+        return "other.exe"
+
     def covered(self, hwnd, x, y):
         return False
 
@@ -1916,12 +1922,31 @@ def test_plays_the_night_you_chose(desk):
 
 class UnderTheApp(Picked):
     """The app itself lies over the right part of its window, until that one comes to the front. In a picture from the screen it is black."""
+    UNDER = slice(None), slice(880, None)
+
     def fitted(self):
         img = super().fitted()
         if self.desk.in_front != self.win.hwnd:
             img = img.copy()
-            img[:, 880:] = 0
+            img[self.UNDER] = 0
         return img
+
+
+class HalfUnderTheApp(UnderTheApp):
+    """Or over the lower part: the first nights can be read, the others and the difficulties can't."""
+    UNDER = slice(310, None), slice(None)
+
+
+def _under_the_app(desk, game, night):
+    """You have picked the game yourself with the app over the page, and then you press Start."""
+    game.desk = desk
+    game, runner, wrong = _watched(desk, game, night=night, from_screen=True)
+    runner.toggle()
+    game.go("choose")
+    game.page.game = 1
+    desk.in_front = None
+    runner.toggle()
+    return game, runner, wrong
 
 
 @pytest.mark.parametrize("from_screen", [True, False])
@@ -1940,8 +1965,28 @@ def test_the_app_itself_is_in_front_of_the_nights(desk, from_screen):
     _play(desk, runner, 40)
     if from_screen:
         assert game.plays[:1] == [{**HARD, "game": 1}] and wrong == [], [text for _, text in runner.said]
+        assert len(desk.switches) == 1                 # once for the look, and it is in front for the clicks after that
     else:
         assert game.plays == [] and desk.in_front is None
+
+
+def test_the_app_itself_is_in_front_of_some_of_the_nights(desk):
+    """Then it can read the page, only the night it wants isn't on it. It said that the game has no such night and left it at that."""
+    night = {"game": 1, "night": 4, "level": "Nightmare"}
+    game, runner, wrong = _under_the_app(desk, HalfUnderTheApp(), night)
+    _play(desk, runner, 40)
+    assert game.plays[:1] == [night] and wrong == [] and len(desk.switches) == 1, [text for _, text in runner.said]
+
+
+def test_a_window_that_cannot_come_to_the_front_is_asked_once_to_show_its_page(desk):
+    """Something of the system is in front and stays there. Each try is a tap on Alt in the program you are working in, and a page that
+    can't be read would ask for it every few seconds for as long as it is there. Once is enough: after that it says what it can't read."""
+    game, runner, wrong = _under_the_app(desk, UnderTheApp(), {**HARD, "game": 1})
+    asked = []
+    desk.focus = lambda hwnd: bool(asked.append(desk.clock.now))
+    _play(desk, runner, 60)
+    assert len(asked) == 1 and game.plays == [], asked
+    assert any("can't read this page" in text for _, text in runner.said), [text for _, text in runner.said]
 
 
 def test_each_account_has_its_own_night(desk):
@@ -3006,16 +3051,40 @@ def test_the_window_can_ask_at_any_moment(desk):
 @pytest.mark.parametrize("number, says, reported", [
     (264, "this account was opened somewhere else", False), (273, "this account was opened somewhere else", False),
     (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True),
+    (524, "Roblox doesn't let this account back onto that server (error 524). That's no ban", True),
     (770, "couldn't move this account to its next server (error 770). That's no ban", True)])
 def test_does_not_fight_its_way_back_in(desk, number, says, reported):
     """You play this account on your phone, or the game doesn't want it any more."""
     game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
     _play(desk, runner, 2)
-    game.image = _only_ok(number) if number == 770 else shapes.error(_shot("match_night_15x"), number)
+    game.image = _only_ok(number) if number in (524, 770) else shapes.error(_shot("match_night_15x"), number)
     _play(desk, runner, 60)
     assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
     assert [text for _, text in runner.said if says in text] == [runner.said[-1][1]]
     assert [what for what, *_ in wrong] == ([f"lost the connection, error {number}"] if reported else [])
+
+
+def test_a_message_on_its_way_out_says_nothing(desk):
+    """In the same second the log said "pressed Reconnect" and "just join again", and three seconds later it was in the lobby: after
+    the click its button goes first."""
+    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    game.image = shapes.error(_shot("match_teleport_hud"), 769)
+    note = game.on_click
+
+    def click(x, y):
+        note(x, y)
+        _, button, _ = B.roblox_box(game.image)
+        game.image = game.image.copy()
+        game.image[button.y - 2:button.y + button.h + 2, button.x - 2:button.x + button.w + 2] = (61, 59, 58)
+        assert B.roblox_box(game.image) == ("error", None, 769)
+    game.on_click = click
+    _until(desk, runner, lambda: _clicks(game))
+    _play(desk, runner, 1)
+    assert "pressed Reconnect" in runner.said[-1][1], runner.said
+    game.image = _shot("lobby_1")
+    _play(desk, runner, 3)
+    assert not [text for _, text in runner.said if "no ban" in text], runner.said
 
 
 def _only_ok(number, behind="match_teleport_hud"):
