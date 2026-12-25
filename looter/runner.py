@@ -336,8 +336,9 @@ class Runner(threading.Thread):
         if first:
             self.failures[line] = now
             self.log(*line)
+        plays = self.running and b is not None and b.win.hwnd in self.chosen           # else another game can be in that window
         try:
-            self.wrong(f"{what} failed: {type(ex).__name__}", b, "".join(traceback.format_exception(ex)))
+            self.wrong(f"{what} failed: {type(ex).__name__}", b if plays else None, "".join(traceback.format_exception(ex)))
         except Exception as more:                      # the report asks the window what it knows, and that can be what fails
             if first:
                 self.log(b.name if b else "", f"no report about that: {type(more).__name__}: {more}")

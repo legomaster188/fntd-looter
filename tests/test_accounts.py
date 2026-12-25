@@ -3360,6 +3360,18 @@ def test_does_not_begin_anew_all_the_time(desk, monkeypatch):
     assert sum("begins anew" in text for _, text in runner.said) == 1
 
 
+def test_what_fails_in_a_window_that_does_not_play_is_reported_without_it(desk):
+    """After Stop, or with the account switched off, another game can be in that window. That is nobody's business."""
+    _, runner, told = _watched(desk, Idle("match_night_15x"))
+    b, fails = runner.bots[1], lambda: runner.failed("look", ValueError("oops"), b)
+    runner.wrong = lambda what, bot=None, more="": told.append((what, bot, "oops" in more))
+    fails()
+    runner.chosen.discard(1), fails()
+    runner.chosen.add(1), runner.toggle(), fails()
+    assert told == [("look failed: ValueError", bot, True) for bot in (b, None, None)]
+    assert ("Account 1", "look failed: ValueError: oops") in runner.said
+
+
 def test_a_report_that_cannot_be_written_does_not_stop_the_others(desk, monkeypatch):
     """It asks the window what it knows about its match, and that can be the very thing that is wrong."""
     monkeypatch.setattr(B.Bot, "wants_hands", lambda self, now, real=B.Bot.wants_hands: 1 // (self.win.hwnd - 1) and real(self, now))
