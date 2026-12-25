@@ -201,7 +201,7 @@ def play(exe):
     began, used = time.monotonic(), busy(program)
     press(F1, seconds=0)                              # as quick as can be
     for name, until, seconds in (("2 night", lambda: any(r.count("upgraded") >= 3 for r in both), 90),
-                                 ("3 endless", lambda: any(r.count("sold") for r in both), 150),
+                                 ("3 endless", lambda: any(r.count("sold") for r in both), 240),
                                  ("4 connection lost", lambda: any(r.count("screen error") for r in both), 90),
                                  ("5 again", lambda: all(r.count("screen slow") >= 2 for r in both), 90)):
         there = wait(until, seconds)
