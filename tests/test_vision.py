@@ -552,6 +552,35 @@ def test_reads_real_letters_in_one_line_on_a_button_at_the_side(name, digits, si
     assert vision._says_aside(button) == (not digits, digits)
 
 
+@pytest.mark.parametrize("much", [0.45, 0.6, 0.72])
+@pytest.mark.parametrize("price", ["MAX", "$ 800", "$ 2200", "$ 10000"])
+@pytest.mark.parametrize("size", [(958, 599), (1002, 1051), (1278, 688), (1366, 705), (1920, 1061), (3440, 1369)], ids=str)
+def test_a_bit_of_the_frame_is_no_price(size, price, much):
+    """How thick the frame is depends on the window, and its last row can be half there. That row was taken for the last line of the
+    text, one pixel high, with a hundred digits and more. No unit got better where the card said that."""
+    card, _, _ = shapes.side_card(*size, price, many=2)
+    x, _, _, y, w, h = unit_card(np.pad(card, ((9, 9), (9, 9), (0, 0)))).buttons
+    button = np.pad(card, ((9, 9), (9, 9), (0, 0)))[y:y + h, x:x + w].copy()
+    inside = np.flatnonzero(vision._lit(button).mean(axis=1) < vision.FRAMED)[-1]
+    for row in inside - 2, inside - 1:
+        button[row, 6:6 + round(much * w)] = 16, 250, 16
+    assert vision._says_aside(button) == (price == "MAX", 0 if price == "MAX" else len(price) - 2)
+
+
+def test_max_with_an_accent_is_max():
+    """As a Spanish game writes it. The accent was a line above it, and what is below one was taken for a price."""
+    word = np.hstack([vision.DOTS[vision.LETTERS.index(letter)] for letter in "MAXIMO"])
+    word = np.vstack([np.zeros((3, word.shape[1])), word])
+    word[0, 11:13] = 1                                              # two free rows, and then the letters
+    for size in 1, 2, 3:
+        text = np.kron(word, np.ones((size, size))) > 0
+        button = np.full((54 * size, 64 * size, 3), 14, np.uint8)
+        cv2.rectangle(button, (0, 0), (64 * size - 1, 54 * size - 1), (16, 250, 16), 4 * size - 1)
+        top, left = 27 * size - text.shape[0] // 2, 32 * size - text.shape[1] // 2
+        button[top:top + text.shape[0], left:left + text.shape[1]][text] = 16, 250, 16
+        assert vision._says_aside(button) == (True, 0)
+
+
 # ---------------------------------------------------------------- whose unit it is
 
 OWNERS = "TestFox_12", "TestFox_21", "SomebodyElse", "Nobody_7", "abc", "AVeryLongName_123456"        # nobody is one of them

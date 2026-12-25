@@ -976,6 +976,7 @@ class Card:
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
 FRAMED = 0.6                            # and so much of all of it has to be there
+LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is lower than that much of a button is no line of text
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
 
 
@@ -1053,23 +1054,49 @@ def _says(button):
 def _says_aside(button):
     """The same on a card at the side of the screen. There everything is as large as it can be, and $ may have a line of its own. The
     digits are always as wide as high, with one part in eight left free, so a line tells how many it has. Not with $ in it: that is
-    higher. But then there is a space, which MAX doesn't have."""
-    lit = _lit(button)
+    higher. But then there is a space behind it. Without a $, and in the middle of the button, it is MAX, in any language. With more
+    than LONGEST of them it was read wrong, so then it says nothing."""
+    lit, high = _lit(button), len(button)
+    edge, cut = max(2, round(min(button.shape[:2]) / 25)), []
     for _ in range(2):                                 # without its frame, first above and below, then on both sides
         line, end = lit.mean(axis=1) > FRAMED, len(lit) // 4
-        lit = lit[line[:end].cumsum().argmax() + 2:len(lit) - line[:-end - 1:-1].cumsum().argmax() - 2].T
-    rows = np.flatnonzero(lit.any(axis=1))
-    if not len(rows):
+        cut.append(line[:end].cumsum().argmax() + edge)
+        lit = lit[cut[-1]:len(lit) - line[:-end - 1:-1].cumsum().argmax() - edge].T
+    lines = _text_lines(lit, max(4, SPECK * high))
+    if not lines:
         return False, 0
-    lines = np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)
     line = lines[-1]
-    at = np.flatnonzero(lit[line[0]:line[-1] + 1].any(axis=0))
-    words = np.split(at, np.flatnonzero(np.diff(at) > 0.7 * len(line)) + 1) if len(lines) == 1 else [at]
-    wide = words[-1][-1] - words[-1][0] + 1
-    if len(words) > 1:                                 # the first digit is 13.7 eighths of one behind the $, or 14.7 if it is a 1
-        return False, max(1, round((wide * 14.2 / (words[-1][0] - words[0][0]) + 1) / 8))
-    letters = round((wide * 7 / len(line) + 1) / 8)
-    return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else 0
+    tall, middle = np.ptp(line) + 1, cut[0] + (line[0] + line[-1]) / 2
+    text = lit[line[0]:line[-1] + 1]
+    at = np.flatnonzero(text.any(axis=0))
+    words = np.split(at, np.flatnonzero(np.diff(at) > 0.7 * tall) + 1) if len(lines) == 1 else [at]
+    if len(words) > 1 and np.ptp(words[0]) + 1 <= 1.3 * tall:                  # the first digit is 13.7 eighths of one behind the $,
+        wide = words[-1][-1] - words[1][0] + 1                                 # or 14.7 if it is a 1
+        digits = max(1, round((wide * 14.2 / (words[1][0] - words[0][0]) + 1) / 8))
+    else:
+        digits = round(((at[-1] - at[0] + 1) * 7 / tall + 1) / 8)
+        if len(lines) == 1 and abs(middle - high / 2) < SPECK * high:           # the digits below a $ are further down than that
+            return digits < 5 or not _begins_higher(text, at), 0
+    return False, digits if digits <= LONGEST else 0
+
+
+def _text_lines(lit, thin):
+    """The rows of each line of a text. A piece lower than `thin` belongs to the line it is next to, like an accent does. Anywhere else
+    it is a bit of the frame."""
+    rows, lines = np.flatnonzero(lit.any(axis=1)), []
+    for part in np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1) if len(rows) else ():
+        if lines and part[0] - lines[-1][-1] <= thin and min(np.ptp(part), np.ptp(lines[-1])) + 1 < thin:
+            lines[-1] = np.append(lines[-1], part)
+        else:
+            lines.append(part)
+    return [line for line in lines if np.ptp(line) + 1 >= thin]
+
+
+def _begins_higher(text, at):
+    """Whether the first letter of a line is higher than its last one, as a $ is."""
+    letters = np.split(at, np.flatnonzero(np.diff(at) > 1) + 1)
+    first, last = (np.ptp(np.flatnonzero(text[:, letter].any(axis=1))) for letter in (letters[0], letters[-1]))
+    return first > 1.15 * last
 
 
 # ---------------------------------------------------------------- whose unit it is
