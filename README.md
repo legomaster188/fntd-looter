@@ -121,6 +121,11 @@ below the accounts what you can do about it. **Log** says what the app did and w
 at the bottom sends it to the maker of this, with your settings and pictures of the game. Do that before you close the app,
 because the log starts anew each time.
 
+**What it sees** opens a window with the game as the app reads it: the path, the places it weighs for a unit and the one it
+chose, its units, its last click, and one line that says what it is about to do. With several accounts it follows the one
+that is playing. **Save picture** puts that picture into the folder "FNTD Looter 2" in your pictures, to show somebody what
+went wrong.
+
 ## Good to know
 
 - The screen reading is tested on real pictures of the game, the whole app only against a small program that stands in for
