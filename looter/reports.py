@@ -20,6 +20,7 @@ AGAIN_S = 3600                          # before the same problem is reported ag
 MOST = 20                               # reports from the time the app opens until it closes
 LINES, CHARS = 400, 100_000             # of the log, from its end
 WIDE = 1280                             # pixels of a picture. A smaller window is sent as it is
+FAR = 480                               # of one of a page it doesn't know: that can be Roblox's own, with your friends on it
 CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size
 SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "several", "all_windows", "from_screen", "night", "vote_steps",
             "steps_before", "endless_steps")
@@ -38,10 +39,10 @@ def _private(frame, wide, small=1.0):
     return cv2.resize(img, (wide, h * wide // w), interpolation=cv2.INTER_AREA) if w > wide else img
 
 
-def picture(frame, sides=(), row=None):
+def picture(frame, sides=(), row=None, wide=WIDE):
     """The game as a JPEG, and below it what it looked like in other directions, three in a row. row: the buttons of a unit's card as
     they were in the window, which go below all that, twice as large: made smaller with the rest, nobody could read them."""
-    img = _private(frame, WIDE)
+    img = _private(frame, wide)
     wide = img.shape[1] // 3
     for i in range(0, len(sides), 3):
         some = [_private(side, wide, side.shape[1] / frame.shape[1]) for side in sides[i:i + 3]]
@@ -106,9 +107,10 @@ class Reports:
         if frame is not None:
             about += f", window {frame.shape[1]} x {frame.shape[0]}, {bot.state()}"
         log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self.lines, story, more])[-CHARS:]
+        shown = (frame, (), None, FAR) if frame is not None and bot.screen == "loading" else frame
         if (sides or row is not None) and played is not None:
-            return {"what": what, "about": about, "log": log, "picture": frame, "before": (played, sides, row)}
-        return {"what": what, "about": about, "log": log, "picture": frame, "before": None if played is frame else played}
+            return {"what": what, "about": about, "log": log, "picture": shown, "before": (played, sides, row)}
+        return {"what": what, "about": about, "log": log, "picture": shown, "before": None if played is frame else played}
 
     def _send(self, parts):
         try:

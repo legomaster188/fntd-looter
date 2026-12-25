@@ -57,9 +57,9 @@ def _reports(yes=True, **settings):
     return r
 
 
-def _window(name="Account 1", frame=FRAME, played=None, sides=(), story="", row=None, **settings):
-    return SimpleNamespace(name=name, frame=frame, played=played, state=lambda: "Wave 4 of 15", story=lambda: (story, list(sides)),
-                           close_up=lambda: row,
+def _window(name="Account 1", frame=FRAME, played=None, sides=(), story="", row=None, screen="match", **settings):
+    return SimpleNamespace(name=name, frame=frame, played=played, screen=screen, state=lambda: "Wave 4 of 15",
+                           story=lambda: (story, list(sides)), close_up=lambda: row,
                            cfg={**config.DEFAULTS, **settings})
 
 
@@ -94,6 +94,26 @@ def test_a_report_shows_how_the_match_looked_last(receiver):
     assert cv2.absdiff(before, R_seen(end)).mean() < 3 and "picture" in got
     r.wrong("stuck", _window(played=FRAME))                                     # it is still that one
     assert "before" not in _wait(receiver, 2)[1]
+
+
+@pytest.mark.parametrize("sides", [[], [np.full((360, 640, 3), 90, np.uint8)]], ids=["one side", "two sides"])
+def test_a_picture_of_a_page_it_does_not_know_is_small(receiver, sides):
+    """That can be Roblox's own page with your friends on it. How the match looked last is the game, so that stays large."""
+    r = _reports()
+    r.wrong("stuck on a screen it doesn't know", _window(screen="loading", played=np.full_like(FRAME, 30), sides=sides))
+    got, = _wait(receiver)
+    picture, before = (cv2.imdecode(np.frombuffer(got[part], np.uint8), 1) for part in ("picture", "before"))
+    assert picture.shape[:2] == (270, 480) and before.shape[1] == R.WIDE and b"1280 x 720" in got["about"]
+
+
+def test_a_page_it_does_not_know_is_not_sent_twice(receiver):
+    """And a window without a picture is still reported."""
+    r = _reports()
+    r.wrong("stuck", _window(screen="loading", played=FRAME))
+    r.wrong("step failed", _window(screen="loading", frame=None))
+    got = {g["what"]: g for g in _wait(receiver, 2)}
+    assert cv2.imdecode(np.frombuffer(got[b"stuck"]["picture"], np.uint8), 1).shape[:2] == (270, 480) and "before" not in got[b"stuck"]
+    assert "picture" not in got[b"step failed"]
 
 
 def test_a_report_shows_every_side_it_has_looked_at(receiver):
