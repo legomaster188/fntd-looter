@@ -28,6 +28,9 @@ It plays the nights and the Christmas nights. It can't play Endless yet, and it 
 It knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3, 1-5 and 2-3. There its first units are down next to the path before the
 first enemy comes. For that you have to stay where the night begins, so don't walk around on the map.
 
+Better don't drag on the game while it plays: that turns the camera. Most of the time it finds its units again afterwards. When it can't, it says so, leaves the
+units it has placed alone, and goes on with new ones. That happens most on Game 2, Night 4.
+
 ## Updates and reports
 
 The app looks for a newer version every hour and says so on its page and on the bar. One tap downloads it, and your phone asks once more.
