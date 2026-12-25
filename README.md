@@ -116,17 +116,18 @@ On a Mac and on some laptops, hold fn with these.
 
 ## If something goes wrong
 
-Under the name of an account the sidebar says in amber what is wrong with it, for example that it can't see the money.
-**Log** says what the app did and why, and how each match went. **Send this log** at the bottom sends it to the maker of this,
-with your settings and pictures of the game. Do that before you close the app, because the log starts anew each time.
+Under the name of an account the sidebar says in amber what is wrong with it, for example that it can't see the money, and
+below the accounts what you can do about it. **Log** says what the app did and why, and how each match went. **Send this log**
+at the bottom sends it to the maker of this, with your settings and pictures of the game. Do that before you close the app,
+because the log starts anew each time.
 
 ## Good to know
 
 - The screen reading is tested on real pictures of the game, the whole app only against a small program that stands in for
   Roblox. So far people use it in the real game on Windows. How well it does there on a Mac isn't known yet.
 - If it can't find its way on the page where a night is picked, it says so, and you pick the night yourself.
-- **Nights** in the sidebar shows what each night pays and, where that is known, how long a win takes, the tokens per hour
-  and the units that won it.
+- **Night guide** in the sidebar shows what each night pays and, where that is known, how long a win takes, the tokens per hour
+  and the units that won it most often. You don't need those units.
 - On Windows it updates itself. It looks for a newer version when you open it and every hour, but not while it plays. A small
   window tells you when there is one: **Update now** puts it in, with **Later** that happens the next time you open the app.
   The switch is in Settings. On a Mac you have to download it yourself, from the table above, and the app also tells you

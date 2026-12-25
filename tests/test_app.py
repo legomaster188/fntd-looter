@@ -72,6 +72,23 @@ def test_says_what_an_account_is_doing(stats, row, page):
     assert app.details(watched(**stats)).split("\n") == page
 
 
+def test_what_an_account_is_doing_gets_shorter_until_it_fits():
+    """How many were won and lost goes last: a letter more or less in the wave says little next to that."""
+    b, lines = watched(wins=103, losses=40), []
+    for _ in range(5):
+        lines.append(app.doing(b, lambda line: line not in lines))
+    assert lines == ["Wave 4 of 15, 103 won, 40 lost", "Wave 4/15, 103 won, 40 lost", "Wave 4, 103 won, 40 lost", "103 won, 40 lost",
+                     "Wave 4 of 15"]
+    assert app.doing(watched(), lambda line: False) == "Wave 4 of 15"       # nothing won or lost yet, and never an empty line
+
+
+@pytest.mark.parametrize("state", ["Roblox asks something", "Stuck? Have a look", "Waits while you pick", "Disconnected"])
+def test_what_needs_you_is_never_left_out_for_the_counts(state):
+    b = watched(wins=103, losses=40)
+    b.state = lambda: state
+    assert app.doing(b, lambda line: len(line) < 20) == state
+
+
 def test_night_guide():
     data = json.loads((ROOT / "data" / "nights.json").read_text(encoding="utf-8"))
     games, endless = app.guide(data)
@@ -396,10 +413,10 @@ def test_the_first_page_is_only_start_the_night_accounts_and_the_menu(desk):
                 if isinstance(child, app.ui.Control):
                     yield child.text
                 yield from shown(child)
-    assert sorted(shown(w)) == sorted(["Start", "Night to play", *(row.text for row in w.accounts.values()), "Settings", "Nights", "Log",
+    assert sorted(shown(w)) == sorted(["Start", "Night to play", *(row.text for row in w.accounts.values()), "Settings", "Night guide", "Log",
                                        "Help"])
     w.menu["Settings"].press()
-    assert w.page == "Settings" and "Upgrade units" in list(shown(w)) and not {"Nights", "Night to play"} & set(shown(w))
+    assert w.page == "Settings" and "Upgrade units" in list(shown(w)) and not {"Night guide", "Night to play"} & set(shown(w))
     w.back.press()
     assert w.page == "Home"
 
@@ -600,6 +617,83 @@ def test_what_needs_you_is_in_amber(desk):
     w.runner.running = False
 
 
+def test_says_what_to_do_next(desk):
+    """Below the accounts, where somebody new looks: open the game, start, walk into an elevator. And nothing once it plays."""
+    w, r = desk.window, desk.window.runner
+    hint = lambda: (w.refresh(), w.hint["text"])[1]  # noqa: E731
+    assert hint() == app.NO_GAME and w.nobody["fg"] == ui.DIM
+    r.running = True
+    assert hint() == app.NO_GAME and w.nobody["fg"] == ui.AMBER, "F1 without a game: it seems to do nothing"
+    r.running, desk.open = False, [7]
+    desk.look()
+    b = r.bots[7]
+    for running, screen, says in ((False, "lobby", app.FIRST_STEPS), (True, "lobby", app.ADVICE["Walk"]), (True, "match", ""),
+                                  (False, "match", "")):
+        r.running, b.screen = running, screen
+        assert hint() == says, (running, screen)
+    r.play(7, False)
+    assert hint() == app.SWITCH_ON
+    desk.open = [7, 8]
+    desk.look()
+    assert hint() == app.SWITCH_ON + "\n\n" + app.OWN_NIGHT
+    r.play(7, True)
+    assert hint() == app.OWN_NIGHT, "it is in a match"
+    assert w.hint.winfo_manager() and w.column.inside.pack_slaves()[-1] is w.hint, "below the accounts"
+
+
+def test_says_what_to_do_about_what_is_in_amber(desk):
+    """What stops an account goes before one that only has to walk into an elevator. Whose it is only counts with several."""
+    desk.open = [7, 8]
+    desk.sign_in(7, "Kiki_77"), desk.sign_in(8, "Momo88")
+    desk.look()
+    w, r = desk.window, desk.window.runner
+    r.running, r.chosen = True, {7, 8}
+    r.bots[7].screen, r.bots[8].screen = "lobby", "question"
+    w.refresh()
+    assert w.hint["text"] == "Momo88: " + app.ADVICE["Roblox"]
+    r.bots[8].screen = "match"
+    w.refresh()
+    assert w.hint["text"] == "Kiki_77: " + app.ADVICE["Walk"]
+    r.bots[7].screen, desk.open = "question", [7]
+    desk.look(), setattr(r.bots[7], "screen", "question"), w.refresh()
+    assert w.hint["text"] == app.ADVICE["Roblox"]
+    r.running = False
+
+
+def test_there_is_advice_for_every_line_that_needs_you():
+    lines = ["Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see it",
+             "Can't see the money", "Can't reconnect", "Lost the last 5 nights", "Minimized, 3 won"]
+    assert all(any(line.startswith(begins) for line in lines) for begins in app.NEEDS_YOU)
+    for line in lines:
+        assert app.next_step([None], set(), True, [("Kiki_77", line)]), line
+
+
+def test_says_how_an_account_gets_its_own_night(desk):
+    desk.open = [7, 8]
+    desk.look()
+    w = desk.window
+    w.accounts[7].clicked(10)
+    assert w.why_own.winfo_manager() and not w.own_options.winfo_manager()
+    w.own.press()
+    assert not w.why_own.winfo_manager() and w.own_options.winfo_manager()
+    w.own.press()
+    assert w.why_own.winfo_manager()
+
+
+def test_says_that_you_pick_the_night_only_when_you_do(desk):
+    w = desk.window
+    w.controls["night to play"].press(), w.refresh()
+    assert w.night.choice.winfo_manager() and not w.night.yours.winfo_manager()
+    w.night.controls["pick"].press()
+    assert w.night.yours.winfo_manager() and not w.night.choice.winfo_manager()
+    w.night.controls["pick"].press()
+    assert w.night.choice.winfo_manager() and not w.night.yours.winfo_manager()
+
+
+def test_the_menu_says_where_the_log_is_sent(receiver, desk):
+    assert [name for name, line in desk.window.menu.items() if line.after_text] == ["Log"]
+
+
 def test_trouble_that_lasts_is_in_amber(desk):
     """In the words of a player, and only while it plays. What is over in seconds is none."""
     desk.open = [7]
@@ -661,7 +755,8 @@ def test_how_it_went_has_room_next_to_the_switch(desk, monkeypatch, scale):
     for won, lost in ((3, 1), (23, 40), (103, 40 if ui.MAC else 240)):          # its letters are wider
         b.stats.update(wins=won, losses=lost)
         w.refresh()
-        assert row.below in [f"{start}, {won} won, {lost} lost" for start in ("Wave 17 of 20", "Wave 17/20", "Wave 17")]
+        counts = f"{won} won, {lost} lost"               # alone where the letters are widest, as on some Macs
+        assert row.below in [f"{start}, {counts}" for start in ("Wave 17 of 20", "Wave 17/20", "Wave 17")] + [counts]
         assert row.below == row.itemcget(row.second, "text"), "all of it has room"
     forms = set()
     for wave in range(10, 20):                          # a 1 is narrower, but the line doesn't change its form with every wave
@@ -686,7 +781,7 @@ def test_six_buttons_fit_next_to_each_other(desk, monkeypatch, scale):
 
 def test_every_page_opens(desk):
     w = desk.window
-    for name in ("Settings", "Nights", "Log", "Help", "Home"):
+    for name in ("Settings", "Night guide", "Log", "Help", "Home"):
         w.show(name)
         assert w.page == name
 
@@ -997,7 +1092,7 @@ def test_a_mistake_in_a_button_is_reported(receiver, desk, monkeypatch):
     assert wrong == [("button failed: ValueError", True)] and "nobody thought of this" in w.log_box.get("1.0", "end")
 
 
-@pytest.mark.parametrize("takes, says", [(True, "Sent"), (False, "Couldn't send it")])
+@pytest.mark.parametrize("takes, says", [(True, "Sent"), (False, "Not sent, try again")])
 def test_you_can_send_the_log_yourself(receiver, desk, takes, says):
     w, receiver.takes = desk.window, takes
     desk.open = [1, 2]

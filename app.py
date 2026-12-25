@@ -26,16 +26,36 @@ UPDATES = (("Look for updates", "Says when there is a newer version. On a Mac yo
            ("Automatic updates", "Says when there is a newer version. It goes in when you press Update now, or the next time "
             "you open this."))
 SEND = "Send this log"
+START = "Move the mouse yourself and it waits 5 seconds." + ("" if ui.MAC else " If the F1 key does nothing, hold fn with it.")
 FLASHES = "For computers where Roblox flashes white while this is open. There it switches itself on."
+NO_GAME = "Open Five Nights TD Legacy in Roblox. It shows up here by itself."
+FIRST_STEPS = "Choose the night above and press Start. Then walk into an elevator in the game."
+SWITCH_ON = "Switch on the accounts that should play, then press Start."
+OWN_NIGHT = "To give an account its own night, click its name."
+OWN = "Switch this on to give this account its own night, slots and Endless wave. Until then it plays like the others."
+YOU_PICK = "Pick a night in the game once. After every match it picks the same one again."
+SEND_IT = f"If that doesn't help, open Log and press {SEND}." if reports.ADDRESS else ""
 REPORTS = ("When something goes wrong, the log, without your account names, and pictures of the game go to the maker of this. "
            "A name above a player can be in a picture.")
-MENU = ("Settings", "Nights", "Log", "Help")
+MENU = ("Settings", "Night guide", "Log", "Help")
 NOBODY = "No account is switched on. Click on the switch beside its name."
 # How the lines begin that need you. Something is wrong when it lasts for so long, or that many nights in a row are lost
 NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Can't", "Lost the last")
 LASTS_S, IN_A_ROW = 120.0, 5
+# What to do about such a line, by how it begins
+ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the Endless elevator.",
+          "Stuck": f"Have a look at the game: is something in the way? {SEND_IT}",
+          "Can't see the": f"Is something on top of the money in the game? Move it away. {SEND_IT}",
+          "Can't see it": f"Leave the game open with nothing on top of it. {SEND_IT}",
+          "Can't reconnect": "Check your internet, then join the game again.",
+          "Disconnected": "The game window says why. Most often you can just join again.",
+          "Roblox": "Answer it in the game window, then this goes on.",
+          "Pick a": "Pick the night in the game yourself, then this goes on.",
+          "Minimized": "Open that window again. Others may cover it, but don't minimize it.",
+          "Lost": "Choose an easier night under Night to play, or bring stronger units."}
 NIGHT = "Night to play"
 CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator."
+ENDLESS = "For Endless choose the game, then walk into the Endless elevator. The night and the difficulty don't matter there."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
 SQUARE, GAP = 29, 4.6                                    # buttons with a digit: six of them fit into WIDE at any scaling
@@ -44,25 +64,29 @@ HELP = (
     ("Getting started",
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
      f"2. Choose the night under Night to play, and press Start or {F1}.",
-     "3. Walk into an elevator. From there it does everything: it picks the night, places units near the path the enemies "
-     "take, upgrades them to level 4, sets 1.5x speed and presses Play Again.",
+     "3. Walk into an elevator in the game. In the lobby it does nothing, but from there on it does everything, again and again.",
+     "You don't need certain units: it plays with the ones in the bar at the bottom of the game.",
      CHRISTMAS,
-     "When the base loses health to enemies it can't see, it turns the camera to look at the other sides, and puts units there "
-     "as well if enemies come from there.",
-     "It uses your mouse and brings Roblox to the front while it plays. Move the mouse yourself and it waits 5 seconds, "
-     "and F1 stops it. With several accounts, the switches say which of them play, and a "
-     "click on a name opens that account's own settings.",
      "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "
      "same after Play Again."),
+    ("While it plays",
+     "It picks the night, places units near the path the enemies take, upgrades them to level 4, sets 1.5x speed and presses "
+     "Play Again.",
+     "It uses your mouse and brings Roblox to the front. Move the mouse yourself and it waits 5 seconds, and F1 stops it.",
+     "When the base loses health to enemies it can't see, it turns the camera to look at the other sides, and puts units there "
+     "as well if enemies come from there."),
     ("Keys that work in the game" + (" (hold fn)" if ui.MAC else ""),
      ("F1", "Start or stop." + ("" if ui.MAC else " Some laptops need fn held, too.")),
      ("F6 in a match", "Mark the spot under the cursor for this map. Marked spots are used first."),
      ("F7", "Forget the marked spots of this map. While you pick a night: forget the last one you picked.")),
     ("Endless",
+     ENDLESS,
      "The units go near the exit, because all enemies come by there.",
      "At the wave you set, it sells every unit so the run ends, then plays again. The last present comes at wave 150.",
      "In a match with other players, the run goes on until their units are gone too."),
     ("Several accounts",
+     "The switches say which of them play.",
+     "To play different nights, click an account's name, switch on Own settings and choose its night there.",
      "Roblox allows one window at a time. Several Roblox windows, under Settings, lifts that, so each account can have its own. "
      "If a second window still won't open, close every Roblox window and its icon near the clock, then open them again. "
      "Roblox doesn't support this, so it is at your own risk.",
@@ -70,6 +94,10 @@ HELP = (
      "cover each other, but don't minimize them.",
      "Names come from the log file Roblox keeps for each window, and stay on this computer. A window without one is "
      "called Account 1, 2 and so on."),
+    ("If something goes wrong",
+     "What is in amber below the name of an account needs you, and the line below the accounts says what to do.",
+     *([f"Log says what it did and why. {SEND} at the bottom of that page sends it to the maker of this. Do that before you "
+        "close the app, because the log starts anew each time."] if reports.ADDRESS else [])),
 )
 
 
@@ -88,12 +116,15 @@ def count(n, thing):
 
 
 def doing(bot, fits=lambda line: True):
-    """What an account is doing and how it went so far, in one line. What is too long gets shorter until it fits."""
+    """What an account is doing and how it went so far, in one line. What is too long gets shorter until it fits. In a match the
+    wave goes before the counts do. Anything else it is doing stays, because that may be what needs you."""
     s, state = bot.stats, bot.state()
     went = [f"{s[how]} {word}" for how, word in (("wins", "won"), ("losses", "lost")) if s[how]]
     if s["runs"] and (bot.endless or not went):
         went = [f"best {s['best_wave']}"]
     lines = [", ".join([start, *went]) for start in (state, state.replace(" of ", "/"), state.split(" of ")[0])]
+    if went and " of " in state:
+        lines.append(", ".join(went))
     return next(filter(fits, lines), state)
 
 
@@ -109,6 +140,21 @@ def trouble(bot):
         return "Stuck? Have a look"
     if lost >= IN_A_ROW and not bot.endless:
         return f"Lost the last {lost} nights"
+
+
+def next_step(bots, chosen, running, needs):
+    """What to do now, in a line or two, or "" when it needs nothing. needs: (account, line) for each that needs you."""
+    if not bots:
+        return NO_GAME
+    if needs:                                            # walking into an elevator can wait, the others play already
+        who, line = min(needs, key=lambda one: one[1].startswith("Walk"))
+        advice = next((text for begins, text in ADVICE.items() if line.startswith(begins)), "").strip()
+        return f"{who}: {advice}" if advice and len(bots) > 1 else advice
+    if running:                                          # that no account is switched on is at the bottom then
+        return ""
+    ready = [b for b in bots if b.win.hwnd in chosen]
+    step = SWITCH_ON if not ready else FIRST_STEPS if any(b.screen == "lobby" for b in ready) else ""
+    return "\n\n".join(filter(None, (step, OWN_NIGHT if len(bots) > 1 else "")))
 
 
 def details(bot):
@@ -156,8 +202,8 @@ class Options(tk.Frame):
         if pick:
             self.controls["night to play"] = self.night
             self.night.pack(anchor="w", pady=(0, px(4)))
-        self._slots("Slots for nights", "slot", "slots", "on a night")
-        self._slots("Slots for Endless", "endless slot", "endless_slots", "on Endless")
+        self._slots("Unit slots for nights", "slot", "slots", "on a night")
+        self._slots("Unit slots for Endless", "endless slot", "endless_slots", "on Endless")
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
                                  ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
@@ -180,7 +226,7 @@ class Options(tk.Frame):
         row.pack(anchor="w", pady=(0, px(8)))
         for k in "123456":
             slot = ui.Button(row, k, lambda k=k: self._set(key, sorted(set(self.cfg[key]) ^ {k})), SQUARE, 30, tell=self.tell,
-                             note=f"Slot {k} of the hotbar: blue if it may place this unit {where}.")
+                             note=f"Blue: it may place the unit in slot {k} of the bar at the bottom of the game {where}.")
             slot.pack(side="left", padx=(0, px(GAP) if k != "6" else 0))
             self.controls[f"{name} {k}"] = slot
 
@@ -259,8 +305,9 @@ class Night(tk.Frame):
                                        SQUARE if key != "level" else None, 30, tell=tell)
                     button.pack(side="left", padx=(0, px(GAP) if value != values[-1] else 0))
                     self.controls[value if key == "level" else f"{key} {value}"] = button
-        ui.label(self.choice, CHRISTMAS + "\n\nOn Endless only the game counts.", 12, ui.DIM, wraplength=px(WIDE), justify="left"
+        ui.label(self.choice, ENDLESS + "\n\n" + CHRISTMAS, 12, ui.DIM, wraplength=px(WIDE), justify="left"
                  ).pack(anchor="w", pady=px(10))
+        self.yours = ui.label(self, YOU_PICK, 12, ui.DIM, wraplength=px(WIDE), justify="left")
 
     def _set(self, night):
         self.cfg["night"] = night
@@ -277,6 +324,8 @@ class Night(tk.Frame):
                 control.set(look="picked" if (self.last["level"] == name if not n else str(self.last[key]) == n) else "plain")
         if bool(night) != bool(self.choice.winfo_manager()):
             self.choice.pack(anchor="w") if night else self.choice.pack_forget()
+        if bool(night) == bool(self.yours.winfo_manager()):
+            self.yours.pack_forget() if night else self.yours.pack(anchor="w", pady=px(6))
 
 
 class News(tk.Toplevel):
@@ -369,12 +418,13 @@ class App(tk.Tk):
 
     def _build(self):
         begin = ui.Button(self, "Start", self.runner.toggle, WIDE, 40, look="blue", size=15, after=F1, tell=self.tell,
-                          note="Plays the accounts that are switched on. Move the mouse yourself and it waits 5 seconds.")
+                          note=START)
         begin.pack(padx=px(EDGE), pady=(px(EDGE), px(12)))
         self.controls["start"] = begin
         self.nav = tk.Frame(self, bg=ui.BG)
         for name in MENU:
-            self.menu[name] = ui.Button(self.nav, name, lambda name=name: self.show(name), WIDE + 16, 34, "quiet", left=8)
+            self.menu[name] = ui.Button(self.nav, name, lambda name=name: self.show(name), WIDE + 16, 34, "quiet", left=8,
+                                        after="send it here" if name == "Log" and reports.ADDRESS else "")
             self.menu[name].pack()
         self.foot = tk.Frame(self, bg=ui.BG)
         self.foot.pack(side="bottom", fill="x", padx=(px(EDGE) - 1, px(EDGE)), pady=px(10))
@@ -388,7 +438,7 @@ class App(tk.Tk):
         self.body = tk.Frame(self, bg=ui.BG)
         self.body.pack(fill="both", expand=True)
         self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(), NIGHT: self._night(),
-                      "Nights": self._nights(), "Log": self._log(), "Help": self._help()}
+                      "Night guide": self._nights(), "Log": self._log(), "Help": self._help()}
         for options in (self.options, self.own_options):       # else Roblox gets the keyboard in the middle of a number
             options.field.entry.bind("<Key>", lambda e: e.char and self.runner.hands.yours())       # F1 has none
         self.bind("<MouseWheel>", lambda e: self.page in self.columns and
@@ -408,8 +458,8 @@ class App(tk.Tk):
     def _question(self):
         """Asked once, above the last line: may it report what goes wrong?"""
         ask = tk.Frame(self, bg=ui.BG)
-        ui.label(ask, "Report problems by itself? That sends the log, without your account names, and pictures of the game.",
-                 size=12, wraplength=px(WIDE), justify="left").pack(anchor="w", pady=(0, px(8)))
+        ui.label(ask, "Tell the maker when something goes wrong? That sends the log, without your account names, and pictures "
+                 "of the game.", size=12, wraplength=px(WIDE), justify="left").pack(anchor="w", pady=(0, px(8)))
         for name, yes in (("Yes", True), ("No", False)):
             self.controls[name] = ui.Button(ask, name, lambda yes=yes: self._may_report(yes), (WIDE - 8) // 2, 30, tell=self.tell)
             self.controls[name].pack(side="left", padx=(0, px(8) if yes else 0))
@@ -465,7 +515,9 @@ class App(tk.Tk):
         self.column = self.columns["Home"] = ui.Column(page)
         self.column.pack(fill="both", expand=True, padx=(px(EDGE - 8), px(EDGE)))
         self.nobody = ui.label(self.column.inside, "No Roblox window open", colour=ui.DIM)
-        self.nobody.pack(anchor="w", padx=px(8), pady=px(7))
+        self.nobody.pack(anchor="w", padx=px(8), pady=(px(7), 0))
+        self.hint = ui.label(self.column.inside, size=12, wraplength=px(WIDE), justify="left")
+        self.hint.pack(anchor="w", padx=px(8), pady=px(7))
         return page
 
     def _show_accounts(self, bots):
@@ -479,11 +531,11 @@ class App(tk.Tk):
                                              note="The switch lets it play. The name opens its own settings.")
                              for hwnd in bots}
             for row in self.accounts.values():
-                row.pack(anchor="w")
+                row.pack(anchor="w", before=self.hint)
             if bots:
                 self.nobody.pack_forget()
             else:
-                self.nobody.pack(anchor="w", padx=px(8), pady=px(7))
+                self.nobody.pack(anchor="w", padx=px(8), pady=(px(7), 0), before=self.hint)
             self.update_idletasks()
             self.column.measure()
         for hwnd, b in bots.items():
@@ -495,6 +547,10 @@ class App(tk.Tk):
                 line = trouble(b) or line
             row.set(text=b.name, below=line, on=plays, dim=not plays, busy=hwnd == r.acting,
                     alarm=plays and (b.screen == "hidden" or line.startswith(NEEDS_YOU)))
+        step = next_step(list(bots.values()), r.chosen, r.running, [(row.text, row.below) for row in self.accounts.values() if row.alarm])
+        colour = ui.AMBER if r.running else ui.DIM
+        if (step, colour) != (self.hint["text"], self.nobody["fg"]):
+            self.hint.configure(text=step), self.nobody.configure(fg=colour)
 
     def _plays(self, hwnd):
         self.runner.play(hwnd, hwnd not in self.runner.chosen)
@@ -506,8 +562,9 @@ class App(tk.Tk):
         self.did = ui.label(side, colour=ui.DIM, justify="left")
         self.did.pack(anchor="w", pady=(px(2), px(10)))
         self.own = ui.Switch(side, "Own settings", self._own, WIDE, h=36, tell=self.tell,
-                             note="Off: this account goes by the ones under Settings, like the others.")
+                             note="Off: this account plays the same as the others.")
         self.own.pack(anchor="w")
+        self.why_own = ui.label(side, OWN, 12, ui.DIM, wraplength=px(WIDE), justify="left")
         self.own_options = Options(side, self.tell, self._changed, self._choose)
         return page
 
@@ -529,6 +586,8 @@ class App(tk.Tk):
             self.own_options.show(b.own)
         if own != bool(self.own_options.winfo_manager()):
             self.own_options.pack(anchor="w", pady=(px(8), 0)) if own else self.own_options.pack_forget()
+        if own == bool(self.why_own.winfo_manager()):
+            self.why_own.pack_forget() if own else self.why_own.pack(anchor="w", pady=px(6))
 
     # ---- the settings
     def _settings(self):
@@ -601,10 +660,11 @@ class App(tk.Tk):
         path = ASSETS.parent / "data" / "nights.json"
         games, endless = guide(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})
         page, text = self._text(tabs=(px(18), px(WIDE - 2), "right"))
+        text.insert("end", "What each night pays, and the units that won it most often. You don't need those units.\n", "dim")
         text.tag_configure("below", foreground=ui.DIM, font=ui.font(12), lmargin1=px(18), lmargin2=px(18), spacing1=0)
         text.tag_configure("wave", tabs=(px(30), px(WIDE - 2), "right"), lmargin2=px(30))
-        for i, (name, nights) in enumerate(games):
-            text.insert("end", name + "\n", ("head", "first") if not i else "head")
+        for name, nights in games:
+            text.insert("end", name + "\n", "head")
             for night, boss, win, pays, won in nights:
                 text.insert("end", f"{night}\t", "dim", f"{boss}\t{win}\n", "", pays + "\n", "below",
                             won and won + "\n", "below")
@@ -636,7 +696,7 @@ class App(tk.Tk):
         with self.runner.lock:
             bots = list(self.runner.bots.values())
         bots.sort(key=lambda b: b.win.hwnd not in self.runner.chosen)          # rather one that plays
-        self.mail = "Sent" if self.reports.send("sent by hand", bots[0] if bots else None) else "Couldn't send it"
+        self.mail = "Sent" if self.reports.send("sent by hand", bots[0] if bots else None) else "Not sent, try again"
 
     def _help(self):
         page, text = self._text()
