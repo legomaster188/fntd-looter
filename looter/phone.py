@@ -78,6 +78,7 @@ class Player(Runner):
         if self.running:
             super().turn()
             _first_night()
+            _keep_count()
         elif self.awake:
             self.awake = False
             system.stay_awake(False)
@@ -171,6 +172,14 @@ def _bubbles(img):
     return cv2.dilate(words.astype(np.uint8), np.ones((round(0.12 * h) | 1, round(0.34 * h) | 1), np.uint8)) > 0
 
 
+def _keep_count():
+    """For the case that Android closes the app in the middle of a night."""
+    now = {name: bot.stats[name] for name in ("wins", "losses", "lost_in_a_row")}
+    if cfg.get("counted") != now:
+        cfg["counted"] = now
+        _save()
+
+
 def _first():
     return f"the first night of {about.split(',')[0]}: "
 
@@ -228,6 +237,11 @@ def play(on):
         wake.set()
         tell()
     return runner.running
+
+
+def again():
+    """Android had closed the app in the middle of a night, and now it goes on. So it counts on, too."""
+    bot.stats.update(cfg.get("counted") or {})
 
 
 def doing():

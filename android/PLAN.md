@@ -213,9 +213,11 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
 - **Nights without a plan.** The bar at the top hides the path where it is far away. Since 0.3 it counts what moves on a carpet as enemies, and turns the camera when no
   place reaches the path. On the ten layouts played without their plans the first unit was down 12.2 s after the start (0.2: 13.4 s, a PC: 10.0 s). With nothing drawn on
   the floor and the enemies behind the bar, it still waits twelve seconds for one.
-- **Newest phones.** Some work with larger memory pages (16 KB), and this OpenCV may not load there. The app has to say so instead of crashing.
+- **Newest phones.** Some can be switched to larger memory pages (16 KB). Android 16 and newer load this OpenCV there all the same, because the manifest asks for it. On
+  older ones the app says that it can't run.
 - **Roblox** can tell that taps come from an app. It took all of them in the test. Whether it minds in the long run is unknown.
 - **From January 2027** Google's check of the makers spreads to all countries and to apps from the web, over some months. After that a phone neither
   installs nor updates an app whose maker isn't registered, also if it has the app already. There are three ways: the free account for few phones
-  (at most 50, each one entered, no ID), the full one (25 dollars and an ID), or every player allows "Apps from unverified developers" in the
-  developer options, with a restart and a day of waiting. The owner decides that before the first release.
+  (at most 50, each one entered; no ID, but the real name and address, and it can become the full one later), the full one (25 dollars and an ID), or
+  every player allows "Apps from unverified developers" in the developer options, with a restart and a day of waiting. The owner decides that before
+  the first release.

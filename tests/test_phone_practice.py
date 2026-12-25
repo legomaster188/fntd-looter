@@ -217,6 +217,21 @@ def test_learns_how_many_units_can_stand_there_only_from_a_whole_match(app, monk
     assert len(full) == 2 and (not limits if joined else limits["2"] == limits["3"] == 2), (limits, world.said)
 
 
+def test_a_unit_that_you_have_placed_yourself_says_nothing_about_how_many_there_can_be(app, monkeypatch):
+    """You press STOP, place one, and press START again. The game takes no more of them then, but it would only count its own."""
+    world = PhoneMap([FRONT], money=300, income=30, caps=TWO)
+    play(app, monkeypatch, world, 60, lambda: world.units)
+    assert len(world.units) == 1
+    slot, world.income = world.units[0]["slot"], 200
+    world.runner.toggle()
+    world.units.append({"x": -20, "z": 30, "slot": slot, "level": 1})
+    world.advance(5)
+    world.runner.toggle()
+    play(app, monkeypatch, world, 60)
+    limits = {one: many for (one, _), many in world.bot.limits.items()}
+    assert any(f"slot {slot} is at its limit" in text for _, text in world.said) and slot not in limits, (limits, world.said)
+
+
 def test_leaves_the_units_of_other_players_alone(app, monkeypatch):
     """It learns from two upgrades what its own name is. From then on a card with another one makes it look for its own unit beside it."""
     world = Shared([NIGHT_1], money=1500, income=170, caps=TWO)

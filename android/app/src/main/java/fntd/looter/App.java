@@ -28,7 +28,7 @@ public class App extends Application {
     private static final long LATE_MS = 5 * 60_000;             // so long after it was closed it still goes on. Android opens it again within a minute, but after two
     //                                                             crashes in two minutes only half an hour later, and by then the game has thrown the player out
     private static App app;
-    static boolean goesOn;                                      // Android has closed it in the middle of a night, so it plays on as soon as it is switched on
+    private static long closed;                                 // when Android has closed it in the middle of a night. 0: it hasn't
 
     @Override
     public void onCreate() {
@@ -58,10 +58,16 @@ public class App extends Application {
         if (end != null && end.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE && kept().getBoolean("loading", false)) Brain.leave("it crashed while it was loading");
         else {
             Brain.start(this);
-            long ago = end == null ? 0 : System.currentTimeMillis() - end.getTimestamp();
-            goesOn = played && !updated && end != null && !yours(end.getReason()) && ago < Math.min(LATE_MS, SystemClock.elapsedRealtime());         // not after the phone was started anew
+            closed = played && !updated && end != null && !yours(end.getReason()) ? end.getTimestamp() : 0;
         }
         if (end != null && played && !updated) Brain.ask(null, "wrong", "the app was closed while it played: " + why);
+    }
+
+    /** Whether it plays on now that it is switched on: Android has closed it in the middle of a night. Only once, and not after the phone was started anew. */
+    static boolean goesOn() {
+        boolean on = closed > 0 && System.currentTimeMillis() - closed < Math.min(LATE_MS, SystemClock.elapsedRealtime());
+        closed = 0;
+        return on;
     }
 
     /** What the Java part remembers. The macro keeps its own settings. */

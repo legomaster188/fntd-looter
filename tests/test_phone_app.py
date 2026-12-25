@@ -294,6 +294,21 @@ def test_state(app):
     assert json.loads(app.phone.state()) == {"running": False, "text": "", "wins": 0, "losses": 0, "night": "Game 1, Night 3, Easy"}
 
 
+def test_counts_on_when_android_has_closed_it_in_the_middle_of_a_night(tmp_path):
+    """Else the page says in the morning that it has only played since then. After START it counts from the beginning."""
+    seen = []
+    for by_itself in False, True, True, False:
+        with phone.on_android(tmp_path) as app:
+            begin(app, thread=False)
+            if by_itself:
+                app.phone.again()
+            app.phone.play(True)
+            app.phone.bot.stats["wins"] += 3
+            app.phone.runner.turn()
+            seen.append(json.loads(app.phone.state())["wins"])
+    assert seen == [3, 6, 9, 3]
+
+
 def test_the_bar_reminds_you_of_the_question_after_a_night(app):
     """Without an answer nothing is ever reported by itself, and the page that asks isn't in sight while you play."""
     bridge = begin(app, thread=False)
@@ -407,7 +422,7 @@ def calls(source, start):
 def test_java_calls_what_phone_has(app):
     asked = [call[1:] for name in ("App", "Bar", "LooterService", "MainActivity") for how in ("Brain.ask(", "Brain.askAside(") for call in calls(java(name), how)]
     asked += [call[1:] for call in calls(java("Brain"), "        ask(")] + list(calls(java("Brain"), "module.callAttr("))
-    assert {name.strip('"') for name, *_ in asked} == {"begin", "change", "play", "report", "settings", "state", "wrong"}
+    assert {name.strip('"') for name, *_ in asked} == {"again", "begin", "change", "play", "report", "settings", "state", "wrong"}
     for name, *arguments in asked:
         inspect.signature(getattr(app.phone, name.strip('"'))).bind(*arguments)
 

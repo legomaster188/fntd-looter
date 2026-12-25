@@ -382,7 +382,8 @@ def test_what_another_app_has_in_front_of_a_card_is_not_learned(app, holds, tmp_
     """It would be kept as the picture of that unit, also after a restart. When nobody can tell where something is, that is no reason not to."""
     hands, bridge = holds(phone.Shown("full"))
     prices, (x, y) = app.vision.PriceReader(tmp_path), SLOTS["1"]
-    for above, unsure, learns in ([(x, y - 60, x + 200, y)], False, False), ([(x, y - 200, x + 200, y - 60)], False, True), ([], True, True):
+    around = [(x - 200, y - 200, x + 200, y - 60), (x - 200, y + 45, x + 200, y + 65), (x - 200, y - 60, x - 60, y), (x + 60, y - 60, x + 200, y)]
+    for above, unsure, learns in ([(x, y - 60, x + 200, y)], False, False), (around, False, True), ([], True, True):
         bridge.above, bridge.unsure = [tuple(round(1.5 * at) for at in one) for one in above], unsure
         app.android.grab()                               # it has just come up
         bridge.world.advance(1)

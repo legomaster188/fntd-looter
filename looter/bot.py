@@ -729,6 +729,11 @@ class Bot:
         if m is not None:
             m.blind, m.wave_at = None, m.wave_at and now
 
+    def _knows_nothing(self):
+        """It hasn't seen how the match before ended, nor who has done that, nor which night was picked after it."""
+        self.match = self.last = self.plays = None
+        self.christmas, self.unseen = False, 0.0
+
     def _now(self, seen=None, after=0.05):
         """What can be seen now. On a PC a new picture is there at once. On a phone it takes a third of a second, so there the last one does if
         nothing was touched since. seen: one that it has looked at already."""
@@ -779,8 +784,9 @@ class Bot:
             self.say_once("question", "Roblox asks something" + ("" if layout.now.touch else " in this window")
                           + ", so it waits until you have answered")
         if screen in ("end", "choose", "votes", "lobby"):
-            self.last, self.match = None if self.unseen and screen == "lobby" else self.match or self.last, None      # you have gone there yourself
-            self.unseen = 0.0
+            if self.unseen:
+                self._knows_nothing()
+            self.last, self.match = self.match or self.last, None
         elif screen == "match":
             if wave or self.played is None or self.match is not None and self.match.wave is None:
                 self.played = img                      # not the black ones after it, on which only the speed button is left
@@ -1093,7 +1099,7 @@ class Bot:
         if m.fingered:
             m.fingered, m.around = False, 0
             if before and view is not before and m.units:
-                m.home = m.home or before
+                m.home = self._gets_at_most(view, m.home or before)
         if m.home and abs(view.to(m.home)) < LITTLE:
             view, m.home = m.map.again(self.frame, m.home, view), None
         m.seen_at, m.missed, m.still = now, 0, view is before
@@ -1108,6 +1114,15 @@ class Bot:
         elif layout.now.touch:                         # the camera stands as it did, so the enemies were seen where it thought
             self._check_map()
         return m.still
+
+    def _gets_at_most(self, view, home):
+        """Where the camera has to look now that your finger has turned it: as near to where it did before as it goes, but so that it gets at the
+        most of its units. After it was tilted as well some of them can be behind the game's buttons there."""
+        def many(angle):
+            there = view.after(view.to(home) + angle)
+            places = [there.on_screen(*u.stands, self.frame.shape)[:2] for u in self.match.units if u.stands]
+            return sum(_in_reach(replace(self.match.units[0], fx=x, fy=y)) for x, y in places)
+        return home.after(max(sorted(range(-90, 91, 15), key=abs), key=many))
 
     def _see_floor(self, img):
         """How the camera looks down on the floor, and where the path is. When it has just come to a stop, the first looks at that come one
@@ -1175,9 +1190,8 @@ class Bot:
         side.looks, side.bars = side.looks + 1, bars
 
     def _start(self, img):
-        if self.unseen:                                # it hasn't seen the end of the one before, nor which night was picked after that
-            self.match = self.last = self.plays = None
-            self.christmas, self.unseen = False, 0.0
+        if self.unseen:
+            self._knows_nothing()
         last = self.match or self.last
         self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img), night=self.wanted(), partly=self.forgot), True
         self.forgot = False
@@ -1602,9 +1616,11 @@ class Bot:
         """On a phone: your finger is on the game since then. It may have turned the camera, so afterwards it looks where its units are
         now. On a map it knows, the map tells."""
         m = self.match
+        if m is not None:
+            m.joined = True                            # and you may have placed units yourself that it doesn't know
         if m is not None and m.view:                   # so a view that doesn't fit any more isn't kept: the camera may stand otherwise
             m.still, m.fingered = False, True
-        if m is None or self.screen != "match" or m.view or not m.units or m.side.astray:
+        if m is None or self.screen not in ("match", "none") or m.view or not m.units or m.side.astray:            # none: you press START just now
             return
         old = [picture for when, at, picture in self.lately if when < since - BEFORE_S and at == m.at]
         if old:

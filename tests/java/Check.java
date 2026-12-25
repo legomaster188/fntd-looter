@@ -851,6 +851,7 @@ public final class Check {
         must(!Brain.ready && asked.isEmpty(), "that was too late: " + asked);
         loaded.countDown();
         until("it plays again", () -> asked.contains("play [true]") && Brain.playing && !Fingers.stopped);
+        must(asked.indexOf("again []") == asked.indexOf("play [true]") - 1, "and counts on: " + asked);
         until("the bar says so", () -> see(window().root, "STOP") != null);
         must(App.kept().getBoolean("playing", false) && log().contains("it was playing, so it goes on") && goes(() -> bridge.tap(500, 600, 60)), "also the next time");
         main(() -> Phone.service.onUnbind(null));
@@ -871,14 +872,23 @@ public final class Check {
             Phone.ends.clear();
             Phone.ends.add(one);
             open();
-            must(!App.goesOn, "it would go on after " + one.getReason());
+            must(!App.goesOn(), "it would go on after " + one.getReason());
         }
         Phone.prefs.put("playing", false);
         Phone.prefs.put("ended", 0L);
         Phone.ends.clear();
         Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, now - 1000, null));
         open();
-        must(!App.goesOn, "it wasn't playing");
+        must(!App.goesOn(), "it wasn't playing");
+        Phone.prefs.put("playing", true);
+        Phone.prefs.put("ended", 0L);
+        Phone.ends.clear();
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_CRASH_NATIVE, System.currentTimeMillis() - 5 * 60_000 + 500, null));
+        open();                                                                 // its page was opened in time,
+        Phone.sleep(600);
+        on();                                                                   // and it is switched on too late
+        quiet(300);
+        must(!asked.contains("play [true]"), "it began long after that: " + asked);
     }
 
     /** OpenCV and Python can end the app without a word. Android keeps where that was. */

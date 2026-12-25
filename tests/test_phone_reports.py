@@ -351,6 +351,22 @@ def test_the_other_sides_only_if_nothing_came_up_in_that_match(app, begin, recei
     assert row[round(y0 * third) + 1:round(y1 * third), :round(x1 * third)].max() < 30 < row.max()
 
 
+def test_the_buttons_of_a_card_that_kept_it_from_an_upgrade(app, begin, receiver):
+    """Only them, as large as they were. And nobody can tell what was in front of them if there was something in that match."""
+    bridge, bot, high = begin(CARD), app.phone.bot, []
+    for above in [], [POPUP]:
+        bridge.above = above
+        looks_again(app)
+        bot.match, bot.played, card = app.bot.Match(time.monotonic()), bot.frame, app.vision.unit_card(bot.frame)
+        bot._in_vain((card, bot.frame, None), False, False, True, False, True)
+        upgrade, _, sell, _, w, h = card.buttons
+        assert bot.match.row.shape == (h, sell + w - upgrade, 3)
+        app.phone.mail.sent.clear()
+        app.phone.wrong("something")
+        high.append(picture(got(receiver, len(high) + 1), "before").shape[0])
+    assert high[0] - high[1] == 2 * h
+
+
 def test_the_macro_still_sees_the_names(app, begin, receiver):
     """What is sent is a copy."""
     begin(CARD)

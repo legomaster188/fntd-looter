@@ -9,7 +9,7 @@ for example. There the phone says that the app isn't compatible or wasn't instal
 ## Set it up
 
 1. If you have the old "Looter phone test", delete it.
-2. Download **FNTD-Looter-2.apk** on the phone and open it. The phone asks whether the app that you open it with, your browser for example, may install apps: allow that.
+2. Download [**FNTD-Looter-2.apk**](https://github.com/legomaster188/fntd-looter/releases/download/android/FNTD-Looter-2.apk) on the phone and open it. The phone asks whether the app that you open it with, your browser for example, may install apps: allow that.
 3. Open **FNTD Looter 2** and go down its page: switch it on under Accessibility, let it run without battery limits, and say yes or no to problem reports. On
    Android 13 and newer it is grey under Accessibility at first, and the page tells you how to allow it.
 4. Choose the night.

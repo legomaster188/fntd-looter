@@ -87,10 +87,11 @@ def test_upgrades_go_on_after_your_finger_has_moved_the_camera(app, monkeypatch,
     assert not [text for _, text in world.said[said:] if "can't open" in text or "somewhere else" in text], world.said[said:]
 
 
-@pytest.mark.parametrize("name, turn, tilt", [("Game 1, Night 1", 90, 4), ("Game 1, Night 1", 170, 0), ("Game 2, Night 1", -60, 3), ("Christmas 1-1", -120, 5)])
+@pytest.mark.parametrize("name, turn, tilt", [
+    ("Game 1, Night 1", 90, 4), ("Game 1, Night 1", 170, 0), ("Game 2, Night 1", -60, 3), ("Christmas 1-1", -120, 5), ("Game 1, Night 1", 0, 8)])
 def test_turns_back_to_its_units_after_a_drag(app, monkeypatch, name, turn, tilt):
     """A centimetre on the screen turns the camera by about 60 degrees. So after most drags none of its units are in sight, and often nothing of the
-    path, either."""
+    path, either. In the last case the units are behind the base's bar afterwards."""
     world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=40, caps=THREE), 45)
     there, world.income, said = list(world.units), 70, len(world.said)
     before = [u["level"] for u in there]

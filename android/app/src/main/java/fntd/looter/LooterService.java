@@ -78,9 +78,9 @@ public class LooterService extends AccessibilityService {
         stayInFront();
         main.post(look);
         main.postDelayed(clock, TICK_MS);
-        if (App.goesOn) {                                       // nobody is there to press START. Python does it once it is loaded,
-            App.goesOn = false;
+        if (App.goesOn()) {                                     // nobody is there to press START. Python does it once it is loaded,
             Notes.add("it was playing, so it goes on");
+            Brain.ask(null, "again");
             Brain.play(true);
             bar.awake(true);                                    // and until then the screen must not go off
         }
