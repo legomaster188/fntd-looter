@@ -335,6 +335,10 @@ def from_screen(on):
     """Nothing to do: looking at a window doesn't disturb it on a Mac."""
 
 
+def apart(frame):
+    """Nothing to do, either: what lies on a window isn't in its picture here."""
+
+
 def flashes() -> bool:
     return False
 

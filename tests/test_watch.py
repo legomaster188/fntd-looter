@@ -139,3 +139,13 @@ def test_closes_with_the_app(eyes):
     bot = eyes.window.runner.bots[7]
     eyes.window._close()
     assert not bot.seen.on
+
+
+def test_a_game_under_it_is_seen_all_the_same(desk, monkeypatch):  # noqa: F811
+    """With pictures from the screen, what the app's own windows cover is black in them. This one stays open, so it tells that it does."""
+    apart = []
+    monkeypatch.setattr(watch.system, "apart", apart.append)
+    desk.open = [7]
+    desk.look()
+    desk.window.controls["watch"].press()
+    assert apart == [desk.window.watching.wm_frame()]

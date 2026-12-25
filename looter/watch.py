@@ -8,7 +8,7 @@ from pathlib import Path
 
 import cv2
 
-from . import seen, ui
+from . import seen, system, ui
 from .ui import px
 
 NAME = "What it sees"
@@ -65,6 +65,7 @@ class Watch(tk.Toplevel):
         self.deiconify()
         self.update_idletasks()
         ui.dress(self)
+        system.apart(self.wm_frame())                    # a game under it has to be seen all the same
         self.attributes("-alpha", 1)
 
     def _tick(self):
