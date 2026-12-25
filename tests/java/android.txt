@@ -566,7 +566,7 @@ public final class ActivityManager { public static class MemoryInfo { public lon
 
 //// android/app/ApplicationExitInfo.java
 package android.app;
-public final class ApplicationExitInfo { public static final int REASON_LOW_MEMORY = 3, REASON_CRASH_NATIVE = 5; final int why; final long at; final String more;
+public final class ApplicationExitInfo { public static final int REASON_LOW_MEMORY = 3, REASON_CRASH_NATIVE = 5, REASON_PERMISSION_CHANGE = 8, REASON_USER_REQUESTED = 10, REASON_USER_STOPPED = 11; final int why; final long at; final String more;
     public ApplicationExitInfo(int why, long at, String more) { this.why = why; this.at = at; this.more = more; } public int getReason() { return why; } public long getTimestamp() { return at; } public String getDescription() { return more; } }
 
 //// android/app/Notification.java

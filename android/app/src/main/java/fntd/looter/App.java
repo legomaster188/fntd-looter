@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
+import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
@@ -22,7 +23,10 @@ public class App extends Application {
     private static final String[] WHY = {"it doesn't say why", "it ended itself", "another program ended it", "too little memory", "a mistake in the app",
             "a crash", "it didn't answer any more", "it couldn't begin", "a permission was changed", "it used too much", "you closed it", "you stopped it",
             "something it needs was closed", "something else", "it was frozen for too long", "it was switched off", "it was updated"};
+    private static final long LATE_MS = 5 * 60_000;             // so long after it was closed it still goes on. Android opens it again within a minute, but after two
+    //                                                             crashes in two minutes only half an hour later, and by then the game has thrown the player out
     private static App app;
+    static boolean goesOn;                                      // Android has closed it in the middle of a night, so it plays on as soon as it is switched on
 
     @Override
     public void onCreate() {
@@ -42,7 +46,11 @@ public class App extends Application {
         if (end != null) Notes.add("the last time Android closed this app" + (played ? " while it played" : "") + ": " + why);
         // a crash while Python was loading would come again and again, and then nobody could send a report or get an update
         if (end != null && end.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE && kept().getBoolean("loading", false)) Brain.leave("it crashed while it was loading");
-        else Brain.start(this);
+        else {
+            Brain.start(this);
+            long ago = end == null ? 0 : System.currentTimeMillis() - end.getTimestamp();
+            goesOn = played && end != null && !yours(end.getReason()) && ago < Math.min(LATE_MS, SystemClock.elapsedRealtime());         // not after the phone was started anew
+        }
         if (end != null && played) Brain.ask(null, "wrong", "the app was closed while it played: " + why);
     }
 
@@ -57,6 +65,12 @@ public class App extends Application {
         if (ends.isEmpty() || ends.get(0).getTimestamp() <= kept().getLong("ended", 0)) return null;
         kept().edit().putLong("ended", ends.get(0).getTimestamp()).apply();
         return ends.get(0);
+    }
+
+    /** Whether that was the player's doing: he has closed or stopped it, changed what it may do, or got a newer one. */
+    private static boolean yours(int why) {
+        return why == ApplicationExitInfo.REASON_USER_REQUESTED || why == ApplicationExitInfo.REASON_USER_STOPPED || why == ApplicationExitInfo.REASON_PERMISSION_CHANGE
+                || why == 15 || why == 16;                      // switched off, or updated: Android 12 and 13 don't have names for these
     }
 
     private static String why(ApplicationExitInfo end) {

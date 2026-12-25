@@ -112,7 +112,7 @@ final class Bar {
         at.y = there ? (int) (s.y * TOP + height * room(s.y)) : 0;
         at.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | (there && awake ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0)
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | (there && awake && Brain.broken == null ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0)
                 | (there ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         windows.updateViewLayout(root, at);
         moved();

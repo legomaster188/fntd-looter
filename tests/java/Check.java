@@ -441,6 +441,48 @@ public final class Check {
         must(asked.isEmpty(), "but only once: " + asked);
     }
 
+    /** Nobody is there: Android has closed the app in the middle of a night, and opens it again by itself. */
+    static void goesOnByItself() {
+        Phone.prefs.put("playing", true);
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, System.currentTimeMillis() - 3000, null));
+        open();
+        on();
+        Phone.front(GAME);
+        until("the screen stays on until Python is there", () -> window() != null && (window().now.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0);
+        must(!Brain.ready && asked.isEmpty(), "that was too late: " + asked);
+        loaded.countDown();
+        until("it plays again", () -> asked.contains("play [true]") && Brain.playing && !Fingers.stopped);
+        Phone.sleep(1300);
+        until("the bar says so", () -> see(window().root, "STOP") != null);
+        must(App.kept().getBoolean("playing", false) && log().contains("it was playing, so it goes on") && bridge.tap(500, 600, 60), "also the next time");
+        main(() -> Phone.service.onUnbind(null));
+        until("it stops", () -> asked.contains("play [false]"));
+        asked.clear();
+        on();
+        Phone.sleep(600);
+        must(!asked.contains("play [true]") && (window().now.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) == 0, "only once: " + asked);
+    }
+
+    /** What the player has done himself, or what was long ago, starts nothing. */
+    static void waitsAfterYouClosedIt() {
+        long now = System.currentTimeMillis();
+        for (ApplicationExitInfo one : new ApplicationExitInfo[] {new ApplicationExitInfo(ApplicationExitInfo.REASON_USER_REQUESTED, now - 3000, null),
+                new ApplicationExitInfo(16, now - 2000, null), new ApplicationExitInfo(ApplicationExitInfo.REASON_CRASH_NATIVE, now - 31 * 60_000, null)}) {
+            Phone.prefs.clear();
+            Phone.prefs.put("playing", true);
+            Phone.ends.clear();
+            Phone.ends.add(one);
+            open();
+            must(!App.goesOn, "it would go on after " + one.getReason());
+        }
+        Phone.prefs.put("playing", false);
+        Phone.prefs.put("ended", 0L);
+        Phone.ends.clear();
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, now - 1000, null));
+        open();
+        must(!App.goesOn, "it wasn't playing");
+    }
+
     static void notInFront() {
         Phone.frontRefused = true;
         ready();
