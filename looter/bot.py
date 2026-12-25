@@ -454,6 +454,7 @@ class Bot:
         self.took = deque(maxlen=40)               # how many seconds the last looks took
         self.dark = None                           # since when the window has given no picture
         self.uncounted = True                      # this match isn't in the stats yet
+        self.left = False                          # you have left the game yourself while it was stopped here
         self.christmas = False                     # the night that was voted for is one of the event
         self.endless, self.endless_game = False, None        # the last match was Endless, unless it was in the lobby since; and
         self.waits = None                          # which game that was. When it pressed Play Again after it, until the next match
@@ -602,7 +603,7 @@ class Bot:
             return "Roblox asks something in front of the game"
         if self.closes >= CLOSES and now >= self.next_at:
             return "one of Roblox's pop-ups doesn't close"
-        if self.screen == "lobby" and self.last is not None:
+        if self.screen == "lobby" and self.last is not None and not self.left:
             return "back in the lobby after a match"
         if self.screen == "error" and self.hits.get("number") not in ELSEWHERE:
             return f"lost the connection, error {self.hits.get('number')}"
@@ -1044,6 +1045,7 @@ class Bot:
             if last.rounds and not self.match.known and last.night == self.match.night:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
         self.said.discard("lobby")
+        self.left = False
         self.misread = False                           # that may have been money that went away for another reason
         self.ok_left = self.ok_left or time.monotonic() - self.ok_at > LATER_S       # never again and again
         self.speed_left = max(self.speed_left, SPEED_AGAIN)

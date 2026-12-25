@@ -303,6 +303,10 @@ class Runner(threading.Thread):
     # ---- what goes wrong
     def _check(self, b):
         """A window can be in trouble for a while, so that counts when it begins. What you do yourself doesn't."""
+        if not self.running or b.win.hwnd not in self.chosen:
+            b.left = b.screen not in ("match", "end")
+        elif b.screen == "match":
+            b.left = False
         before, b.trouble = b.trouble, b.problem()
         if b.trouble and b.trouble != before and self.running and b.win.hwnd in self.chosen:
             self.wrong(b.trouble, b)

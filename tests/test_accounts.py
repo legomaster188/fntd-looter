@@ -3046,6 +3046,37 @@ def test_the_lobby_is_no_problem_when_you_went_there(desk):
     assert wrong == []
 
 
+@pytest.mark.parametrize("before, after", [(["lobby_1"], ["loading_waiting", "lobby_1"]), (["loading_waiting"], ["lobby_1"])],
+                         ids=["the lobby looks like nothing for a moment", "on the way there"])
+def test_no_report_when_you_stopped_it_and_left(desk, before, after):
+    """It was sent as soon as you pressed Start again in the lobby."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    _play(desk, runner, 10)
+    runner.toggle()
+    for shot in before:
+        game.image = _shot(shot)
+        _play(desk, runner, 5)
+    runner.toggle()
+    for shot in after:
+        game.image = _shot(shot)
+        _play(desk, runner, 5)
+    assert wrong == [] and runner.bots[1].state() == "In the lobby"
+    for shot in "match_night_15x", "lobby_1":            # after the next match it is a problem again
+        game.image = _shot(shot)
+        _play(desk, runner, 5)
+    assert wrong == [("back in the lobby after a match", "Account 1", "")]
+
+
+def test_a_break_in_the_middle_of_a_match_hides_nothing(desk):
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    _play(desk, runner, 10)
+    runner.toggle(), _play(desk, runner, 5), runner.toggle()
+    _play(desk, runner, 5)
+    game.image = _shot("lobby_1")
+    _play(desk, runner, 5)
+    assert wrong == [("back in the lobby after a match", "Account 1", "")]
+
+
 @pytest.mark.parametrize("shot, what", [("loading_waiting", "stuck on a screen it doesn't know"),
                                         ("choose_1", "picking the night doesn't work")])
 def test_a_screen_that_stays_is_a_problem(desk, shot, what):
