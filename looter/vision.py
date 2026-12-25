@@ -637,7 +637,7 @@ BOXES = [((61, 59, 58), (400,), ()),                     # lost connections, and
 
 def roblox_box(img):
     """A box of Roblox's own in front of the game, or None. ("popup", its X, None), or ("error", its white button, the
-    error's number) when the connection is gone, with None for the button where there is only an OK. ("question", None, None)
+    error's number) when the connection is gone. Where there is only an OK, that is as wide as the box, see is_ok. ("question", None, None)
     is any other: its white button could buy something. These boxes are in the middle, and have the same size in every
     window. Only where Windows shows all things bigger, they are bigger, too."""
     h, w = img.shape[:2]
@@ -685,9 +685,14 @@ def _error(box, x, y):
         return "question", None, None
     white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
     for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
-        if 120 < wide < 240 and 28 < high < 46:
+        if (120 < wide < 240 or 330 < wide < 390) and 28 < high < 46:
             return "error", Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
     return "error", None, number
+
+
+def is_ok(button):
+    """Whether the white button on an error is the only one there. It says OK then, and leads nowhere."""
+    return button.w > 240 * button.scale
 
 
 CROSS = np.abs(np.subtract.outer(np.arange(15), np.arange(15))) < 2

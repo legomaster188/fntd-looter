@@ -40,7 +40,7 @@ from .plans import MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
-                     is_name, is_there, name_in, no_more, only_boosts, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
+                     is_name, is_ok, is_there, name_in, no_more, only_boosts, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
 BUTTON = 0.7                            # the round one for the speed is to the left of that, and further down than this
@@ -197,6 +197,9 @@ ASKED_S = 60.0                          # a question of Roblox's that nobody ans
 LEFT = "votes", "match", "lobby", "end", "error"        # on these, the page for picking a night is gone
 ELSEWHERE, OUT = (264, 273), (267, 268)  # error numbers: you opened the account on another device, the game threw it out,
 MOVING = range(769, 774)                # and it couldn't get from one of the game's servers to the next one
+FAILED, OK_S = 769, 4.0                 # Roblox only says OK about this one, and the game may still be there behind it. So long it leaves
+#                                         the game time to throw the account out by itself, before that click and after it
+OVER_OK_S = 60.0                        # and after so long without the game nothing will come of it any more
 MAP_MATCH = 22.0                        # mean grey difference under which two maps count as the same
 
 
@@ -476,6 +479,8 @@ class Bot:
         self.speed_at = self.vote_at = self.open_at = 0.0
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
+        self.ok_left, self.ok_at, self.after_ok = True, -LATER_S, False          # whether it may press OK on error 769, when it did,
+        #                                            and whether nobody knows yet what came of that
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.plays = None                          # (game, night) that gets played, by the page with the votes
@@ -648,6 +653,7 @@ class Bot:
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"yes": yes_place(img), "strange": True}
         self._now_on(screen, hits)
+        self._see_after_ok()
         self.fresh = True
         if screen not in ("error", "loading", "question") and time.monotonic() - self.reconnect_at >= RECONNECT_S:
             self.reconnects = RECONNECTS               # sooner it could be the old picture, before the message comes back
@@ -832,7 +838,7 @@ class Bot:
         if screen != self.screen:
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
-            self.said -= {"error", "question", "pick"}
+            self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick")}
             self.asks = 0
 
     page = None                                # the last end screen, or page for picking a night, that it has come from
@@ -1035,6 +1041,7 @@ class Bot:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
         self.said.discard("lobby")
         self.misread = False                           # that may have been money that went away for another reason
+        self.ok_left = self.ok_left or time.monotonic() - self.ok_at > LATER_S       # never again and again
         self.speed_left = max(self.speed_left, SPEED_AGAIN)
         self.speed_at = min(self.speed_at, time.monotonic() + SPEED_COOL_S)        # it may just have clicked there
         self.log(self.name, "match started, window %d x %d" % img.shape[1::-1])
@@ -1061,7 +1068,9 @@ class Bot:
         if s == "error":
             why, waited = self._stays_out(), now - self.reconnect_at
             if why:
-                self.say_once("error", why)
+                self.say_once(f"error {self.hits.get('number')}", why)         # the next one can come right after it
+            elif self.hits.get("ok"):
+                return self._press_ok if self.ok_left and now - self.since >= OK_S else None
             elif not self.reconnects and waited >= RECONNECT_S:
                 self.say_once("later", "couldn't reconnect, so from now on it tries again every 5 minutes")
             return self._reconnect if not why and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
@@ -1410,10 +1419,36 @@ class Bot:
         number = self.hits.get("number")
         if number in ELSEWHERE:
             return "this account was opened somewhere else, so it stays out. To let it play again, press Reconnect yourself"
+        if number == FAILED and self.hits.get("ok") and (self.ok_left or time.monotonic() - self.ok_at < OK_S):
+            return None                                # that click is still to come, or it has just been
         if number in MOVING and self.hits.get("button") is None:
             return f"Roblox couldn't move this account to its next server (error {number}). That's no ban, just join again"
         if number in OUT or self.hits.get("button") is None:
             return f"the game has thrown this account out (error {number}). Its window says why, and most often you can just join again"
+
+    def _press_ok(self, hands, now):
+        """Once, and only if it is still the same message: right after it the game can throw the account out, and that one stays."""
+        img = system.grab(self.win)
+        screen, hits = classify(img, self.T) if img is not None else (None, {})
+        if screen != "error" or hits["number"] != FAILED or not hits["ok"]:
+            return
+        self._click(hands, *hits["ok"].center)
+        self.ok_left, self.ok_at, self.after_ok = False, now, True
+        self.log(self.name, f"Roblox couldn't move this account to its next server (error {FAILED}), so it pressed OK and looks whether the "
+                            "game is still there")
+
+    def _see_after_ok(self):
+        """What came of that click. Whatever it is, the log has it."""
+        gone = time.monotonic() - self.ok_at
+        if not self.after_ok or gone < OK_S:
+            return
+        if self.screen in ("match", "end", "choose", "votes", "lobby"):
+            self.log(self.name, "the game is still there, so it goes on")
+        elif self.screen == "loading" and gone >= OVER_OK_S:
+            self.log(self.name, "the game didn't come back after OK. Join it again in this window")
+        elif self.screen != "error":
+            return
+        self.after_ok = False                          # why it stays out after another error is said there
 
     def _reconnect(self, hands, now):
         self._click(hands, *self.hits["button"].center)
@@ -2503,7 +2538,8 @@ def classify(img, T, games=()):
     if kind == "question":
         return kind, {}
     if kind == "error":
-        return kind, {"button": button, "number": number}
+        only = button is not None and is_ok(button)
+        return kind, {"button": None if only else button, "ok": button if only else None, "number": number}
     if kind:
         hits[kind] = button
     yes = yes_button(img) or T.find(img, "yes") or T.find(img, "play_again") and yes_place(img)
