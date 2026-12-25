@@ -1421,6 +1421,44 @@ def test_a_unit_that_has_turned_round_leans_the_other_way(sim):
     assert sells[:6] == beside and len(sells) == 12                  # it sells like that, too, and then tries its left and right half
 
 
+def test_a_unit_that_does_not_open_is_clicked_on_its_body_before_a_pause(sim):
+    """Beside it are only places where others stand in front of it, and here nobody does."""
+    bot, world, hands = sim
+    world.on_click = lambda: None                        # no card opens
+    h, w = bot.frame.shape[:2]
+    unit = B.Unit(0.5, 0.5, "1", last_cost=100, aims=((0, -.2), (-.04, -.2), (.04, -.2)), body=((0, -.2), (.005, -.1), (.01, -.02)))
+    bot.match.units = [unit]
+    for now in 0.0, 0.5, 1.0:
+        bot._upgrade(hands, unit, 1000, now)
+    clicks = [(round(at[0] / w - 0.5, 3), round(at[1] / h - 0.5, 2)) for what, at in hands.events if what == "click"]
+    assert [y for _, y in clicks] == [-.2, -.1, -.02] and max(abs(x) for x, _ in clicks) <= 0.01 and unit.again_at > 10
+    line = next(line for line in bot.story()[0].split("\n") if line.startswith("slot 1, level 1"))
+    assert line.count("no card") == 3 and "clicks: +0.0 " in line                          # a report says what each of them did
+
+
+def test_a_unit_behind_another_one_is_clicked_beside_its_head(sim):
+    unit = B.Unit(0.5, 0.5, "1", aims=((0, -.2), (-.04, -.2), (.04, -.2)), body=((0, -.2), (0, -.1), (0, -.02)))
+    assert [unit.aimed(i, 0, 0.02)[0] for i in range(3)] == pytest.approx([0, -.04, .04])
+    unit.blind = True                                    # and on its body when the last click opened nothing
+    assert [unit.aimed(i, 0, 0.02)[1] for i in range(3)] == pytest.approx([-.2, -.1, -.02])
+
+
+@pytest.mark.parametrize("w, h", [(800, 600), (1280, 720), (1920, 1061), (3440, 1440)], ids=str)
+@pytest.mark.parametrize("right", [-1.7, 0, 1.7])
+@pytest.mark.parametrize("top", [4.0, 7.5, 12.0])
+def test_no_place_to_click_a_unit_is_further_away_than_a_click_reaches(w, h, right, top):
+    """In two filmed nights units stood up to 1.7 studs beside the mouse, and 3 more were out of reach. The heads of those far away were
+    7 studs above it, and with a camera that is a bit lower or further away than it thinks, that is too high as well."""
+    stud, x, y = h / 40, w // 2, h // 2
+    rows, columns = np.arange(round(y - top * stud), round(y - stud)), np.arange(round(x + (right - 1) * stud), round(x + (right + 1) * stud))
+    body = np.stack(np.meshgrid(rows, columns, indexing="ij"), axis=-1).reshape(-1, 2)
+    aims, on_it = B._aims(body, x, y, w, h, stud), B._on_body(body, x, y, w, h, stud)
+    beside, (below, above) = B.OPENS
+    for off, down in aims + on_it:
+        assert abs(off) * w / stud <= 0.8 * beside and below <= -down * h / stud <= 0.81 * above
+    assert aims[0] == on_it[0] and aims[1][0] < aims[0][0] < aims[2][0] and [d for _, d in on_it] == sorted(d for _, d in on_it)
+
+
 def test_a_unit_that_is_not_where_it_was_seen_is_clicked_where_units_usually_are(sim):
     """Something else green can have been taken for its body. It would never have been upgraded then. After that it clicks its left and
     its right half: somebody else's unit may stand in front of it."""

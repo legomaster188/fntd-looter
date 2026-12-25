@@ -142,6 +142,8 @@ AIMS = tuple((0, -up / REF_H) for up in (0, 28, 48))       # where to click a un
 HEAD, ASIDE_OF = 0.12, 3.0              # else so far down its body, and there so many studs to the left and to the right. A click opens
 #                                         whoever is in front, also up to 4 studs beside him and 7 above his feet, so of a unit behind
 #                                         others only the head and the sides can be reached
+BODY = HEAD, 0.5, 0.88                  # and where to click its body when nothing opened there: near its head, in the middle, at its feet
+UPMOST = 6.0                            # studs above its spot at most: of one far away that row can be out of reach
 HALF = 0.8                              # and then the same places turned round, the usual ones, and so many studs to the left and to the
 #                                         right: that may stick out behind another one
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
@@ -243,7 +245,10 @@ class Unit:
     needs: int = 0             # so much money there has to be before another try
     side: int = 0              # where the camera looked when it was placed
     stands: tuple = None       # where it is on the map of Endless
-    aims: tuple = AIMS         # where to click it,
+    aims: tuple = AIMS         # where to click it when others are in front of it,
+    body: tuple = ()           # and where when nothing opens there, if its body was seen
+    blind: bool = False        # whether the last click in vain opened nothing
+    tried: tuple = ()          # what the last clicks on it did, for a report
     aim: int = 0               # and which of these is next
     misses: int = 0            # times in a row no card opened
     vain: int = 0              # so much money there was when E did nothing on a card with the name of another player
@@ -264,8 +269,9 @@ class Unit:
         """How far away from its spot to click next, or i clicks after that. It turns to the enemies, so it can lean the other way
         by now (1). And if that wasn't its body (2), where units usually are. Or somebody else's stands in front of it, and only its left
         (3) or its right half (4) can be seen. But never where there are buttons, or further out than the unit itself: a camera that has
-        turned can have moved it to the edge. stud: how large one is where it stands, as a fraction of the picture's width."""
-        right, down = (AIMS if way == 2 else self.aims)[(self.aim + i) % len(AIMS)]
+        turned can have moved it to the edge. When the last click opened nothing, there is nobody in front of it, so then it is its body
+        and not what is beside it. stud: how large one is where it stands, as a fraction of the picture's width."""
+        right, down = (AIMS if way == 2 else self.blind and self.body or self.aims)[(self.aim + i) % len(AIMS)]
         if way > 2:
             right += (HALF if way == 4 else -HALF) * stud
         right, (x0, y0, x1, y1) = -right if way == 1 else right, PLAY_AREA
@@ -562,7 +568,7 @@ class Bot:
         lines = [f"side {s}: {'enemies' if it.walked else 'nobody'}, {len(it.trail)} pieces of their path, {many[s]} units"
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
         lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
-                  + (f", missed {u.misses}" if u.misses else "") for u in m.units]
+                  + (f", missed {u.misses}" if u.misses else "") + (f", clicks: {'; '.join(u.tried)}" if u.tried else "") for u in m.units]
         if m.map and m.map is not endless:
             lines.append(f"knows the map: {m.map.name}" + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it"))
         if m.upright or m.seen_at:
@@ -905,7 +911,8 @@ class Bot:
             return
         nearer = w0 * h / (h0 * w)
         for u in m.units:
-            u.fx, u.aims = 0.5 + (u.fx - 0.5) * nearer, tuple((x * nearer, y) for x, y in u.aims)
+            u.fx = 0.5 + (u.fx - 0.5) * nearer
+            u.aims, u.body = (tuple((x * nearer, y) for x, y in aims) for aims in (u.aims, u.body))
         for side in m.sides.values():
             side.bars, side.leaving, side.heat, side.bad, side.picture, side.astray = None, [], PathHeat(), set(), None, False
             for tries in side.tries.values():
@@ -1270,7 +1277,7 @@ class Bot:
                 u.fx, u.fy = change.place(u.fx, u.fy)
                 if u.aims != AIMS and was > 0:           # there it looks larger or smaller, and so is the way to its head
                     larger = self._stud(u) / was
-                    u.aims = tuple((right * larger, down * larger) for right, down in u.aims)
+                    u.aims, u.body = (tuple((right * larger, down * larger) for right, down in aims) for aims in (u.aims, u.body))
                 if not _in_reach(u):                   # maybe the next time it comes here
                     u.again_at = max(u.again_at, time.monotonic() + AGAIN_S)
 
@@ -2344,8 +2351,9 @@ class Bot:
                     m.chat = max(m.chat[0], chat[0]), max(m.chat[1], chat[1])
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for
+                stud = float(m.eye.stud(p[1])) * h
                 m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at,
-                                    aims=_aims(body, x, y, w, h, float(m.eye.stud(p[1])) * h),
+                                    aims=_aims(body, x, y, w, h, stud), body=_on_body(body, x, y, w, h, stud),
                                     stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape)))))
                 self.stats["placed"] += 1
                 m.spent += cost or slot.price
@@ -2441,6 +2449,7 @@ class Bot:
         money, cost, ups = money if fresh is None else fresh, 0, 0
         letters = owner(img, card) if card is not None else None
         opened = card, img, letters
+        opens = card is not None
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
         front = self._is_in_front(card, u)               # then the levels aren't for that one, and it clicks somewhere else
         dear, most = card is not None and not card.most and card.price > money, round(u.last_cost * NEXT_PRICE)
@@ -2485,6 +2494,7 @@ class Bot:
         if not front:
             self._learn(u, *opened, at)
         self.next_at = now + 0.4
+        self._note(u, aimed, ups, theirs, front, opened[0])
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return
         if not ups:
@@ -2504,13 +2514,22 @@ class Bot:
         elif not (theirs or front) and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
             u.needs = round(money * MORE_MONEY)          # may just be too dear yet
         else:                                            # there is enough or no card, so the click missed or opened another one
-            u.aim = (u.aim + 1) % len(AIMS)
+            u.aim, u.blind = (u.aim + 1) % len(AIMS), not opens
             u.misses += 1
             if u.misses % len(AIMS) == 0:                # with another one in front of it, it tries all the other places first
                 rounds = u.misses // len(AIMS) - (len(u.ways) if theirs or front else 1)
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
+
+    def _note(self, u, aimed, ups, theirs, front, card):
+        """What a click on a unit did, and how many studs beside its spot and above it that was."""
+        stud = self._stud(u)
+        if stud > 0:
+            h, w = self.frame.shape[:2]
+            did = ("bought a level" if ups else "no card" if card is None else "another player's" if theirs else "one in front" if front
+                   else "MAX" if card.most else "card")
+            u.tried = (*u.tried, f"{aimed[0] / stud:+.1f} {-aimed[1] * h / w / stud:.1f} {did}")[-2 * len(AIMS):]
 
     def _buy(self, hands, card, click=False):
         """Asks for the next level of the unit whose card is open: with E, or with a click on the card's green button where E has
@@ -2627,9 +2646,20 @@ def _aims(body, x, y, w, h, stud):
     there."""
     if not len(body):
         return AIMS
-    row = np.quantile(body[:, 0], HEAD)
-    middle, down = float(np.median(body[abs(body[:, 0] - row) <= h / 180, 1])), float(row - y) / h
-    return tuple(((middle + more * stud - x) / w, down) for more in (0, -ASIDE_OF, ASIDE_OF))
+    (middle, down), *_ = _on_body(body, x, y, w, h, stud)
+    most = ASIDE_OF * max(stud, 0) / w                     # beside its spot, and not beside its body: that can be a stud or two further
+    return tuple((min(max(middle + more, -most), most), down) for more in (0, -most, most))
+
+
+def _on_body(body, x, y, w, h, stud):
+    """The same three on that body itself."""
+    out, stud = [], max(stud, 0)
+    for row in np.quantile(body[:, 0], BODY) if len(body) else ():
+        row = max(row, y - UPMOST * stud)
+        near = body[np.argsort(abs(body[:, 0] - row), kind="stable")]                                # it can have a hole there
+        right = float(np.median(near[abs(near[:, 0] - near[0, 0]) <= h / 180, 1])) - x
+        out.append((min(max(right, -2 * stud), 2 * stud) / w, float(row - y) / h))
+    return tuple(out)
 
 
 def _in_reach(u):
