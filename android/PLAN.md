@@ -150,8 +150,8 @@ start reports them, if that is allowed.
 
 - There is one release on GitHub with the tag `android`, marked as a pre-release. The newest APK replaces the old one there, so the link for
   players never changes. It must never count as the "latest" release: the PC version updates itself from that one.
-- The app looks there when it opens and every hour, but not while it plays. If there is something newer it shows "Update". One tap downloads
-  it and compares the checksum, then Android's own window asks whether to install it.
+- The app looks there when it opens and every hour. If there is something newer it shows "Update". One tap downloads it and compares the checksum,
+  then Android's own window asks whether to install it. While it plays it warns first that this ends the night.
 - Android only takes an update that is signed with the same key. The key stays on the owner's PC and out of the repo. If it is lost, nobody can
   update any more, so the owner needs a copy of it in a safe place.
 - What nobody can promise: where Play Protect or Samsung's Auto Blocker stopped the first install, an update may be stopped as well. The app then

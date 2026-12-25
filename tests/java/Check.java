@@ -786,6 +786,8 @@ public final class Check {
         String says = see(page.root, "Restricted setting").text.toString();
         must(says.contains("grey") && says.indexOf("Tap FNTD Looter 2 there all the same") >= 0
                 && says.indexOf("Tap FNTD Looter 2 there all the same") < says.indexOf("Allow restricted settings"), "first the grey entry, then the menu: " + says);
+        must(!says.contains("goes off again at once"), "only OnePlus, OPPO and realme do that: " + says);
+        must(says.contains("at the bottom of that page"), "Xiaomi with Android 13 and some Samsungs have it there, and no three dots: " + says);
     }
 
     /** Some phones close it for good when you clear the recent apps. It is still switched on in the settings then, and only off and on brings it back. */
@@ -797,7 +799,7 @@ public final class Check {
         Phone.sleep(2500);
         must(see(page.root, "Switch it on under Accessibility") != null, "a phone may need a moment to start it");
         View no = see(page.root, "Restricted setting");
-        until("it says what to do", () -> see(page.root, "Switch it off there and on again") != null);
+        until("it says what to do", () -> see(page.root, "Switch it off there and on again") != null && see(page.root, "restart your phone") != null);
         must(no.getVisibility() == View.GONE && button(page.root, "Open Accessibility") != null, "and not what doesn't help");
         press("Open Roblox");
         must(Phone.did.stream().anyMatch(d -> d.startsWith("says: It isn't running")), "nobody waits for a bar that can't come: " + Phone.did);
@@ -816,6 +818,7 @@ public final class Check {
         until("it is on", () -> see(page.root, "\u2713 It is switched on") != null);
         main(() -> Phone.service.onUnbind(null));
         until("it says when that was", () -> see(page.root, "It was switched off at") != null && see(page.root, "Switch it on under Accessibility") != null);
+        must(see(page.root, "Phone Manager") == null, "only OnePlus, OPPO and realme have that");
         on();
         until("it is back", () -> see(page.root, "\u2713 It is switched on") != null && see(page.root, "It was switched off at") == null);
     }
@@ -837,6 +840,26 @@ public final class Check {
         until("nothing is left of the first step", () -> see(page.root, "\u2713 It is switched on") != null);
         press("Open App info");
         must(Phone.opened.get(0).action.equals("APPLICATION_DETAILS_SETTINGS") && see(page.root, "auto launch") != null && see(page.root, "Autostart") == null, "" + Phone.opened);
+        must(see(page.root, "Phone Manager") == null, "only if it was switched off");
+        main(() -> Phone.service.onUnbind(null));
+        until("it says where that phone lets it", () -> see(page.root, "It was switched off at") != null && see(page.root, "Block suspicious app activities") != null);
+        must(see(page.root, "goes off again at once") != null, "with Android 15 some of them say nothing at all, and App info has no such entry");
+    }
+
+    static void onAnHonor() {
+        open();
+        page();
+        must(see(page.root, "App launch") != null && see(page.root, "Autostart") == null, "what it is called on that phone");
+        press("Open the settings");
+        must(Phone.opened.get(0).action.equals("SETTINGS"), "" + Phone.opened);
+    }
+
+    static void onATecno() {
+        open();
+        page();
+        must(see(page.root, "Autostart") != null && see(page.root, "App launch") == null, "what it is called on that phone");
+        press("Open the settings");
+        must(Phone.opened.get(0).action.equals("SETTINGS"), "" + Phone.opened);
     }
 
     static void missingPages() {
@@ -877,10 +900,9 @@ public final class Check {
         until("the bar says so, too", () -> see(window().root, "Update: see the app") != null);
         bar("START");
         until("not while it plays", () -> see(window().root, "Wave 1 of 15") != null);
-        until("the page neither", () -> see(page.root, "Press STOP in the game first.") != null && button(page.root, "Update") == null);
-        bar("STOP");
-        bridge.show("", false);
-        until("and then it is there again", () -> button(page.root, "Update") != null && see(page.root, "Press STOP in the game first.") == null);
+        press("Update");
+        until("it warns", () -> see(page.root, "an update ends that night") != null && button(page.root, "Update") != null);
+        must(PackageInstaller.sessions.isEmpty() && Brain.playing, "it goes on playing");
         press("Update");
         until("Android asks", () -> Phone.opened.stream().anyMatch(i -> i.action.equals("install?")));
         must(Arrays.equals(PackageInstaller.given.apk.toByteArray(), APK), "it got the right one");
@@ -901,9 +923,11 @@ public final class Check {
         Brain.playing = true;
         published(6, APK, APK, false);
         ready();
-        must(got.isEmpty(), "it doesn't look now: " + got);
+        until("it looks all the same", () -> got.containsKey("agent"));
+        Phone.sleep(300);
+        must(see(window().root, "Update: see the app") == null, "but the bar has other things to say");
         bridge.show("", false);
-        until("it looks afterwards", () -> see(window().root, "Update: see the app") != null);
+        until("until it doesn't play any more", () -> see(window().root, "Update: see the app") != null);
     }
 
     /** Android's own window belongs to the page, it never comes up over the game. */
@@ -984,9 +1008,12 @@ public final class Check {
         until("Android asks", () -> Phone.opened.size() == 2);
         PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed");
         until("Play Protect", () -> see(page.root, "If that was Play Protect") != null && see(page.root, "If it has no such button") != null);
-        PackageInstaller.given.more.put("android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON", 1);
+        PackageInstaller.given.more.put("android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON", 2);
         PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: Developer verification failed");
         until("Google's list of makers", () -> see(page.root, "registered with Google") != null && see(page.root, "Play Protect") == null);
+        PackageInstaller.given.more.put("android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON", 1);
+        PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: Verification cannot be completed because of unavailable network.");
+        until("it only couldn't look that up", () -> see(page.root, "couldn't check who made the update") != null && see(page.root, "registered with Google") == null);
         PackageInstaller.given.more.clear();
         PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_CONFLICT, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match");
         until("another key", () -> see(page.root, "Delete this app, and install it again") != null);
@@ -1082,6 +1109,27 @@ public final class Check {
         until("it isn't used", () -> news().contains("isn't the update that was announced"));
         Phone.sleep(3000);
         must(news().contains("isn't the update that was announced") && button(page.root, "Update") != null, "it stays there");
+    }
+
+    /** Many never press STOP, they just close the game. The bar isn't there then, so everything has to go from the page. */
+    static void closedWithoutStop() throws Exception {
+        put(5, "0.5", apk(0));
+        serve();
+        ready();
+        bar("START");
+        until("it plays", () -> Brain.playing);
+        Phone.front(OTHER);                                                     // the night is over, and nobody comes back to the game
+        put(6, "0.6", apk(1));
+        java.lang.reflect.Field next = Updater.class.getDeclaredField("next");
+        next.setAccessible(true);
+        next.set(null, 0L);                                                     // an hour later
+        page();
+        until("the page says so", () -> news().startsWith("Version 0.6 is there.") && button(page.root, "Update") != null);
+        press("Update");
+        until("it warns first", () -> news().contains("an update ends that night"));
+        press("Update");
+        until("Android asks", () -> asked() == 1);
+        must(!Brain.playing && !App.kept().getBoolean("playing", true), "it doesn't play any more, so nobody hears that something went wrong");
     }
 
     static void autoBlocker() throws Exception {

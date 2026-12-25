@@ -34,6 +34,7 @@ public final class Updater extends BroadcastReceiver {
     static String from = "https://github.com/legomaster188/fntd-looter/releases/download/android/";                // release.py puts these two there:
     private static final String ABOUT = "version.json", APK = "FNTD-Looter-2.apk";
     private static final String MAKER = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON";        // newer than what this is built with
+    private static final int NOT_REGISTERED = 2;                // 0 and 1: the phone couldn't find out
     private static final long AGAIN_MS = 3_600_000, SOONER_MS = 300_000;                                           // sooner if there was no answer
     private static final ExecutorService work = Executors.newSingleThreadExecutor();
 
@@ -45,6 +46,7 @@ public final class Updater extends BroadcastReceiver {
     private static Intent question;                             // what Android wants to ask you there, until it has an answer,
     private static int asks;                                    // for which session,
     private static boolean seen;                                // and whether you have seen it
+    private static boolean ends;                                // you know that it ends the night
 
     /** Something went wrong. The text is for the player. */
     private static final class Sorry extends Exception {
@@ -55,12 +57,11 @@ public final class Updater extends BroadcastReceiver {
 
     /** What the page says about it. */
     static String says() {
-        return newer != null && Brain.playing ? says + " Press STOP in the game first." : says;
+        return says;
     }
 
-    /** Not in the middle of a night: Android closes this app to put the new one in its place. */
     static boolean canGet() {
-        return newer != null && !busy && !Brain.playing;
+        return newer != null && !busy;
     }
 
     /** The one that is here has just come. */
@@ -71,14 +72,15 @@ public final class Updater extends BroadcastReceiver {
     /** The page has come to the front, or null: it isn't any more. */
     static void on(Activity now) {
         page = now;
+        ends = false;
         ask();
         look();
     }
 
-    /** Looks for a newer one, but only once an hour, and not in the middle of a night. */
+    /** Looks for a newer one, but only once an hour. Also while it plays: many never press STOP, they just close the game, and would never hear of it. */
     static void look() {
         long now = SystemClock.elapsedRealtime();
-        if (busy || Brain.playing || now < next) return;
+        if (busy || now < next) return;
         next = now + AGAIN_MS;
         work.execute(() -> {
             try {
@@ -112,6 +114,13 @@ public final class Updater extends BroadcastReceiver {
     /** You have pressed Update. */
     static void get(MainActivity here) {
         if (!canGet()) return;
+        if (Brain.playing && !ends) {                           // Android closes this app to put the new one in its place
+            ends = true;
+            says = "It is still playing, and an update ends that night. If you want that, press Update once more.";
+            return;
+        }
+        ends = false;
+        if (Brain.playing) Brain.play(false);
         PackageManager android = here.getPackageManager();
         if (question != null && android.getPackageInstaller().getSessionInfo(asks) != null) {
             seen = false;                                       // you have left Android's window without an answer
@@ -121,7 +130,7 @@ public final class Updater extends BroadcastReceiver {
         if (!android.canRequestPackageInstalls()) {
             says = "Allow FNTD Looter 2 to install apps on the page that has opened. Then come back here and press Update once more."
                     + (App.samsung() ? " Is the switch grey there, or does it say \"Unknown app blocked\"? Then switch off Auto Blocker for the update, under Security and "
-                    + "privacy." : "");
+                    + "privacy." : " Is the switch grey there? With Family Link a parent has to allow apps from unknown sources first.");
             here.open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", here.getPackageName(), null)));
             return;
         }
@@ -225,7 +234,9 @@ public final class Updater extends BroadcastReceiver {
         if (i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, 0) == asks) question = null;
         String more = String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         Notes.add("Android says to the update: " + status + " " + more);
-        if (i.hasExtra(MAKER)) says = "Your phone only takes updates from makers that are registered with Google, and the maker of this app isn't. The version that you have goes on working.";
+        int maker = i.getIntExtra(MAKER, -1);
+        if (maker == NOT_REGISTERED) says = "Your phone only takes updates from makers that are registered with Google, and the maker of this app isn't. The version that you have goes on working.";
+        else if (maker >= 0) says = "Your phone couldn't check who made the update. Is it online? Press Update to try it again.";
         else if (status != PackageInstaller.STATUS_SUCCESS) says = why(status, more);
     }
 

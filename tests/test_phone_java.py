@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent / "android" / "app" / "src" / "main" / "java" / "fntd" / "looter"
 CHECKS = re.findall(r"^    static void ([a-z]\w+)\(\)", (HERE / "java" / "Check.java").read_text(encoding="utf-8").split("// ---- the bar\n")[1], re.M)
 WITH = {**dict.fromkeys(("theBar", "goesOnByItself"), "-Dslow=true"),               # there Python takes its time
-        "onAXiaomi": "-Dmaker=Xiaomi", "onAOnePlus": "-Dmaker=OnePlus"}
+        "onAXiaomi": "-Dmaker=Xiaomi", "onAOnePlus": "-Dmaker=OnePlus", "onAnHonor": "-Dmaker=HONOR", "onATecno": "-Dmaker=TECNO MOBILE LIMITED"}
 
 
 def tool(name):

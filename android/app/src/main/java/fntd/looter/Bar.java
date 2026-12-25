@@ -101,7 +101,8 @@ final class Bar {
     }
 
     // ---- where it is
-    /** Puts it where it belongs, with what it can do now. */
+    /** Puts it where it belongs, with what it can do now. No window of the service may ever be as large as the screen, not even an invisible one: OnePlus,
+     *  OPPO and realme phones take one that covers 95 % of it for a fraud, and switch the service off 2 seconds later. */
     void place() {
         if (gone) return;
         Point s = new Point();

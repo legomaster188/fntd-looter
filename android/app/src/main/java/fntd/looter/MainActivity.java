@@ -31,6 +31,7 @@ import java.util.Locale;
 
 /** The app's own page: how to set it up, what it plays, and how that goes. */
 public class MainActivity extends Activity {
+    private static final String MAKER = Build.MANUFACTURER.toLowerCase(Locale.ROOT), OPPO = "oneplus|oppo|realme";      // those three have the same system
     private static final int BACK = 0xFF1B1D20, RAISED = 0xFF3A3F45, TEXT = 0xFFECEDEE, DIM = 0xFFA9AFB5, BLUE = 0xFF1677E6, TINT = 0xFF1C3A5E, TINT_TEXT = 0xFF8AC2FF;
     private static final long AGAIN_MS = 1000;
     private static final int STOPPED = 6;                       // after so many looks it isn't just starting any more
@@ -81,8 +82,9 @@ public class MainActivity extends Activity {
         restrictedText = add(page, text("Is it grey there, or does your phone say \"Restricted setting\" or \"App was denied access\"? Android does that to "
                 + "apps that aren't from the Play Store. Allow it once:\n"
                 + "1. Tap FNTD Looter 2 there all the same, and close the message.\n"
-                + "2. Open App info, tap the three dots at the top, and choose Allow restricted settings. That is only there after step 1.\n"
-                + "3. Go back to Accessibility and switch it on.", 15, DIM, false), 12);
+                + "2. Open App info and choose Allow restricted settings. It is behind the three dots at the top, or at the bottom of that page, and only after step 1.\n"
+                + "3. Go back to Accessibility and switch it on." + (MAKER.matches(OPPO) ? "\nIf the switch goes off again at once, install the app once more, with an "
+                + "installer app like SAI, or by opening the downloaded file in the phone's own file manager." : ""), 15, DIM, false), 12);
         restricted = add(page, button("Open App info", false, this::appInfo), 8);
         batteryText = add(page, text("", 15, DIM, false), 16);
         battery = add(page, button("Let it run", true, this::askForBattery), 8);
@@ -148,9 +150,10 @@ public class MainActivity extends Activity {
         long off = App.kept().getLong("off", 0);
         if (missing == STOPPED) Notes.add("it is switched on in the phone's settings, but it isn't running");
         allowText.setText(on ? "\u2713 It is switched on under Accessibility."
-                : missing >= STOPPED ? "It is switched on under Accessibility, but your phone has closed it. Switch it off there and on again."
+                : missing >= STOPPED ? "It is switched on under Accessibility, but your phone has closed it. Switch it off there and on again. If that doesn't help, restart your phone."
                 : (off == 0 ? "" : "It was switched off at " + DateFormat.getTimeInstance(DateFormat.SHORT).format(off) + ". If that wasn't you, your phone did "
-                + "it by itself. Then please press Send a report, below.\n\n") + "Switch it on under Accessibility, so that it can see the game and tap for you. It only does that while Roblox is in front. "
+                + "it by itself. " + (MAKER.matches(OPPO) ? "Open Phone Manager, then Viruses & risks, then Block suspicious app activities, and put it on the allowlist there. " : "")
+                + "Please press Send a report, below.\n\n") + "Switch it on under Accessibility, so that it can see the game and tap for you. It only does that while Roblox is in front. "
                 + "\"FNTD Looter 2\" is often one page further there, in Installed apps or Downloaded apps.");
         allow.setVisibility(on ? View.GONE : View.VISIBLE);
         for (View v : new View[] {restrictedText, restricted}) v.setVisibility(on || missing >= STOPPED ? View.GONE : View.VISIBLE);
@@ -174,17 +177,21 @@ public class MainActivity extends Activity {
 
     /** Some makers close apps by rules of their own, and then Android may not start them again. Its answer about the battery doesn't know of that. */
     private void itsOwnRules() {
-        String maker = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
-        if (maker.equals("xiaomi")) {                           // Redmi and POCO say that, too
-            add(page, text("Allow Autostart as well. Otherwise your phone closes it for good when you clear the recent apps, or when the game "
-                    + "needs the memory.", 15, DIM, false), 16);
+        if (MAKER.equals("xiaomi")) {                           // Redmi and POCO say that, too
+            add(page, text("Allow Autostart as well. Otherwise your phone closes it for good when you clear the recent apps, when the game "
+                    + "needs the memory, or when it gets an update.", 15, DIM, false), 16);
             add(page, button("Open Autostart", true, () -> {
                 if (!open(new Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter"))) appInfo();     // it is there, too
             }), 8);
-        } else if (maker.matches("oneplus|oppo|realme")) {
+        } else if (MAKER.matches(OPPO)) {
             add(page, text("Your phone also closes apps by rules of its own. Open App info, then Battery usage, and allow background activity "
-                    + "and auto launch.", 15, DIM, false), 16);
+                    + "and, if it is there, auto launch.", 15, DIM, false), 16);
             add(page, button("Open App info", true, this::appInfo), 8);
+        } else if (MAKER.matches("(honor|huawei|vivo|tecno|infinix|itel|zte|nubia).*")) {
+            add(page, text("Your phone also closes apps by rules of its own. Search its settings for " + (MAKER.matches("(honor|huawei).*")
+                    ? "App launch, switch FNTD Looter 2 off there, and leave all three switches on in the window that comes up." : "Autostart, and allow it for FNTD Looter 2."),
+                    15, DIM, false), 16);
+            add(page, button("Open the settings", true, () -> open(new Intent(Settings.ACTION_SETTINGS))), 8);
         }
     }
 

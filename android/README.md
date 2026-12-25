@@ -21,8 +21,13 @@ STOP. All of its code is here.
 
 - **"App blocked to protect your device"** is Google's Play Protect. In most countries it stops every app from outside the Play Store that can be switched on under
   Accessibility, whatever that app does, and there is no button to go on. Ask where you got the link what you can do then.
+- **"Harmful app blocked"** is Play Protect as well. It says that of apps from outside the Play Store that can install their own updates, like this one. If you trust the
+  place where you got it from, press **Install anyway** there. On some phones that is under **More details**.
 - **"Unknown app blocked"** on a Samsung is its **Auto Blocker**, which is on from the start on newer phones. Switch it off in the settings, under **Security and
   privacy**, open the APK again, and switch it back on.
+- **The switch under Accessibility goes off again at once**, and App info has no "Allow restricted settings": some OnePlus, OPPO and realme phones with Android 15 are
+  like that. Install the app once more, with an installer app such as SAI or App Manager, or by opening the downloaded file in the phone's own file manager. With a PC
+  and USB debugging `adb shell cmd appops set fntd.looter ACCESS_RESTRICTED_SETTINGS allow` does it, too.
 - **Advanced Protection** (Android 16 and newer) doesn't allow such apps at all. With **Family Link** a parent has to allow "Apps from unknown sources".
 
 ## Play
