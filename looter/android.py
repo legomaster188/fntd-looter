@@ -11,6 +11,7 @@ import numpy as np
 HIGH = 720                              # so high every picture is made: what reads them was made for that
 FRESH_S = 2.0                           # so old the last picture may be to look at it once more,
 SHOWS_S = 0.05                          # and so long after a touch it has to be taken to show what came of that
+NOW_S = 0.35                            # so old it may be to do instead of a new one, which takes as long
 SLIDES_S = 0.5                          # so long something that comes up or goes away can be somewhere else than Android says
 EDGE = 8                                # so much around another app counts as part of it
 NEVER = 1e9
@@ -112,6 +113,12 @@ def others_on(img):
 def fresh():
     """The last picture as long as it shows what is there now, else a new one."""
     return last if last is not None and last_at >= touch_at + SHOWS_S and age() <= FRESH_S else grab()
+
+
+def now(seen=None, after=SHOWS_S):
+    """What can be seen now. A new picture takes a third of a second, so the last one does if it was taken so long after the last touch, and if it
+    isn't the one that has been looked at already."""
+    return last if last is not None and last is not seen and last_at >= touch_at + after and age() <= NOW_S else grab()
 
 
 def waited():

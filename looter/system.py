@@ -3,7 +3,7 @@ there; the rest of the app gets the ones for this computer from here."""
 import sys
 
 if hasattr(sys, "getandroidapilevel"):
-    from .android import (clicked, covered, cursor, flashes, focus, from_screen, front, grab, log_of, roblox_windows,  # noqa: F401
+    from .android import (clicked, covered, cursor, flashes, focus, from_screen, front, grab, log_of, now, roblox_windows,  # noqa: F401
                           several_windows, stay_awake, swapped, waited)
 elif sys.platform == "darwin":
     from .mac import (already_running, button, clicked, covered, cursor, flashes, focus, from_screen, front, grab, hotkeys,  # noqa: F401

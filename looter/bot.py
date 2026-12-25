@@ -189,6 +189,8 @@ KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no inp
 BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit, and how far to the right of the middle one and below it
 #                                         the unit's spot is. So a card tells how large it is there, and whose it is
 OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
+GONE = 0.8                              # when so much of its price has gone away, a unit is paid. More money may have come in meanwhile
+SETTLES_S = 0.2                         # so long after a touch everything on a phone shows what came of it
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 ANSWERS_S = 2.0                         # on a phone: and so much longer a unit may take to stand there and cost money when Confirm is gone
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
@@ -463,6 +465,8 @@ class Bot:
         self.tints, self.cards = layout.now.touch, False           # a green preview, or a unit's card, was seen here before: so they
         #                                            can be. By touch nothing is placed without one
         self.aside = False                         # and the cards are at the side of the screen, where they may slide in
+        self.rests = None                          # where such a one has come to a stop. On a phone that is always the same place
+        self.at_once = False                       # all of a unit's price was gone on the first picture that showed less money
         self.misread = False                       # one of them said MAX, and there was another level all the same
         self.told = {}                             # what the open cards said that a slot's units do: (its picture, that, how often read)
         self.limits = {}                           # how many units of a slot, at that price, the game has let it place
@@ -660,8 +664,13 @@ class Bot:
         if m is not None:
             m.blind, m.wave_at = None, m.wave_at and now
 
+    def _now(self, seen=None, after=0.05):
+        """What can be seen now. On a PC a new picture is there at once. On a phone it takes a third of a second, so there the last one does if
+        nothing was touched since. seen: one that it has looked at already."""
+        return system.now(seen, after) if layout.now.touch else system.grab(self.win)
+
     def observe(self):
-        img = self.frame = system.grab(self.win)
+        img = self.frame = self._now(self.frame)
         if img is None:
             if self.win.minimized():
                 self.dark = None
@@ -2077,7 +2086,9 @@ class Bot:
             img = system.grab(self.win)
             card = self._read_card(img)
             if (card is not None) == wanted:
-                if not wanted or not card.aside or before and before.sell == card.sell:
+                still = wanted and before is not None and before.sell == card.sell
+                if not wanted or not card.aside or still or layout.now.touch and card.sell == self.rests:
+                    self.rests = card.sell if still else self.rests
                     break
                 looks, more = looks + (more > 0), more - 1
             looks, before = looks - 1, card
@@ -2089,7 +2100,7 @@ class Bot:
     def _speed_up(self, hands, now):
         """One click counts for everybody in the match, so it looks once more: another window may have been faster."""
         self.next_at = now + 0.5
-        img = system.grab(self.win)
+        img = self._now()
         screen, hits = classify(img, self.T) if img is not None else (None, {})
         if screen != "match" or hits["speed"][0] != "1x":
             return
@@ -2448,12 +2459,14 @@ class Bot:
         h, w = img.shape[:2]
         s = ui_scale(img)
         px = lambda p: (int(p[0] * w), int(p[1] * h))
-        hidden = self._hidden(hands, map(px, spots))
+        many = 3 * SPOTS if layout.now.touch else len(spots)         # a phone takes a moment for each, and no tap goes to another app anyway
+        hidden = self._hidden(hands, map(px, spots[:many]))
         if not all(hidden):                              # something small of another program can be on top of some
-            spots, good = [p for p, no in zip(spots, hidden) if not no], good - sum(hidden[:good])
+            spots, good = [p for p, no in zip(spots, hidden) if not no] + spots[many:], good - sum(hidden[:good])
         self._move(hands, *px(spots[0]))
-        time.sleep(0.12)
-        before = system.grab(self.win)
+        if not layout.now.touch:                         # there is no mouse on a phone that has to get there
+            time.sleep(0.12)
+        before = self._now()
         try:
             hands.key(slot.key)
         except Unseen as why:                            # maybe for hours, so it goes on with the others
@@ -2496,7 +2509,7 @@ class Bot:
             green = colour == "green"
             money = money if fresh is None else fresh
             sure = hands.click()
-            cost, down, full = self._placed(money, before, after, body)
+            cost, down, full = self._placed(money, before, after, body, slot.price)
             if down:
                 slot.price = max(slot.price, cost)
                 slot.refused = tries.refused = tries.vain = side.full = 0
@@ -2551,7 +2564,7 @@ class Bot:
                 self.limits[slot.key, slot.price] = sum(u.slot == slot.key for u in m.units)
             self.log(self.name, f"slot {slot.key} is at its limit for this match")
 
-    def _placed(self, money, before, held, body):
+    def _placed(self, money, before, held, body, price=0):
         """What came of the click with a unit in hand: (what it cost, whether it is down, whether the game says that it can't be
         placed any more). Without its price to be seen it is down if something stands there from now on. `before` is the picture
         without it, and `held` the one with it in hand. A phone takes so long for this that an enemy may have been there before. But as
@@ -2564,9 +2577,9 @@ class Bot:
             full.append(no_more(held, img))
             went.append(layout.now.touch and confirm_button(img) is None)
             return full[-1]
-        cost = self._paid(money, 0.8, look)
+        cost = self._paid(money, 0.8, look, price)
         if went[-1] and not cost and not any(full + there):
-            cost = self._paid(money, ANSWERS_S, look)
+            cost = self._paid(money, ANSWERS_S, look, price)
         full = any(full) and not cost
         return cost, bool(cost) or not full and len(there) >= 3 and all(there[-3:]), full
 
@@ -2671,13 +2684,16 @@ class Bot:
         self.match.spent += cost
         self.stats["upgrades"] += 1
         self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
-        img = system.grab(self.win)
-        card, money = self._read_card(img), self.money.read(img) if img is not None else None
+        for n in range(layout.now.looks if layout.now.touch else 1):
+            img = system.grab(self.win) if n else self._now(after=SETTLES_S)
+            card, money = self._read_card(img), self.money.read(img) if img is not None else None
+            if u.level < MAX_LEVEL or card is None or card.most or not card.price:
+                break                                    # at the top its card says so, but maybe a moment after the money is gone
         if card is not None and (card.most or card.price) and not self._is_in_front(card, u):        # it knows better
             u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
         return card, money
 
-    def _paid(self, before, seconds, look=None):
+    def _paid(self, before, seconds, look=None, price=0):
         """The money that went away within `seconds`, or 0. New money keeps coming in and would soon hide what a unit
         cost, so this looks often. Should the game count the money down bit by bit, it waits for the end of that. It stops
         when look(picture) says that there is no use in waiting."""
@@ -2691,7 +2707,11 @@ class Bot:
             if money is None:
                 continue
             if before - money > max(5, most):
+                if price and not most:                   # what a unit costs is known, what an upgrade does isn't. So that tells how the game does it
+                    self.at_once = before - money >= GONE * price
                 most = before - money
+                if layout.now.touch and self.at_once:    # another picture would take a third of a second and show the same
+                    return max(most, price)
             elif most:
                 break
         return most
