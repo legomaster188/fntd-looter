@@ -43,9 +43,10 @@ public final class Phone {
     private static final Queue<Change> changes = new ConcurrentLinkedQueue<>();
     /** What the app has changed on its window. The rest of the phone knows it a moment later, however busy this PC is. */
     public static void change(Window w, WindowManager.LayoutParams now) {
-        changes.add(new Change(now() + 25, w, now));
-        new Handler(Looper.getMainLooper()).postDelayed(Phone::known, 25);
+        changes.add(new Change(now() + late, w, now));
+        new Handler(Looper.getMainLooper()).postDelayed(Phone::known, late);
     }
+    public static volatile int late = 25;                                       // how long that moment is, in ms
     static void known() {
         synchronized (changes) { while (!changes.isEmpty() && changes.peek().from <= now()) { Change c = changes.poll(); c.w.now = c.now; } }
     }

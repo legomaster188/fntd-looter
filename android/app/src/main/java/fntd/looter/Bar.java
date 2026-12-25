@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyCharacterMap;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -162,7 +163,7 @@ final class Bar {
                 return false;
             case MotionEvent.ACTION_DOWN:
                 held = true;
-                dragged = false;
+                dragged = through && e.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD;       // on a slow phone it still gets the app's own tap: that is no press
                 touchY = e.getRawY();
                 touchAt = height;
                 return true;

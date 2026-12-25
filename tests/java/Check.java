@@ -672,27 +672,52 @@ public final class Check {
         must(goes(() -> bridge.tap(x, y, 60)) && Phone.did.contains("tap " + x + " " + y + " on " + GAME), "with a new text it goes to the game: " + Phone.did);
         busy(400);
         bridge.tap(x, y, 60);
-        android.os.Handler phone = new android.os.Handler(Looper.getMainLooper());
-        Semaphore free = new Semaphore(0);
-        phone.post(free::acquireUninterruptibly);
-        must(!bridge.tap(x, y, 60), "it can't as long as the phone is that busy");
-        free.release();
+        whileItWaits(x, y, () -> Phone.sleep(1500));                            // it can't as long as the phone is that busy, and gives up
         quiet(200);
         must(!Fingers.stopped && !asked.contains("play [false]"), "it has pressed its own STOP: " + Phone.did);
 
-        phone.post(free::acquireUninterruptibly);
-        int had = Phone.did.size();
-        Thread it = new Thread(() -> bridge.tap(x, y, 60));
-        it.start();
-        until("it waits for the bar", () -> it.getState() == Thread.State.TIMED_WAITING || !it.isAlive());
-        Brain.play(false);                                                      // you press STOP just then
-        free.release();
-        it.join();
-        must(Phone.did.size() == had, "none after STOP: " + Phone.did);
+        whileItWaits(x, y, () -> Phone.front(OTHER));
+        until("only a dot over that", () -> bar().width() <= 1);
+        Phone.front(GAME);
+        until("the game is back", () -> bar().width() > 10 && LooterService.on.settled());
+        drawn();
+        Phone.older = true;                                                     // your finger is on STOP just then, and up to Android 14 a tap takes it away
+        float[] stop = on("STOP");
+        Thread finger = new Thread(() -> Phone.press(stop[0], stop[1]));
+        whileItWaits(x, y, () -> {
+            finger.start();
+            until("your finger is there", () -> finger.getState() == Thread.State.TIMED_WAITING);
+        });
+        finger.join();
+        Phone.lift();
+        until("STOP counts", () -> Fingers.stopped && button(window().root, "START") != null);
+        bar("START");
+        until("it plays again", () -> !Fingers.stopped && button(window().root, "STOP") != null);
+        whileItWaits(x, y, () -> Brain.play(false));                            // you press STOP just then
         until("the bar takes touches again",
                 () -> button(window().root, "START") != null && (window().now.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0);
         bar("START");
         until("your press counts", () -> !Fingers.stopped);
+        drawn();
+
+        Phone.late = 10_000;                                                    // the rest of the phone can be slow, too, and then the bar gets the tap itself
+        must(goes(() -> bridge.tap(x, y, 60)) && Phone.did.contains("tap " + x + " " + y + " on the bar"), "so late: " + Phone.did);
+        quiet(0);
+        must(!Fingers.stopped, "that has pressed STOP");
+    }
+
+    /** The phone is busy when it wants to tap below the bar, and that happens before it can. Then it doesn't tap any more. */
+    private static void whileItWaits(int x, int y, Runnable that) throws Exception {
+        Semaphore free = new Semaphore(0);
+        new android.os.Handler(Looper.getMainLooper()).post(free::acquireUninterruptibly);
+        int had = Phone.did.size();
+        Thread it = new Thread(() -> bridge.tap(x, y, 60));
+        it.start();
+        until("it waits for the bar", () -> it.getState() == Thread.State.TIMED_WAITING || !it.isAlive());
+        that.run();
+        free.release();
+        it.join();
+        must(Phone.did.size() == had, "it taps all the same: " + Phone.did);
     }
 
     static void thePlayer() {

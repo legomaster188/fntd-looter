@@ -60,7 +60,7 @@ final class Fingers {
         if (under) {
             boolean away = service.bar.letThrough(true);
             pause(AWAY_MS);
-            if (!away || stopped) {                             // stopped: you have pressed STOP just now
+            if (!away || service.look().covered(x, y) || stopped || service.bar.held) {         // another app has come up just now, or your finger was quicker
                 service.bar.letThrough(false);
                 return false;
             }
