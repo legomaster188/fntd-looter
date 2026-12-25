@@ -1159,6 +1159,23 @@ def test_no_match_starts_on_the_screens_between_two(watch, clock, name, before):
     assert clock(bot, name, 0.5, 28) is None
 
 
+@pytest.mark.parametrize("before, ended", [("match_night_15x", False), ("match_night_15x", True), (None, False)],
+                         ids=["the end was not seen", "after the end", "first"])
+def test_the_black_page_between_two_servers_is_nothing_else(watch, clock, before, ended):
+    """It has the speed button of the match before. That made it an end screen it doesn't know, and when it stayed, a match."""
+    bot = watch()
+    if before:
+        clock(bot, before, 0.5, 8)
+    if ended:
+        clock(bot, "end_lost_1", 0.5, 4)
+    match = bot.match
+    said = len(watch.said)
+    assert clock(bot, "match_teleport_hud", 0.5, 80) is match and bot.screen == "loading" and watch.said[said:] == []
+    assert bot.problem() is None and not turn(bot, FakeHands(World(0)), B.time.monotonic())
+    clock(bot, "match_teleport_hud", 10, 16)             # and when it never goes away, it says so
+    assert bot.problem() == "stuck on a screen it doesn't know" and bot.state() == "Stuck? Have a look"
+
+
 def test_the_time_only_counts_from_when_there_are_money_and_cards(watch, clock):
     """The speed button is there before them, on a black picture. A match without a wave is one with enemies, so it wouldn't
     have looked for the path before they come."""

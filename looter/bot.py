@@ -158,6 +158,8 @@ NO_WAVE_S = 15.0                        # a match whose wave can't be read start
 SIGNS_S = 4.0                           # but after this long if its money and cards are there and only the counter is hidden, or
 #                                         if a slow computer sees another wave at every look
 BRIGHT = 100                            # red of the title on an end screen, also while it fades in. What is behind it has less than 80
+DARK = 0.1                              # of the picture is brighter than black at least, in a match and on an end screen. On the page that
+#                                         only says "Teleporting." it is 0.03, and in a match it was 0.36 and more
 BARE_S = 2.0                            # a match without waves, money and cards for this long is over
 LOOKS, PICTURES = 3, 30                 # at the cards of the units, a second apart, before a slot counts as empty, and before it stops
 #                                         waiting for the pictures on them
@@ -649,6 +651,8 @@ class Bot:
         self.said.discard("unseen")
         self.looks += 1
         screen, hits = classify(img, self.T, self.games)
+        if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
+            screen, hits = "loading", {k: v for k, v in hits.items() if k == "popup"}
         wave = self.waves.read(img) if screen == "match" else None
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"yes": yes_place(img), "strange": True}
@@ -2523,6 +2527,11 @@ def _red(img, hit):
     """Whether what was found there is red: "You Lost!" is, and whatever stands there after a win won't be."""
     b, g, r = cv2.split(img[hit.y:hit.y + hit.h, hit.x:hit.x + hit.w])
     return r.max() > 2 * int(np.percentile(g[r > r.max() // 2], 50))
+
+
+def is_dark(img):
+    """Whether there is nothing but black and a word or two."""
+    return (img[::4, ::4].max(axis=2) > 16).mean() < DARK
 
 
 def lit(img, hit):
