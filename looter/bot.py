@@ -153,6 +153,8 @@ BOOST, TWICE = (12.0, 15.0), 0.7        # studs: a unit that only makes others s
 #                                         further away than that. To those that have one already it is worth so much less
 FRIENDS, PAYS = 3, 10                   # what it adds is a few percent of what they do. For the same money another unit or level does more
 #                                         until there are so many of them, and there has been so many times as much money as it costs
+AHEAD_S = 60.0                          # an account that has nothing to place but boosters waits so long for the first units of your
+#                                         other accounts in its match
 DEAR = 3                                # and its next level counts as so many times as dear
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
@@ -433,6 +435,8 @@ class Bot:
         self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
         self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait
+        self.others = lambda: ()                   # those of your other accounts
+        self.server = ""                           # which of the game's servers this window is on, if Roblox's log says so
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
         self.speed_at = self.vote_at = self.open_at = 0.0
@@ -1728,7 +1732,7 @@ class Bot:
         others = [s for s in left if not s.booster and self._comes(s, tries)]
         down = Counter(u.side for u in [u for u in hitters if not self._boosted(u)] or hitters)
         here = side is None or down[side] >= max(down.values(), default=0)
-        return [s for s in left if not s.booster or here and (not others or self._pays(s))]
+        return [s for s in left if not s.booster or here and (self._pays(s) if others else not self._ahead())]
 
     def _comes(self, slot, tries):
         """Whether more of them are likely to go down here. Not after one was held over every spot in vain or wasn't placed: the game
@@ -1744,12 +1748,31 @@ class Bot:
     def _pays(self, slot):
         """Whether one more unit that only makes others stronger is worth its price by now."""
         m = self.match
-        have, few = sum(u.slot == slot.key for u in m.units), len(self._hitters()) < FRIENDS
-        return m.spent + (m.money or 0) >= PAYS * slot.price * (1 + have) * (3 if few else 1)
+        have, few = sum(u.slot == slot.key for u in m.units), self._friends() < FRIENDS
+        return m.spent + sum(o.spent for o in self._allies()) + (m.money or 0) >= PAYS * slot.price * (1 + have) * (3 if few else 1)
 
     def _hitters(self):
         """The units that hit somebody."""
         return [u for u in self.match.units if not self._slot(u.slot).booster]
+
+    def _allies(self):
+        """The matches of your other accounts that are this one as well. Nothing on the screen says so, but Roblox's log does: their
+        windows are on the same server. Two that begin the same night at the same second, each for itself, are not. On a map it
+        doesn't know there are none: nobody could tell where their units are."""
+        m, found = self.match, [o.match for o in self.others() if self.server and o.server == self.server]
+        return [o for o in found if o and m.map and m.map is not endless and o.map is m.map]
+
+    def _theirs(self):
+        """The units of those: (unit, where on the map it stands, its slot)."""
+        return [(u, u.stands, o.slots[u.slot]) for o in self._allies() for u in list(o.units) if u.stands and u.slot in o.slots]
+
+    def _friends(self):
+        """How many units that hit somebody are down, those of your other accounts too."""
+        return len(self._hitters()) + sum(not slot.booster for *_, slot in self._theirs())
+
+    def _ahead(self):
+        """Whether your other accounts in this match still have to place the units that its boosters are for."""
+        return time.monotonic() - self.match.started < AHEAD_S and self._friends() < FRIENDS and bool(self._allies())
 
     def _read_prices(self, now):
         """What the units cost stands on their cards. Looks until it knows all of them, and a few times whether an empty slot
@@ -1865,24 +1888,26 @@ class Bot:
 
     def _near(self, place):
         """How many of its units are close enough to that place on the floor to be made stronger from there."""
-        return sum(math.dist(place, at) < BOOST[1] for u, at in self._standing() if not self._slot(u.slot).booster)
+        return sum(math.dist(place, at) < BOOST[1] for _, at, slot in self._standing() if not slot.booster)
 
     def _standing(self):
-        """Its units, and where on the floor each of them stands. Only those on this side, if it doesn't know the map."""
+        """Its units, where on the floor each of them stands, and their slots. Only those on this side, if it doesn't know the map, and
+        else those of your other accounts as well."""
         m = self.match
-        return [(u, u.stands if m.view else self._floor(u.fx, u.fy)) for u in m.units if (u.stands if m.view else u.side == m.at)]
+        return [(u, u.stands if m.view else self._floor(u.fx, u.fy), self._slot(u.slot)) for u in m.units
+                if (u.stands if m.view else u.side == m.at)] + (self._theirs() if m.view else [])
 
     def _between(self, worth):
         """The same places for a unit that only makes others stronger: how much of them it reaches from there, in tenths of the most.
         Out of as good ones it takes one in the middle of those, and leaves the best places to them. {} when there are none."""
         units = self._standing()
-        others = [(u, at) for u, at in units if not self._slot(u.slot).booster]
+        others = [it for it in units if not it[2].booster]
         if not worth or not others:
             return {}
         reach = lambda a, b: np.clip((BOOST[1] - np.linalg.norm(a[:, None] - b[None], axis=2)) / (BOOST[1] - BOOST[0]), 0, 1)
-        there, here = np.array([at for _, at in others], float), self._floor(*np.array(list(worth), float).T)
-        much = np.array([math.sqrt(max(1, self._slot(u.slot).price)) * (1 + u.level) for u, _ in others])      # what they are good for
-        have = [at for u, at in units if self._slot(u.slot).booster]
+        there, here = np.array([at for _, at, _ in others], float), self._floor(*np.array(list(worth), float).T)
+        much = np.array([math.sqrt(max(1, slot.price)) * (1 + u.level) for u, _, slot in others])      # what they are good for
+        have = [at for _, at, slot in units if slot.booster]
         if have:
             much *= 1 - TWICE * reach(there, np.array(have, float)).max(axis=1)
         each = reach(here, there) * much

@@ -76,10 +76,11 @@ class Desk:
     def log_of(self, win):
         return self.logs.get(win.hwnd)
 
-    def sign_in(self, hwnd, name):
-        """What Roblox writes into its log when an account joins a game."""
+    def sign_in(self, hwnd, name, server=""):
+        """What Roblox writes into its log when an account joins a game: who it is, and on which server."""
         self.logs[hwnd] = self.folder / f"{hwnd}.log"
-        self.logs[hwnd].write_text(f'joinScriptUrl x?ticket={{"UserId"%3a1%2c"UserName"%3a"{name}"%2c"DisplayName"%3a"D"}}')
+        where = f'%2c"GameId"%3a"{server}"' if server else ""
+        self.logs[hwnd].write_text(f'joinScriptUrl x?ticket={{"UserId"%3a1%2c"UserName"%3a"{name}"%2c"DisplayName"%3a"D"{where}}}')
 
     def grab(self, win):
         return None if win.hidden else self.games[win.hwnd].fitted()
@@ -419,6 +420,34 @@ def test_of_several_windows_none_plays_until_you_pick(desk):
     assert runner.chosen == set()
     runner.play(12, True)
     assert runner.chosen == {12}
+
+
+def test_every_account_knows_the_others(desk):
+    """Also one that comes later, and not one whose window is gone."""
+    for hwnd in (11, 12):
+        desk.open(hwnd, Idle("lobby_1"))
+    runner = _runner()
+    runner.refresh()
+    a, b = runner.bots[11], runner.bots[12]
+    assert list(a.others()) == [b] and list(b.others()) == [a]
+    desk.open(13, Idle("lobby_1"))
+    runner.refresh()
+    c = runner.bots[13]
+    assert list(a.others()) == [b, c] and list(c.others()) == [a, b]
+    del runner.bots[12]
+    assert list(a.others()) == [c]
+
+
+def test_every_account_knows_which_server_it_is_on(desk):
+    """Two of them play the same match if they are on the same one. That both began at the same second doesn't say so."""
+    one, two = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
+    for hwnd, name, server in ((11, "Kiki_77", one), (12, "Momo88", one), (13, "Lulu_5", two), (14, "Mo_12", "")):
+        desk.open(hwnd, Idle("lobby_1"))
+        desk.sign_in(hwnd, name, server)
+    desk.open(15, Idle("lobby_1"))                      # and one without a log
+    runner = _runner()
+    runner.refresh()
+    assert [runner.bots[hwnd].server for hwnd in (11, 12, 13, 14, 15)] == [one, one, two, "", ""]
 
 
 def test_a_window_you_switched_off_stays_off(desk):

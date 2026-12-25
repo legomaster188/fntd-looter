@@ -63,6 +63,7 @@ class Runner(threading.Thread):
                     number = next(n for n in itertools.count(1) if n not in taken)
                     b = self.bots[hwnd] = Bot(w, self.cfg, self.log, number)
                     b.hurry = lambda b=b: self._others_need(b)
+                    b.others = lambda b=b: [o for o in list(self.bots.values()) if o is not b]
                     b.copied = {}                      # what its own settings began with
                     if len(wins) == 1 or self.cfg.get("all_windows"):
                         self.chosen.add(hwnd)
@@ -76,6 +77,7 @@ class Runner(threading.Thread):
     def _sign_in(self, b):
         """Gives a window the name of its account, and what you chose for that account."""
         name, hwnd = self.names.of(b.win), b.win.hwnd
+        b.server = self.names.server(b.win)
         if not name or name == b.name:
             return
         new = b.own if b.name not in self.cfg["accounts"] else {}          # else another account was in this window until now

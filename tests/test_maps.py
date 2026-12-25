@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from looter import camera, endless, maps  # noqa: E402
+from looter import bot as B, camera, endless, maps  # noqa: E402
 from looter.plans import MAPS  # noqa: E402
 from practice import Endless, Practice  # noqa: E402
 from test_sides import go_on, play, turned  # noqa: E402
@@ -191,6 +191,101 @@ def test_a_booster_goes_between_the_others(monkeypatch, one):
     order = [u["slot"] for u in world.units]
     assert order.count("3") == 2 and "3" not in order[:3], (order, world.said)
     assert world.between() > 0.6, ([(u["slot"], round(u["x"]), round(u["z"])) for u in world.units], world.said)
+
+
+class Party(Boosted):
+    """Another account of yours is in this match as well: its window is on the same server. It has five units, all at one end of the
+    path, from so many seconds on."""
+
+    def __init__(self, one, since=0.0, **more):
+        super().__init__(one, **more)
+        here = lambda x, z: self.to_screen(x, 0, -z) or (-1, -1, 0)
+        x, z, worth = one.places()
+        seen = [(a, b) for a, b, w in zip(x, z, worth) if w > 0.1 and 0.2 < here(a, b)[0] / self.w < 0.8 and 0.25 < here(a, b)[1] / self.h < 0.75]
+        room = [p for p in seen if sum(math.dist(p, q) < 10 for q in seen) >= 15]          # for all five of them
+        end, places = max(room, key=lambda p: math.dist(p, one.middle)), []
+        for p in sorted(seen, key=lambda p: math.dist(p, end)):
+            if len(places) < 5 and all(math.dist(p, q) > 4 for q in places):
+                places.append(tuple(map(float, p)))
+        assert len(places) == 5 and all(math.dist(p, end) < B.BOOST[1] for p in places)
+        self.places, self.since = places, since
+        self.match = B.Match(0.0, map=one, slots={"1": B.Slot("1", 600, booster=False)})
+        self.others, self.server = (self,), "one"       # for the bot this is the other account's as well
+        self.advance(0)
+
+    def advance(self, seconds):
+        super().advance(seconds)
+        if hasattr(self, "places") and self.now >= self.since and not self.match.units:
+            self.match.units = [B.Unit(0, 0, "1", stands=p) for p in self.places]
+            self.units += [{"x": a, "z": -b, "slot": "their", "level": 1} for a, b in self.places]
+
+    def first(self):
+        """The first booster, once it is down."""
+        return next((u for u in self.units if u["slot"] == "3"), None)
+
+    def reached(self):
+        """How many of those it makes stronger."""
+        own = self.first()
+        return sum(math.dist((u["x"], u["z"]), (own["x"], own["z"])) < self.BOOST for u in self.units if u["slot"] == "their")
+
+
+ALONE = dict(money=1000, caps=(0, 0, 1))                # an account that brings nothing but a booster
+
+
+@EACH
+def test_a_booster_goes_to_the_units_of_your_other_accounts(monkeypatch, one):
+    """Somebody plays one match with four accounts, and one of them brings nothing but a booster."""
+    world = Party(one, **ALONE)
+    play(monkeypatch, world, 30, until=world.first, slots=["3"])
+    assert world.first() and world.reached() >= 4, (world.units, world.said)
+
+
+def test_the_units_of_an_account_in_another_match_do_not_count(monkeypatch):
+    """Both play the same night, each for itself. Or the app doesn't know the map of one of them, or its match has just ended."""
+    world = Party(MAPS[0], **ALONE)
+    play(monkeypatch, world, 30, until=world.first, slots=["3"])
+    bot, match = world.bot, world.match
+    assert bot._allies() == [match]
+    world.server = "another"                            # they began at the same second, each on a server of its own
+    assert bot._allies() == []
+    world.server = bot.server = ""                      # and where the log says nothing, nobody knows
+    assert bot._allies() == []
+    world.server = bot.server = "one"
+    match.started -= 200                                # on one server it is one match, whenever the app first saw each of them
+    assert bot._allies() == [match]
+    match.map = MAPS[1]
+    assert bot._allies() == []
+    match.map = None
+    assert bot._allies() == []
+    bot.match.map = None                                # and two that aren't known needn't be the same
+    assert bot._allies() == []
+    bot.match.map = match.map = MAPS[0]
+    assert bot._allies() == [match]
+    world.match = None
+    assert bot._allies() == []
+
+
+def test_a_booster_waits_for_the_first_units_of_your_other_accounts(monkeypatch):
+    world = Party(MAPS[0], since=25, **ALONE)
+    play(monkeypatch, world, 60, until=world.first, slots=["3"])
+    assert world.first() and 25 <= world.now < 40 and world.reached() >= 4, (world.now, world.units, world.said)
+
+
+def test_a_booster_does_not_wait_for_ever_for_your_other_accounts(monkeypatch):
+    """They may have no money, or you have switched them off."""
+    world = Party(MAPS[0], since=math.inf, **ALONE)
+    play(monkeypatch, world, 100, until=world.first, slots=["3"])
+    assert world.first() and 55 < world.now < 80, (world.now, world.said)
+
+
+def test_what_your_other_accounts_have_paid_counts_for_a_booster(monkeypatch):
+    """It is worth it once there is enough that it makes stronger, whoever that belongs to."""
+    world = Party(MAPS[0], money=1000, income=0, caps=(0, 9, 1))
+    play(monkeypatch, world, 12, slots=["2", "3"])
+    bot = world.bot
+    assert not bot._pays(bot._slot("3"))
+    world.match.spent = 10000
+    assert bot._pays(bot._slot("3"))
 
 
 @EACH
