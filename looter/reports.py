@@ -20,15 +20,17 @@ AGAIN_S = 3600                          # before the same problem is reported ag
 MOST = 20                               # reports from the time the app opens until it closes
 LINES, CHARS = 400, 100_000             # of the log, from its end
 WIDE = 1280                             # pixels of a picture. A smaller window is sent as it is
-FAR = 480                               # of one of a page it doesn't know: that can be Roblox's own, with your friends on it
-CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size
+FAR = 3                                 # so many times smaller is one of a page it doesn't know: that can be Roblox's own, with your friends
+CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size. More where
+#                                         Windows shows everything larger
 SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "several", "all_windows", "from_screen", "night", "vote_steps",
             "steps_before", "endless_steps")
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
 
 
 def _private(frame, wide, small=1.0):
-    """The game that wide, without what other people say in it. It can be a smaller picture of the window already."""
+    """The game that wide, without what other people say in it. small: how large things are in this picture, 1 for one of the window
+    itself on a screen at 100%."""
     img = frame.copy()
     (x0, y0), (x1, y1) = ((round(x * small), round(y * small)) for x, y in (CHAT, PLAYERS))
     for corner in (img[:y0, :x0], img[:y1, -x1:]):
@@ -39,13 +41,14 @@ def _private(frame, wide, small=1.0):
     return cv2.resize(img, (wide, h * wide // w), interpolation=cv2.INTER_AREA) if w > wide else img
 
 
-def picture(frame, sides=(), row=None, wide=WIDE):
+def picture(frame, sides=(), row=None, wide=WIDE, zoom=1.0):
     """The game as a JPEG, and below it what it looked like in other directions, three in a row. row: the buttons of a unit's card as
-    they were in the window, which go below all that, twice as large: made smaller with the rest, nobody could read them."""
-    img = _private(frame, wide)
+    they were in the window, which go below all that, twice as large: made smaller with the rest, nobody could read them. zoom: how
+    much larger than usual Windows shows everything there."""
+    img = _private(frame, wide, zoom)
     wide = img.shape[1] // 3
     for i in range(0, len(sides), 3):
-        some = [_private(side, wide, side.shape[1] / frame.shape[1]) for side in sides[i:i + 3]]
+        some = [_private(side, wide, zoom * side.shape[1] / frame.shape[1]) for side in sides[i:i + 3]]
         strip = np.zeros((some[0].shape[0], img.shape[1], 3), np.uint8)
         for j, one in enumerate(some):
             strip[:, j * wide:(j + 1) * wide] = one
@@ -107,15 +110,17 @@ class Reports:
         if frame is not None:
             about += f", window {frame.shape[1]} x {frame.shape[0]}, {bot.state()}"
         log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self.lines, story, more])[-CHARS:]
-        shown = (frame, (), None, FAR) if frame is not None and bot.screen == "loading" else frame
-        if (sides or row is not None) and played is not None:
-            return {"what": what, "about": about, "log": log, "picture": shown, "before": (played, sides, row)}
-        return {"what": what, "about": about, "log": log, "picture": shown, "before": None if played is frame else played}
+        parts, zoom = {"what": what, "about": about, "log": log}, system.zoom(bot.win) if bot else 1.0
+        if frame is not None:                            # after a mistake it may not have got as far as telling what that page is
+            unknown = bot.screen == "loading" or more and frame is not played
+            parts["picture"] = frame, (), None, round(frame.shape[1] / FAR / zoom) if unknown else WIDE, zoom
+        if played is not None and (sides or row is not None or played is not frame):
+            parts["before"] = played, sides, row, WIDE, zoom
+        return parts
 
     def _send(self, parts):
         try:
-            parts = {name: self._clean(part).encode() if isinstance(part, str) else
-                     picture(*part) if isinstance(part, tuple) else picture(part) for name, part in parts.items() if part is not None}
+            parts = {name: self._clean(part).encode() if isinstance(part, str) else picture(*part) for name, part in parts.items()}
             body, kind = _pack(parts)
             ask = urllib.request.Request(ADDRESS, body, {"Content-Type": kind, "User-Agent": "fntd-looter"})
             with urllib.request.urlopen(ask, timeout=30, context=updates.trusted()):

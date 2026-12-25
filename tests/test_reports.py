@@ -58,7 +58,7 @@ def _reports(yes=True, **settings):
 
 
 def _window(name="Account 1", frame=FRAME, played=None, sides=(), story="", row=None, screen="match", **settings):
-    return SimpleNamespace(name=name, frame=frame, played=played, screen=screen, state=lambda: "Wave 4 of 15",
+    return SimpleNamespace(name=name, frame=frame, played=played, screen=screen, state=lambda: "Wave 4 of 15", win=SimpleNamespace(hwnd=0),
                            story=lambda: (story, list(sides)), close_up=lambda: row,
                            cfg={**config.DEFAULTS, **settings})
 
@@ -96,6 +96,9 @@ def test_a_report_shows_how_the_match_looked_last(receiver):
     assert "before" not in _wait(receiver, 2)[1]
 
 
+SMALL = 240, 427                                       # a third of FRAME
+
+
 @pytest.mark.parametrize("sides", [[], [np.full((360, 640, 3), 90, np.uint8)]], ids=["one side", "two sides"])
 def test_a_picture_of_a_page_it_does_not_know_is_small(receiver, sides):
     """That can be Roblox's own page with your friends on it. How the match looked last is the game, so that stays large."""
@@ -103,7 +106,7 @@ def test_a_picture_of_a_page_it_does_not_know_is_small(receiver, sides):
     r.wrong("stuck on a screen it doesn't know", _window(screen="loading", played=np.full_like(FRAME, 30), sides=sides))
     got, = _wait(receiver)
     picture, before = (cv2.imdecode(np.frombuffer(got[part], np.uint8), 1) for part in ("picture", "before"))
-    assert picture.shape[:2] == (270, 480) and before.shape[1] == R.WIDE and b"1280 x 720" in got["about"]
+    assert picture.shape[:2] == SMALL and before.shape[1] == R.WIDE and b"1280 x 720" in got["about"]
 
 
 def test_a_page_it_does_not_know_is_not_sent_twice(receiver):
@@ -112,8 +115,29 @@ def test_a_page_it_does_not_know_is_not_sent_twice(receiver):
     r.wrong("stuck", _window(screen="loading", played=FRAME))
     r.wrong("step failed", _window(screen="loading", frame=None))
     got = {g["what"]: g for g in _wait(receiver, 2)}
-    assert cv2.imdecode(np.frombuffer(got[b"stuck"]["picture"], np.uint8), 1).shape[:2] == (270, 480) and "before" not in got[b"stuck"]
+    assert cv2.imdecode(np.frombuffer(got[b"stuck"]["picture"], np.uint8), 1).shape[:2] == SMALL and "before" not in got[b"stuck"]
     assert "picture" not in got[b"step failed"]
+
+
+@pytest.mark.parametrize("last, size", [(np.full_like(FRAME, 30), SMALL), (FRAME, (720, 1280))], ids=["another one", "of a match"])
+def test_after_a_mistake_only_a_picture_of_a_match_is_large(receiver, last, size):
+    """It may have been in the middle of telling what that page is, and what it says about it is from the one before."""
+    _reports().wrong("look failed: error", _window(played=last), "Traceback: line 5")
+    got, = _wait(receiver)
+    assert cv2.imdecode(np.frombuffer(got["picture"], np.uint8), 1).shape[:2] == size
+
+
+@pytest.mark.parametrize("zoom", [1.25, 1.5])
+def test_the_chat_cannot_be_read_either_where_windows_shows_everything_larger(receiver, monkeypatch, zoom):
+    """What stood in the box of the chat could be read on a tester's picture: at 125% it reaches further down."""
+    monkeypatch.setattr(R.system, "zoom", lambda win: zoom)
+    frame = np.full((981, 1624, 3), 40, np.uint8)
+    x, y = round(420 * zoom), round(330 * zoom)
+    cv2.putText(frame, "hello there", (x - 100, y), 0, 0.5 * zoom, (255, 255, 255), 1, cv2.LINE_AA)
+    assert _reports(yes=False).send("sent by hand", _window(frame=frame))
+    picture = cv2.imdecode(np.frombuffer(receiver.got[0]["picture"], np.uint8), 1)
+    there = lambda img: img[(y - 15) * img.shape[1] // 1624:(y + 5) * img.shape[1] // 1624, (x - 100) * img.shape[1] // 1624:x * img.shape[1] // 1624]
+    assert np.ptp(there(frame)) > 150 and np.ptp(there(picture)) < 40
 
 
 def test_a_report_shows_every_side_it_has_looked_at(receiver):
