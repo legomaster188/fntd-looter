@@ -3153,6 +3153,7 @@ def test_a_screen_that_stays_is_a_problem(desk, shot, what):
     assert wrong == []
     _play(desk, runner, 60)
     assert wrong == [(what, "Account 1", "")]
+    assert sum("nothing it knows in this window" in text for _, text in runner.said) == (shot == "loading_waiting")
 
 
 def test_an_end_screen_it_cannot_read_is_a_problem(desk, monkeypatch):

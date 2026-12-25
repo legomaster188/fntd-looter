@@ -666,6 +666,8 @@ class Bot:
             screen, hits = "end", {"yes": yes_place(img), "strange": True}
         self._now_on(screen, hits)
         self._see_after_ok()
+        if screen == "loading" and time.monotonic() - self.since > STUCK_S:
+            self.say_once("stuck", "there has been nothing it knows in this window for 3 minutes, so it can't go on by itself. Have a look at it")
         self.fresh = True
         if screen not in ("error", "loading", "question") and time.monotonic() - self.reconnect_at >= RECONNECT_S:
             self.reconnects = RECONNECTS               # sooner it could be the old picture, before the message comes back
@@ -850,7 +852,7 @@ class Bot:
         if screen != self.screen:
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
-            self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick")}
+            self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick", "stuck")}
             self.asks = 0
 
     page = None                                # the last end screen, or page for picking a night, that it has come from
