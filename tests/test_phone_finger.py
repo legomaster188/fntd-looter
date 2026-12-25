@@ -296,28 +296,32 @@ def test_a_touch_in_the_next_match_has_nothing_to_do_with_where_the_camera_looke
     assert world.units[0]["level"] > 1 and not world.swiped and not world.wrong, (world.units, world.swiped, world.said)
 
 
-def test_a_touch_right_after_a_turn_of_its_own_takes_nothing_back(app, monkeypatch):
+@pytest.mark.parametrize("turn", [0, -30], ids=["a tap", "a turn"])
+def test_a_touch_right_after_a_turn_of_its_own(app, monkeypatch, turn):
     """It couldn't read the money, so it had turned the camera a little. Then it took that for what your finger had done: it turned back, and its
     units were somewhere else than it thought. None of them got an upgrade any more."""
     world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=0, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 1}), 20)
     assert world.units and not world.swiped
     world.hidden = -6, 6
     play(app, monkeypatch, world, 20, lambda: world.swiped)
-    turned, world.money = list(world.swiped), 2000
-    finger(world, 0, 0)
+    stood, turned, world.money = world.yaw, len(world.swiped), 2000
+    finger(world, turn, 0)
     play(app, monkeypatch, world, 20)
-    assert turned and world.units[0]["level"] > 1 and world.swiped == turned and not world.wrong, (world.units, world.swiped, world.said)
+    assert turned and world.units[0]["level"] > 1 and not world.wrong, (world.units, world.swiped, world.said)
+    assert abs(world.yaw - stood) < 4 and (turn or len(world.swiped) == turned), (world.yaw, stood, world.swiped)
 
 
-def test_a_touch_right_after_the_picture_has_got_another_shape(app, monkeypatch):
+@pytest.mark.parametrize("turn", [0, -30], ids=["a tap", "a turn"])
+def test_a_touch_right_after_the_picture_has_got_another_shape(app, monkeypatch, turn):
     """A phone folds, or shows two apps side by side. A picture from before can't be compared with those, so it left all of its units alone."""
     world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=0, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 1}), 20)
     world.resize((1680, 720))
     play(app, monkeypatch, world, 0.7)
-    finger(world, 0, 0)
+    finger(world, turn, 0)
     world.money = 2000
     play(app, monkeypatch, world, 20)
-    assert world.units[0]["level"] > 1 and not world.swiped and not world.wrong, (world.units, world.swiped, world.said)
+    assert world.units[0]["level"] > 1 and not world.wrong, (world.units, world.swiped, world.said)
+    assert abs(world.yaw) < 4 and (turn or not world.swiped), (world.yaw, world.swiped)
 
 
 # ---- the bar at the top

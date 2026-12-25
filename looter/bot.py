@@ -136,6 +136,8 @@ FULL = 2                                # times in a row nothing comes of a clic
 #                                         its limit. Most of the time the game says so right away
 KNOWN, TRUSTED = 2, 5                   # so many matches in a row the game has to say the same limit before it goes by that without a vain try,
 #                                         and after so many more it tries again
+HANGS = 4                               # by touch: before any of the others is down, one that only makes others stronger waits until each of
+#                                         those was tried in vain so often. A phone can hang for half a minute when a match begins
 NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
 BLIND_S = 20.0                          # money that can't be read for this long is a problem
 UNSEEN_S = 20.0                         # and so is a window without a picture
@@ -1645,9 +1647,10 @@ class Bot:
             m.still, m.fingered, m.missed, m.around, m.view_at = False, True, 0, 0, 0.0
         if m is None or self.screen not in ("match", "none") or m.view or not m.units or m.side.astray:            # none: you press START just now
             return
-        old = [picture for when, at, picture in self.lately if when < since - BEFORE_S and at == m.at]
-        if old:
-            m.side.picture, m.side.astray, m.side.finger = camera.small(old[-1]), True, True
+        old = [(when, picture) for when, at, picture in self.lately if when < since and at == m.at]
+        if old:                                        # right after a turn of its own none is that old, and then the oldest has to do
+            old = [one for one in old if one[0] < since - BEFORE_S] or old[:1]
+            m.side.picture, m.side.astray, m.side.finger = camera.small(old[-1][1]), True, True
         self.lately.clear()
 
     def _find_back(self, hands, side, img):
@@ -2340,9 +2343,9 @@ class Bot:
     def _comes(self, slot, tries):
         """Whether more of them are likely to go down here. Not after one was held over every good spot in vain or wasn't placed: the
         game doesn't always say that a unit is at its limit, and then nothing may wait for it. Ten red spots aren't all of them. By touch
-        a tap can get lost, or something lies on the card. So once tells nothing there, nor does more while none is down that hits somebody."""
-        down, lost = sum(u.slot == slot.key for u in self.match.units), layout.now.touch and (slot.refused < FULL or not self._hitters())
-        return (lost or not slot.refused) and not tries[slot.key].refused and down < self.limits.get((slot.key, slot.price), math.inf)
+        a tap can get lost, or something lies on the card. So once tells nothing there, and it takes more while it knows of none that hits."""
+        down, most = sum(u.slot == slot.key for u in self.match.units), (FULL if self._hitters() else HANGS) if layout.now.touch else 1
+        return slot.refused < most and not tries[slot.key].refused and down < self.limits.get((slot.key, slot.price), math.inf)
 
     def _boosted(self, u):
         """Whether one that makes others stronger stands close enough to it."""

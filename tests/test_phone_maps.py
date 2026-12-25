@@ -557,6 +557,17 @@ def test_a_booster_does_not_go_next_because_a_tap_got_lost(app, monkeypatch, dow
     assert not world.wrong and world.lost == 1 and [u["slot"] for u in world.units][:3] == ["2", "2", "2"], (world.units, world.wrong, world.said)
 
 
+def test_a_booster_does_not_wait_for_ever_for_units_that_cannot_come(app, monkeypatch):
+    """You press START in the middle of a match, in a game in another language. All of the others stand there already, but it doesn't know them, and
+    it can't read that there can't be more. So it waited for those until the match was over, with all the money."""
+    monkeypatch.setattr(app.bot, "no_more", lambda *_: False)
+    world = Boosted(known(app, "Game 1, Night 1"), money=3000, income=60, caps={**test_phone_practice.TWO, "2": 1})
+    world.advance(40)
+    world.units.append({"x": 0.0, "z": 24.0, "slot": "2", "level": 1})
+    play(app, monkeypatch, world, 100, lambda: len(world.units) > 1, slots=["2", "5"])
+    assert not world.wrong and [u["slot"] for u in world.units][:2] == ["2", "5"], (world.units, world.wrong, world.said)
+
+
 def test_the_dearest_unit_still_comes_next_after_a_tap_got_lost(app, monkeypatch):
     """The money for it went to upgrades then, and it came when all of those were bought."""
     world = Hangs(known(app, "Game 1, Night 1"), money=1500, income=220, caps={**test_phone_practice.SIX, "1": 1})
@@ -567,14 +578,16 @@ def test_the_dearest_unit_still_comes_next_after_a_tap_got_lost(app, monkeypatch
 
 @pytest.mark.parametrize("covered", [False, True], ids=["the game hangs", "something lies on the cards"])
 def test_does_not_give_up_a_map_because_no_unit_can_be_taken(app, monkeypatch, covered):
-    """It said that nothing fits there, and turned the camera away from the path. But it had no unit in hand yet."""
+    """It said that nothing fits there, and turned the camera away from the path. But it had no unit in hand yet. And what it can take first after
+    that mustn't be the one that only makes others stronger."""
     world = Hangs(known(app, "Game 1, Night 1"), money=1300, income=60)
     world.hangs = lambda: not covered and world.now < 14
     def until():
         world.bridge.above = [(640, 620, 830, 712)] if covered and world.now < 10 else []
         return len(world.units) >= 2
-    play(app, monkeypatch, world, 40, until, slots=["2", "3"])
+    play(app, monkeypatch, world, 40, until, slots=["2", "3", "5"])
     assert not world.wrong and not world.swiped and world.bot.match.view and len(world.units) >= 2, (world.swiped, world.units, world.said)
+    assert "5" not in [u["slot"] for u in world.units], (world.units, world.said)
 
 
 def test_the_report_says_what_it_knows(app, monkeypatch):
