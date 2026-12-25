@@ -62,6 +62,13 @@ def name_of(night):
     return f"Game {night['game']}, Night {night['night']}, {night['level']}" if "night" in night else f"Endless, Game {night['game']}"
 
 
+def _cut(img, x0, y0, x1, y1):
+    """The part of a picture between these, without what is outside of it. That can be nothing at all: while a window changes its size, a
+    page can end anywhere, and below its last box there is no picture any more. OpenCV refuses such a part, so whoever gets it has to
+    ask for its size first."""
+    return img[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+
+
 @dataclass
 class Box:
     """An outlined box."""
@@ -78,7 +85,7 @@ class Box:
     def inside(self, img):
         """What is on it, without the outline."""
         edge = max(4, int(0.08 * min(self.w, self.h)))
-        return img[self.y + edge:self.y + self.h - edge, self.x + edge:self.x + self.w - edge]
+        return _cut(img, self.x + edge, self.y + edge, self.x + self.w - edge, self.y + self.h - edge)
 
     def like(self, other):
         """Whether it is as big as that one."""
@@ -122,7 +129,9 @@ def _boxes(img, top, least=0.92, small=None, parts=_bright):
     """The outlined boxes below a height, from top to bottom. least: how much of each side has to be there. small: how many
     pixels each has to be long."""
     h, w = img.shape[:2]
-    part, small = img[top:], small or 0.018 * w
+    part, small = img[max(0, top):], small or 0.018 * w
+    if not part.size:
+        return []
     _, labels, stats, _ = cv2.connectedComponentsWithStats(parts(part), connectivity=8)
     out, (wide, high) = [], stats[1:, 2:4].T
     for i in np.flatnonzero((small < wide) & (wide < 0.5 * w) & (small < high) & (high < 0.5 * h)).tolist():
@@ -141,7 +150,9 @@ def _rows(img, title):
     """The rows of the nights, from top to bottom: somewhere on the right below the title. In a small window their outline is
     so thin that it is grey, and it touches the one around them all. So this looks for the long lines above and below each."""
     s, left, top = title.w / 272, title.center[0], title.y + title.h
-    part = img[top:top + int(360 * s), left:]
+    part = _cut(img, left, top, img.shape[1], top + int(360 * s))
+    if not part.size:
+        return []
     seen = cv2.bitwise_not(cv2.inRange(part, (0, 0, 0), (60, 60, 60)))
     lines = cv2.morphologyEx(seen, cv2.MORPH_OPEN, np.ones((1, int(110 * s)), np.uint8))
     _, _, stats, _ = cv2.connectedComponentsWithStats(lines, connectivity=8)
@@ -162,7 +173,10 @@ def _rows(img, title):
 def _last_sign(img, row):
     """What stands on a row after the last wide space, by how bright it is, up to 1. None if there is nothing like that."""
     edge = max(2, round(0.12 * row.h))
-    part = img[row.y + edge:row.y + row.h - edge, row.x + 3 * edge:row.x + row.w - 3 * edge].max(axis=2).astype(np.float32)
+    part = _cut(img, row.x + 3 * edge, row.y + edge, row.x + row.w - 3 * edge, row.y + row.h - edge)
+    if not part.size:
+        return None
+    part = part.max(axis=2).astype(np.float32)
     lit = part > 0.45 * max(THIN, part.max())
     at = np.flatnonzero(lit.any(axis=0))
     spaces = np.diff(at)
@@ -211,6 +225,8 @@ def _from_the_first(img, rows):
 
 def _glyphs(part):
     """The letters in a piece of the picture, from left to right, as (x, y, mask)."""
+    if not part.size:
+        return []
     _, labels, stats, _ = cv2.connectedComponentsWithStats(_bright(part), connectivity=8)
     out = [(x, y, labels[y:y + h, x:x + w] == i + 1) for i, (x, y, w, h, area) in enumerate(stats[1:].tolist())
            if h >= 5 and area >= 8 and w <= 1.8 * h]
@@ -248,7 +264,9 @@ def _is_padlock(glyph):
 
 def _inside(img, box):
     """What is on a box, without its outline: that can be a thick one. None if there is nothing but outline."""
-    part = img[box.y:box.y + box.h, box.x:box.x + box.w]
+    part = _cut(img, box.x, box.y, box.x + box.w, box.y + box.h)
+    if not part.size:
+        return None
     for _ in range(4):                                   # one side after the other
         side = (_lines(part) > 0).mean(axis=1) > 0.5
         first = int(np.argmax(side))
@@ -327,8 +345,10 @@ def _vote_button(img, games):
 
 def _level(img, top, left=0, right=None):
     """(difficulty, (left arrow, right arrow)), by the colour all three have. (None, None) if there is none of it."""
-    part, s = img[top:, left:right], img.shape[1] / 1280
+    part, s = _cut(img, left, top, img.shape[1] if right is None else right, img.shape[0]), img.shape[1] / 1280
     best, found = 40 * s * s, (None, None)
+    if not part.size:
+        return found
     for name, colour in COLOURS.items():
         mask = cv2.inRange(part, tuple(max(0, c - 28) for c in colour), tuple(min(255, c + 28) for c in colour))
         if cv2.countNonZero(mask) <= best:
@@ -349,7 +369,7 @@ def _is_coloured(img, first):
     """Whether there is a colour where the difficulty stands, below the first night. Nightmare is black in a white outline. With a
     filter on the screen the others can have colours that it doesn't know, and that must not be taken for Nightmare."""
     y, high, s = first.y + ARROWS_Y * first.w, 0.045 * first.w, img.shape[1] / 1280
-    part = img[int(y - high):int(y + high) + 1, first.x:first.x + first.w].astype(np.int16)
+    part = _cut(img, first.x, int(y - high), first.x + first.w, int(y + high) + 1).astype(np.int16)
     return part.size > 0 and int((np.ptp(part, axis=2) > COLOURFUL).sum()) > 40 * s * s
 
 
@@ -460,7 +480,7 @@ def _card(img):
         if not (0.5 < box.w / box.h < 1.7 and abs(box.center[0] - w / 2) < 0.2 * box.w):       # Endless has two beside the middle
             continue
         edge = max(4, int(0.08 * box.h))
-        inside = img[box.y + edge:box.y + box.h - edge, max(0, box.x - box.w // 5):box.x + box.w + box.w // 5]
+        inside = _cut(img, box.x - box.w // 5, box.y + edge, box.x + box.w + box.w // 5, box.y + box.h - edge)
         letters = [letter for letter in _glyphs(inside) if letter[2].shape[1] > 0.06 * box.w]            # not its sides
         game = _number(letters)
         if game is not None and len(str(game)) < len(letters):       # without the 8, 800 would be Endless and 801 the first game
@@ -468,7 +488,7 @@ def _card(img):
         sign = _inside(img, box) if game is None else None
         if sign is not None and _looks_like(sign, INFINITY) > 0.7:
             game = ENDLESS
-        below = img[box.y + box.h + 3:box.y + int(2.6 * box.h), max(0, box.x - int(1.5 * box.w)):box.x + int(2.5 * box.w)]
+        below = _cut(img, box.x - int(1.5 * box.w), box.y + box.h + 3, box.x + int(2.5 * box.w), box.y + int(2.6 * box.h))
         letters = [letter for letter in _glyphs(below) if letter[2].shape[0] < 0.8 * below.shape[0]]     # nor the sides of its card
         if game is None or not letters:
             continue

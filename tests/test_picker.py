@@ -437,6 +437,36 @@ def test_the_card_around_it_is_not_the_box_of_the_game(shade):
     assert picker.chosen(page) == {"game": 1, "night": 1, "level": None}
 
 
+@pytest.mark.parametrize("page", ["votes", "lobby", "drawn"])
+def test_a_page_that_ends_at_the_bottom_of_a_box(page):
+    """While its window changes its size, the picture can end right below any box. There is no night below it then, and the look at that
+    page ended with an error."""
+    img = np.zeros((1000, 958, 3), np.uint8)
+    cv2.rectangle(img, (450, 930), (508, 999), WHITE, 2)
+    whole = {"votes": votes(1, 1, "Easy"), "lobby": cv2.imread(str(ROOT / "tests" / "screens" / "lobby_1.jpg")), "drawn": img}[page]
+    for high in range(whole.shape[0] // 2, whole.shape[0] + 1) if page != "drawn" else [1000]:
+        part = whole[:high]
+        assert picker.chosen(part) in (None, {"game": 1, "night": 1, "level": "Easy"}, {"game": 1, "night": 1, "level": None}), high
+    assert bot.classify(img, T)[0] == "loading"
+
+
+@pytest.mark.parametrize("page", [Night, Endless])
+def test_a_page_that_is_cut_off_anywhere(page):
+    """It can't be read yet then, and that is all."""
+    page = page((958, 599))
+    page.game = page.night = 1
+    img = page.image()
+    title = T.find(img, "choose_game")
+    for high in range(100, 599, 23):
+        for part in (img[:high], img[599 - high:]):
+            bot.classify(part, T), picker.read(part), picker.read(part, T.find(part, "choose_game"))
+            if title and title.y + title.h <= high:
+                picker.read(img[:high], title)
+    for wide in range(100, 958, 41):
+        for part in (img[:, :wide], img[:, 958 - wide:]):
+            bot.classify(part, T), picker.read(part), picker.read(part, T.find(part, "choose_game"))
+
+
 def test_no_game_has_a_night_30():
     assert picker.chosen(votes(1, 30, "Easy")) is None and picker.is_votes(votes(1, 30, "Easy"))
 
