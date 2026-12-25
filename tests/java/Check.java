@@ -561,9 +561,21 @@ public final class Check {
         Brain.play(true);
         Phone.sleep(3500);
         Phone.locked = true;
+        Phone.dark = true;
         Phone.front("com.android.systemui");
         Phone.sleep(5000);
         must(Phone.opened.isEmpty(), "nothing is opened on a locked phone");
+        must(log().matches("(?s).*something else has come to the front by itself: [^\n]*, the screen is off.*"), "the log says why");
+    }
+
+    /** Whether the phone runs short of memory or gets too hot can only be seen in the log of a whole night. */
+    static void howItIsNowAndThen() {
+        LooterService.hour = 2000;
+        ready();
+        Phone.sleep(2500);
+        must(!log().contains("now: "), "nobody needs that while it doesn't play");
+        Brain.play(true);
+        until("it writes that down", () -> log().split("now: switched on, .*heat 0, 2048 MB free", -1).length == 3);
     }
 
     /** On Android 12 the list of windows is kept until the next event, also when it was old by the time it came. */
@@ -923,7 +935,7 @@ public final class Check {
         Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, 77, null));
         open();
         until("it tells", () -> asked.contains("wrong [the app was closed while it played: too little memory]"));
-        must(log().contains("closed this app while it played: too little memory") && !App.kept().getBoolean("playing", true), "in the log");
+        must(log().matches("(?s).* \\d+ s ago Android closed this app while it played: too little memory.*") && !App.kept().getBoolean("playing", true), "in the log");
         asked.clear();
         open();
         quiet(300);

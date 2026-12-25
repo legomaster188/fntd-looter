@@ -53,7 +53,7 @@ public class App extends Application {
         kept().edit().putBoolean("playing", false).apply();
         ApplicationExitInfo end = lastEnd();
         String why = end == null ? null : why(end);
-        if (end != null) Notes.add("the last time Android closed this app" + (played ? " while it played" : "") + ": " + why
+        if (end != null) Notes.add((System.currentTimeMillis() - end.getTimestamp()) / 1000 + " s ago Android closed this app" + (played ? " while it played" : "") + ": " + why
                 + (end.getPss() == 0 ? "" : ", it had " + (end.getPss() >> 10) + " MB") + Crash.of(end));
         // a crash while Python was loading would come again and again, and then nobody could send a report or get an update
         if (end != null && end.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE && kept().getBoolean("loading", false)) Brain.leave("it crashed while it was loading");

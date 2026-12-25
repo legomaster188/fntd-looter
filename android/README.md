@@ -36,7 +36,8 @@ STOP. All of its code is here.
 2. Press **START** and walk into an elevator. From there on it does everything: it picks the night, places and upgrades units, turns the camera, and presses Play
    Again.
 3. Leave the phone on the charger with the game in front. When you touch the game yourself, it waits for 5 seconds. If you want to go on yourself, press **STOP**.
-   If something else comes up while nobody touches the phone, it opens the game again soon, but never over a call or an alarm.
+   If something else comes up while nobody touches the phone, it opens the game again soon, but never over a call or an alarm. For a whole night set the phone's
+   **screen timeout** to 10 minutes: if Android closes this app, it is back within a minute and plays on, but only if the screen hasn't gone dark meanwhile.
 
 It plays the nights and the Christmas nights. It can't play Endless yet. It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as
 on a PC. It closes the game's chat if you have left it open, because that lies on top of the units' cards. When Roblox asks anything else, it waits for you.

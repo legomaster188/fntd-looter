@@ -46,6 +46,7 @@ public class LooterService extends AccessibilityService {
     static long opens = 10_000;                                 // a slow phone can need so long until something that you have opened is in front
     static long back = 60_000;                                  // so long after your last touch it closes the keyboard, and what has come up by itself may stay so long
     static long first = 20_000;                                 // and the first time only so long: behind another app Roblox loses a match soon
+    static long hour = 3_600_000;                               // so often it writes down how the phone is, while it plays
     // An alert, an alarm, a call, the time that parents allow: it never covers those
     private static final String FOR_YOU = "(?i).*(cellbroadcast|cmas|clock|alarm|incall|dialer|telecom|familylink|wellbeing|forest).*";
     private static final int BACKS = 10;                        // so often it opens the game again then. The box of an app that has crashed goes away after five minutes
@@ -65,6 +66,7 @@ public class LooterService extends AccessibilityService {
     private boolean soon;
     private int backs;
     private long shut;                                          // when it has closed a keyboard last
+    private long noted;                                         // when it has written down last how the phone is
 
     @Override
     protected void onServiceConnected() {
@@ -210,7 +212,8 @@ public class LooterService extends AccessibilityService {
             there = now;
             String at = s.at.toShortString();                   // Roblox's own pages can have another place than the game
             if (now && (told.add(at.hashCode()) || Brain.playing)) Notes.add("Roblox is in front, " + at);
-            if (!now && Brain.playing) Notes.add((byItself() ? "something else has come to the front by itself: " : "something else is in front: ") + instead);
+            if (!now && Brain.playing) Notes.add((byItself() ? "something else has come to the front by itself: " : "something else is in front: ") + instead
+                    + (getSystemService(PowerManager.class).isInteractive() ? "" : ", the screen is off"));
         }
         long time = SystemClock.uptimeMillis();
         if (s.typing && Brain.playing && time - Math.max(fingers.yours, shut) > back) {
@@ -267,6 +270,11 @@ public class LooterService extends AccessibilityService {
             }
             if (Brain.playing && byItself() && !forYou && backs < BACKS && now - cameAt > first + back * backs) openAgain();
             if (there && now - cameAt > back) backs = 0;
+            if (!Brain.playing) noted = now;
+            else if (now - noted > hour) {
+                noted = now;
+                Notes.add(App.now());
+            }
             Updater.look();
             main.postDelayed(this, TICK_MS);
         }

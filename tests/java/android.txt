@@ -22,7 +22,7 @@ public final class Phone {
     public static volatile Throwable crash;
     public static volatile Set<String> apps = Set.of("com.roblox.client");
     public static AccessibilityService service;
-    public static boolean battery, saves, mayInstall = true, frontRefused, locked;
+    public static boolean battery, saves, mayInstall = true, frontRefused, locked, dark;
     public static volatile String enabled;                                      // what is switched on under Accessibility, as the settings have it
 
     /** Something on the screen. */
@@ -267,7 +267,7 @@ public final class Bundle { }
 //// android/os/PowerManager.java
 package android.os;
 public final class PowerManager { public boolean isIgnoringBatteryOptimizations(String app) { return sim.Phone.battery; } public boolean isPowerSaveMode() { return sim.Phone.saves; }
-    public int getCurrentThermalStatus() { return 0; } public boolean isInteractive() { return true; } }
+    public int getCurrentThermalStatus() { return 0; } public boolean isInteractive() { return !sim.Phone.dark; } }
 
 //// android/system/Os.java
 package android.system;
