@@ -125,6 +125,7 @@ SPOTS = 10                              # so many spots it tries with a unit, be
 SPOTS_S, PATIENT = 1.0, 5               # and goes on so much later, as long as there are good ones it hasn't tried. When that was in
 #                                         vain more often than this, it waits twice as long each time
 LATE_PREVIEW_S = 0.18                   # a slow computer shows the unit in hand so much later
+DARKER_S = 0.6                          # so long the lower left of a phone is darker after the first touch there
 SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alone this long, then twice as long each time
 SLOT_COOL_MAX_S = 300.0
 MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
@@ -201,6 +202,7 @@ LIKELY = 1000                           # and what one costs whose price can't b
 ASKS = 3                                # so often it reads on an open card what a slot's units do. In a small window the letters are too
 #                                         small for that, and reading them takes a moment that every upgrade would wait for
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
+BY_TOUCH_S = 120.0                      # and a Samsung can lock a game that nobody touches, after 3 minutes unless you change that
 BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit, and how far to the right of the middle one and below it
 #                                         the unit's spot is. So a card tells how large it is there, and whose it is
 OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
@@ -451,6 +453,7 @@ class Match:
     longest: float = 0.0       # and how long the longest one has taken so far
     total: int = None          # waves this night has; None on Endless
     joined: bool = False       # it was going on already, so units of yours can stand here that it doesn't know
+    rests: bool = True         # on a phone: Roblox's thumbstick may still be in its corner, where Confirm comes up
     to_sell: list = None       # where to click to end an Endless run, once it is time
     sold: int = 0              # units, in this run
     searches: int = 0          # how often it has looked for all of them,
@@ -1248,7 +1251,7 @@ class Bot:
             todo = self._vote                          # a later page of the picker looks like nothing it knows
         elif s == "match" and self.match is not None:
             todo = self._next_in_match(now)
-        if todo is None and now - self.touched >= KEEP_AWAKE_S and (s == "match" or not layout.now.touch):
+        if todo is None and now - self.touched >= (BY_TOUCH_S if layout.now.touch else KEEP_AWAKE_S) and (s == "match" or not layout.now.touch):
             todo = self._stay_connected                # with a finger that is only safe there: elsewhere a shop could be open
         return todo
 
@@ -1263,6 +1266,8 @@ class Bot:
             if self.speed_left:
                 return self._speed_up
             self.say_once("speed", NO_SPEED)
+        if layout.now.touch and self.cfg.get("stick") and m.rests and not m.units:
+            return self._uncover
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
         if not self._see_map(now):
@@ -2243,6 +2248,11 @@ class Bot:
         return card, img
 
     # ---- the match
+    def _uncover(self, hands, now):
+        """Confirm, on a phone where Roblox's thumbstick lies on it. For a moment that part of the screen is darker then."""
+        self.match.rests, self.next_at = False, now + DARKER_S
+        hands.uncover()
+
     def _speed_up(self, hands, now):
         """One click counts for everybody in the match, so it looks once more: another window may have been faster."""
         self.next_at = now + 0.5
@@ -2666,6 +2676,8 @@ class Bot:
             green = colour == "green"
             money = money if fresh is None else fresh
             sure = hands.click()
+            if sure is False and green and m.rests:      # by touch: something lies on Confirm
+                m.rests, sure = False, hands.uncover(x, y)
             self.seen.click(self, x, y)
             cost, down, full = self._placed(money, before, after, body, slot.price)
             if down:
@@ -2718,7 +2730,7 @@ class Bot:
                 return
             side.full += 1
         _refused(it, now)
-        if full or green and slot.price and money >= slot.price and slot.refused >= FULL and any(u.slot == slot.key for u in m.units):
+        if full or green and sure is not False and slot.price and money >= slot.price and slot.refused >= FULL and any(u.slot == slot.key for u in m.units):
             slot.capped = True
             if not (layout.now.touch and m.joined):      # else that would be too few, and in the next match it would save nothing for the others
                 self.limits[slot.key, slot.price] = sum(u.slot == slot.key for u in m.units)

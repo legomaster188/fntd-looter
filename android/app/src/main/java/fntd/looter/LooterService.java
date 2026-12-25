@@ -43,9 +43,11 @@ public class LooterService extends AccessibilityService {
     private static final double LARGE = 0.5;                    // and in a window that is larger than so much of the game, nobody knows where something can be seen
     private static final String THE_PHONES = "android|com\\.(android|google\\.android|samsung|sec|miui|xiaomi|oplus|coloros|oneplus|vivo|huawei|hihonor|motorola)\\..*";
     private static final int MOST = 30;                         // lines about what lies on top of the game
-    private static final long YOURS_MS = 3000;                  // what comes to the front so soon after a touch of yours was opened by you
+    static long opens = 10_000;                                 // a slow phone can need so long until something that you have opened is in front
     static long back = 60_000;                                  // so long after your last touch it closes the keyboard, and what has come up by itself may stay so long
-    private static final String FOR_YOU = ".*(cellbroadcast|cmas|clock|alarm|incall|dialer|telecom).*";             // an alert, an alarm, a call: it never covers those
+    static long first = 20_000;                                 // and the first time only so long: behind another app Roblox loses a match soon
+    // An alert, an alarm, a call, the time that parents allow: it never covers those
+    private static final String FOR_YOU = "(?i).*(cellbroadcast|cmas|clock|alarm|incall|dialer|telecom|familylink|wellbeing|forest).*";
     private static final int BACKS = 10;                        // so often it opens the game again then. The box of an app that has crashed goes away after five minutes
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -176,7 +178,9 @@ public class LooterService extends AccessibilityService {
     }
 
     private static boolean isRoblox(CharSequence app) {
-        return app != null && app.toString().startsWith("com.roblox.");
+        if (app == null || !app.toString().startsWith("com.roblox.")) return false;
+        App.played = app.toString();
+        return true;
     }
 
     /** Whether the game is in front, and nothing of the app before it can still be seen. */
@@ -219,7 +223,7 @@ public class LooterService extends AccessibilityService {
 
     /** Whether nobody had touched the phone when the game went away: an alert has come up then, or the box of an app that has crashed. */
     private boolean byItself() {
-        return !there && fingers.yours < cameAt - YOURS_MS;
+        return !there && fingers.yours < cameAt - opens;
     }
 
     private boolean locked() {
@@ -233,7 +237,11 @@ public class LooterService extends AccessibilityService {
         Notes.add("nobody has touched the phone, so it opens Roblox again");
         if (backs == 1) Brain.ask(null, "wrong", "the game went away by itself");           // that night is over if Roblox has closed it
         Intent i = App.roblox();
-        if (i != null) startActivity(i);
+        try {
+            if (i != null) startActivity(i);
+        } catch (RuntimeException e) {
+            Notes.add("that isn't possible: " + e);
+        }
     }
 
     @Override
@@ -257,7 +265,7 @@ public class LooterService extends AccessibilityService {
                 Notes.add("the phone held this app up for " + gone / 1000 + " seconds");
                 if (Brain.playing) Brain.ask(null, "wrong", "the phone held the app up");
             }
-            if (Brain.playing && byItself() && !forYou && backs < BACKS && now - cameAt > back * (backs + 1)) openAgain();
+            if (Brain.playing && byItself() && !forYou && backs < BACKS && now - cameAt > first + back * backs) openAgain();
             if (there && now - cameAt > back) backs = 0;
             Updater.look();
             main.postDelayed(this, TICK_MS);

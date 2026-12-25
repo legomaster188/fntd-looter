@@ -396,6 +396,7 @@ public final class Check {
     /** Roblox's chat was left open, and it has tapped on the line for typing there. */
     static void aKeyboardThatNobodyUses() {
         LooterService.back = 2000;
+        LooterService.first = 2000;
         ready();
         Brain.play(true);
         until("it plays", () -> !Fingers.stopped);
@@ -418,7 +419,9 @@ public final class Check {
 
     /** An alert, or the box of an app that has crashed, and nobody is there. */
     static void comesByItself() {
+        LooterService.opens = 3000;
         LooterService.back = 1000;
+        LooterService.first = 1000;
         ready();
         Brain.play(true);
         bridge.awake(true);
@@ -437,8 +440,88 @@ public final class Check {
         until("it goes on", bridge::front);
     }
 
-    static void anAlert() {
+    /** Both are on the phone, and it plays in the one from Vietnam. */
+    static void theOtherRoblox() {
+        LooterService.opens = 3000;
         LooterService.back = 1000;
+        LooterService.first = 1000;
+        Phone.apps = java.util.Set.of("com.roblox.client", "com.roblox.client.vnggames");
+        ready();
+        Phone.front("com.roblox.client.vnggames");
+        Phone.sleep(2500);
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+        Phone.front(OTHER);
+        until("it opens the game again", () -> !Phone.opened.isEmpty());
+        must(Phone.opened.get(0).action.equals("open com.roblox.client.vnggames"), "it has opened the wrong one: " + Phone.opened.get(0).action);
+    }
+
+    /** Roblox can't be opened at this moment, because it is being updated for example. */
+    static void robloxCantBeOpened() {
+        LooterService.opens = 3000;
+        LooterService.back = 1000;
+        LooterService.first = 1000;
+        ready();
+        Phone.prefs.put("missing page", "open " + GAME);
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+        Phone.front(OTHER);
+        Phone.sleep(5000);
+        must(Phone.crash == null, "the app crashed: " + Phone.crash);
+    }
+
+    /** The time that parents have allowed is over. */
+    static void theTimeIsUp() {
+        LooterService.opens = 3000;
+        LooterService.back = 1000;
+        LooterService.first = 1000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+        Phone.front("com.google.android.apps.kids.familylinkhelper");
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty(), "it opens the game against what the parents have set, " + Phone.opened.size() + " times");
+    }
+
+    /** With Roblox in its memory a phone can need some seconds until another app has its window. Android says nothing before that. */
+    static void youOpenItSlowly() {
+        LooterService.back = 2000;
+        LooterService.first = 2000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.finger(1100, 1075);
+        Phone.sleep(4200);
+        Phone.front(OTHER);
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty(), "you have opened that yourself and only read it, and it takes you back to the game");
+    }
+
+    static void anAlarmOfAVivo() {
+        LooterService.opens = 3000;
+        LooterService.back = 1000;
+        LooterService.first = 1000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+        Phone.front("com.android.BBKClock");
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty(), "it opens the game over an alarm");
+    }
+
+    static void anAlert() {
+        LooterService.opens = 3000;
+        LooterService.back = 1000;
+        LooterService.first = 1000;
         ready();
         Brain.play(true);
         bridge.awake(true);
@@ -453,7 +536,9 @@ public final class Check {
     }
 
     static void youHaveOpenedIt() {
+        LooterService.opens = 3000;
         LooterService.back = 2000;
+        LooterService.first = 2000;
         ready();
         Brain.play(true);
         bridge.awake(true);
@@ -469,7 +554,9 @@ public final class Check {
     }
 
     static void theScreenWasLocked() {
+        LooterService.opens = 3000;
         LooterService.back = 2000;
+        LooterService.first = 2000;
         ready();
         Brain.play(true);
         Phone.sleep(3500);
@@ -1176,9 +1263,16 @@ public final class Check {
         until("it is back", () -> see(page.root, "\u2713 It is switched on") != null && see(page.root, "It was switched off at") == null);
     }
 
+    static void onASamsung() {
+        open();
+        page();
+        must(see(page.root, "Touch protection") != null, "it can lock the game at night");
+    }
+
     static void onAXiaomi() {
         open();
         page();
+        must(see(page.root, "Touch protection") == null, "only a Samsung has that");
         press("Open Autostart");
         must(Phone.opened.get(0).action.equals("miui.intent.action.OP_AUTO_START"), "the phone's own page: " + Phone.opened);
         Phone.prefs.put("missing page", "miui.intent.action.OP_AUTO_START");

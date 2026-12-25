@@ -1315,7 +1315,7 @@ def card_close(img, card):
 def open_chat(img, point):
     """The chat's button at the top left while the chat is open, or None. It is filled with white then, else there is only its outline. 44 points
     further left is the one for the menu, with three lines. point: so many pixels one point of the screen has. Roblox's own buttons go by those."""
-    light = (img[:round(64 * point), :round(0.4 * img.shape[1])].min(axis=2) > 200).astype(np.uint8)
+    light = (img[:round(64 * point), :round(0.4 * img.shape[1])].min(axis=2) > 150).astype(np.uint8)
     parts = [(x + w / 2, y + h / 2, Hit(x, y, w, h, much / (w * h))) for x, y, w, h, much in
              cv2.connectedComponentsWithStats(light, connectivity=8)[2][1:].tolist() if abs(w / point - 20.6) < 3]
     return next((it for x, y, it in parts if abs(it.h / point - 18.8) < 3 and it.score > 0.5 and

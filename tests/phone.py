@@ -216,13 +216,14 @@ def _piece(name, size):
 
 class PhoneMap(Practice):
     """A match that only knows touches. side, top: so much is free on both sides, and at the top. point: a point of the screen in pixels.
-    far: how many times as far as it should a swipe turns the camera."""
+    far: how many times as far as it should a swipe turns the camera. resting: whether Roblox's thumbstick still rests in its corner."""
     bar = 0.367
     PRICES, UPGRADES = {"1": 5000, "2": 600, "3": 500, "4": 7500, "5": 1000}, (800, 1200, 1200)
 
-    def __init__(self, paths, size=SIZE, point=POINT, side=SIDE, far=1.0, caps=None, chatting=False, **more):
+    def __init__(self, paths, size=SIZE, point=POINT, side=SIDE, far=1.0, caps=None, chatting=False, resting=False, **more):
         super().__init__(paths, size=size, **more)
         self.chatting, self.swallowed = chatting, []    # whether Roblox's chat is open, and the taps that went to it
+        self.resting, self.left_at = resting, -9.0      # and when that went away
         self.point, self.side, self.top, self.far = point, side, 58 * point, far
         self.cap = caps or dict.fromkeys(self.PRICES, 9)
         self.much = min((size[0] - 2 * side) / (SIZE[0] - 2 * SIDE), (size[1] - self.top) / (SIZE[1] - TOP))
@@ -264,8 +265,10 @@ class PhoneMap(Practice):
     # ---- what it looks like
     def frame(self):
         img, much = super().frame(), self.much
-        for name in ("roblox", "feedback", "bar", "jump", *([self._card()] if self.selected else []), *(["confirm"] if self.holding else []),
-                     self.speed, "corner"):
+        for name in ("roblox", "feedback", "jump", *([self._card()] if self.selected else []), *(["confirm"] if self.holding else []),
+                     "bar", self.speed, "corner"):
+            if name == "bar":
+                self._stick(img)                        # it lies over all but those
             x, y, w, h = self.box(name)
             x0, y0 = max(0, x), max(0, y)
             part = img[y0:y + h, x0:x + w]
@@ -284,6 +287,22 @@ class PhoneMap(Practice):
                 img[y0 + round(down * (y1 - y0)):y0 + round((down + 0.1) * (y1 - y0)), x0 + (x1 - x0) // 5:x1 - (x1 - x0) // 5] = 40
         return img
 
+    def _stick(self, img):
+        """Roblox's thumbstick: a grey ball in a dark disc. The first touch there takes it away, and for a moment that part of the screen is darker."""
+        if self.resting:
+            at, over = (round(self.side + 66 * self.point), round(self.h - 56 * self.point)), img.copy()
+            for wide, light in (37, 0), (18, 255):
+                cv2.circle(over, at, round(wide * self.point), (light,) * 3, -1)
+            img[:] = cv2.addWeighted(over, 0.5, img, 0.5, 0)
+        since = self.now - self.left_at
+        if since < 0.6:
+            x, y = self._sticks()
+            img[y:, :x] = (img[y:, :x] * (1 - 0.42 * min(since, 0.6 - since) / 0.3)).astype(img.dtype)
+
+    def _sticks(self):
+        """Left of here and below here a touch belongs to that."""
+        return round(self.side + 0.4 * (self.w - 2 * self.side)), round(self.top + (self.h - self.top) / 3)
+
     def _write(self, img, light, y, colour):
         """Letters (0 to 1) in the middle, that far down on an A55, with a black edge."""
         light = np.pad(light, 4)
@@ -298,6 +317,8 @@ class PhoneMap(Practice):
     # ---- what touches do
     def on_tap(self, x, y):
         self.last = x, y
+        if self.resting and x < self._sticks()[0] and y > self._sticks()[1] and not any(self.hits(name, x, y) for name in ("bar", self.speed, "corner")):
+            self.resting, self.left_at = False, self.now
         if self.hits("roblox", x, y, (290, 38, 348, 92)):
             self.chatting = not self.chatting
         elif self.chatting and CHAT[0] * self.w <= x <= CHAT[2] * self.w and CHAT[1] * self.h <= y <= CHAT[3] * self.h:

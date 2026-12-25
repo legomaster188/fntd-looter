@@ -16,6 +16,7 @@ TRY, KNOWN, SURE = 12.0, (0.4, 2.5), camera.ENOUGH          # so many degrees it
 WRONG = 0.05                            # what it has kept is wrong if the map says that a turn went that much further, or less far
 SIGN = 6.0                              # so many points a swipe goes to and fro that is only a sign of life
 FREE = 0.42, 0.96, 0.36, 0.68           # where a swipe may be: left, right, top, bottom. On the left it would make you walk
+STICK = 0.33, 0.72                      # free floor on the left, as parts of the picture: beside an open card, and above Confirm
 CHATS = 4                               # so many taps in a row may find the chat open. When closing it doesn't help, that button is something else
 BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from every unit if it can, as a part of the height
 
@@ -95,6 +96,23 @@ class TouchHands(Hands):
         if there:                                # without it there is nothing in hand
             self._tap(*there.center, "Confirm")
         return bool(there)
+
+    def uncover(self, *back):
+        """Roblox's thumbstick rests at the lower left until something touches the floor there, in every match anew. On some phones that is right
+        on Confirm. back: where the unit in hand has to be again after that touch. Whether Confirm was there then, and got its tap."""
+        self._tap(round(STICK[0] * android.GAME.size[0]), round(STICK[1] * android.GAME.size[1]), "the floor")
+        if not back:
+            return False
+        self._tap(*back)
+        for _ in range(3):
+            time.sleep(SETTLES_S)
+            there = self._sees(confirm_button)
+            if there:
+                self.cfg["stick"] = True             # so from now on that is the first thing it does in a match
+                config.save(self.cfg)
+                self._tap(*there.center, "Confirm")
+                return True
+        return False
 
     def key(self, name, hold=0.05):
         self._reaches()

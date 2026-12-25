@@ -192,6 +192,8 @@ public class MainActivity extends Activity {
                     ? "App launch, switch FNTD Looter 2 off there, and leave all three switches on in the window that comes up." : "Autostart, and allow it for FNTD Looter 2."),
                     15, DIM, false), 16);
             add(page, button("Open the settings", true, () -> open(new Intent(Settings.ACTION_SETTINGS))), 8);
+        } else if (App.samsung()) {
+            add(page, text("Samsung's Game Booster can lock the game when nobody touches it for a while. Set Touch protection to Never there.", 15, DIM, false), 16);
         }
     }
 

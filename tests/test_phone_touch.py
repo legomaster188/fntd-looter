@@ -456,6 +456,13 @@ def test_signs_of_life_only_in_a_match(app, holds, img, gives):
     assert bool(bridge.done) == gives and all(what == "swipe" and abs(x1 - x0) < 20 for what, x0, _, x1, _ in bridge.done), bridge.done
 
 
+def test_a_samsung_never_waits_long_enough_to_lock_the_game(app, holds):
+    """Its Touch protection does that after 3 minutes without a touch, unless you change that."""
+    bot, hands, bridge, said = bot_with(app, holds, "calm", slots=[], speed=False)
+    looks(bot, hands, bridge, 170, apart=5)
+    assert bridge.done
+
+
 def test_nothing_while_the_game_is_away(app, holds):
     bot, hands, bridge, said = bot_with(app, holds, "calm")
     bridge.there = False
@@ -544,6 +551,15 @@ def test_closes_the_chat_that_you_have_left_open(holds):
     assert not world.chatting and not world.swallowed and world.last == pytest.approx((700, 400), abs=2)
     hands.click(720, 400)
     assert not world.chatting                       # and it doesn't open it again
+
+
+@pytest.mark.parametrize("size, point", [((1152, 720), 0.9), ((1152, 720), 0.86), ((861, 720), 1.027)], ids=["most tablets", "a large one", "an unfolded phone"])
+def test_closes_the_chat_that_roblox_opens_on_a_tablet(holds, size, point):
+    """There it is open in every game, until you close it once. And the lines of the button beside its own are hardly higher than a pixel."""
+    world = phone.PhoneMap([WAY], size=size, point=point, side=0, chatting=True)
+    hands, bridge = holds(world, point=point)
+    hands.click(size[0] // 2, 400)
+    assert not world.chatting and not world.swallowed
 
 
 def test_does_not_open_and_close_the_chat_for_ever(holds):

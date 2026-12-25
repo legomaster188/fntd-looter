@@ -22,6 +22,7 @@ import java.util.List;
 /** Is there before anything else: it starts Python, and writes down whatever closes this app. */
 public class App extends Application {
     static final String[] ROBLOX = {"com.roblox.client", "com.roblox.client.vnggames"};
+    static volatile String played = ROBLOX[0];                  // the one that was in front last: there can be both on a phone
     private static final String[] WHY = {"it doesn't say why", "it ended itself", "another program ended it", "too little memory", "a mistake in the app",
             "a crash", "it didn't answer any more", "it couldn't begin", "a permission was changed", "it used too much", "you closed it", "you stopped it",
             "something it needs was closed", "something else", "it was frozen for too long", "it was switched off", "it was updated"};
@@ -120,7 +121,7 @@ public class App extends Application {
 
     /** What opens Roblox, or brings it back to the front. Null if it isn't there. */
     static Intent roblox() {
-        for (String name : ROBLOX) {
+        for (String name : new String[] {played, ROBLOX[0], ROBLOX[1]}) {
             Intent i = app.getPackageManager().getLaunchIntentForPackage(name);
             if (i != null) return i.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);         // like its icon: a game that a link has opened goes on
         }

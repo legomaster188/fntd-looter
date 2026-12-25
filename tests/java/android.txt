@@ -20,6 +20,7 @@ public final class Phone {
     public static final List<String> did = new CopyOnWriteArrayList<>();        // what the app did, one line each
     public static final List<android.content.Intent> opened = new CopyOnWriteArrayList<>();
     public static volatile Throwable crash;
+    public static volatile Set<String> apps = Set.of("com.roblox.client");
     public static AccessibilityService service;
     public static boolean battery, saves, mayInstall = true, frontRefused, locked;
     public static volatile String enabled;                                      // what is switched on under Accessibility, as the settings have it
@@ -754,7 +755,7 @@ package android.content.pm;
 public final class PackageManager {
     public static class NameNotFoundException extends Exception { }
     public PackageInfo getPackageInfo(String app, int f) throws NameNotFoundException { PackageInfo i = new PackageInfo(); i.code = 5; i.versionName = app.equals("fntd.looter") ? "0.5" : "2.700"; if (!app.equals("fntd.looter") && !app.equals("com.roblox.client")) throw new NameNotFoundException(); return i; }
-    public android.content.Intent getLaunchIntentForPackage(String app) { return app.equals("com.roblox.client") ? new android.content.Intent("open " + app) : null; }
+    public android.content.Intent getLaunchIntentForPackage(String app) { return sim.Phone.apps.contains(app) ? new android.content.Intent("open " + app) : null; }
     public boolean canRequestPackageInstalls() { return sim.Phone.mayInstall; }
     public PackageInstaller getPackageInstaller() { return new PackageInstaller(); }
 }

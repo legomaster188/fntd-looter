@@ -47,6 +47,33 @@ def look(app, img, among=None):
     return app.maps.find(img, among or app.plans.MAPS, app.camera.tilt(app.camera.upright(img)), app.maps.SURER)
 
 
+# ---- Confirm
+@pytest.mark.parametrize("name", ["Christmas 1-1", "Game 1, Night 1"])
+@pytest.mark.parametrize("before, soon", [(None, 9), (True, 5.5)], ids=["the first night", "the next one"])
+def test_places_units_while_robloxs_thumbstick_lies_on_confirm(app, monkeypatch, name, before, soon):
+    """It rests in its corner until something touches the floor on the left, and in every match it is there again. So nothing was placed for more
+    than twenty seconds. Once the macro has seen that, a touch there is the first thing it does."""
+    world = PhoneNight(known(app, name), money=1500, income=0, resting=True)
+    start = world.now
+    play(app, monkeypatch, world, 25, lambda: world.units, christmas=name.startswith("Christmas"), stick=before)
+    assert world.units and world.now - start < soon and not world.wrong, (world.now - start, world.wrong, world.said)
+    assert world.runner.cfg["stick"] is True
+
+
+def test_a_slot_is_not_full_because_confirm_was_not_there(app, monkeypatch):
+    """Whatever hides it. After two tries in vain that slot was left alone, and in the next matches, too."""
+    world = PhoneNight(known(app, "Game 1, Night 1"), money=700, income=0)
+    play(app, monkeypatch, world, 25, lambda: world.units, slots=["2"])
+    assert len(world.units) == 1
+    world.money, sees = 5000, app.touch.confirm_button
+    monkeypatch.setattr(app.touch, "confirm_button", lambda img: None)
+    play(app, monkeypatch, world, 60, lambda: sum(world.bot.match.unplaced.values()) >= 3)
+    assert sum(world.bot.match.unplaced.values()) >= 3 and not world.bot.match.slots["2"].capped and not world.bot.limits, world.said
+    monkeypatch.setattr(app.touch, "confirm_button", sees)
+    play(app, monkeypatch, world, 60, lambda: len(world.units) > 1)
+    assert len(world.units) > 1 and not world.wrong, (world.wrong, world.said)
+
+
 # ---- which map it is
 @EACH
 @pytest.mark.parametrize("screen, beside, down, back", [("16 to 9", -13, 19, 18), ("19.5 to 9", 6, 28, 13), ("20 to 9", -5, 24, 16),
