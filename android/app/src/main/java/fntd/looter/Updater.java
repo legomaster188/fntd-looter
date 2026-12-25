@@ -1,0 +1,222 @@
+package fntd.looter;
+
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInstaller;
+import android.net.Uri;
+import android.os.SystemClock;
+import android.provider.Settings;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Looks whether there is a newer version of this app, downloads it when you want it, and hands it to Android. That asks you once more, and only takes one that is
+ * signed with the same key.
+ */
+public final class Updater extends BroadcastReceiver {
+    static String from = "https://github.com/legomaster188/fntd-looter/releases/download/android/";                // release.py puts these two there:
+    private static final String ABOUT = "version.json", APK = "FNTD-Looter-2.apk";
+    private static final long AGAIN_MS = 3_600_000, SOONER_MS = 300_000;                                           // sooner if there was no answer
+    private static final ExecutorService work = Executors.newSingleThreadExecutor();
+
+    private static volatile JSONObject newer;                   // what version.json says about it, once there is one
+    private static volatile String says = "";
+    private static volatile boolean busy;
+    private static volatile long next;                          // when it looks again
+    private static Activity page;                               // while that is in front, and what Android wants to ask you there
+    private static Intent question;
+
+    /** Something went wrong. The text is for the player. */
+    private static final class Sorry extends Exception {
+        Sorry(String text, Throwable why) {
+            super(text, why);
+        }
+    }
+
+    /** What the page says about it. */
+    static String says() {
+        return says;
+    }
+
+    static boolean canGet() {
+        return newer != null && !busy;
+    }
+
+    /** The page has come to the front, or null: it isn't any more. */
+    static void on(Activity now) {
+        page = now;
+        ask();
+        look();
+    }
+
+    /** Looks for a newer one, but only once an hour, and not in the middle of a night. */
+    static void look() {
+        long now = SystemClock.elapsedRealtime();
+        if (busy || Brain.playing || now < next) return;
+        next = now + AGAIN_MS;
+        work.execute(() -> {
+            try (InputStream in = Sender.open(from + ABOUT).getInputStream()) {
+                JSONObject v = new JSONObject(new String(all(in), StandardCharsets.UTF_8));
+                if (v.getLong("code") <= App.version().getLongVersionCode()) {
+                    newer = null;
+                    says = "";
+                    return;
+                }
+                if (newer == null) Notes.add("there is a newer version: " + v.getString("name"));
+                newer = v;
+                says = "Version " + v.getString("name") + " is there. " + v.optString("news");
+                LooterService s = LooterService.on;
+                if (s != null) s.bar.paint();
+            } catch (FileNotFoundException e) {
+                Notes.add("nothing is published for phones yet");
+            } catch (IOException | JSONException e) {           // no internet, for example. It doesn't matter much, so nobody has to know
+                next = SystemClock.elapsedRealtime() + SOONER_MS;
+                Notes.add("couldn't look for a newer version: " + e);
+            }
+        });
+    }
+
+    /** You have pressed Update. */
+    static void get(MainActivity here) {
+        JSONObject v = newer;
+        if (v == null || busy) return;
+        if (!here.getPackageManager().canRequestPackageInstalls()) {
+            says = "Allow FNTD Looter 2 to install apps on the page that has opened. Then come back here and press Update once more.";
+            here.open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", here.getPackageName(), null)));
+            return;
+        }
+        busy = true;
+        says = "Downloading";
+        Context c = here.getApplicationContext();
+        work.execute(() -> {
+            try {
+                download(c, v);
+                says = "Your phone will ask whether to install it.";
+            } catch (Sorry e) {
+                says = e.getMessage();
+                Notes.add("no update: " + e.getMessage() + " " + e.getCause());
+            } finally {
+                busy = false;
+            }
+        });
+    }
+
+    private static void download(Context c, JSONObject v) throws Sorry {
+        PackageInstaller android = c.getPackageManager().getPackageInstaller();
+        long size = v.optLong("size");
+        int id;
+        try {
+            for (PackageInstaller.SessionInfo old : android.getMySessions()) android.abandonSession(old.getSessionId());
+            PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            p.setAppPackageName(c.getPackageName());
+            p.setSize(size);
+            id = android.createSession(p);
+        } catch (IOException e) {
+            throw new Sorry("There isn't enough room on your phone. The update needs " + size / 500_000 + " MB.", e);
+        } catch (RuntimeException e) {
+            throw new Sorry("Your phone doesn't let this app install the update: " + e.getMessage(), e);
+        }
+        boolean given = false;
+        try (PackageInstaller.Session s = android.openSession(id)) {
+            fill(s, size, v.optString("sha256"));
+            s.commit(PendingIntent.getBroadcast(c, 0, new Intent(c, Updater.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
+            given = true;
+        } catch (IOException e) {
+            throw new Sorry("The download stopped. Is the phone online? Press Update to try it again.", e);
+        } catch (RuntimeException e) {
+            throw new Sorry("Your phone doesn't let this app install the update: " + e.getMessage(), e);
+        } finally {
+            if (!given) android.abandonSession(id);
+        }
+    }
+
+    /** Puts the APK in there, if it is the right one. */
+    private static void fill(PackageInstaller.Session s, long size, String sum) throws IOException, Sorry {
+        HttpURLConnection there = Sender.open(from + APK);
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);                 // every Android has it
+        }
+        long got = 0;
+        try (InputStream in = there.getInputStream(); OutputStream out = s.openWrite("app", 0, size)) {
+            byte[] part = new byte[1 << 16];
+            for (int n; got <= size && (n = in.read(part)) >= 0; got += n) {
+                digest.update(part, 0, n);
+                out.write(part, 0, n);
+                says = "Downloading: " + Math.min(100, 100 * (got + n) / Math.max(1, size)) + " %";
+            }
+            s.fsync(out);
+        } finally {
+            there.disconnect();
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest.digest()) hex.append(String.format("%02x", b));
+        if (got != size || !hex.toString().equals(sum)) {
+            next = 0;                                           // maybe a newer one is being published right now
+            throw new Sorry("What was downloaded isn't the update that was announced, so it wasn't used. Try it again in a few minutes.", null);
+        }
+    }
+
+    private static byte[] all(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] part = new byte[4096];
+        for (int n; out.size() < 100_000 && (n = in.read(part)) >= 0; ) out.write(part, 0, n);
+        return out.toByteArray();
+    }
+
+    // ---- what Android says to it
+    @Override
+    public void onReceive(Context c, Intent i) {
+        int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            question = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            ask();
+            return;
+        }
+        String more = String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+        Notes.add("Android says to the update: " + status + " " + more);
+        if (status != PackageInstaller.STATUS_SUCCESS) says = why(status, more);
+    }
+
+    /** Android's own window belongs to this app's page. It must not come up over the game. */
+    private static void ask() {
+        if (page == null || question == null) return;
+        page.startActivity(question);
+        question = null;
+    }
+
+    private static String why(int status, String more) {
+        if (status == PackageInstaller.STATUS_FAILURE_BLOCKED || more.contains("VERIFICATION")) {
+            return "Your phone has stopped the update. If that was Play Protect, choose More details and Install anyway. If it was Samsung's Auto Blocker, switch that off for "
+                    + "the update, under Security and privacy.";
+        }
+        switch (status) {
+            case PackageInstaller.STATUS_FAILURE_ABORTED:
+                return "The update wasn't installed. Press Update if you want it after all.";
+            case PackageInstaller.STATUS_FAILURE_STORAGE:
+                return "There isn't enough room on your phone for the update.";
+            case PackageInstaller.STATUS_FAILURE_CONFLICT:
+                return "The update can't take the place of this version. Delete this app, and install it again from the link that you got it from.";
+            default:
+                return "The update couldn't be installed: " + more;
+        }
+    }
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Dark" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/back</item>
+    </style>
+    <color name="back">#1B1D20</color>
+    <color name="blue">#1677E6</color>
+</resources>

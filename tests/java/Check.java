@@ -1,0 +1,718 @@
+package fntd.looter;
+
+import android.app.ApplicationExitInfo;
+import android.content.Intent;
+import android.content.pm.PackageInstaller;
+import android.graphics.ColorSpace;
+import android.graphics.Rect;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.TextView;
+
+import com.chaquo.python.Python;
+import com.sun.net.httpserver.HttpServer;
+
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+import java.io.File;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+
+import sim.Phone;
+
+/** The app's own code on a pretend phone (android.txt). One check a run, because the app is only there once. test_phone_java.py runs them. */
+public final class Check {
+    static final String GAME = "com.roblox.client", OTHER = "com.discord";
+    static final List<String> asked = new CopyOnWriteArrayList<>();             // what Java asked of Python
+    static final CountDownLatch loaded = new CountDownLatch(1);
+    static JSONObject settings;
+    static Bridge bridge;
+    static MainActivity page;
+
+    public static void main(String[] a) throws Exception {
+        Phone.files = new File(a[1]);
+        settings = new JSONObject(Files.readString(new File(a[1], "settings.json").toPath()));
+        Python.module = Check::python;
+        Sender.to = Updater.from = "http://127.0.0.1:9/";                       // nothing here goes out
+        try {
+            Check.class.getDeclaredMethod(a[0]).invoke(null);
+            must(Phone.crash == null, "the app crashed: " + Phone.crash);
+            System.out.println("ok");
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            e.getCause().printStackTrace(System.out);
+            System.out.println("asked: " + asked + "\ndid: " + Phone.did + "\nopened: " + Phone.opened.stream().map(i -> i.action).toList() + "\nlog:\n" + log());
+        }
+        System.exit(0);
+    }
+
+    /** In place of looter/phone.py. */
+    static Object python(String what, Object[] with) throws Exception {
+        if (what.equals("begin")) {
+            bridge = (Bridge) with[0];
+            if (Boolean.getBoolean("slow")) loaded.await();
+            return null;
+        }
+        asked.add(what + " " + Arrays.toString(with));
+        switch (what) {
+            case "play" -> bridge.show((Boolean) with[0] ? "Wave 1 of 15" : "", (Boolean) with[0]);
+            case "state" -> {
+                return "{\"running\": false, \"text\": \"\", \"wins\": 3, \"losses\": 1, \"night\": \"Game 1, Night 1 on Easy\"}";
+            }
+            case "change" -> settings.put((String) with[0], new JSONTokener((String) with[1]).nextValue());
+            case "report" -> {
+                return true;
+            }
+            default -> {
+            }
+        }
+        return what.equals("play") ? with[0] : settings.toString();
+    }
+
+    // ---- what a player does
+    static void main(Runnable r) {
+        Looper.getMainLooper().run(r);
+        must(Phone.crash == null, "the app crashed: " + Phone.crash);
+    }
+
+    static void open() {
+        main(() -> new App().onCreate());
+    }
+
+    static void on() {
+        main(() -> new LooterService().connect());
+    }
+
+    static void page() {
+        page = new MainActivity();
+        main(page::open);
+    }
+
+    /** All of it, until it can play. */
+    static void ready() {
+        open();
+        on();
+        until("Python is there", () -> Brain.ready);
+        Phone.front(GAME);
+        until("the bar is there", () -> bar() != null && bar().width() > 10);
+        Phone.sleep(1300);
+    }
+
+    interface Is {
+        boolean so() throws Exception;
+    }
+
+    static void must(boolean ok, String otherwise) {
+        if (!ok) throw new AssertionError(otherwise);
+    }
+
+    static void until(String what, Is is) {
+        long end = System.nanoTime() + 20_000_000_000L;                         // the PC may be busy
+        try {
+            while (!is.so()) {
+                must(Phone.crash == null, "the app crashed: " + Phone.crash);
+                must(System.nanoTime() < end, "never came: " + what);
+                Phone.sleep(5);
+            }
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    static String log() {
+        return Notes.end(100_000);
+    }
+
+    static Phone.Window window() {
+        for (Phone.Window w : Phone.windows) if (Bar.NAME.equals(w.title)) return w;
+        return null;
+    }
+
+    static Rect bar() {
+        return window() == null ? null : window().place();
+    }
+
+    /** The text with these words in it that can be seen there, or null. */
+    static TextView see(View in, String words) {
+        if (in.getVisibility() != View.VISIBLE) return null;
+        if (in instanceof TextView t && t.text.toString().contains(words)) return t;
+        if (in instanceof ViewGroup g) for (View v : g.kids) if (see(v, words) != null) return see(v, words);
+        return null;
+    }
+
+    /** The button that says exactly that, or null. */
+    static TextView button(View in, String text) {
+        if (in.getVisibility() != View.VISIBLE) return null;
+        if (in instanceof TextView t && t.text.toString().equals(text)) return t;
+        if (in instanceof ViewGroup g) for (View v : g.kids) if (button(v, text) != null) return button(v, text);
+        return null;
+    }
+
+    static void press(String button) {
+        TextView t = button(page.root, button);
+        must(t != null, "there is no " + button + " on the page");
+        main(t::performClick);
+    }
+
+    static void bar(String button) {
+        until("the bar", () -> bar().width() > 10);
+        TextView t = button(window().root, button);
+        must(t != null, "there is no " + button + " on the bar");
+        Phone.finger(bar().left + 20, bar().top + t.top + t.high / 2f);
+    }
+
+    // ---- the bar
+    static void theBar() {
+        open();
+        on();
+        Phone.front(OTHER);
+        until("only a dot while something else is in front", () -> bar().width() <= 1 && bar().height() <= 1);
+        Phone.front(GAME);
+        until("the bar", () -> bar().width() > 10);
+        must(see(window().root, "Loading") != null, "it says that Python is loading");
+        bar("START");
+        Phone.sleep(100);
+        must(asked.isEmpty(), "nothing can be started yet, but " + asked);
+        loaded.countDown();
+        until("ready", () -> see(window().root, "Loading") == null);
+        Rect at = bar();
+        must(at.right == Phone.wide && at.width() <= 0.105 * Phone.wide && at.top >= 0.12 * Phone.high && at.bottom <= 0.74 * Phone.high, "its place: " + at.left + " " + at.top + " " + at.right + " " + at.bottom);
+        bar("START");
+        until("it plays", () -> asked.contains("play [true]") && see(window().root, "STOP") != null && see(window().root, "Wave 1 of 15") != null);
+        must(!Fingers.stopped && App.kept().getBoolean("playing", false), "it may tap now");
+        bridge.awake(true);
+        until("the screen stays on", () -> (window().now.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0);
+        bar("STOP");
+        until("STOP", () -> Fingers.stopped);
+        until("it has stopped", () -> asked.contains("play [false]") && see(window().root, "START") != null);
+        bridge.show("Waits: something is in front", true);                    // as many lines as there can be
+        Phone.sleep(200);
+        must(bar().bottom <= 0.74 * Phone.high, "it covers the jump button: " + bar().bottom);
+        Phone.front(OTHER);
+        until("a dot again", () -> bar().width() <= 1);
+        must((window().now.flags & (WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)) == WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                "the screen may go off, and nothing gets in the way");
+    }
+
+    static void dragging() {
+        ready();
+        int top = bar().top;
+        Phone.drag(bar().left + 20, bar().top + 80, bar().left + 25, bar().top + 280);               // by its button
+        until("it has moved", () -> Math.abs(bar().top - top - 200) <= 3);
+        must(asked.isEmpty(), "that was no press: " + asked);
+        Phone.drag(bar().left + 20, bar().top + 20, bar().left + 20, 1070);
+        until("it is at the bottom", () -> bar().bottom > 0.7 * Phone.high);
+        must(bar().bottom <= 0.74 * Phone.high, "and no further: " + bar().bottom);
+        must(App.kept().getFloat("bar", 0) == 1, "it stays there");
+        Phone.finger(bar().left + 20, bar().top + 10);
+        Phone.sleep(100);
+        must(asked.isEmpty(), "the three dots are no button: " + asked);
+        bar("START");
+        until("it plays", () -> asked.contains("play [true]"));
+    }
+
+    static void smallScreen() {
+        Phone.wide = 1280;
+        Phone.high = 720;
+        Phone.density = 2;
+        ready();
+        bridge.show("Walk into an elevator, and more", true);
+        Phone.sleep(200);
+        Rect at = bar();
+        must(at.right == 1280 && at.left >= 0.89 * 1280 && at.top >= 0.12 * 720 && at.bottom <= 0.74 * 720, "its place: " + at.left + " " + at.top + " " + at.bottom);
+    }
+
+    static void turned() {
+        ready();
+        Phone.wide = 1080;
+        Phone.high = 2340;
+        main(() -> Phone.service.onConfigurationChanged(null));
+        until("at the edge again", () -> bar().right == 1080);
+    }
+
+    // ---- pictures
+    static void pictures() {
+        open();
+        on();
+        until("Python is there", () -> Brain.ready);
+        must(bridge.picture() == null && !bridge.front() && bridge.over() == null, "nothing of the home screen");
+        Phone.front(GAME);
+        until("in front", bridge::front);
+        must(bridge.picture() == null, "the app before it can still be seen");
+        Phone.sleep(1400);
+        Phone.scene = 1;
+        long late = Long.MAX_VALUE, apart = Long.MAX_VALUE;                      // in the best case: the PC may be busy in between, but not each time
+        for (int i = 0; i < 4; i++) {
+            Shot s = bridge.picture();
+            int n = Phone.pictures.size();
+            long real = Phone.now() - Phone.pictures.get(n - 1);
+            must(s != null && s.wide == 2340 && s.high == 1080 && s.row == 4 * 2340 && s.left == 0 && s.top == 0 && "".equals(s.over), "picture " + i);
+            must(s.age >= 20 && s.age <= real, "its age: " + s.age + ", but really " + real);
+            late = Math.min(late, real - s.age);
+            if (i > 0) apart = Math.min(apart, Phone.pictures.get(n - 1) - Phone.pictures.get(n - 2));
+            int at = 700 * s.row + 4 * 1500;
+            must((s.pixels[at] & 255) == (1500 & 255) && (s.pixels[at + 2] & 255) == (700 & 255) && s.pixels[at + 3] == 1, "its pixels");
+        }
+        must(late < 100 && apart >= 333 && apart < 450, "three a second, and their right age, but " + apart + " and " + late);
+        int asks = android.view.accessibility.AccessibilityWindowInfo.asked.get();
+        for (int i = 0; i < 50; i++) bridge.front();
+        must(android.view.accessibility.AccessibilityWindowInfo.asked.get() == asks, "it asks Roblox again and again what it is");
+        must(log().contains("pictures: 2340 x 1080, SRGB"), "the log says what they are like");
+        Phone.front(OTHER);
+        must(bridge.picture() == null && !bridge.front() && bridge.covered(100, 100), "nothing of another app");
+    }
+
+    static void somethingOnTop() {
+        ready();
+        must("".equals(bridge.over()) && !bridge.covered(1000, 500) && !bridge.covered(bar().left + 5, bar().top + 5), "its own bar doesn't count");
+        Phone.Window message = Phone.above(3, "com.android.systemui", 600, 0, 1700, 200);
+        must(bridge.front() && bridge.covered(700, 100) && !bridge.covered(700, 300) && !bridge.covered(500, 100), "a message at the top");
+        must("600 0 1700 200".equals(bridge.over()) && "600 0 1700 200".equals(bridge.picture().over), "where it is: " + bridge.over());
+        Phone.gone(message);
+        must("".equals(bridge.picture().over), "it is gone");
+        Phone.above(3, "com.samsung.android.app.cocktailbarservice", 2310, 300, 2340, 640);
+        must("".equals(bridge.over()) && "".equals(bridge.picture().over) && bridge.covered(2320, 400), "nobody can read anything on a handle at the edge, but a tap there isn't for the game");
+        Phone.Window chat = Phone.above(1, "com.example.chat", 100, 500, 250, 650);
+        must("100 500 250 650".equals(bridge.over()), "the head of a chat");
+        chat.touches = new Rect(80, 520, 250, 700);
+        must("80 500 250 700".equals(bridge.over()) && bridge.covered(90, 690) && !bridge.covered(110, 510), "it can be seen where it can't be touched, and the other way round: " + bridge.over());
+        must(log().contains("on top of the game: com.android.systemui, kind 3, [600,0][1700,200]") && log().contains("on top of the game: another app, kind 1, [100,500][250,650]")
+                && log().split("on top of the game", -1).length == 4 && !log().contains("example"), "the log says it once for each");
+        Phone.above(3, "com.example.dark", 0, 0, 2340, 1080).touches = new Rect(0, 0, 2340, 300);
+        must(bridge.front() && bridge.over() == null && bridge.picture().over == null, "nobody knows where something can be seen in a window as large as the screen");
+        Phone.above(2, "keyboard", 0, 500, 2340, 1080);
+        must(!bridge.front() && bridge.over() == null, "somebody is typing");
+    }
+
+    /** Something comes up while the picture is taken. */
+    static void somethingComes() {
+        ready();
+        must("".equals(bridge.picture().over), "nothing there");
+        new Thread(() -> {
+            Phone.sleep(345);
+            Phone.above(3, "com.android.systemui", 600, 0, 1700, 200);
+        }).start();
+        int unsure = 0;
+        for (int i = 0; i < 3; i++) if (bridge.picture().over == null) unsure++;
+        must(unsure <= 1 && "600 0 1700 200".equals(bridge.picture().over), "only the one in the middle of it isn't sure, " + unsure);
+    }
+
+    /** Some keep it to themselves whose they are, and the app before it was the game. */
+    static void somethingSecret() {
+        ready();
+        Phone.Window secret = Phone.secret("com.example.bank");
+        Phone.sleep(700);
+        must(!bridge.front() && bridge.picture() == null && !bridge.tap(500, 600, 60) && bridge.covered(500, 600), "that isn't the game");
+        must(!Phone.did.contains("tap 500 600 on com.example.bank"), "a tap on it: " + Phone.did);
+        must(log().split("the window in front doesn't say whose it is", -1).length == 2 && !log().contains("example"), "the log says it once");
+        Phone.gone(secret);
+        Phone.windows.removeIf(w -> !Bar.NAME.equals(w.title));
+        Phone.Window game = Phone.secret(GAME);
+        must(!bridge.front(), "nothing says that this is the game");
+        Phone.tell(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, GAME, game.id);
+        until("the game has said so itself", bridge::front);
+    }
+
+    /** With another app beside it, it only has a part of the screen. */
+    static void besideAnotherApp() {
+        open();
+        on();
+        until("Python is there", () -> Brain.ready);
+        Phone.windows.add(new Phone.Window(1, 0, OTHER, OTHER, new Rect(0, 0, 1160, 1080)));
+        Phone.windows.get(Phone.windows.size() - 1).focused = false;
+        Phone.windows.add(new Phone.Window(1, 0, GAME, GAME, new Rect(1180, 60, 2340, 1080)));
+        until("in front", bridge::front);
+        Phone.sleep(1500);
+        Shot s = bridge.picture();
+        must(s.wide == 1160 && s.high == 1020 && s.left == 1180 && s.top == 60 && s.row == 4 * 1160, "only the game: " + s.wide + " x " + s.high);
+        must((s.pixels[0] & 255) == (1180 & 255) && s.pixels[2] == 60, "and from the right place");
+        must(bridge.covered(500, 500) && !bridge.covered(1200, 500), "a tap on the other app isn't for the game");
+    }
+
+    static void otherColours() {
+        Phone.colours = ColorSpace.get(ColorSpace.Named.DISPLAY_P3);
+        ready();
+        Shot s = bridge.picture();
+        must(s != null && (s.pixels[4 * 77] & 255) == 77, "a picture all the same");
+    }
+
+    static void noPictures() {
+        ready();
+        Phone.failWith = 1;
+        for (int i = 0; i < 3; i++) must(bridge.picture() == null, "there is none");
+        must(log().split("no picture: 1", -1).length == 2, "it says so once");
+        Phone.failWith = 0;
+        must(bridge.picture() != null, "it goes on");
+        Phone.silent = true;
+        must(bridge.picture() == null && log().contains("Android didn't answer"), "it doesn't wait forever");
+    }
+
+    // ---- taps
+    static void taps() {
+        ready();
+        must(!bridge.tap(500, 600, 60) && Phone.did.stream().noneMatch(d -> d.startsWith("tap")), "none before START");
+        Brain.play(true);
+        long began = Phone.now();
+        must(bridge.tap(500, 600, 60) && Phone.now() - began >= 60, "it waits until it is over");
+        must(Phone.did.contains("tap 500 600 on " + GAME), "a tap");
+        must(bridge.swipe(1400, 500, 1200, 500, 300) && Phone.did.contains("swipe 1400 500 1200 500 on " + GAME), "a swipe");
+        Phone.sleep(150);
+        must(bridge.touched() > 1000, "its own ones aren't the player's: " + bridge.touched());
+
+        int x = bar().left + 30, y = bar().top + 90;
+        must(bridge.tap(x, y, 60) && Phone.did.contains("tap " + x + " " + y + " on " + GAME), "it taps through its own bar");
+        Phone.sleep(100);
+        must(asked.stream().filter(a -> a.startsWith("play")).count() == 1, "and doesn't press STOP");
+        bar("STOP");
+        until("the bar takes touches again", () -> asked.contains("play [false]"));
+        must(!bridge.tap(500, 600, 60), "none after STOP");
+    }
+
+    static void thePlayer() {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> !Fingers.stopped);
+        must(bridge.touched() > 1000, "nobody has touched it: " + bridge.touched());
+        long before = Phone.now();
+        Phone.finger(900, 700);
+        until("it knows", () -> bridge.touched() <= Phone.now() - before);
+        Phone.sleep(1200);
+        must(bridge.touched() > 1000, "that is a while ago");
+        Phone.cancel = 1;
+        long again = Phone.now();
+        must(!bridge.tap(500, 600, 60) && bridge.touched() <= Phone.now() - again, "a finger got in the way");
+        Phone.refuse = true;
+        must(!bridge.tap(500, 600, 60) && log().contains("Android refused a touch"), "Android can refuse it");
+    }
+
+    // ---- when the phone does something to it
+    static void switchedOff() {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> asked.contains("play [true]"));
+        main(() -> Phone.service.onUnbind(null));
+        until("it stops", () -> asked.contains("play [false]"));
+        must(window() == null && LooterService.on == null && Fingers.stopped, "nothing is left");
+        must(bridge.picture() == null && !bridge.front() && bridge.over() == null && bridge.covered(5, 5) && !bridge.tap(5, 5, 50) && bridge.touched() == 0 && bridge.density() == 1, "Python can go on asking");
+        bridge.show("", false);
+        bridge.awake(false);
+        until("its threads end", () -> Thread.getAllStackTraces().keySet().stream().noneMatch(t -> t.getName().equals("fingers")));
+        on();
+        until("the bar again", () -> bar().width() > 10);
+        Phone.sleep(1300);
+        must(bridge.picture() != null && log().contains("switched off"), "and it works again");
+    }
+
+    static void heldUp() {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> asked.contains("play [true]") && Brain.playing);
+        new android.os.Handler(Looper.getMainLooper()).post(() -> Phone.sleep(4200));
+        Phone.sleep(3900);
+        must(!bridge.tap(500, 600, 60), "no tap while STOP doesn't work");
+        until("it notices", () -> asked.contains("wrong [the phone held the app up]"));
+        must(log().contains("the phone held this app up for 4 seconds"), "in the log");
+        Phone.sleep(200);
+        must(!bridge.tap(500, 600, 60), "not before it has seen what is there now");
+        must(bridge.picture() != null && bridge.tap(500, 600, 60), "then it goes on");
+    }
+
+    static void closedWhilePlaying() {
+        Phone.prefs.put("playing", true);
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, 77, null));
+        open();
+        until("it tells", () -> asked.contains("wrong [the app was closed while it played: too little memory]"));
+        must(log().contains("closed this app while it played: too little memory") && !App.kept().getBoolean("playing", true), "in the log");
+        asked.clear();
+        open();
+        Phone.sleep(300);
+        must(asked.isEmpty(), "but only once: " + asked);
+    }
+
+    static void notInFront() {
+        Phone.frontRefused = true;
+        ready();
+        must(log().contains("it can't stay in front") && bridge.picture() != null, "it works all the same");
+    }
+
+    static void aMistake() {
+        open();
+        new android.os.Handler(Looper.getMainLooper()).post(() -> {
+            throw new IllegalStateException("something new");
+        });
+        Phone.sleep(300);
+        must(log().contains("a mistake on main closes the app: java.lang.IllegalStateException: something new"), "in the log");
+        Phone.crash = null;
+    }
+
+    static void theLog() throws Exception {
+        open();
+        for (int i = 0; i < 30_000; i++) Notes.add("line " + i + " with a few more words in it");
+        long size = new File(Phone.files, "log.txt").length();
+        must(size < 1_100_000 && size > 400_000, "how long it is: " + size);
+        String end = Notes.end(500);
+        must(end.length() <= 500 && end.matches("(?s)\\d\\d-\\d\\d .*line 29999 with a few more words in it\n"), "whole lines: " + end);
+    }
+
+    // ---- Python doesn't run there
+    static Map<String, String> got = new ConcurrentHashMap<>();
+
+    static HttpServer server(Map<String, byte[]> files) throws Exception {
+        HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        s.createContext("/", e -> {
+            if (e.getRequestMethod().equals("POST")) got.put("report", new String(e.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            got.put("agent", String.valueOf(e.getRequestHeaders().getFirst("User-Agent")));
+            byte[] file = files.get(e.getRequestURI().getPath().substring(1));
+            if (e.getRequestMethod().equals("POST")) e.sendResponseHeaders(204, -1);
+            else if (file == null) e.sendResponseHeaders(404, -1);
+            else {
+                e.sendResponseHeaders(200, file.length);
+                e.getResponseBody().write(file);
+            }
+            e.close();
+        });
+        s.start();
+        return s;
+    }
+
+    static void noPython() throws Exception {
+        Python.broken = new UnsatisfiedLinkError("dlopen failed: empty/missing DT_HASH");
+        Sender.to = "http://127.0.0.1:" + server(Map.of()).getAddress().getPort() + "/";
+        open();
+        on();
+        Phone.front(GAME);
+        until("the bar says so", () -> see(window().root, "can't run it") != null);
+        must(see(window().root, "START") == null, "nothing to press there");
+        reportsItself("dlopen failed");
+    }
+
+    /** Otherwise it would crash again and again, and nobody could do anything about it. */
+    static void crashedWhileLoading() throws Exception {
+        Phone.prefs.put("loading", true);
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_CRASH_NATIVE, 5, "signal 4"));
+        Sender.to = "http://127.0.0.1:" + server(Map.of()).getAddress().getPort() + "/";
+        open();
+        reportsItself("it crashed while it was loading");
+        must(!Python.isStarted() && !App.kept().getBoolean("loading", true), "it tries again the next time");
+    }
+
+    private static void reportsItself(String why) {
+        page();
+        until("the page says so", () -> see(page.root, "This phone can't run it yet: " + why) != null);
+        press("Send a report");
+        until("it is sent", () -> see(page.root, "Sent. Thank you!") != null);
+        String r = got.get("report");
+        must(r.contains("name=\"what\"\r\n\r\nsent by hand: " + why) && r.contains("name=\"about\"\r\n\r\nAndroid app 0.5, samsung SM-A556B, Android 17 (36), 2340 x 1080 at 450, 8192 MB, pages of 4 KB, Roblox 2.700\r\n")
+                && r.contains("name=\"log\"; filename=\"log\"\r\n\r\n") && r.contains("==== opened") && r.endsWith("--\r\n"), "what is in it: " + r);
+        must(got.get("agent").equals("fntd-looter"), "it doesn't say more about the phone than the text does");
+    }
+
+    // ---- the page
+    static void thePage() {
+        open();
+        page();
+        until("the choices", () -> see(page.root, "Units it may place") != null);
+        must(see(page.root, "Game 1, Night 1 on Easy") != null || until1("how it goes", "It will play Game 1, Night 1 on Easy.\nNights won: 3, lost: 1"), "how it goes");
+        press("Open Accessibility");
+        press("Open App info");
+        press("Let it run");
+        press("Open Roblox");
+        must(Phone.opened.stream().map(i -> i.action).toList().equals(List.of("ACCESSIBILITY_SETTINGS", "APPLICATION_DETAILS_SETTINGS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "open " + GAME)), "" + Phone.opened);
+        must(Phone.opened.get(1).extras.get("uId").equals(10234) && Phone.opened.get(1).data.toString().equals("package:fntd.looter"), "without that number there is no Allow restricted settings");
+        on();
+        Phone.battery = true;
+        until("both are done", () -> see(page.root, "\u2713 It is switched on") != null && see(page.root, "\u2713 It may run") != null);
+        must(button(page.root, "Open Accessibility") == null && see(page.root, "Restricted setting") == null && button(page.root, "Let it run") == null, "nothing left to do");
+
+        must(!button(page.root, "Yes").selected && !button(page.root, "No").selected, "nobody has said anything yet");
+        press("Yes");
+        until("yes", () -> asked.contains("change [reports, true]") && button(page.root, "Yes").selected && !button(page.root, "No").selected);
+        choose("Night", "3", "change [night, 3]");
+        choose("Difficulty", "Hard", "change [level, \"Hard\"]");
+        choose("Units it may place", "6", "change [slots, [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]]");
+        choose("Units it may place", "2", "change [slots, [\"1\",\"3\",\"4\",\"5\",\"6\"]]");
+        choose("Upgrade units", "Off", "change [upgrade, false]");
+        press("Send a report");
+        until("it is sent", () -> asked.contains("report [sent by hand]") && see(page.root, "Sent. Thank you!") != null);
+        press("Share the log");
+        Intent last = Phone.opened.get(Phone.opened.size() - 1);
+        must(last.action.equals("SEND") && last.getStringExtra(Intent.EXTRA_TEXT).contains("samsung SM-A556B") && last.getStringExtra(Intent.EXTRA_TEXT).contains("==== opened"), "the log");
+        main(page::leave);
+        int many = asked.size();
+        Phone.sleep(1500);
+        must(asked.size() == many, "it asks nothing while nobody looks");
+    }
+
+    private static boolean until1(String what, String words) {
+        until(what, () -> see(page.root, words) != null);
+        return true;
+    }
+
+    /** The button in the row below that title. */
+    private static void choose(String title, String button, String asks) {
+        ViewGroup in = (ViewGroup) see(page.root, title).parent;
+        int at = in.kids.indexOf(see(in, title)) + 1;
+        TextView b = null;
+        while (b == null) b = button(in.kids.get(at++), button);
+        TextView it = b;
+        boolean was = it.selected;
+        main(it::performClick);
+        until(asks, () -> asked.contains(asks) && it.selected != was);
+    }
+
+    static void missingPages() {
+        open();
+        page();
+        for (String[] one : new String[][] {{"Open Accessibility", "ACCESSIBILITY_SETTINGS"}, {"Let it run", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"}}) {
+            Phone.prefs.put("missing page", one[1]);
+            press(one[0]);
+            must(Phone.did.get(Phone.did.size() - 1).startsWith("says: Your phone doesn't have that page"), "it says so: " + Phone.did);
+        }
+    }
+
+    // ---- updates
+    static final byte[] APK = new byte[300_000];
+
+    /** version.json and the APK, as android/release.py puts them on GitHub. */
+    static void published(int code, byte[] apk, byte[] announced) throws Exception {
+        published(code, apk, announced, true);
+    }
+
+    static void published(int code, byte[] apk, byte[] announced, boolean page) throws Exception {
+        for (int i = 0; i < APK.length; i++) APK[i] = (byte) (i * 7);
+        StringBuilder sum = new StringBuilder();
+        for (byte b : MessageDigest.getInstance("SHA-256").digest(announced)) sum.append(String.format("%02x", b));
+        JSONObject v = new JSONObject().put("code", code).put("name", "0.6").put("size", announced.length).put("sha256", sum.toString()).put("news", "It turns better.");
+        Updater.from = "http://127.0.0.1:" + server(Map.of("version.json", v.toString().getBytes(StandardCharsets.UTF_8), "FNTD-Looter-2.apk", apk)).getAddress().getPort() + "/";
+        if (!page) return;
+        open();
+        page();
+    }
+
+    static void newer() throws Exception {
+        published(6, APK, APK);
+        until("the page says so", () -> see(page.root, "Version 0.6 is there. It turns better.") != null && button(page.root, "Update") != null);
+        on();
+        until("Python is there", () -> Brain.ready);
+        Phone.front(GAME);
+        until("the bar says so, too", () -> see(window().root, "Update: see the app") != null);
+        bar("START");
+        until("not while it plays", () -> see(window().root, "Wave 1 of 15") != null);
+        press("Update");
+        until("Android asks", () -> Phone.opened.stream().anyMatch(i -> i.action.equals("install?")));
+        must(Arrays.equals(PackageInstaller.given.apk.toByteArray(), APK), "it got the right one");
+        must(see(page.root, "Your phone will ask") != null || until1("what comes now", "Your phone will ask whether to install it."), "it says what comes now");
+        PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions");
+        until("you said no", () -> see(page.root, "The update wasn't installed.") != null && button(page.root, "Update") != null);
+        must(got.get("agent").equals("fntd-looter"), "it doesn't tell GitHub which phone this is");
+    }
+
+    /** Most people only see the bar. */
+    static void newerWithoutThePage() throws Exception {
+        published(6, APK, APK, false);
+        ready();
+        until("the bar says so", () -> see(window().root, "Update: see the app") != null);
+    }
+
+    static void newerWhileItPlays() throws Exception {
+        Brain.playing = true;
+        published(6, APK, APK, false);
+        ready();
+        must(got.isEmpty(), "it doesn't look now: " + got);
+        bridge.show("", false);
+        until("it looks afterwards", () -> see(window().root, "Update: see the app") != null);
+    }
+
+    /** Android's own window belongs to the page, it never comes up over the game. */
+    static void newerButYouLeft() throws Exception {
+        published(6, APK, APK);
+        until("the page says so", () -> see(page.root, "Version 0.6") != null);
+        main(() -> {
+            button(page.root, "Update").performClick();
+            page.leave();
+        });
+        until("it is there", () -> PackageInstaller.given != null);
+        Phone.sleep(300);
+        must(Phone.opened.isEmpty(), "nothing comes up");
+        main(page::back);
+        until("Android asks", () -> Phone.opened.size() == 1);
+    }
+
+    static void same() throws Exception {
+        published(5, APK, APK);
+        Phone.sleep(500);
+        must(see(page.root, "Version 0.6") == null && got.containsKey("agent"), "nothing new");
+    }
+
+    static void older() throws Exception {
+        published(4, APK, APK);
+        Phone.sleep(500);
+        must(see(page.root, "Version 0.6") == null && got.containsKey("agent"), "nothing new");
+    }
+
+    static void wrongFile() throws Exception {
+        byte[] other = APK.clone();
+        for (int i = 0; i < other.length; i++) other[i] = (byte) (i * 7);
+        other[1000]++;
+        published(6, other, APK);
+        until("the page says so", () -> see(page.root, "Version 0.6") != null);
+        press("Update");
+        until("it isn't used", () -> see(page.root, "isn't the update that was announced") != null);
+        must(PackageInstaller.given == null && PackageInstaller.sessions.isEmpty(), "Android doesn't get it");
+    }
+
+    static void halfAFile() throws Exception {
+        byte[] whole = new byte[APK.length];
+        for (int i = 0; i < whole.length; i++) whole[i] = (byte) (i * 7);
+        published(6, Arrays.copyOf(whole, 1000), APK);
+        until("the page says so", () -> see(page.root, "Version 0.6") != null);
+        press("Update");
+        until("it isn't used", () -> see(page.root, "isn't the update that was announced") != null);
+        must(PackageInstaller.given == null, "Android doesn't get it");
+    }
+
+    static void noInternet() throws Exception {
+        published(6, APK, APK);
+        until("the page says so", () -> see(page.root, "Version 0.6") != null);
+        Updater.from = "http://127.0.0.1:9/";
+        press("Update");
+        until("it says so", () -> see(page.root, "The download stopped. Is the phone online?") != null && button(page.root, "Update") != null);
+        must(PackageInstaller.sessions.isEmpty(), "nothing is left of it");
+    }
+
+    static void noRoom() throws Exception {
+        PackageInstaller.free = 1000;
+        published(6, APK, APK);
+        until("the page says so", () -> see(page.root, "Version 0.6") != null);
+        press("Update");
+        until("it says so", () -> see(page.root, "There isn't enough room on your phone.") != null);
+    }
+
+    static void mayNotInstall() throws Exception {
+        Phone.mayInstall = false;
+        published(6, APK, APK);
+        until("the page says so", () -> see(page.root, "Version 0.6") != null);
+        press("Update");
+        until("it says what to do", () -> see(page.root, "Allow FNTD Looter 2 to install apps") != null);
+        must(Phone.opened.get(0).action.equals("MANAGE_UNKNOWN_APP_SOURCES") && button(page.root, "Update") != null, "and opens the page for it");
+        Phone.mayInstall = true;
+        press("Update");
+        until("Android asks", () -> Phone.opened.size() == 2);
+        PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed");
+        until("Play Protect", () -> see(page.root, "If that was Play Protect") != null);
+        PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_CONFLICT, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match");
+        until("another key", () -> see(page.root, "Delete this app, and install it again") != null);
+    }
+}

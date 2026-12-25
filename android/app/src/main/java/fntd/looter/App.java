@@ -1,0 +1,94 @@
+package fntd.looter;
+
+import android.app.ActivityManager;
+import android.app.Application;
+import android.app.ApplicationExitInfo;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Point;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.system.Os;
+import android.system.OsConstants;
+import android.util.Log;
+import android.view.Display;
+
+import java.util.List;
+
+/** Is there before anything else: it starts Python, and writes down whatever closes this app. */
+public class App extends Application {
+    static final String[] ROBLOX = {"com.roblox.client", "com.roblox.client.vnggames"};
+    private static final String[] WHY = {"it doesn't say why", "it ended itself", "another program ended it", "too little memory", "a mistake in the app",
+            "a crash", "it didn't answer any more", "it couldn't begin", "a permission was changed", "it used too much", "you closed it", "you stopped it",
+            "something it needs was closed", "something else", "it was frozen for too long", "it was switched off", "it was updated"};
+    private static App app;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        app = this;
+        Notes.open(getFilesDir());
+        Thread.UncaughtExceptionHandler android = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, mistake) -> {
+            Notes.add("a mistake on " + thread.getName() + " closes the app: " + Log.getStackTraceString(mistake));
+            if (android != null) android.uncaughtException(thread, mistake);
+        });
+        Notes.add("==== opened, " + about());
+        boolean played = kept().getBoolean("playing", false);
+        kept().edit().putBoolean("playing", false).apply();
+        ApplicationExitInfo end = lastEnd();
+        String why = end == null ? null : why(end);
+        if (end != null) Notes.add("the last time Android closed this app" + (played ? " while it played" : "") + ": " + why);
+        // a crash while Python was loading would come again and again, and then nobody could send a report or get an update
+        if (end != null && end.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE && kept().getBoolean("loading", false)) Brain.leave("it crashed while it was loading");
+        else Brain.start(this);
+        if (end != null && played) Brain.ask(null, "wrong", "the app was closed while it played: " + why);
+    }
+
+    /** What the Java part remembers. The macro keeps its own settings. */
+    static SharedPreferences kept() {
+        return app.getSharedPreferences("app", MODE_PRIVATE);
+    }
+
+    /** How this app was closed the last time. Null if Android doesn't know, or if that was looked at already. */
+    private ApplicationExitInfo lastEnd() {
+        List<ApplicationExitInfo> ends = getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null, 0, 1);
+        if (ends.isEmpty() || ends.get(0).getTimestamp() <= kept().getLong("ended", 0)) return null;
+        kept().edit().putLong("ended", ends.get(0).getTimestamp()).apply();
+        return ends.get(0);
+    }
+
+    private static String why(ApplicationExitInfo end) {
+        int why = end.getReason();
+        return (why >= 0 && why < WHY.length ? WHY[why] : "reason " + why) + (end.getDescription() == null ? "" : " (" + end.getDescription() + ")");
+    }
+
+    static PackageInfo version() {
+        try {
+            return app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new IllegalStateException(e);                 // this app itself is always there
+        }
+    }
+
+    /** The versions, and what kind of phone this is. */
+    static String about() {
+        Point s = new Point();
+        app.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(s);
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        app.getSystemService(ActivityManager.class).getMemoryInfo(memory);
+        String roblox = "no Roblox";
+        for (String name : ROBLOX) {
+            try {
+                roblox = "Roblox " + app.getPackageManager().getPackageInfo(name, 0).versionName;
+                break;
+            } catch (PackageManager.NameNotFoundException e) {
+                // then maybe the other one
+            }
+        }
+        return "Android app " + version().versionName + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (" + Build.VERSION.SDK_INT
+                + "), " + Math.max(s.x, s.y) + " x " + Math.min(s.x, s.y) + " at " + app.getResources().getDisplayMetrics().densityDpi + ", " + (memory.totalMem >> 20)
+                + " MB, pages of " + (Os.sysconf(OsConstants._SC_PAGESIZE) >> 10) + " KB, " + roblox;
+    }
+}

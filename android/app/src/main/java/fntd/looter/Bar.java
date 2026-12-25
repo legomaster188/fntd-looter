@@ -1,0 +1,220 @@
+package fntd.looter;
+
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/**
+ * The small bar over the game, with START or STOP and what the macro is doing. It stays where the macro has nothing to read: at the right edge, between
+ * the game's buttons there. While something else is in front only a dot of it is left, because phones pause apps that show nothing at all.
+ */
+final class Bar {
+    static final String NAME = "FNTD Looter bar";
+    private static final double TOP = 0.12, LOW = 0.74, WIDE = 0.105;                  // see PHONE in looter/layout.py
+    private static final int BACK = 0xE61B1D20, GO = 0xFF1677E6, END = 0xFF3A3F45, DIM = 0xFFB4BAC0;       // no red: a path can be red
+
+    private final LooterService service;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final WindowManager windows;
+    private final WindowManager.LayoutParams at;
+    private final FrameLayout root;
+    private final LinearLayout box;
+    private final TextView press, says;
+    private final int slop;
+    private volatile Rect covers = new Rect();
+    private boolean there, playing, awake, dragged, gone;
+    private String text = "";
+    private float height, touchY, touchAt;                      // height: how far down it is, as a part of the way it can go
+
+    Bar(LooterService service) {
+        this.service = service;
+        windows = service.getSystemService(WindowManager.class);
+        slop = ViewConfiguration.get(service).getScaledTouchSlop();
+        height = App.kept().getFloat("bar", 0.1f);
+
+        TextView handle = text(10);
+        handle.setText("\u2022\u2022\u2022");
+        press = text(14);
+        press.setTypeface(Typeface.DEFAULT_BOLD);
+        press.setTextColor(Color.WHITE);
+        press.setMinHeight(dp(44));
+        says = text(11);
+        says.setMaxLines(3);
+        says.setPadding(0, dp(4), 0, 0);
+        box = new LinearLayout(service);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(plate(BACK, 10));
+        box.setPadding(dp(5), 0, dp(5), dp(6));
+        for (View v : new View[] {handle, press, says}) box.addView(v, new LinearLayout.LayoutParams(-1, -2));
+        root = new FrameLayout(service);
+        root.addView(box, new FrameLayout.LayoutParams(-1, -2));
+        root.setOnTouchListener((v, e) -> touch(e));
+        root.addOnLayoutChangeListener((v, l, t, r, b, l0, t0, r0, b0) -> {
+            moved();
+            if (b - t != b0 - t0) main.post(this::place);       // with more lines it may have to begin higher up
+        });
+
+        at = new WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
+        at.setTitle(NAME);
+        at.gravity = Gravity.TOP | Gravity.LEFT;
+        at.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        at.setFitInsetsTypes(0);
+        windows.addView(root, at);
+        show("", Brain.playing);
+        place();
+    }
+
+    private TextView text(int size) {
+        TextView t = new TextView(service);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size);       // it has to fit, whatever the size of the phone's texts
+        t.setTextColor(DIM);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private GradientDrawable plate(int colour, int round) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(colour);
+        d.setCornerRadius(dp(round));
+        return d;
+    }
+
+    private int dp(int n) {
+        return Math.round(n * service.getResources().getDisplayMetrics().density);
+    }
+
+    // ---- where it is
+    /** Puts it where it belongs, with what it can do now. */
+    void place() {
+        if (gone) return;
+        Point s = new Point();
+        service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(s);
+        box.setVisibility(there ? View.VISIBLE : View.GONE);
+        at.width = there ? (int) Math.min(dp(84), WIDE * Math.max(s.x, s.y)) : 1;
+        at.height = there ? WindowManager.LayoutParams.WRAP_CONTENT : 1;
+        at.x = there ? s.x - at.width : 0;
+        at.y = there ? (int) (s.y * TOP + height * room(s.y)) : 0;
+        at.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | (there && awake ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0)
+                | (there ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        windows.updateViewLayout(root, at);
+        moved();
+    }
+
+    /** How far down it can go. */
+    private float room(int high) {
+        return Math.max(0, (float) (high * (LOW - TOP)) - Math.max(root.getHeight(), dp(70)));
+    }
+
+    private void moved() {
+        covers = there ? new Rect(at.x, at.y, at.x + root.getWidth(), at.y + root.getHeight()) : new Rect();
+    }
+
+    /** Whether it is on top of the game there. From any thread, like the next one. */
+    boolean covers(int x, int y) {
+        return covers.contains(x, y);
+    }
+
+    /** Lets taps go through to what is below it. */
+    void letThrough(boolean on) {
+        main.post(() -> {
+            if (gone) return;
+            int flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            at.flags = on || !there ? at.flags | flag : at.flags & ~flag;
+            windows.updateViewLayout(root, at);
+        });
+    }
+
+    /** The player's finger. On the bar it presses the button, or moves the bar up and down, wherever it takes hold of it. */
+    private boolean touch(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_OUTSIDE:
+                service.fingers.touched(e.getEventTime());
+                return false;
+            case MotionEvent.ACTION_DOWN:
+                dragged = false;
+                touchY = e.getRawY();
+                touchAt = height;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                Point s = new Point();
+                service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(s);
+                dragged |= Math.abs(e.getRawY() - touchY) > slop;
+                if (dragged && room(s.y) > 0) {
+                    height = Math.max(0, Math.min(1, touchAt + (e.getRawY() - touchY) / room(s.y)));
+                    place();
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (dragged) App.kept().edit().putFloat("bar", height).apply();
+                else if (e.getY() >= press.getTop() && e.getY() < press.getBottom()) pressed();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    // ---- what it shows
+    /** Whether the game is in front. */
+    void there(boolean now) {
+        if (now == there) return;
+        there = now;
+        place();
+    }
+
+    /** From any thread, like the next one. */
+    void show(String text, boolean plays) {
+        main.post(() -> {
+            this.text = text;
+            playing = plays;
+            paint();
+        });
+    }
+
+    void paint() {
+        main.post(() -> {
+            press.setText(playing ? "STOP" : "START");
+            press.setBackground(plate(playing ? END : GO, 8));
+            press.setVisibility(Brain.broken == null ? View.VISIBLE : View.GONE);
+            press.setAlpha(Brain.ready ? 1 : 0.5f);
+            says.setText(Brain.broken != null ? "This phone can't run it yet" : !Brain.ready ? "Loading" : playing || !Updater.canGet() ? text : "Update: see the app");
+            says.setVisibility(says.getText().length() > 0 ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    void awake(boolean on) {
+        main.post(() -> {
+            awake = on;
+            place();
+        });
+    }
+
+    private void pressed() {
+        if (!Brain.ready) return;
+        Brain.play(!playing);
+        show("", !playing);                                     // Python says so, too, but the finger is there now
+    }
+
+    void gone() {
+        gone = true;
+        main.removeCallbacksAndMessages(null);
+        windows.removeView(root);
+    }
+}

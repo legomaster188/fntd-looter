@@ -1,0 +1,81 @@
+plugins {
+    id "com.android.application"
+    id "com.chaquo.python"
+}
+
+// What is different on every PC: sdk.dir, python (a Python 3.10) and, for an APK that others can install, sign.store and sign.password.
+def here = new Properties()
+file("../local.properties").withInputStream { here.load(it) }
+
+android {
+    namespace "fntd.looter"
+    compileSdk 36
+    buildToolsVersion "36.1.0"
+
+    defaultConfig {
+        applicationId "fntd.looter"
+        minSdk 31                       // before Android 12 there is only one picture a second
+        targetSdk 36
+        versionCode 1
+        versionName "0.1"
+        ndk { abiFilters "arm64-v8a" }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        own {
+            if (here["sign.store"]) {
+                storeFile file(here["sign.store"])
+                storePassword file(here["sign.password"]).text.trim()
+                keyAlias "looter"
+                keyPassword storePassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false         // Python finds the methods of Bridge by their names
+            if (here["sign.store"]) signingConfig signingConfigs.own
+        }
+    }
+    lint {
+        warningsAsErrors true
+        checkReleaseBuilds false        // release.py asks for it
+        disable "SetTextI18n",          // its texts are only in English, as on a PC
+                "RtlHardcoded",         // and the game is always the same way round
+                "ApplySharedPref",      // Brain has to have it written down before it goes on
+                "StaticFieldLeak",      // Updater knows the page only while that is in front
+                "ClickableViewAccessibility",           // Bar presses its button itself
+                "ChromeOsAbiSupport",   // for phones
+                "DataExtractionRules",  // the settings may move to a new phone
+                "OldTargetApi", "GradleDependency", "AndroidGradlePluginVersion"         // these change when Google brings out something new
+    }
+}
+
+// The PC version's own code goes into the app as it is.
+def python = tasks.register("pythonOfThePc", Sync) {
+    from("../..") {
+        include "looter/*.py", "assets/**"
+        exclude "looter/windows.py", "looter/mac.py", "looter/ui.py", "looter/updates.py", "assets/icon.*"
+    }
+    into layout.buildDirectory.dir("python-of-the-pc")
+}
+
+chaquopy {
+    defaultConfig {
+        version "3.10"                  // the only one that OpenCV exists for on phones
+        buildPython here["python"]
+        pip {
+            install "numpy==1.26.2"
+            install "opencv-python-headless==4.5.1.48"
+        }
+    }
+    sourceSets {
+        main { srcDirs = [layout.buildDirectory.dir("python-of-the-pc")] }
+    }
+}
+tasks.configureEach {
+    if (name.contains("Python") && name != "pythonOfThePc") dependsOn python
+}

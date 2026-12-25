@@ -25,3 +25,7 @@ selftest*
 mac-check/
 windows-check/
 .mac/
+
+# what Gradle writes, and where things are on this PC
+android/.gradle/
+android/local.properties
