@@ -156,6 +156,9 @@ FRIENDS, PAYS = 3, 10                   # what it adds is a few percent of what 
 AHEAD_S = 60.0                          # an account that has nothing to place but boosters waits so long for the first units of your
 #                                         other accounts in its match
 DEAR = 3                                # and its next level counts as so many times as dear
+IDLE_S = 20.0                           # but it comes at once when nothing has been bought for so long, and there is money for it
+BOOSTERS_COST = 1000, 1500, 2000, 15000                    # what those there are in the game cost,
+LIKELY = 1000                           # and what one costs whose price can't be read
 ASKS = 3                                # so often it reads on an open card what a slot's units do. In a small window the letters are too
 #                                         small for that, and reading them takes a moment that every upgrade would wait for
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
@@ -360,6 +363,8 @@ class Match:
     held: str = ""             # and what kept it from doing so
     waited: Counter = field(default_factory=Counter)       # for how many seconds nothing could be done here, and why
     spent: int = 0             # what it has paid,
+    bought: tuple = None       # when it saw that change last, and to what,
+    idle: float = 0.0          # and how many seconds ago that was
     got: deque = field(default_factory=deque)              # and that with the money there was, at the last looks: (when, how much)
     purse: tuple = None        # when it began to save for the first unit on another side, and the money it had then
     money: int = None          # what there was at the last look, and now and then: (how many seconds after the start, how much)
@@ -1031,6 +1036,9 @@ class Bot:
             may = m.blind and self.counter and not m.stuck and abs(m.aside) < ASIDES * ASIDE
             return self._aside if may and now >= max(m.blind + ASIDE_S, m.aside_at) else None
         m.aside = 0.0
+        if not m.bought or m.bought[1] != m.spent:
+            m.bought = now, m.spent
+        m.idle = now - m.bought[0]
         m.got.append((now, money + m.spent))
         while m.got[0][0] < now - INCOME_S:
             m.got.popleft()
@@ -1330,7 +1338,7 @@ class Bot:
         number = self.hits.get("number")
         if number in ELSEWHERE:
             return "this account was opened somewhere else, so it stays out. To let it play again, press Reconnect yourself"
-        if number in MOVING:
+        if number in MOVING and self.hits.get("button") is None:
             return f"Roblox couldn't move this account to its next server (error {number}). That's no ban, just join again"
         if number in OUT or self.hits.get("button") is None:
             return f"the game has thrown this account out (error {number}). Its window says why, and most often you can just join again"
@@ -1732,13 +1740,19 @@ class Bot:
 
     def _left(self, side=None):
         """Those that aren't at their limit yet. One that only makes others stronger waits until it is worth it, unless there are none
-        to come any more, and on that side it is only left if most of those without one are there."""
+        to come any more, and on that side it is only left if most of those without one are there, not counting sides without room.
+        One that costs as much as those do waits as well while the picture on its card isn't there yet, if there is another."""
         left = [s for s in self._slots() if not s.capped and not (self.match.cards and s.key not in self.match.cards)]
         tries, hitters = self.match.sides[self.match.at if side is None else side].tries, self._hitters()
         others = [s for s in left if not s.booster and self._comes(s, tries)]
+        hitters = [u for u in hitters if self.match.sides[u.side].full < NO_PLACE] or hitters
         down = Counter(u.side for u in [u for u in hitters if not self._boosted(u)] or hitters)
         here = side is None or down[side] >= max(down.values(), default=0)
-        return [s for s in left if not s.booster or here and (hitters and self._pays(s) if others else not self._ahead())]
+        alone = not others and self.match.looks >= LOOKS                    # before that, the other cards may still come up
+        goes = lambda s: not self._ahead() if alone else bool(hitters) and self._pays(s)
+        may = [s for s in left if not s.booster or here and goes(s)]
+        known = [s for s in may if s.booster is not None or s.key not in self.match.cards or s.price not in BOOSTERS_COST]
+        return known if self.match.looks < (PICTURES if known else LOOKS) else may
 
     def _comes(self, slot, tries):
         """Whether more of them are likely to go down here. Not after one was held over every spot in vain or wasn't placed: the game
@@ -1754,8 +1768,10 @@ class Bot:
     def _pays(self, slot):
         """Whether one more unit that only makes others stronger is worth its price by now."""
         m = self.match
-        have, few = sum(u.slot == slot.key for u in m.units), self._friends() < FRIENDS
-        return m.spent + sum(o.spent for o in self._allies()) + (m.money or 0) >= PAYS * slot.price * (1 + have) * (3 if few else 1)
+        have, few, price = sum(u.slot == slot.key for u in m.units), self._friends() < FRIENDS, slot.price or LIKELY
+        if m.idle >= IDLE_S and self._hitters() and (m.money or 0) >= price:
+            return True
+        return m.spent + sum(o.spent for o in self._allies()) + (m.money or 0) >= PAYS * price * (1 + have) * (3 if few else 1)
 
     def _hitters(self):
         """The units that hit somebody."""
@@ -1787,11 +1803,13 @@ class Bot:
         knows = lambda s: s.key not in m.cards or s.price and (s.booster is not None or m.looks >= PICTURES)
         if now < m.cards_at or m.looks >= LOOKS and all(map(knows, slots)):
             return
-        cards, boosters, m.cards_at = self.prices.read(self.frame), self.prices.boosters(self.frame), now + 1
+        cards, m.cards_at = self.prices.read(self.frame), now + 1
+        boosters = self.prices.boosters(self.frame) if cards else {}
         for s in slots:
             s.price = s.price or cards.get(s.key) or 0
-            if s.key in cards and s.booster is None:
-                s.booster = boosters.get(s.key)
+            boosts = boosters.get(s.key, False)          # without an answer there is nothing to wait for
+            if s.key in cards and boosts is not None and not s.booster:            # something can be in front of the picture
+                s.booster = boosts
                 if s.booster:
                     self._tell_booster(s)
         if set(cards) - m.cards:

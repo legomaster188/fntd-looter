@@ -239,10 +239,10 @@ class PriceReader:
 
     @staticmethod
     def picture(low, box):
-        """What is on the card above its price box."""
+        """What is on the card above its price box, or None if there is nothing above it."""
         x, y, w, _ = box
-        return cv2.resize(low[max(0, y - round(0.68 * w)):y - round(0.04 * w), x + round(0.02 * w):x + round(0.98 * w)], CARD,
-                          interpolation=cv2.INTER_AREA).astype(np.float32)
+        part = low[max(0, y - round(0.68 * w)):max(0, y - round(0.04 * w)), x + round(0.02 * w):x + round(0.98 * w)]
+        return cv2.resize(part, CARD, interpolation=cv2.INTER_AREA).astype(np.float32) if part.size else None
 
     @staticmethod
     def _plain(picture):
@@ -251,7 +251,7 @@ class PriceReader:
         return out / max(1e-6, float(np.linalg.norm(out)))
 
     def _boosts(self, picture):
-        if picture.max(axis=2).mean() < BLANK:
+        if picture is None or picture.max(axis=2).mean() < BLANK:
             return None
         return any(float((self._plain(picture) * it).sum()) > SAME for it in self.known)
 
