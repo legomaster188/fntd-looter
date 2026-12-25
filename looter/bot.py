@@ -407,7 +407,7 @@ class Match:
     ups: int = 0               # how many upgrades it has bought, and how often there was enough for one, but it got none
     failed: int = 0
     odd: Counter = field(default_factory=Counter)          # how many digits the prices had that can't be right, and the green button
-    button: object = None      # of the last such card
+    odd_button: object = None  # of the last such card
     row: object = None         # the buttons of the last card that kept it from an upgrade, as they were in the window
     spent: int = 0             # what it has paid,
     bought: tuple = None       # when it saw that change last, and to what,
@@ -587,8 +587,8 @@ class Bot:
             lines.append("upgrades in vain: " + ", ".join(f"{n} x {what}" for what, n in m.vain.most_common()))
         if m.odd:
             lines.append("prices that can't be right: " + ", ".join(f"{n} x {digits} digits" for digits, n in m.odd.most_common()))
-        if m.button is not None:                         # as it was, dot by dot: what is wrong with it can't be seen in a JPEG
-            png = cv2.imencode(".png", m.button)[1].tobytes()
+        if m.odd_button is not None:                     # as it was, dot by dot: what is wrong with it can't be seen in a JPEG
+            png = cv2.imencode(".png", m.odd_button)[1].tobytes()
             lines.append(f"the button of the last one, a PNG in hex: {png.hex()}" if len(png) < MOST_PNG else "its button is too large to send")
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   for s in m.slots.values()]
@@ -2494,7 +2494,8 @@ class Bot:
                 u.vain = money
             more = (cost and card is not None and not front and card.price and money is not None
                     and u.next_cost <= self._spare(money, time.monotonic()))
-        plenty = card is not None and not card.most and (money >= 10 * card.price > 0 or money >= most > 0)
+        plenty = (card is not None and money is not None and not card.most         # the money may be unreadable right after a level
+                  and (money >= 10 * card.price > 0 or money >= most > 0))
         if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES:
             clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
@@ -2560,7 +2561,7 @@ class Bot:
         if card.buttons and img is not None:
             x, _, _, y, w, h = map(round, card.buttons)
             part = img[max(0, y):y + h, max(0, x):x + w]
-            m.button = part.copy() if part.size else m.button
+            m.odd_button = part.copy() if part.size else m.odd_button
         if card.aside and not self.misread:
             self.say_once("odd price", f"the price on a unit's card can't be right, it seems to have {card.digits} digits. "
                                        "It tries the upgrade all the same")

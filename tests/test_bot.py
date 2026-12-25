@@ -624,7 +624,31 @@ def test_a_price_read_with_far_too_many_digits_holds_no_upgrade_up(monkeypatch, 
         assert any(line.startswith("prices that can't be right: ") and f" x {digits} digits" in line for line in lines)
         png = next(line for line in lines if line.startswith("the button of the last one")).split(": ")[1]
         picture = cv2.imdecode(np.frombuffer(bytes.fromhex(png), np.uint8), 1)
-        assert picture.shape == bot.match.button.shape and (picture == bot.match.button).all()
+        assert picture.shape == bot.match.odd_button.shape and (picture == bot.match.odd_button).all()
+
+
+def test_a_report_shows_no_button_when_no_price_was_odd(monkeypatch):
+    _, bot, _ = _upgrade_run(monkeypatch, [(768, 288)], plays=4)
+    assert not [line for line in bot.story()[0].split("\n") if "button" in line]
+
+
+@pytest.mark.parametrize("world", [Carded, AtTheSide], ids=["above the unit", "at the side"])
+def test_goes_on_when_the_money_can_not_be_read_right_after_an_upgrade(monkeypatch, world):
+    """In the picture right after it something may lie on the money, and the card still tells the next price."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=0, world=world)
+    real, blind = bot._went_up, []
+
+    def went_up(u, cost):
+        blind.append(True)
+        try:
+            return real(u, cost)
+        finally:
+            blind.clear()
+    bot._went_up, bot.money.read = went_up, lambda img: None if blind else world.money
+    for i in range(20):
+        bot.frame = world.frame()
+        turn(bot, hands, float(i * 2))
+    assert world.levels == [4]
 
 
 def test_a_unit_whose_price_is_not_known_is_upgraded_as_well(monkeypatch):
@@ -1703,6 +1727,20 @@ def test_sells_every_unit_at_wave_150(monkeypatch, once, world):
     assert any("150" in line for line in said) and any("sold 4 units in this run, 0 of" in line for line in said)
 
 
+@pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
+def test_sells_them_also_after_a_price_that_could_not_be_right(monkeypatch, once, world):
+    """The button of such a card is kept for a report. It was kept where selling notes whether a click on Sell came first, and
+    after that nothing was sold in that match."""
+    world = world(UNITS)
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    bot._note_odd(Card(None, False, 0, buttons=(300, 360, 420, 200, 50, 20), digits=7), world.frame())
+    turns = 0
+    while not _told(said):
+        assert turn(bot, hands, float(turns)) and turns < 40
+        turns += 1
+    assert world.units == [] and bot.stats["sold"] == 4 and bot.match.odd_button.shape[:2] == (20, 50)
+
+
 @pytest.mark.parametrize("reacts", [("X",), ("Sell",), ()], ids=["only X", "only the button", "nothing"])
 @pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
 def test_says_what_became_of_its_units_whatever_works(monkeypatch, once, world, reacts):
@@ -1938,6 +1976,22 @@ def test_nothing_else_can_press_x():
     assert list(uses("hands.sell", "self.hands.sell", "system.sell")) == [("bot", "_closes")] + 2 * [("inputs", "sell")]
     for name, by in ("_closes", "_sell_it"), ("_sell_it", "_sell"), ("_sell", "_next_in_match"):
         assert list(uses("self." + name)) == [("bot", by)]
+
+
+def _noted_twice(source):
+    """The names that a class in this code gives to two of the things it notes."""
+    for part in ast.walk(ast.parse(source)):
+        if isinstance(part, ast.ClassDef):
+            names = [line.target.id for line in part.body if isinstance(line, ast.AnnAssign) and isinstance(line.target, ast.Name)]
+            yield from ((part.name, name) for name in sorted(set(names)) if names.count(name) > 1)
+
+
+def test_no_note_has_two_meanings():
+    """With the same name twice Python keeps one of them, without a word. The picture of a card's button once landed where selling
+    notes whether a click on Sell comes first, and nothing got sold in that match after it."""
+    assert list(_noted_twice("class Match:\n    button: object = None\n    sold: int = 0\n    button: bool = False\n")) == [("Match", "button")]
+    for path in sorted((ROOT / "looter").glob("*.py")):
+        assert not list(_noted_twice(path.read_text(encoding="utf-8"))), path.name
 
 
 @pytest.mark.parametrize("wave, total, end", [(149, None, 150), (150, None, 0), (150, 150, 150), (None, None, 150)],
