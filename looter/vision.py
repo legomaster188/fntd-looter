@@ -6,6 +6,7 @@ The game's UI scales with the window: at 1280x720 it is 1.0. In a window of anot
 a text or an icon keeps its proportions and gets as big as one side allows: at 800x600 anything from 0.62 to 0.83."""
 import functools
 import json
+import os
 import re
 import zlib
 from dataclasses import dataclass, field
@@ -199,25 +200,59 @@ DIGITS = {0: (56, 76, 198, 198, 198, 100, 56, 0), 1: (24, 56, 24, 24, 24, 24, 12
 DOLLAR = (16, 124, 208, 124, 22, 252, 16, 0)
 SLOT = 1.475                # from one unit's price box to the next one, in widths of it
 CARD, BLANK, SAME = (36, 24), 10, 0.55       # (w, h) the picture on a card is compared at, how bright one that hasn't come up yet
-#                                              is at most, and from where on two of them show the same unit: it's 0.76 and more, else up to 0.26
+#                                              is at most, and from where on two of them show the same unit: it's 0.76 and more, else up to 0.28
+UNSURE = 0.3                # from here on it may be one that came with the app all the same: half of it covered it's 0.3 to 0.46, and in a
+#                             window 640 wide 0.42 and more. Two units it learned about can be this much alike (up to 0.48), so not for those
 KEPT = 12                   # so many pictures of units that it has learned about are kept at most
 
 
 class PriceReader:
     """Reads the price at the bottom of every unit card. In a small window its letters are only 5 pixels wide, so it compares
     them with the dots they are made of, and not with pictures of them. And it knows some units by the picture above that."""
+    stuck = set()               # files with a wrong picture that couldn't be deleted. No window looks at them any more
 
     def __init__(self, folder=None):
         self.letters = {}                   # how blurred -> what $ and the digits look like then, a dot being 2 pixels wide
         self.known = [self._plain(load(p).astype(np.float32)) for p in sorted((ASSETS / "boosters").glob("*.png"))]
         self.folder, self.learned = folder, []                 # where it keeps the pictures it learns, and those: (as in known, its file)
-        for path in sorted(folder.glob("*.png"))[:KEPT] if folder else ():
+        self.seen, self.past = {}, []       # the files as they were when it looked last, and what it had learned until another window forgot it
+        self._look()
+
+    def _look(self):
+        """The other windows save and delete pictures in that folder as well, so it opens them again when something has changed there."""
+        if not self.folder:
+            return
+        try:
+            with os.scandir(self.folder) as files:
+                now = {Path(f.path): (f.stat().st_mtime_ns, f.stat().st_size) for f in files if f.name.endswith(".png")}
+        except OSError:
+            if os.path.exists(self.folder):              # it's there, but can't be opened right now
+                return
+            now = {}
+        now = {path: now[path] for path in sorted(now.keys() - self.stuck)[:KEPT]}
+        if now == self.seen:
+            return
+        self.past += [plain for plain, path in self.learned if path and path not in now]
+        self.learned = [one for one in self.learned if not one[1]]
+        for path in now:
             try:
-                picture = load(path)
-            except (OSError, cv2.error):
+                plain = self._saved(path)
+            except OSError:                              # another one is writing it, say: the next time, then
+                now[path] = None
                 continue
-            if picture is not None and picture.shape == (*CARD[::-1], 3) and self._boosts(picture.astype(np.float32)) is False:
-                self._add(self._plain(picture.astype(np.float32)), path)
+            if plain is not None and not self._alike(plain, self.known):
+                self.learned.append((plain, path))
+        self.seen = now
+
+    def _saved(self, path):
+        """The picture in that file, as in known, or None if it is none of those."""
+        try:
+            picture = load(path)
+        except cv2.error:
+            return None
+        if picture is None or picture.shape != (*CARD[::-1], 3) or picture.max(axis=2).mean() < BLANK:
+            return None
+        return self._plain(picture.astype(np.float32))
 
     def read(self, img):
         """{"1": 600, "2": 1000, ...}, one for every unit in the hotbar, with None where the number can't be read. A slot
@@ -228,7 +263,9 @@ class PriceReader:
 
     def boosters(self, img):
         """{"1": False, "2": True, ...}: whether the unit on that card hits nobody, and only makes those around it stronger. None
-        as long as its picture isn't there: that comes up some seconds after the price."""
+        as long as its picture isn't there: that comes up some seconds after the price. And None if it can't tell, because something
+        covers a part of it or the window is very small."""
+        self._look()
         low, row = self.cards(img)
         return {slot: box and self._boosts(self.picture(low, box)) for slot, box in row.items()}
 
@@ -250,54 +287,71 @@ class PriceReader:
         out = picture - picture.mean(axis=(0, 1))
         return out / max(1e-6, float(np.linalg.norm(out)))
 
+    @staticmethod
+    def _alike(plain, others, limit=SAME):
+        return any(float((plain * it).sum()) > limit for it in others)
+
     def _boosts(self, picture):
         if picture is None or picture.max(axis=2).mean() < BLANK:
             return None
-        return any(float((self._plain(picture) * it).sum()) > SAME for it in self.known)
-
-    def _add(self, plain, path):
-        self.known.append(plain)
-        self.learned.append((plain, path))
+        plain = self._plain(picture)
+        if self._alike(plain, [*self.known, *(it for it, _ in self.learned)]):
+            return True
+        return None if self._alike(plain, self.known, UNSURE) else False
 
     def learn(self, img, slot):
         """The unit in that slot only makes others stronger, so its picture is one to know from now on, also after a restart. Whether it
         could be seen. When the others look the same, something is in front of all of them."""
+        self._look()
         low, row = self.cards(img)
         pictures = {key: self.picture(low, box) for key, box in row.items() if box}
         picture = pictures.pop(slot, None)
-        known = None if picture is None else self._boosts(picture)
-        if known is not False:
-            return bool(known)
+        if picture is None or picture.max(axis=2).mean() < BLANK:
+            return False
+        if self._boosts(picture):
+            return True
         plain, path = self._plain(picture), None
-        if any(float((self._plain(other) * plain).sum()) > SAME for other in pictures.values()):
+        if self._alike(plain, [self._plain(other) for other in pictures.values() if other is not None]):
             return False
         try:
             if self.folder and len(list(self.folder.glob("*.png"))) < KEPT:
                 self.folder.mkdir(parents=True, exist_ok=True)
                 data = cv2.imencode(".png", picture.round().astype(np.uint8))[1].tobytes()
-                path = self.folder / f"{zlib.crc32(data):08x}.png"
-                path.write_bytes(data)
+                file = self.folder / f"{zlib.crc32(data):08x}.png"
+                file.write_bytes(data)
+                path, self.seen[file] = file, None       # so it notices when another window deletes it
+                self.stuck.discard(file)
         except OSError:                                  # a full disk, say: then it knows that one until it is closed
             pass
-        self._add(plain, path)
+        self.learned.append((plain, path))
         return True
 
     def forget(self, img, slot):
-        """The unit in that slot is none of those after all, so a picture it has learned of it was wrong. Whether there was one."""
+        """The unit in that slot is none of those after all, so every picture of it in the folder was wrong, whichever window saved it.
+        Whether there was one, also if another window has forgotten it before."""
         low, row = self.cards(img)
-        if not row.get(slot):
+        picture = self.picture(low, row[slot]) if row.get(slot) else None
+        if picture is None:
             return False
-        plain = self._plain(self.picture(low, row[slot]))
-        wrong = [one for one in self.learned if float((one[0] * plain).sum()) > SAME]
-        for one in wrong:
-            self.learned = [other for other in self.learned if other is not one]
-            self.known = [other for other in self.known if other is not one[0]]
+        self._look()
+        plain = self._plain(picture)
+        was = self._alike(plain, [*self.past, *(it for it, _ in self.learned)])
+        self.learned = [one for one in self.learned if not self._alike(plain, [one[0]])]
+        try:
+            files = list(self.folder.glob("*.png")) if self.folder else []
+        except OSError:
+            files = []
+        for path in files:
             try:
-                if one[1]:
-                    one[1].unlink(missing_ok=True)
+                saved = self._saved(path)
             except OSError:
-                pass
-        return bool(wrong)
+                continue
+            if saved is not None and self._alike(plain, [saved]):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    self.stuck.add(path)
+        return was
 
     @staticmethod
     def _boxes(mask):

@@ -192,6 +192,28 @@ def test_does_not_know_that_before_the_picture_is_there():
     assert prices.boosters(img) == {"1": False, "2": None, "3": False, "4": None, "5": False}
 
 
+@pytest.mark.parametrize("size", [None, (801, 451)], ids=str)
+def test_cannot_tell_who_it_is_when_something_covers_half_of_the_picture(size):
+    """That is no reason to take it for one that hits. Of the others it still knows that they are none of those, covered or not."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+    for slot in range(1, 6):
+        x = round(640 + 91.4 * (slot - 3))
+        img[630:676, x:x + 34] = 0
+    if size:
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    assert prices.boosters(img) == {"1": False, "2": None, "3": False, "4": False, "5": False}
+
+
+def test_never_takes_one_for_another_in_the_smallest_window():
+    """The picture on the card is 25 pixels wide there. Who only makes others stronger may be one it can't tell, but none that hits."""
+    for name, right in PRICES.items():
+        if name == "2dd06fa":
+            continue
+        img = cv2.resize(cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png")), (640, 360), interpolation=cv2.INTER_AREA)
+        for (slot, yes), price in zip(prices.boosters(img).items(), right):
+            assert yes in (True, None) if price == 1000 else yes is False, (name, slot)
+
+
 def test_a_green_box_without_a_picture_on_its_card():
     """It is right below where the part of the picture with the hotbar begins."""
     for down in range(5):
@@ -1024,6 +1046,102 @@ def test_only_so_many_pictures_are_kept_and_broken_ones_do_no_harm(tmp_path):
     cv2.imwrite(str(tmp_path / "02.png"), np.zeros((9, 9, 3), np.uint8))
     img, reader = _hotbar(), PriceReader(tmp_path)
     assert len(reader.learned) == 9 and reader.learn(img, "1") and len(list(tmp_path.iterdir())) == 20 and reader.boosters(img)["1"]
+
+
+def _windows(img):
+    """The same in windows of 20 sizes."""
+    return [cv2.resize(img, (w, round(w * 9 / 16)), interpolation=cv2.INTER_AREA) for w in range(900, 1280, 19)]
+
+
+def test_the_picture_of_a_unit_is_saved_once_for_all_the_windows(tmp_path):
+    """Each has its own reader, and in a window of another size the picture is a slightly different one."""
+    sizes = _windows(_hotbar())
+    readers = [PriceReader(tmp_path / "boosters") for _ in sizes]
+    assert all(reader.learn(img, "1") for reader, img in zip(readers, sizes)) and len(list((tmp_path / "boosters").iterdir())) == 1
+    assert readers[0].learn(sizes[0], "3") and len(list((tmp_path / "boosters").iterdir())) == 2
+    assert all(reader.boosters(img)["3"] for reader, img in zip(readers, sizes))        # and what one learns, all of them know
+
+
+def _saved_by_each(folder, sizes):
+    """A picture of the unit in slot 1 from each of these windows, as if none of them had seen those of the others."""
+    folder.mkdir()
+    for i, img in enumerate(sizes):
+        PriceReader(folder.parent / str(i)).learn(img, "1")
+        next((folder.parent / str(i)).iterdir()).rename(folder / f"{i:02}.png")
+
+
+def test_a_picture_that_was_wrong_is_forgotten_in_all_the_windows(tmp_path):
+    """Whoever saved it, and also those that look like another one. Otherwise it would be back after a restart."""
+    folder, sizes = tmp_path / "boosters", _windows(_hotbar())
+    _saved_by_each(folder, sizes)
+    readers = [PriceReader(folder) for _ in range(3)]
+    assert len(list(folder.iterdir())) == 20 and all(reader.boosters(sizes[0])["1"] for reader in readers)
+    assert readers[0].forget(sizes[0], "1") and not list(folder.iterdir())
+    assert not any(reader.boosters(img)["1"] for reader in (*readers, PriceReader(folder)) for img in sizes)
+
+
+def test_a_window_still_knows_that_a_picture_was_a_learned_one_after_another_window_forgot_it(tmp_path):
+    """Its own slot may count as one that only makes others stronger until its card is read. Forgetting has to tell that apart
+    from a picture that came with the app, which counts more than a card."""
+    img, folder = _hotbar(), tmp_path / "boosters"
+    first, second = PriceReader(folder), PriceReader(folder)
+    assert first.learn(img, "1") and second.boosters(img)["1"]
+    assert first.forget(img, "1") and second.forget(img, "1")
+    assert not second.forget(img, "2") and second.boosters(img)["2"] and not second.forget(img, "3")
+    assert second.learn(img, "1") and first.boosters(img)["1"]                          # it can be learned again
+    assert first.forget(img, "1") and not second.boosters(img)["1"]                     # and the one that saved it notices, too
+
+
+def test_a_picture_that_cannot_be_deleted_is_forgotten_all_the_same(tmp_path, monkeypatch):
+    img, folder = _hotbar(), tmp_path / "boosters"
+    first, second = PriceReader(folder), PriceReader(folder)
+    assert first.learn(img, "1") and second.boosters(img)["1"]
+
+    def locked(*_, **__):
+        raise PermissionError
+    monkeypatch.setattr(Path, "unlink", locked)
+    assert first.forget(img, "1") and len(list(folder.iterdir())) == 1
+    assert first.learn(img, "3") and not first.boosters(img)["1"] and not second.boosters(img)["1"] and second.boosters(img)["3"]
+
+
+def test_a_folder_that_cannot_be_used_does_no_harm(tmp_path, monkeypatch):
+    """There is a file in its place, it can't be opened, or somebody deletes it: then what it learns lasts until it is closed."""
+    img = _hotbar()
+    (tmp_path / "file").write_bytes(b"")
+    reader = PriceReader(tmp_path / "file")
+    assert reader.learn(img, "1") and reader.boosters(img)["1"] and reader.forget(img, "1") and not reader.boosters(img)["1"]
+    reader = PriceReader(tmp_path / "boosters")
+    assert reader.learn(img, "1")
+    shutil.rmtree(tmp_path / "boosters")
+    assert not reader.boosters(img)["1"] and reader.learn(img, "1") and reader.boosters(img)["1"]
+
+    def locked(*_, **__):
+        raise PermissionError
+    monkeypatch.setattr(vision.os, "scandir", locked)
+    assert reader.boosters(img)["1"] and PriceReader(tmp_path / "boosters").boosters(img)["1"] is False
+
+
+def test_only_looks_into_the_folder_again_when_something_changed(tmp_path, monkeypatch):
+    img, reader, opened, load = _hotbar(), PriceReader(tmp_path), [], vision.load
+    assert reader.learn(img, "1") and reader.boosters(img)["1"]
+    monkeypatch.setattr(vision, "load", lambda *a: (opened.append(a), load(*a))[1])
+    assert all(reader.boosters(img)["1"] for _ in range(5)) and not opened
+
+
+def test_a_unit_that_looks_a_bit_like_one_it_knows_can_be_learned(tmp_path):
+    """From its picture alone it can't tell, so there its card is all it has."""
+    img, reader = _hotbar(), PriceReader(tmp_path)
+    low, row = reader.cards(img)
+    reader.known = [0.42 * reader._plain(reader.picture(low, row["1"]))]                # as much as they have in common
+    assert reader.boosters(img)["1"] is None and reader.learn(img, "1") and reader.boosters(img)["1"]
+
+
+def test_nothing_to_forget_where_no_picture_is(tmp_path):
+    """The green box is at the very top of the part with the hotbar."""
+    img = np.zeros((720, 1280, 3), np.uint8)
+    cv2.rectangle(img, (620, 468), (659, 481), (60, 230, 60), 2)
+    reader = PriceReader(tmp_path)
+    assert reader.forget(img, "3") is False and reader.learn(img, "3") is False
 
 
 # ---------------------------------------------------------------- the path on the maps of Christmas
