@@ -3,6 +3,7 @@ import math
 import re
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -767,3 +768,61 @@ def test_a_second_booster_goes_to_those_without_one(monkeypatch):
     m = world.bot.match
     where = {u.side for u in m.units if u.slot == "3"}
     assert len({u.side for u in m.units if u.slot != "3"}) > 1 and len(where) == 2, (where, [(u.slot, u.side) for u in m.units], world.said)
+
+
+class Reaching(Practice):
+    """A click opens a unit as in the real game: also up to 3.9 studs beside it, and 7.4 above its feet. With several there it is the one
+    in front. That is measured on 84 clicks in two recorded matches, and each of them opened somebody."""
+    BESIDE, HIGH = 3.9, 7.4
+
+    def _body(self, x, z, slot):
+        return self._box(x, z, 6, 2.2)
+
+    def on_click(self):
+        held, (x, y), there = self.holding, self.cursor, []
+        super().on_click()                              # that may also place one
+        if held or self.writing:
+            return
+        for u in self.units:
+            box, stud, deep = self._box(u["x"], u["z"], self.HIGH, 0) or ((0, 0, 0, 0), 1, 0)
+            if deep and abs(x - box[0]) <= self.BESIDE * stud and box[1] <= y <= box[3]:
+                there.append((deep, u))
+        self.selected = min(there, key=lambda t: t[0])[1] if there else None
+
+    def card(self):
+        """It is as large as things are where the unit stands, and right above it."""
+        card = super().card()
+        if not card:
+            return None
+        (x, y, _), stud = self.to_screen(self.selected["x"], 0, self.selected["z"]), self._box(self.selected["x"], self.selected["z"], 5, 2)[1]
+        wide, high = 2.85 * stud, 0.8 * stud
+        left = x + 0.7 * stud - wide / 2
+        return replace(card, buttons=(left - 1.05 * wide, left, left + 1.05 * wide, y - 5.4 * stud - high / 2, wide, high))
+
+
+@pytest.mark.parametrize("down, back", [(18, 19), (24, 16), (30, 13)], ids=["flat", "medium", "steep"])
+def test_the_first_click_on_a_unit_in_the_middle_opens_that_one(down, back):
+    """It opened the unit in front of it, so that one got the levels, or was taken for the one in the middle at its highest level."""
+    world = Reaching([FRONT], down=down, back=back)
+    world.units = [{"x": x, "z": z, "slot": "1", "level": 1} for z in (12, 36) for x in (-8, 0, 8)]
+    opened = []
+    for u in world.units:
+        (x, y, _), (box, stud, _) = world.to_screen(u["x"], 0, u["z"]), world._body(u["x"], u["z"], "1")
+        body = np.argwhere(np.ones((box[3] - box[1], box[2] - box[0]))) + (box[1], box[0])
+        unit = B.Unit(x / world.w, y / world.h, "1", aims=B._aims(body, x, y, world.w, world.h, stud))
+        right, up = unit.aimed(0, 0, stud / world.w)
+        world.cursor = x + right * world.w, y + up * world.h
+        world.on_click()
+        opened.append(world.selected is u)
+    assert all(opened), opened
+
+
+def test_levels_count_for_the_unit_that_got_them(monkeypatch):
+    """A click on one opened another one in front of it, and that one got the levels. The one behind was believed to be at its highest
+    level, and stayed at level 1 for the whole night."""
+    world = play(monkeypatch, Reaching([FRONT], money=2500, income=200), 1)
+    world.bot.fits = True                               # it has opened one with nobody in front before
+    go_on(world, 90)
+    m = world.bot.match
+    seen = [(u.level, real["level"]) for u, real in zip(m.units, world.units)]            # both in the order they were placed
+    assert len(seen) > 5 and all(thinks == real for thinks, real in seen), (seen, world.said)
