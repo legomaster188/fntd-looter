@@ -53,7 +53,7 @@ Tap to Move you walk to every place that it taps.
 Units that only make others stronger, such as Endo, go between your other units once the first of those are down.
 
 Better don't drag on the game while it plays: that turns the camera. It turns it back to its units then, and that can take up to half a minute. If it can't find them
-any more, it says so, leaves the units it has placed alone, and goes on with new ones.
+any more, the log says so. It leaves the units it has placed alone then, and goes on with new ones.
 
 ## Updates and reports
 

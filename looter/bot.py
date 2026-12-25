@@ -152,6 +152,8 @@ ASIDE_S, ASIDE, ASIDES = 3.0, 15.0, 6   # but after this long the camera turns b
 ASIDE_AGAIN_S = 1.0                     # and that long after a turn that didn't help
 MAX_LEVEL = 4                           # every unit in the game has three upgrades
 PUSHES = 3                              # clicks in vain on the green button of a card after E bought nothing, in one match
+NO_UNIT, RED, FULL_UP = 3, "most of it was red", "the game says there can't be more"           # so often no unit gets into the game by touch, for
+#                                         other reasons than these two, until the log and the bar say so
 NO_UPGRADES = 6                         # tries in vain, with enough money and before the first upgrade, until the log says what they saw
 MOST_PNG = 20_000                       # bytes of the picture of a button in a report
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
@@ -478,6 +480,14 @@ class Match:
     blind: float = None        # since when its money can't be read
     aside: float = 0.0         # how far it has turned because of that,
     aside_at: float = 0.0      # and when it may do so again
+    dear: int = 0              # what the cheapest unit costs, as long as none is down in the first wave
+
+    def no_unit(self):
+        """Whether it has tried a few times on a phone, and no unit is down."""
+        return not (self.units or self.joined) and sum(n for (_, why), n in self.unplaced.items() if why not in (RED, FULL_UP)) >= NO_UNIT
+
+    def why_none(self):
+        return "; ".join(f"slot {slot} wasn't placed {n} times: {why}" for (slot, why), n in self.unplaced.most_common(2))
 
     @property
     def endless(self):
@@ -617,7 +627,8 @@ class Bot:
         lines = [f"side {s}: {'enemies' if it.walked else 'nobody'}, {len(it.trail)} pieces of their path, {many[s]} units"
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
         lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
-                  + (f", missed {u.misses}" if u.misses else "") + (f", clicks: {'; '.join(u.tried)}" if u.tried else "") for u in m.units]
+                  + (f", missed {u.misses}" if u.misses else "") + (f", clicks: {'; '.join(u.tried)}" if u.tried else "")
+                  + (", given up since you moved the camera" if u.again_at == math.inf else "") for u in m.units]
         if m.map and m.map is not endless:
             lines.append(f"knows the map: {m.map.name}" + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it"))
         if m.upright or m.seen_at:
@@ -1220,6 +1231,8 @@ class Bot:
             if last.rounds and not self.match.known and last.night == self.match.night:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
         self.said.discard("lobby")
+        if layout.now.touch:                           # there the app stays open for weeks, and each night that goes badly has to say why
+            self.said &= {"speed", "endless", "english", "name", "button"}
         self.left = False
         self.misread = False                           # that may have been money that went away for another reason
         self.ok_left = self.ok_left or time.monotonic() - self.ok_at > LATER_S       # never again and again
@@ -1899,7 +1912,7 @@ class Bot:
         units = f"{len(m.units)} unit" + "s" * (len(m.units) != 1)
         health = m.health is not None and f"{m.health:.0%} health"
         lost = [f"{much:.0f} s lost {why}" for why, much in m.waited.items() if much >= LOST_S]
-        return ", ".join(part for part in (wave, units, health, m.money is not None and f"${m.money:,} left", *lost) if part)
+        return ", ".join(part for part in (wave, units, health, m.money is not None and f"${m.money:,} left", *lost, not m.units and m.why_none()) if part)
 
     def _pick(self, now):
         """The next click towards the night it wants, or None while there is nothing to click."""
@@ -1927,8 +1940,10 @@ class Bot:
                 self.log(self.name, self.picker.failed.rstrip(".") + ", so it plays the one you picked last")
             else:
                 self.vote_at = now + LATER_S
-                self.say_once("pick", self.picker.failed + (" Choose another night in the app" if layout.now.touch else
-                                                            " Pick a night yourself: it remembers that one, difficulty too"))
+                other = self.picker.step and self.picker.step[0] in ("game", "level", "night", "missing")          # else another one doesn't help
+                self.say_once("pick", self.picker.failed + (
+                    " Pick a night yourself: it remembers that one, difficulty too" if not layout.now.touch else
+                    " Choose another night in the app" if other else " Pick it in the game yourself, then it goes on. It tries again in 5 minutes, too"))
         return self._click_on_page if at else None
 
     def no_nights(self):
@@ -2423,7 +2438,8 @@ class Bot:
         m, slots = self.match, [s for s in self._slots() if s.key in self.match.cards and not s.booster]
         if m.units or m.wave is None or m.wave > 1 or not slots or not all(s.price for s in slots):
             return
-        least, start = min(s.price for s in slots), m.cash[0][1]
+        m.dear, start = min(s.price for s in slots), m.cash[0][1]
+        least = m.dear
         if least > max(start, m.money):
             self.say_once(f"dear {least} {start}", f"the cheapest unit in your slots costs ${least:,}, and it starts with ${start:,}. So it has to "
                                                    "wait for more money first. A cheaper unit in one of the slots would help")
@@ -2700,6 +2716,7 @@ class Bot:
             hands.key(slot.key)
         except Unseen as why:                            # maybe for hours, so it goes on with the others
             self.say_once(str(why), str(why))
+            self._not_placed(slot, str(why).partition(", so ")[0])
             slot.floor, slot.tried_at, self.next_at = max(slot.floor, money), now, now + 0.4
             slot.refused = min(slot.refused, HANGS)
             _refused(slot, now)
@@ -2782,9 +2799,9 @@ class Bot:
             self._click(hands, (layout.now.chat[0] + w - layout.now.players) // 2, h // 10)
         hands.key("Q")                                   # let go of the preview
         if layout.now.touch:                             # nobody has seen most kinds of phones play, so a report has to tell this
-            why = ("the game says there can't be more" if full else "no money went after Confirm" if sure else "it didn't see Confirm" if sure is False
-                   else "most of it was red" if len(red) > blind else "there was none in hand after the tap on its slot")         # who walks by looks red, too
-            m.unplaced[slot.key, why] += 1
+            why = (FULL_UP if full else "no money went after Confirm" if sure else "it didn't see Confirm" if sure is False
+                   else RED if len(red) > blind else "there was none in hand after the tap on its slot")         # who walks by looks red, too
+            self._not_placed(slot, why)
             m.tried = after
         if green or slot.price and money >= slot.price:
             side.bad.update(red)
@@ -2815,6 +2832,14 @@ class Bot:
             self.log(self.name, f"slot {slot.key} is at its limit for this match")
             if full:                                     # else it may have been something else
                 self._know_limit(slot)
+
+    def _not_placed(self, slot, why):
+        """By touch that can go on for a whole night, on a kind of phone that nobody has seen play."""
+        m = self.match
+        before = m.no_unit()
+        m.unplaced[slot.key, why] += 1
+        if m.no_unit() and not before:
+            self.log(self.name, f"no unit could be placed in this match so far. {m.why_none()}")
 
     def _same_game(self, slot):
         """What the limit of a slot can depend on: the night, the loadout, and how many of your accounts play it together."""

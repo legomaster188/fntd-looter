@@ -23,18 +23,22 @@ SWITCHES = "upgrade", "speed", "reports"
 SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In the lobby": "Walk into an elevator",
         "Pick a night": "Can't pick that night"}
 ENDLESS, WAITS, COVERED = "No Endless on phones yet", "Waits for you", "Waits: something is in front"
+NO_UNIT, DEAR = "Can't place units: see the app", "Waits for money"         # it would say "Wave 5 of 15" for a whole night
 ASKS = "A question: see the app"        # nobody has said yes or no to reports, and a night is over
 MISTAKE, BAD_S = "A mistake: see the app", 30           # every turn has ended in one for so long. What it says otherwise is from before that
 # What to do, by how the text on the bar begins. That has no room for it, so the page says it
 TO_DO = {"Can't see the money": "Is something on top of the money in the game? Move it away.",
          "Can't see the game": "Leave the game open. If that goes on, restart the phone.",
          "Can't pick": "Choose another night in step 2, or pick it in the game yourself, then it goes on.",
+         "Can't place": "Is something on top of the units' cards in the game? Move it away. If not, press Send a report.",
+         "Waits for money": "A cheaper unit in one of the slots would help.",
          "Can't reconnect": "Check your internet, then join the game again.",
          "Disconnected": "The game says why. Most often you can just join again.",
          "Roblox": "Answer it in the game, then it goes on.",
          "Stuck": "Have a look at the game: is something in the way? If not, press Send a report.",
          "Lost the last": "Choose an easier night in step 2, or bring stronger units."}
 
+LIST = ((0, 0.65, 0.42, 1),)            # so much further down than those of the game there are names in Roblox's own menu
 NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobody's vote is on
 DAY_S = 24 * 3600
 SURE_S = 0.5                            # so long after a picture it is known whether something else was about to come up on it
@@ -59,7 +63,7 @@ class Player(Runner):
         self.times = []                 # how long the first looks at a match took
         self.on = None                  # the screen that the log says it is on
         self.seen, self.last_at = deque(maxlen=3), 0.0          # its last pictures for a report that is sent from the app's page: (when, it, which screen)
-        self.odd, self.few = deque(maxlen=4), None              # the last pages it didn't know: (the picture, and that very small). few: that of its last look
+        self.odd, self.few = deque(maxlen=4), None              # the last pages it didn't know: (the picture, that very small, when). few: that of its last look
         self.game = False               # whether it has seen a page of the game since that came to the front
         self.saw = False                # whether it has seen a match, or the end of one, since START
         self.bad, self.bad_at = 0, None         # how many mistakes there were, and since when no turn went by without one
@@ -78,7 +82,7 @@ class Player(Runner):
         few = cv2.resize(b.frame, (32, 18), interpolation=cv2.INTER_AREA).astype(np.int16) if b.frame is not None and b.screen in ODD else None
         still = few is not None and self.few is not None and np.abs(few - self.few).mean() < OTHER / 2       # not one that is just coming or going
         if still and self.shows(b) != OWN and few.std() > OTHER and (not self.odd or np.abs(few - self.odd[-1][1]).mean() > OTHER):
-            self.odd.append((b.frame, few))
+            self.odd.append((b.frame, few, time.monotonic()))
         self.few = few
         on = "one of Roblox's own pages, so it waits until you open the game" if android.upright else b.screen
         if on != self.on and b.dark is None and time.monotonic() - b.since > 1:     # not one that is only there for a moment
@@ -195,9 +199,10 @@ class Mail(Reports):
         if before is not None and android.changed_at + android.SLIDES_S < since:     # when those were taken isn't known, so they only count if
             parts["before"] = (before, [_for_others(one, layout.now.names, others, one.shape[1] / played.shape[1]) for one in sides],
                                None if others else row)      # nothing has come up in all of that match. And where the row was isn't known either
-        odd = [_for_others(one, layout.now.names + layout.now.votes, android.others_on(one)) for one, _ in list(runner.odd)]
+        pages = list(runner.odd)
+        odd = [_for_others(one, layout.now.names + layout.now.votes + LIST, android.others_on(one)) for one, *_ in pages]
         if odd := [one for one in odd if one is not None]:                       # below it, as large: only that shows why it didn't know them
-            parts["about"] += f", {len(odd)} pages it didn't know"
+            parts["about"] += f", {len(odd)} pages it didn't know, the last one {(time.monotonic() - pages[-1][2]) / 60:.0f} minutes ago"
             odd = odd if before is None else [before, *odd]
             sheet, more = np.vstack([cv2.resize(one, odd[0].shape[1::-1]) for one in odd]), parts["before"]
             parts["before"] = (sheet, *more[1:]) if isinstance(more, tuple) else sheet
@@ -314,8 +319,16 @@ def doing():
         return ENDLESS
     state = bot.state()
     if bot.screen not in ("hidden", "lobby") and not state.startswith(NEEDS_YOU):
-        state = trouble(bot) or state
+        state = trouble(bot) or _without_units() or state
     return SAYS.get(state, state)
+
+
+def _without_units():
+    """Why no unit is down yet, or None."""
+    m = bot.match if bot.screen == "match" else None
+    if m is None or m.units:
+        return None
+    return NO_UNIT if m.no_unit() and (m.wave or 0) > 1 else DEAR if m.dear > (m.money or 0) else None
 
 
 def tell():

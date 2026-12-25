@@ -293,13 +293,22 @@ def test_a_night_that_can_not_be_picked(app, monkeypatch):
     assert [(round(x, -1), round(y, -1)) for _, x, y in bridge.done] == [(1080, 310)], bridge.done
 
 
+def test_another_night_is_no_advice_when_vote_does_nothing(app, monkeypatch):
+    bridge = started(app, monkeypatch, "choose_vote")
+    app.phone.change("level", '"Nightmare"')             # all that it wants is picked there
+    assert goes_on(app, bridge, 60) == "Can't pick that night" and bridge.done
+    said = [line for line in notes(bridge) if "VOTE" in line]
+    assert len(said) == 1 and "another night" not in said[0] and "in the game yourself" in said[0], notes(bridge)
+
+
 def test_every_text_fits_in_the_bar(app):
     """That is about 13 letters wide and has room for three lines."""
     states = re.findall(r'"([A-Z][^"]+)"', "".join(inspect.getsource(it).split('"""')[2] for it in (app.bot.Bot.state, app.phone.trouble)))
     assert {"Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading", "Can't reconnect"} <= set(states), states
     assert set(app.phone.SAYS) <= set(states)
     says = [app.phone.SAYS.get(it, it) for it in states if not it.startswith("Endless")]                     # there it says something else
-    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED, app.phone.ASKS, app.phone.MISTAKE]:
+    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED, app.phone.ASKS, app.phone.MISTAKE,
+                 app.phone.NO_UNIT, app.phone.DEAR]:
         lines, line = 1, 0
         for word in text.split():
             lines, line = (lines, line + 1 + len(word)) if line and line + 1 + len(word) <= 13 else (lines + bool(line), len(word))
@@ -493,6 +502,14 @@ def test_java_calls_what_phone_has(app):
     assert {name.strip('"') for name, *_ in asked} == {"again", "begin", "change", "play", "report", "settings", "state", "wrong"}
     for name, *arguments in asked:
         inspect.signature(getattr(app.phone, name.strip('"'))).bind(*arguments)
+
+
+def test_all_say_the_same_about_reports():
+    """One of the three stands where Android asks whether it may see the screen and tap on it."""
+    here = Path(__file__).resolve().parent.parent / "android"
+    for text in ((here / "README.md").read_text(encoding="utf-8"), (here / "app/src/main/res/values/strings.xml").read_text(encoding="utf-8"),
+                 re.sub(r'"\s*\+\s*"', "", java("MainActivity"))):
+        assert "the log, your settings, the kind of phone and pictures of the game" in " ".join(text.split())
 
 
 def test_both_send_the_same_way():

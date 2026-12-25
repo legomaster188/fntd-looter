@@ -44,7 +44,9 @@ public class LooterService extends AccessibilityService {
     private static final long STILL_MS = 3000;                  // when its clock comes so much too late, the phone has held it up
     private static final double SMALL = 0.06;                   // what is narrower than that, as a part of the game's height, is a handle and not a message,
     private static final double LARGE = 0.5;                    // and in a window that is larger than so much of the game, nobody knows where something can be seen
-    private static final String THE_PHONES = "android|com\\.(android|google\\.android|samsung|sec|miui|xiaomi|oplus|coloros|oneplus|vivo|huawei|hihonor|motorola)\\..*";
+    private static final String THE_PHONES = "android|com\\.android\\.(systemui|settings|phone|server\\.telecom|permissioncontroller|packageinstaller|cellbroadcast.*)"
+            + "|com\\.google\\.android\\.(gms|permissioncontroller|packageinstaller|cellbroadcast.*|inputmethod.*)"
+            + "|com\\.(samsung|sec|miui|xiaomi|oplus|coloros|oneplus|vivo|huawei|hihonor|motorola)\\..*(game|edge|cocktailbar|systemui|sidebar|launcher|securitycenter|incallui).*";
     private static final int MOST = 30;                         // lines about what lies on top of the game
     static long opens = 10_000;                                 // a slow phone can need so long until something that you have opened is in front
     static long back = 60_000;                                  // so long after your last touch it closes the keyboard, and what has come up by itself may stay so long
@@ -100,7 +102,7 @@ public class LooterService extends AccessibilityService {
             getSystemService(NotificationManager.class).createNotificationChannel(
                     new NotificationChannel("on", "While it is switched on", NotificationManager.IMPORTANCE_LOW));
             Notification n = new Notification.Builder(this, "on").setSmallIcon(R.drawable.small).setContentTitle("FNTD Looter 2")
-                    .setContentText("Ready. The bar with START is in the game.").setOngoing(true)
+                    .setContentText("It is switched on. Its bar is in the game.").setOngoing(true)
                     .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
             if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(1, n);
@@ -153,8 +155,12 @@ public class LooterService extends AccessibilityService {
     /** Each kind of phone has something of its own there, and the log shows what. Which other apps somebody has is nobody's business. */
     private static String what(AccessibilityWindowInfo w, Rect at) {
         AccessibilityNodeInfo root = w.getRoot();
-        String app = root == null ? "" : String.valueOf(root.getPackageName());
-        return (app.matches(THE_PHONES) ? app : app.isEmpty() ? "something" : "another app") + ", kind " + w.getType() + ", " + at.toShortString();
+        return called(root == null ? "" : String.valueOf(root.getPackageName())) + ", kind " + w.getType() + ", " + at.toShortString();
+    }
+
+    /** What the log calls an app: only the parts of the phone have a name there. */
+    static String called(String app) {
+        return app.startsWith("com.roblox.") ? "Roblox" : app.matches(THE_PHONES) ? app : app.isEmpty() ? "something" : "another app";
     }
 
     /** What has the screen instead of the game. */
@@ -294,6 +300,7 @@ public class LooterService extends AccessibilityService {
             else if (now - noted > hour) {
                 noted = now;
                 Notes.add(App.now());
+                told.clear();                                   // it stays switched on for weeks, and a report only has the last hours of the log
             }
             Updater.look();
             main.postDelayed(this, TICK_MS);

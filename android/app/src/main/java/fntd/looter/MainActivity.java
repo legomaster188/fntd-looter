@@ -208,7 +208,9 @@ public class MainActivity extends Activity {
         if (text == null) return;
         try {
             JSONObject s = new JSONObject(text);
-            how.setText((s.getBoolean("running") ? "Playing " : "It will play ") + s.getString("night") + ".\nNights won: " + s.getInt("wins") + ", lost: " + s.getInt("losses")
+            boolean runs = s.getBoolean("running");             // but not now: this page is in front, and not the game
+            how.setText((runs ? "It is started, for " : "It will play ") + s.getString("night") + "."
+                    + (runs ? " It only plays while the game is in front. STOP is on its bar there." : "") + "\nNights won: " + s.getInt("wins") + ", lost: " + s.getInt("losses")
                     + " since the app was opened." + (s.optString("todo").isEmpty() ? "" : "\n\n" + s.optString("todo")) + (now != null && now.isNull("reports") ? "\n\nPlease say yes or no to problem reports, see step 1." : ""));
         } catch (JSONException e) {
             Notes.add("state: " + e);

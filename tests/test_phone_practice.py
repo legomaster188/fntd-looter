@@ -633,6 +633,49 @@ def test_puts_a_unit_back_that_can_not_be_seen_any_more(app, monkeypatch):
     assert world.holding is None and not hands.holds
 
 
+def on_the_bar(app, world):
+    """What the bar says about this match."""
+    app.phone.bot, app.phone.runner, world.runner.bad_at, app.phone.cfg = world.bot, world.runner, None, world.runner.cfg
+    return app.phone.doing()
+
+
+class Deaf(PhoneMap):
+    """The slots don't react to taps."""
+
+    def _take(self, slot, x, y):
+        pass
+
+
+def test_it_says_that_no_unit_can_be_placed(app, monkeypatch):
+    """The bar said "Wave 5 of 15" for the whole night, and the log had no reason either."""
+    world = play(app, monkeypatch, Deaf([NIGHT_1], money=1500, income=60), 60, slots=["2", "3"])
+    said = [text for _, text in world.said if text.startswith("no unit could be placed")]
+    assert on_the_bar(app, world) == app.phone.NO_UNIT and len(said) == 1 and "there was none in hand after the tap on its slot" in said[0], world.said
+    assert "there was none in hand" in world.bot._went(world.bot.match)
+    good = play(app, monkeypatch, PhoneMap([NIGHT_1], money=1500, income=60), 60, slots=["2", "3"])
+    assert on_the_bar(app, good).startswith("Wave") and not [text for _, text in good.said if text.startswith("no unit could")]
+
+
+def test_it_says_that_it_waits_for_money(app, monkeypatch):
+    """Nothing happens then, and that looks as if it hung."""
+    world = play(app, monkeypatch, PhoneMap([NIGHT_1], money=300, income=1), 30, slots=["2", "3"])
+    assert on_the_bar(app, world) == app.phone.DEAR and not world.units, world.said
+    world.money = 700
+    play(app, monkeypatch, world, 15)
+    assert on_the_bar(app, world).startswith("Wave") and world.units, world.said
+
+
+def test_says_in_every_match_why_it_goes_badly(app, monkeypatch):
+    """A PC is switched off every day. Here the app stays open for weeks, and it said such things only once."""
+    world = PhoneMap([NIGHT_1], money=1500, income=60)
+    for _ in range(2):
+        play(app, monkeypatch, world, 40, until=lambda: world.bot.match and world.bot.match.units, slots=["2"])
+        world.bot._lost_sight()
+        assert world.bot.story()[0].count("given up since you moved the camera") == len(world.bot.match.units) > 0
+        world.bot._start(world.bot.frame)
+    assert sum("can't tell how" in text for _, text in world.said) == 2, world.said
+
+
 def test_you_play_a_little_yourself(app, monkeypatch):
     """You touch the screen while it holds a unit. It waits until you are done, and no unit stays in hand."""
     world = PhoneMap([NIGHT_1], money=1500, income=60)

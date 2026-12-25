@@ -43,6 +43,7 @@ public final class Check {
     static final CountDownLatch loaded = new CountDownLatch(1);
     static volatile CountDownLatch sending;                                     // with a bad connection: until it gives up a report
     static JSONObject settings;
+    static boolean runs;                                        // what Python says about that
     static Bridge bridge;
     static MainActivity page;
 
@@ -75,7 +76,7 @@ public final class Check {
         switch (what) {
             case "play" -> bridge.show((Boolean) with[0] ? "Wave 1 of 15" : "", (Boolean) with[0]);
             case "state" -> {
-                return "{\"running\": false, \"text\": \"\", \"todo\": \"Can't see the money. Move it away.\", \"wins\": 3, \"losses\": 1, \"night\": \"Game 1, Night 1 on Easy\"}";
+                return "{\"running\": " + runs + ", \"text\": \"\", \"todo\": \"Can't see the money. Move it away.\", \"wins\": 3, \"losses\": 1, \"night\": \"Game 1, Night 1 on Easy\"}";
             }
             case "change" -> settings.put((String) with[0], new JSONTokener((String) with[1]).nextValue());
             case "report" -> {
@@ -438,6 +439,18 @@ public final class Check {
         must(asked.stream().filter(a -> a.equals("wrong [the game went away by itself]")).count() == 1, "whoever makes this gets to know it once: " + asked);
         Phone.front(GAME);
         until("it goes on", bridge::front);
+    }
+
+    /** The log goes out with every report, and players post it. It only names what is a part of the phone. */
+    static void whichAppsYouOpen() {
+        for (String app : List.of("com.google.android.youtube", "com.google.android.gm", "com.google.android.apps.messaging", "com.google.android.dialer", "com.android.chrome",
+                "com.google.android.apps.authenticator2", "com.sec.android.app.sbrowser", "com.sec.android.app.shealth", "com.samsung.knox.securefolder", "com.whatsapp"))
+            must(LooterService.called(app).equals("another app"), "which app that is is nobody's business: " + app);
+        for (String app : List.of("android", "com.android.systemui", "com.google.android.permissioncontroller", "com.samsung.android.app.cocktailbarservice",
+                "com.samsung.android.game.gametools", "com.miui.securitycenter", "com.oplus.games", "com.coloros.gamespaceui", "com.huawei.gameassistant",
+                "com.motorola.gamemode", "com.sec.android.app.launcher", "com.google.android.inputmethod.latin"))
+            must(LooterService.called(app).equals(app), "nobody knows what lies on top of the game there: " + app);
+        must(LooterService.called("com.roblox.client").equals("Roblox") && LooterService.called("").equals("something"), "the game itself, and one that says nothing");
     }
 
     /** Behind another app Roblox loses a match soon. So the first time it doesn't wait as long as after that. */
@@ -1373,6 +1386,14 @@ public final class Check {
     }
 
     /** Android only offers "Allow restricted settings" after somebody has tapped the grey entry, so that has to come first. */
+    /** It is in front then, and not the game. */
+    static void thePageWhileItPlays() {
+        runs = true;
+        open();
+        page();
+        until("it says that nothing is played now", () -> see(page.root, "It only plays while the game is in front") != null && see(page.root, "STOP is on its bar") != null);
+    }
+
     static void greyUnderAccessibility() {
         open();
         page();

@@ -115,7 +115,26 @@ def test_a_page_it_did_not_know_is_in_a_report(app, begin, receiver, name):
     assert app.phone.report("sent by hand")
     report = got(receiver)
     sent, small = picture(report, "before"), lambda img: cv2.resize(img, (160, 74), interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
-    assert len(sent) % 720 == 0 and np.corrcoef(small(sent[-720:]), small(page))[0, 1] > 0.8 and report["about"].endswith(b", 1 pages it didn't know")
+    assert len(sent) % 720 == 0 and np.corrcoef(small(sent[-720:]), small(page))[0, 1] > 0.8 and report["about"].endswith(b", 1 pages it didn't know, the last one 0 minutes ago")
+
+
+def test_nobody_in_robloxs_list_of_players_can_be_read(app, begin, receiver):
+    """That is a page it doesn't know, too, and its rows go down to the bottom."""
+    bridge, page, rows = begin("calm"), (CALM * 0.25).astype(np.uint8), (0.30, 0.42, 0.54, 0.70, 0.82, 0.94)
+    h, w = page.shape[:2]
+    for y in rows:
+        cv2.rectangle(page, (round(0.1 * w), round((y - 0.055) * h)), (round(0.9 * w), round((y + 0.03) * h)), (45, 40, 38), -1)
+        cv2.putText(page, "Somebody_1", (round(0.17 * w), round(y * h)), 0, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
+    for img in CALM, page, CALM:
+        bridge.world.all = [img]
+        app.phone.bot.observe()
+        app.phone.bot.since -= 2
+        looks(app, 5)
+    assert app.phone.report("sent by hand")
+    sent = picture(got(receiver), "before")[-720:]
+    assert np.corrcoef(cv2.resize(sent, (160, 74)).ravel(), cv2.resize(page, (160, 74)).ravel())[0, 1] > 0.6           # that page is in it
+    for y in rows:
+        assert sharp(sent, 0.16, y - 0.05, 0.36, y + 0.01) < 0.2 * sharp(page, 0.16, y - 0.05, 0.36, y + 0.01), y
 
 
 @pytest.mark.parametrize("closed", [True, False], ids=["Roblox was closed", "still in the game"])
