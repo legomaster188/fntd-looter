@@ -39,6 +39,13 @@ public class App extends Application {
             if (android != null) android.uncaughtException(thread, mistake);
         });
         Notes.add("==== opened, " + about());
+        long was = kept().getLong("version", 0), is = version().getLongVersionCode();
+        kept().edit().putLong("version", is).apply();
+        boolean updated = was > 0 && was != is;
+        if (updated) {
+            Notes.add("it is another version than before, that was number " + was);
+            Updater.done();
+        }
         boolean played = kept().getBoolean("playing", false);
         kept().edit().putBoolean("playing", false).apply();
         ApplicationExitInfo end = lastEnd();
@@ -49,9 +56,9 @@ public class App extends Application {
         else {
             Brain.start(this);
             long ago = end == null ? 0 : System.currentTimeMillis() - end.getTimestamp();
-            goesOn = played && end != null && !yours(end.getReason()) && ago < Math.min(LATE_MS, SystemClock.elapsedRealtime());         // not after the phone was started anew
+            goesOn = played && !updated && end != null && !yours(end.getReason()) && ago < Math.min(LATE_MS, SystemClock.elapsedRealtime());         // not after the phone was started anew
         }
-        if (end != null && played) Brain.ask(null, "wrong", "the app was closed while it played: " + why);
+        if (end != null && played && !updated) Brain.ask(null, "wrong", "the app was closed while it played: " + why);
     }
 
     /** What the Java part remembers. The macro keeps its own settings. */
@@ -76,6 +83,10 @@ public class App extends Application {
     private static String why(ApplicationExitInfo end) {
         int why = end.getReason();
         return (why >= 0 && why < WHY.length ? WHY[why] : "reason " + why) + (end.getDescription() == null ? "" : " (" + end.getDescription() + ")");
+    }
+
+    static boolean samsung() {
+        return Build.MANUFACTURER.equalsIgnoreCase("samsung");
     }
 
     static PackageInfo version() {

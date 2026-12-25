@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,13 +24,16 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** The app's own page: how to set it up, what it plays, and how that goes. */
 public class MainActivity extends Activity {
     private static final int BACK = 0xFF1B1D20, RAISED = 0xFF3A3F45, TEXT = 0xFFECEDEE, DIM = 0xFFA9AFB5, BLUE = 0xFF1677E6, TINT = 0xFF1C3A5E, TINT_TEXT = 0xFF8AC2FF;
     private static final long AGAIN_MS = 1000;
+    private static final int STOPPED = 6;                       // after so many looks it isn't just starting any more
     private static final String SENDING = "Sending";
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -39,6 +43,7 @@ public class MainActivity extends Activity {
     private TextView allow, restricted, battery, yes, no, get;
     private JSONObject now;                                     // the settings, once Python has told them
     private boolean asked;
+    private int missing;                                       // so many looks in a row it was switched on in the phone's settings, but not running
 
     /** A button for one thing that a setting can be. */
     private static final class Choice {
@@ -73,13 +78,15 @@ public class MainActivity extends Activity {
         head(page, "1. Set it up");
         allowText = add(page, text("", 15, DIM, false), 8);
         allow = add(page, button("Open Accessibility", true, () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))), 8);
-        restrictedText = add(page, text("Does your phone say \"Restricted setting\" or \"App was denied access\"? Then open App info, tap the three dots at the top, "
-                + "choose Allow restricted settings, and try again.", 15, DIM, false), 12);
-        // without the uId Android 13 doesn't show "Allow restricted settings" on that page
-        restricted = add(page, button("Open App info", false, () -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, itself())
-                .putExtra("uId", getApplicationInfo().uid))), 8);
+        restrictedText = add(page, text("Is it grey there, or does your phone say \"Restricted setting\" or \"App was denied access\"? Android does that to "
+                + "apps that aren't from the Play Store. Allow it once:\n"
+                + "1. Tap FNTD Looter 2 there all the same, and close the message.\n"
+                + "2. Open App info, tap the three dots at the top, and choose Allow restricted settings. That is only there after step 1.\n"
+                + "3. Go back to Accessibility and switch it on.", 15, DIM, false), 12);
+        restricted = add(page, button("Open App info", false, this::appInfo), 8);
         batteryText = add(page, text("", 15, DIM, false), 16);
         battery = add(page, button("Let it run", true, this::askForBattery), 8);
+        itsOwnRules();
         add(page, text("Report problems by itself? When something goes wrong, and once after your first night with each version, the log, your settings, the kind of phone "
                 + "and pictures of the game go to the maker of this. The chat, the list of players and the names over units can't be read on them, and other apps on top of "
                 + "the game are black. A name above a player can be read.", 15, DIM, false), 16);
@@ -135,9 +142,16 @@ public class MainActivity extends Activity {
 
     private void show() {
         boolean on = LooterService.on != null, runs = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
-        allowText.setText(on ? "\u2713 It is switched on under Accessibility." : "Switch it on under Accessibility, so that it can see the game and tap for you. It only does "
-                + "that while Roblox is in front. \"FNTD Looter 2\" is often one page further there, in Installed apps or Downloaded apps.");
-        for (View v : new View[] {allow, restrictedText, restricted}) v.setVisibility(on ? View.GONE : View.VISIBLE);
+        missing = on || !switchedOn() ? 0 : missing + 1;
+        long off = App.kept().getLong("off", 0);
+        if (missing == STOPPED) Notes.add("it is switched on in the phone's settings, but it isn't running");
+        allowText.setText(on ? "\u2713 It is switched on under Accessibility."
+                : missing >= STOPPED ? "It is switched on under Accessibility, but your phone has closed it. Switch it off there and on again."
+                : (off == 0 ? "" : "It was switched off at " + DateFormat.getTimeInstance(DateFormat.SHORT).format(off) + ". If that wasn't you, your phone did "
+                + "it by itself. Then please press Send a report, below.\n\n") + "Switch it on under Accessibility, so that it can see the game and tap for you. It only does that while Roblox is in front. "
+                + "\"FNTD Looter 2\" is often one page further there, in Installed apps or Downloaded apps.");
+        allow.setVisibility(on ? View.GONE : View.VISIBLE);
+        for (View v : new View[] {restrictedText, restricted}) v.setVisibility(on || missing >= STOPPED ? View.GONE : View.VISIBLE);
         batteryText.setText(runs ? "\u2713 It may run without battery limits." : "Let it run without battery limits. Otherwise the phone can stop it in the middle of a night.");
         battery.setVisibility(runs ? View.GONE : View.VISIBLE);
         news.setText(Updater.says());
@@ -154,6 +168,28 @@ public class MainActivity extends Activity {
             }
             Brain.ask(this::state, "state");
         }
+    }
+
+    /** Some makers close apps by rules of their own, and then Android may not start them again. Its answer about the battery doesn't know of that. */
+    private void itsOwnRules() {
+        String maker = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
+        if (maker.equals("xiaomi")) {                           // Redmi and POCO say that, too
+            add(page, text("Allow Autostart as well. Otherwise your phone closes it for good when you clear the recent apps, or when the game "
+                    + "needs the memory.", 15, DIM, false), 16);
+            add(page, button("Open Autostart", true, () -> {
+                if (!open(new Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter"))) appInfo();     // it is there, too
+            }), 8);
+        } else if (maker.matches("oneplus|oppo|realme")) {
+            add(page, text("Your phone also closes apps by rules of its own. Open App info, then Battery usage, and allow background activity "
+                    + "and auto launch.", 15, DIM, false), 16);
+            add(page, button("Open App info", true, this::appInfo), 8);
+        }
+    }
+
+    /** What the phone's settings say. They still say so after the phone has closed the app, but Android only starts it again once it was off and on. */
+    private boolean switchedOn() {
+        String all = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return (":" + all).contains(":" + getPackageName() + "/");
     }
 
     private void state(String text) {
@@ -240,12 +276,19 @@ public class MainActivity extends Activity {
         open(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, itself()));
     }
 
-    void open(Intent i) {
+    /** Without the uId Android 13 doesn't show "Allow restricted settings" on that page. */
+    private void appInfo() {
+        open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, itself()).putExtra("uId", getApplicationInfo().uid));
+    }
+
+    boolean open(Intent i) {
         try {
             startActivity(i);
+            return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             Notes.add("can't open " + i.getAction() + ": " + e);
             say("Your phone doesn't have that page: " + e.getMessage());
+            return false;
         }
     }
 
@@ -254,6 +297,7 @@ public class MainActivity extends Activity {
     }
 
     private void openRoblox() {
+        if (LooterService.on == null) say("It isn't running, so there is no bar in the game. See the top of this page.");
         for (String name : App.ROBLOX) {
             Intent i = getPackageManager().getLaunchIntentForPackage(name);
             if (i != null) {

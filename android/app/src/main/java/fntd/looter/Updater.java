@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -32,6 +33,7 @@ import java.util.concurrent.Executors;
 public final class Updater extends BroadcastReceiver {
     static String from = "https://github.com/legomaster188/fntd-looter/releases/download/android/";                // release.py puts these two there:
     private static final String ABOUT = "version.json", APK = "FNTD-Looter-2.apk";
+    private static final String MAKER = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON";        // newer than what this is built with
     private static final long AGAIN_MS = 3_600_000, SOONER_MS = 300_000;                                           // sooner if there was no answer
     private static final ExecutorService work = Executors.newSingleThreadExecutor();
 
@@ -39,8 +41,10 @@ public final class Updater extends BroadcastReceiver {
     private static volatile String says = "";
     private static volatile boolean busy;
     private static volatile long next;                          // when it looks again
-    private static Activity page;                               // while that is in front, and what Android wants to ask you there
-    private static Intent question;
+    private static Activity page;                               // while that is in front
+    private static Intent question;                             // what Android wants to ask you there, until it has an answer,
+    private static int asks;                                    // for which session,
+    private static boolean seen;                                // and whether you have seen it
 
     /** Something went wrong. The text is for the player. */
     private static final class Sorry extends Exception {
@@ -51,11 +55,17 @@ public final class Updater extends BroadcastReceiver {
 
     /** What the page says about it. */
     static String says() {
-        return says;
+        return newer != null && Brain.playing ? says + " Press STOP in the game first." : says;
     }
 
+    /** Not in the middle of a night: Android closes this app to put the new one in its place. */
     static boolean canGet() {
-        return newer != null && !busy;
+        return newer != null && !busy && !Brain.playing;
+    }
+
+    /** The one that is here has just come. */
+    static void done() {
+        says = "This is version " + App.version().versionName + " now.";
     }
 
     /** The page has come to the front, or null: it isn't any more. */
@@ -71,11 +81,11 @@ public final class Updater extends BroadcastReceiver {
         if (busy || Brain.playing || now < next) return;
         next = now + AGAIN_MS;
         work.execute(() -> {
-            try (InputStream in = Sender.open(from + ABOUT).getInputStream()) {
-                JSONObject v = new JSONObject(new String(all(in), StandardCharsets.UTF_8));
+            try {
+                JSONObject v = told();
                 if (v.getLong("code") <= App.version().getLongVersionCode()) {
+                    if (newer != null) says = "";
                     newer = null;
-                    says = "";
                     return;
                 }
                 if (newer == null) Notes.add("there is a newer version: " + v.getString("name"));
@@ -92,12 +102,26 @@ public final class Updater extends BroadcastReceiver {
         });
     }
 
+    /** What version.json says now. */
+    private static JSONObject told() throws IOException, JSONException {
+        try (InputStream in = Sender.open(from + ABOUT).getInputStream()) {
+            return new JSONObject(new String(all(in), StandardCharsets.UTF_8));
+        }
+    }
+
     /** You have pressed Update. */
     static void get(MainActivity here) {
-        JSONObject v = newer;
-        if (v == null || busy) return;
-        if (!here.getPackageManager().canRequestPackageInstalls()) {
-            says = "Allow FNTD Looter 2 to install apps on the page that has opened. Then come back here and press Update once more.";
+        if (!canGet()) return;
+        PackageManager android = here.getPackageManager();
+        if (question != null && android.getPackageInstaller().getSessionInfo(asks) != null) {
+            seen = false;                                       // you have left Android's window without an answer
+            ask();
+            return;
+        }
+        if (!android.canRequestPackageInstalls()) {
+            says = "Allow FNTD Looter 2 to install apps on the page that has opened. Then come back here and press Update once more."
+                    + (App.samsung() ? " Is the switch grey there, or does it say \"Unknown app blocked\"? Then switch off Auto Blocker for the update, under Security and "
+                    + "privacy." : "");
             here.open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", here.getPackageName(), null)));
             return;
         }
@@ -106,7 +130,7 @@ public final class Updater extends BroadcastReceiver {
         Context c = here.getApplicationContext();
         work.execute(() -> {
             try {
-                download(c, v);
+                download(c);
                 says = "Your phone will ask whether to install it.";
             } catch (Sorry e) {
                 says = e.getMessage();
@@ -117,7 +141,13 @@ public final class Updater extends BroadcastReceiver {
         });
     }
 
-    private static void download(Context c, JSONObject v) throws Sorry {
+    private static void download(Context c) throws Sorry {
+        JSONObject v;
+        try {
+            v = newer = told();                                 // there may be an even newer one since it looked
+        } catch (IOException | JSONException e) {
+            throw new Sorry("The download stopped. Is the phone online? Press Update to try it again.", e);
+        }
         PackageInstaller android = c.getPackageManager().getPackageInstaller();
         long size = v.optLong("size");
         int id;
@@ -170,7 +200,6 @@ public final class Updater extends BroadcastReceiver {
         StringBuilder hex = new StringBuilder();
         for (byte b : digest.digest()) hex.append(String.format("%02x", b));
         if (got != size || !hex.toString().equals(sum)) {
-            next = 0;                                           // maybe a newer one is being published right now
             throw new Sorry("What was downloaded isn't the update that was announced, so it wasn't used. Try it again in a few minutes.", null);
         }
     }
@@ -188,25 +217,33 @@ public final class Updater extends BroadcastReceiver {
         int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             question = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            asks = i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, 0);
+            seen = false;
             ask();
             return;
         }
+        if (i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, 0) == asks) question = null;
         String more = String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         Notes.add("Android says to the update: " + status + " " + more);
-        if (status != PackageInstaller.STATUS_SUCCESS) says = why(status, more);
+        if (i.hasExtra(MAKER)) says = "Your phone only takes updates from makers that are registered with Google, and the maker of this app isn't. The version that you have goes on working.";
+        else if (status != PackageInstaller.STATUS_SUCCESS) says = why(status, more);
     }
 
     /** Android's own window belongs to this app's page. It must not come up over the game. */
     private static void ask() {
-        if (page == null || question == null) return;
+        if (page == null || question == null || seen || Brain.playing) return;
+        seen = true;
         page.startActivity(question);
-        question = null;
     }
 
     private static String why(int status, String more) {
+        if (more.contains("unknown source")) {                  // only a Samsung says that, also when you have said yes
+            return "Samsung's Auto Blocker has stopped the update. Switch it off in the phone's settings, under Security and privacy, press Update again, and switch it on "
+                    + "again afterwards.";
+        }
         if (status == PackageInstaller.STATUS_FAILURE_BLOCKED || more.contains("VERIFICATION")) {
-            return "Your phone has stopped the update. If that was Play Protect, choose More details and Install anyway. If it was Samsung's Auto Blocker, switch that off for "
-                    + "the update, under Security and privacy.";
+            return "Your phone has stopped the update. If that was Play Protect, choose More details and Install anyway. If it has no such button, it doesn't let this one in, and "
+                    + "the version that you have goes on working. If it was Samsung's Auto Blocker, switch that off for the update, under Security and privacy.";
         }
         switch (status) {
             case PackageInstaller.STATUS_FAILURE_ABORTED:

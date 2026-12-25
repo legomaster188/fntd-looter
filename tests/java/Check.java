@@ -26,6 +26,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 
@@ -614,6 +615,67 @@ public final class Check {
         until(asks, () -> asked.contains(asks) && it.selected != was);
     }
 
+    /** Android only offers "Allow restricted settings" after somebody has tapped the grey entry, so that has to come first. */
+    static void greyUnderAccessibility() {
+        open();
+        page();
+        must(see(page.root, "Restricted setting") != null, "it says what that is");
+        String says = see(page.root, "Restricted setting").text.toString();
+        must(says.contains("grey") && says.indexOf("Tap FNTD Looter 2 there all the same") >= 0
+                && says.indexOf("Tap FNTD Looter 2 there all the same") < says.indexOf("Allow restricted settings"), "first the grey entry, then the menu: " + says);
+    }
+
+    /** Some phones close it for good when you clear the recent apps. It is still switched on in the settings then, and only off and on brings it back. */
+    static void closedByThePhone() {
+        open();
+        page();
+        until("nothing is switched on yet", () -> see(page.root, "Switch it on under Accessibility") != null);
+        Phone.enabled = "com.other/.Reader:fntd.looter/fntd.looter.LooterService";
+        Phone.sleep(2500);
+        must(see(page.root, "Switch it on under Accessibility") != null, "a phone may need a moment to start it");
+        View no = see(page.root, "Restricted setting");
+        until("it says what to do", () -> see(page.root, "Switch it off there and on again") != null);
+        must(no.getVisibility() == View.GONE && button(page.root, "Open Accessibility") != null, "and not what doesn't help");
+        press("Open Roblox");
+        must(Phone.did.stream().anyMatch(d -> d.startsWith("says: It isn't running")), "nobody waits for a bar that can't come: " + Phone.did);
+        must(log().contains("switched on in the phone's settings, but it isn't running"), "in the log");
+        on();
+        until("it is back", () -> see(page.root, "\u2713 It is switched on") != null);
+        must(see(page.root, "Autostart") == null, "only some phones have that");
+    }
+
+    /** Some phones switch it off by themselves, seconds after another app has come to the front. */
+    static void switchedOffByThePhone() {
+        open();
+        page();
+        until("the first time it says nothing about that", () -> see(page.root, "Switch it on under Accessibility") != null && see(page.root, "It was switched off at") == null);
+        on();
+        until("it is on", () -> see(page.root, "\u2713 It is switched on") != null);
+        main(() -> Phone.service.onUnbind(null));
+        until("it says when that was", () -> see(page.root, "It was switched off at") != null && see(page.root, "Switch it on under Accessibility") != null);
+        on();
+        until("it is back", () -> see(page.root, "\u2713 It is switched on") != null && see(page.root, "It was switched off at") == null);
+    }
+
+    static void onAXiaomi() {
+        open();
+        page();
+        press("Open Autostart");
+        must(Phone.opened.get(0).action.equals("miui.intent.action.OP_AUTO_START"), "the phone's own page: " + Phone.opened);
+        Phone.prefs.put("missing page", "miui.intent.action.OP_AUTO_START");
+        press("Open Autostart");
+        must(Phone.opened.get(1).action.equals("APPLICATION_DETAILS_SETTINGS"), "App info has it, too: " + Phone.opened);
+    }
+
+    static void onAOnePlus() {
+        open();
+        on();
+        page();
+        until("nothing is left of the first step", () -> see(page.root, "\u2713 It is switched on") != null);
+        press("Open App info");
+        must(Phone.opened.get(0).action.equals("APPLICATION_DETAILS_SETTINGS") && see(page.root, "auto launch") != null && see(page.root, "Autostart") == null, "" + Phone.opened);
+    }
+
     static void missingPages() {
         open();
         page();
@@ -652,6 +714,10 @@ public final class Check {
         until("the bar says so, too", () -> see(window().root, "Update: see the app") != null);
         bar("START");
         until("not while it plays", () -> see(window().root, "Wave 1 of 15") != null);
+        until("the page neither", () -> see(page.root, "Press STOP in the game first.") != null && button(page.root, "Update") == null);
+        bar("STOP");
+        bridge.show("", false);
+        until("and then it is there again", () -> button(page.root, "Update") != null && see(page.root, "Press STOP in the game first.") == null);
         press("Update");
         until("Android asks", () -> Phone.opened.stream().anyMatch(i -> i.action.equals("install?")));
         must(Arrays.equals(PackageInstaller.given.apk.toByteArray(), APK), "it got the right one");
@@ -747,14 +813,140 @@ public final class Check {
         published(6, APK, APK);
         until("the page says so", () -> see(page.root, "Version 0.6") != null);
         press("Update");
-        until("it says what to do", () -> see(page.root, "Allow FNTD Looter 2 to install apps") != null);
+        until("it says what to do", () -> see(page.root, "Allow FNTD Looter 2 to install apps") != null && see(page.root, "Unknown app blocked") != null);
         must(Phone.opened.get(0).action.equals("MANAGE_UNKNOWN_APP_SOURCES") && button(page.root, "Update") != null, "and opens the page for it");
         Phone.mayInstall = true;
         press("Update");
         until("Android asks", () -> Phone.opened.size() == 2);
         PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: Install not allowed");
-        until("Play Protect", () -> see(page.root, "If that was Play Protect") != null);
+        until("Play Protect", () -> see(page.root, "If that was Play Protect") != null && see(page.root, "If it has no such button") != null);
+        PackageInstaller.given.more.put("android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON", 1);
+        PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_VERIFICATION_FAILURE: Developer verification failed");
+        until("Google's list of makers", () -> see(page.root, "registered with Google") != null && see(page.root, "Play Protect") == null);
+        PackageInstaller.given.more.clear();
         PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_CONFLICT, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match");
         until("another key", () -> see(page.root, "Delete this app, and install it again") != null);
+    }
+
+    // ---- updates that don't go straight
+    static final Map<String, byte[]> there = new ConcurrentHashMap<>();
+    static final AtomicInteger apks = new AtomicInteger();
+
+    static byte[] apk(int salt) {
+        byte[] a = new byte[APK.length];
+        for (int i = 0; i < a.length; i++) a[i] = (byte) (i * 7 + salt);
+        return a;
+    }
+
+    static void put(int code, String name, byte[] apk) throws Exception {
+        StringBuilder sum = new StringBuilder();
+        for (byte b : MessageDigest.getInstance("SHA-256").digest(apk)) sum.append(String.format("%02x", b));
+        there.put("version.json", new JSONObject().put("code", code).put("name", name).put("size", apk.length).put("sha256", sum.toString()).put("news", "News of " + name + ".").toString().getBytes(StandardCharsets.UTF_8));
+        there.put("FNTD-Looter-2.apk", apk);
+    }
+
+    private static void serve() throws Exception {
+        HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        s.createContext("/", e -> {
+            String path = e.getRequestURI().getPath().substring(1);
+            if (path.endsWith(".apk")) apks.incrementAndGet();
+            byte[] file = there.get(path);
+            if (file == null) e.sendResponseHeaders(404, -1);
+            else {
+                e.sendResponseHeaders(200, file.length);
+                e.getResponseBody().write(file);
+            }
+            e.close();
+        });
+        s.start();
+        Updater.from = "http://127.0.0.1:" + s.getAddress().getPort() + "/";
+    }
+
+    /** The line under the title. The log further down has much of it, too, but in small letters. */
+    static String news() {
+        View line = ((ViewGroup) see(page.root, "Plays nights of Five Nights TD Legacy by itself.").parent).kids.get(2);
+        return line.getVisibility() == View.VISIBLE ? ((TextView) line).text.toString() : "";
+    }
+
+    static int asked() {
+        return (int) Phone.opened.stream().filter(i -> i.action.equals("install?")).count();
+    }
+
+    static void begin(boolean service) throws Exception {
+        put(6, "0.6", apk(0));
+        serve();
+        open();
+        page();
+        if (service) on();
+        until("the page says so", () -> see(page.root, "Version 0.6") != null);
+        if (service) until("Python is there", () -> Brain.ready);
+    }
+
+    static void askedAgain() throws Exception {
+        begin(true);
+        press("Update");
+        until("Android asks", () -> asked() == 1);
+        main(page::leave);
+        Phone.sleep(700);
+        main(page::back);
+        Phone.sleep(700);
+        must(asked() == 1, "not by itself: you may be saying no at this moment");
+        press("Update");
+        until("Android asks again", () -> asked() == 2);
+        must(apks.get() == 1, "and it was not downloaded again: " + apks);
+        PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions");
+        until("you said no", () -> see(page.root, "The update wasn't installed.") != null);
+        press("Update");
+        until("a new one after a no", () -> asked() == 3 && apks.get() == 2);
+        PackageInstaller.sessions.clear();                                      // Android has thrown it away, after three days for example
+        press("Update");
+        until("a new one then, too", () -> asked() == 4 && apks.get() == 3);
+    }
+
+    static void publishedMeanwhile() throws Exception {
+        begin(true);
+        put(7, "0.7", apk(1));
+        press("Update");
+        until("Android asks", () -> asked() == 1);
+        must(apks.get() == 1 && Arrays.equals(PackageInstaller.given.apk.toByteArray(), apk(1)), "it is the newest, and only that was downloaded");
+    }
+
+    static void wrongFileStays() throws Exception {
+        begin(true);
+        there.put("FNTD-Looter-2.apk", apk(1));
+        press("Update");
+        until("it isn't used", () -> news().contains("isn't the update that was announced"));
+        Phone.sleep(3000);
+        must(news().contains("isn't the update that was announced") && button(page.root, "Update") != null, "it stays there");
+    }
+
+    static void autoBlocker() throws Exception {
+        begin(true);
+        for (String what : new String[] {"INSTALL_FAILED_ABORTED: Self update is blocked by unknown source package", "INSTALL_FAILED_ABORTED: User rejected installing unknown source package"}) {
+            int n = asked();
+            press("Update");
+            until("Android asks", () -> asked() == n + 1 && see(page.root, "Your phone will ask") != null);
+            PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, what);
+            until("it says who it was", () -> see(page.root, "Samsung's Auto Blocker has stopped the update.") != null);
+        }
+        PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions");
+        until("a no is a no", () -> see(page.root, "The update wasn't installed.") != null);
+    }
+
+    static void updated() throws Exception {
+        put(5, "0.5", apk(0));
+        serve();
+        Phone.prefs.put("version", 4L);
+        Phone.prefs.put("playing", true);
+        Phone.ends.add(new ApplicationExitInfo(16, 77, "installPackageLI"));
+        open();
+        on();
+        page();
+        until("Python is there", () -> Brain.ready);
+        Phone.sleep(2000);
+        must(see(page.root, "This is version 0.5 now.") != null && button(page.root, "Update") == null, "it says so");
+        must(asked.stream().noneMatch(a -> a.startsWith("wrong")), "that is no problem to report: " + asked);
+        must(Long.valueOf(5).equals(Phone.prefs.get("version")), "it knows this one now");
+        must(log().contains("it is another version than before"), "in the log");
     }
 }

@@ -64,6 +64,7 @@ public class LooterService extends AccessibilityService {
         tick = SystemClock.uptimeMillis();
         on = this;
         Notes.add("switched on");
+        App.kept().edit().putLong("off", 0).apply();
         stayInFront();
         main.post(look);
         main.postDelayed(clock, TICK_MS);
@@ -219,6 +220,7 @@ public class LooterService extends AccessibilityService {
     public boolean onUnbind(Intent intent) {
         end();
         Notes.add("switched off");
+        App.kept().edit().putLong("off", System.currentTimeMillis()).apply();
         return super.onUnbind(intent);
     }
 

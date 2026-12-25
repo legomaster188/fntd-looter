@@ -21,6 +21,7 @@ public final class Phone {
     public static volatile Throwable crash;
     public static AccessibilityService service;
     public static boolean battery, mayInstall = true, frontRefused;
+    public static volatile String enabled;                                      // what is switched on under Accessibility, as the settings have it
 
     /** Something on the screen. */
     public static final class Window {
@@ -206,7 +207,7 @@ public final class SystemClock {
 
 //// android/os/Build.java
 package android.os;
-public final class Build { public static final String MANUFACTURER = "samsung", MODEL = "SM-A556B";
+public final class Build { public static final String MANUFACTURER = System.getProperty("maker", "samsung"), MODEL = "SM-A556B";
     public static final class VERSION { public static final String RELEASE = "17"; public static final int SDK_INT = sim.Phone.sdk; } }
 
 //// android/os/Bundle.java
@@ -342,7 +343,8 @@ public final class Uri { final String s; Uri(String s) { this.s = s; } public st
 //// android/provider/Settings.java
 package android.provider;
 public final class Settings { public static final String ACTION_ACCESSIBILITY_SETTINGS = "ACCESSIBILITY_SETTINGS", ACTION_APPLICATION_DETAILS_SETTINGS = "APPLICATION_DETAILS_SETTINGS",
-    ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS = "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", ACTION_MANAGE_UNKNOWN_APP_SOURCES = "MANAGE_UNKNOWN_APP_SOURCES"; }
+    ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS = "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", ACTION_MANAGE_UNKNOWN_APP_SOURCES = "MANAGE_UNKNOWN_APP_SOURCES";
+    public static final class Secure { public static final String ENABLED_ACCESSIBILITY_SERVICES = "enabled_accessibility_services"; public static String getString(android.content.ContentResolver r, String k) { return sim.Phone.enabled; } } }
 
 //// android/view/Display.java
 package android.view;
@@ -609,11 +611,22 @@ package android.content;
 public class Intent {
     public static final String ACTION_SEND = "SEND", EXTRA_TEXT = "text", EXTRA_INTENT = "intent"; public String action = "", type = ""; public android.net.Uri data; public Context to; public Class<?> kind; public final java.util.Map<String, Object> extras = new java.util.HashMap<>();
     public Intent(String action) { this.action = action; } public Intent(String action, android.net.Uri data) { this.action = action; this.data = data; } public Intent(Context c, Class<?> kind) { to = c; this.kind = kind; }
-    public Intent putExtra(String k, String v) { extras.put(k, v); return this; } public Intent putExtra(String k, int v) { extras.put(k, v); return this; } public Intent setType(String t) { type = t; return this; }
-    public int getIntExtra(String k, int other) { return extras.get(k) instanceof Integer n ? n : other; } public String getStringExtra(String k) { return (String) extras.get(k); }
+    public Intent putExtra(String k, String v) { extras.put(k, v); return this; } public Intent putExtra(String k, int v) { extras.put(k, v); return this; } public Intent setType(String t) { type = t; return this; } public Intent setPackage(String app) { return this; }
+    public int getIntExtra(String k, int other) { return extras.get(k) instanceof Integer n ? n : other; } public String getStringExtra(String k) { return (String) extras.get(k); } public boolean hasExtra(String k) { return extras.containsKey(k); }
     @SuppressWarnings("unchecked") public <T> T getParcelableExtra(String k) { return (T) extras.get(k); } public String getAction() { return action; }
     public static Intent createChooser(Intent i, CharSequence title) { return i; }
 }
+
+//// android/content/ContentResolver.java
+package android.content;
+public final class ContentResolver { }
+
+//// android/content/ComponentName.java
+package android.content;
+public final class ComponentName { final String app, name; ComponentName(String app, String name) { this.app = app; this.name = name; }
+    public ComponentName(Context c, Class<?> kind) { this(c.getPackageName(), kind.getName()); }
+    public static ComponentName unflattenFromString(String s) { int at = s.indexOf('/'); if (at < 0 || at + 1 >= s.length()) return null; String app = s.substring(0, at), name = s.substring(at + 1); return new ComponentName(app, name.startsWith(".") ? app + name : name); }
+    @Override public boolean equals(Object o) { return o instanceof ComponentName c && c.app.equals(app) && c.name.equals(name); } @Override public int hashCode() { return app.hashCode() + name.hashCode(); } }
 
 //// android/content/SharedPreferences.java
 package android.content;
@@ -629,7 +642,7 @@ public final class SharedPreferences {
 package android.content;
 public abstract class Context {
     public static final int MODE_PRIVATE = 0;
-    public Context getApplicationContext() { return this; } public java.io.File getFilesDir() { return sim.Phone.files; } public String getPackageName() { return "fntd.looter"; }
+    public ContentResolver getContentResolver() { return new ContentResolver(); } public Context getApplicationContext() { return this; } public java.io.File getFilesDir() { return sim.Phone.files; } public String getPackageName() { return "fntd.looter"; }
     public android.content.res.Resources getResources() { return new android.content.res.Resources(); } public android.content.pm.PackageManager getPackageManager() { return new android.content.pm.PackageManager(); } public SharedPreferences getSharedPreferences(String n, int m) { return new SharedPreferences(); }
     public android.content.pm.ApplicationInfo getApplicationInfo() { return new android.content.pm.ApplicationInfo(); }
     public void startActivity(Intent i) { if (i.action.equals(sim.Phone.prefs.get("missing page"))) throw new ActivityNotFoundException("No Activity found to handle " + i.action); sim.Phone.opened.add(i); }
@@ -671,19 +684,20 @@ package android.content.pm;
 import java.io.*;
 import java.util.*;
 public class PackageInstaller {
-    public static final String EXTRA_STATUS = "status", EXTRA_STATUS_MESSAGE = "message";
+    public static final String EXTRA_STATUS = "status", EXTRA_STATUS_MESSAGE = "message", EXTRA_SESSION_ID = "session";
     public static final int STATUS_PENDING_USER_ACTION = -1, STATUS_SUCCESS = 0, STATUS_FAILURE = 1, STATUS_FAILURE_BLOCKED = 2, STATUS_FAILURE_ABORTED = 3, STATUS_FAILURE_INVALID = 4, STATUS_FAILURE_CONFLICT = 5, STATUS_FAILURE_STORAGE = 6;
     public static long free = 1_000_000_000; public static final Map<Integer, Session> sessions = new java.util.concurrent.ConcurrentHashMap<>(); static int count; public static volatile Session given;
     public static class SessionParams { public static final int MODE_FULL_INSTALL = 1; long size; public SessionParams(int mode) { } public void setAppPackageName(String n) { } public void setSize(long n) { size = n; } }
     public static class SessionInfo { final int id; SessionInfo(int id) { this.id = id; } public int getSessionId() { return id; } }
     public int createSession(SessionParams p) throws IOException { if (p.size > free) throw new IOException("Failed to allocate " + p.size + " because only " + free + " allocatable"); sessions.put(++count, new Session()); return count; }
-    public Session openSession(int id) { return sessions.get(id); } public void abandonSession(int id) { sessions.remove(id); } public List<SessionInfo> getMySessions() { List<SessionInfo> all = new ArrayList<>(); for (int id : sessions.keySet()) all.add(new SessionInfo(id)); return all; }
+    public SessionInfo getSessionInfo(int id) { return sessions.containsKey(id) ? new SessionInfo(id) : null; } public Session openSession(int id) { return sessions.get(id); } public void abandonSession(int id) { sessions.remove(id); } public List<SessionInfo> getMySessions() { List<SessionInfo> all = new ArrayList<>(); for (int id : sessions.keySet()) all.add(new SessionInfo(id)); return all; }
     public static class Session implements Closeable {
+        public final Map<String, Object> more = new HashMap<>();                 // what else it has to say
         public final ByteArrayOutputStream apk = new ByteArrayOutputStream(); public android.content.IntentSender answer;
         public OutputStream openWrite(String name, long from, long size) { return apk; } public void fsync(OutputStream o) { } public void close() { }
         /** Android asks the player first, in a window of its own. */
         public void commit(android.content.IntentSender a) { answer = a; given = this; say(STATUS_PENDING_USER_ACTION, null); }
-        public void say(int status, String text) { android.content.Intent i = new android.content.Intent("answer"); i.extras.put(EXTRA_STATUS, status); i.extras.put(EXTRA_STATUS_MESSAGE, text); if (status == -1) i.extras.put(android.content.Intent.EXTRA_INTENT, new android.content.Intent("install?")); answer.send(i); }
+        public void say(int status, String text) { android.content.Intent i = new android.content.Intent("answer"); i.extras.putAll(more); i.extras.put(EXTRA_STATUS, status); i.extras.put(EXTRA_STATUS_MESSAGE, text); sessions.forEach((id, s) -> { if (s == this) i.extras.put(EXTRA_SESSION_ID, id); }); if (status == -1) i.extras.put(android.content.Intent.EXTRA_INTENT, new android.content.Intent("install?")); answer.send(i); }
     }
 }
 

@@ -13,7 +13,8 @@ import phone
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent / "android" / "app" / "src" / "main" / "java" / "fntd" / "looter"
 CHECKS = re.findall(r"^    static void ([a-z]\w+)\(\)", (HERE / "java" / "Check.java").read_text(encoding="utf-8").split("// ---- the bar\n")[1], re.M)
-SLOW = dict.fromkeys(("theBar", "goesOnByItself"), "-Dslow=true")          # there Python takes its time
+WITH = {**dict.fromkeys(("theBar", "goesOnByItself"), "-Dslow=true"),               # there Python takes its time
+        "onAXiaomi": "-Dmaker=Xiaomi", "onAOnePlus": "-Dmaker=OnePlus"}
 
 
 def tool(name):
@@ -54,7 +55,7 @@ def results(request, tmp_path_factory):
         folder.mkdir()
         (folder / "settings.json").write_text(settings, encoding="utf-8")
         try:
-            done = subprocess.run([tool("java"), "-Xmx400m", "-Dstdout.encoding=UTF-8", *filter(None, [SLOW.get(name)]), "-cp",
+            done = subprocess.run([tool("java"), "-Xmx400m", "-Dstdout.encoding=UTF-8", *filter(None, [WITH.get(name)]), "-cp",
                                    os.pathsep.join([str(home / "to"), str(library)]), "fntd.looter.Check", name, str(folder)], capture_output=True, text=True, encoding="utf-8", timeout=90)
         except subprocess.TimeoutExpired as ex:
             return f"it didn't end: {ex.output}"
