@@ -99,19 +99,15 @@ class TouchHands(Hands):
             self._tap(*there.center, "Confirm")
         return bool(there)
 
-    def uncover(self, *back):
+    def uncover(self, x, y):
         """Roblox's thumbstick rests at the lower left until something touches the floor there, in every match anew. On some phones that is right
-        on Confirm. back: where the unit in hand has to be again after that touch. Whether Confirm was there then, and got its tap."""
+        on Confirm. x, y: where the unit in hand has to be again after that touch. Whether Confirm was there then, and got its tap."""
         self._tap(round(STICK[0] * android.GAME.size[0]), round(STICK[1] * android.GAME.size[1]), "the floor")
-        if not back:
-            return False
-        self._tap(*back)
+        self._tap(x, y)
         for _ in range(3):
             time.sleep(SETTLES_S)
             there = self._sees(confirm_button)
             if there:
-                self.cfg["stick"] = True             # so from now on that is the first thing it does in a match
-                config.save(self.cfg)
                 self._tap(*there.center, "Confirm")
                 return True
         return False

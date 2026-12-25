@@ -126,7 +126,6 @@ SPOTS = 10                              # so many spots it tries with a unit, be
 SPOTS_S, PATIENT = 1.0, 5               # and goes on so much later, as long as there are good ones it hasn't tried. When that was in
 #                                         vain more often than this, it waits twice as long each time
 LATE_PREVIEW_S = 0.18                   # a slow computer shows the unit in hand so much later
-DARKER_S = 0.6                          # so long the lower left of a phone is darker after the first touch there
 SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alone this long, then twice as long each time
 SLOT_COOL_MAX_S = 300.0
 COVERED_S = 20.0                        # on a phone something can lie on the card of a unit, and be gone at any moment. So often it looks again
@@ -318,6 +317,7 @@ class Slot:
     booster: bool = None       # whether it hits nobody, and only makes those around it stronger. None while that isn't known
     says: bool = None          # the same, as an open card of one of its units says it,
     kept: bool = False         # and whether its picture is known by now
+    shows: bool = False        # whether the unit itself was ever seen in your hand, and not only the green all around it
     asked: int = 0             # how often such a card was read for that
     floor: int = 0             # money it was too little at
     tried_at: float = -100.0
@@ -1282,8 +1282,6 @@ class Bot:
             if self.speed_left:
                 return self._speed_up
             self.say_once("speed", NO_SPEED)
-        if layout.now.touch and self.cfg.get("stick") and m.rests and not m.units:
-            return self._uncover
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
         if not self._see_map(now):
@@ -1854,7 +1852,8 @@ class Bot:
     def _reconnect(self, hands, now):
         self._click(hands, *self.hits["button"].center)
         if self.reconnects:
-            self.log(self.name, "Roblox says that this phone is low on memory, pressed Keep Playing" if self.hits["number"] == LOW_MEMORY else
+            low = layout.now.touch and self.hits["number"] == LOW_MEMORY         # only there it presses the other button then
+            self.log(self.name, "Roblox says that this phone is low on memory, pressed Keep Playing" if low else
                      f"lost the connection (error {self.hits['number']}), pressed Reconnect")
         self.reconnects, self.reconnect_at = max(0, self.reconnects - 1), now
 
@@ -2308,11 +2307,6 @@ class Bot:
         return card, img
 
     # ---- the match
-    def _uncover(self, hands, now):
-        """Confirm, on a phone where Roblox's thumbstick lies on it. For a moment that part of the screen is darker then."""
-        self.match.rests, self.next_at = False, now + DARKER_S
-        hands.uncover()
-
     def _speed_up(self, hands, now):
         """One click counts for everybody in the match, so it looks once more: another window may have been faster."""
         self.next_at = now + 0.5
@@ -2446,6 +2440,8 @@ class Bot:
         def opens(o):
             stud = float(m.eye.stud(o.fy)) * h
             return abs(o.fx * w - at[0]) < beside * stud and least < (o.fy * h - at[1]) / stud < most
+        if layout.now.touch and m.joined:                # it can be the one of a unit that it doesn't know: from before, or placed by you
+            return False
         if not card.aside and not (card.buttons and self._off(card, u) < 1):
             return False
         return not any(o.side == m.at and o.slot != u.slot and opens(o) and (self._slot(o.slot).booster or not boosters) for o in m.units)
@@ -2719,19 +2715,27 @@ class Bot:
             x, y = px(p)
             self._move(hands, x, y)
             colour, body, after = None, (), None
-            for wait in 0.18, LATE_PREVIEW_S:
-                time.sleep(wait)
+            for late in False, True:
+                time.sleep(LATE_PREVIEW_S if late else 0.18)
                 after = system.grab(self.win)
                 if before is not None and after is not None:
                     colour, body = in_hand(before, after, x, y, s)
-                if len(body) or not self.tints and colour:
+                astray = layout.now.touch and colour == "green" and not len(body)      # its range is green nearly all over a phone's screen, but the
+                if len(body) or not self.tints and colour and not astray:              # unit itself isn't there
                     break
+                if astray and not late:
+                    self._move(hands, x, y)              # so that tap got lost
+            if colour == "green" and len(body):
+                slot.shows = True
+            elif astray and slot.shows:
+                colour = None
             self.seen.hold(self, after, slot, p, colour)
             fresh = self.money.read(after) if after is not None else None
             if after is not None and (fresh is None or colour != "red") and self._is_over(after):
                 return hands.key("Q")
-            if colour is None and blind == BLIND_TRIES and not red:
-                break                                    # there is none in your hand
+            if colour is None and not red and (blind == BLIND_TRIES or layout.now.touch and after is not None and (
+                    unit_card(after) or blind and confirm_button(after) is None)):
+                break                                    # there is none in your hand: only then does a card open, and Confirm goes away
             tries.spots[p] += 1
             if colour == "red":
                 red.append(p)
@@ -2846,12 +2850,15 @@ class Bot:
             bought = went[-1] and 0 < price <= money     # the end of a wave can bring as much money in that moment as a cheap unit costs
             there.append(is_there(before, img, body) and (bought or not (layout.now.touch and self.money.read(img) is not None)))
             full.append(no_more(held, img))
-            return full[-1]
+            return full[-1] or went[-1] and len(there) > 3 and stands()
+
+        def stands():
+            return len(there) >= 3 and all(there[-3:])
         cost = self._paid(money, 0.8, look, price)
-        if went[-1] and not cost and not any(full + there):
+        if went[-1] and not cost and not any(full) and not stands():
             cost = self._paid(money, ANSWERS_S, look, price)
         full = any(full) and not cost
-        return cost, bool(cost) or not full and len(there) >= 3 and all(there[-3:]), full
+        return cost, bool(cost) or not full and stands(), full
 
     def _is_over(self, img):
         """Whether the match has ended meanwhile, or something is in front of it. There are other buttons to hit then. A match
@@ -3050,7 +3057,7 @@ class Bot:
 
     def _went_up(self, u, cost):
         """Notes the new level of a unit. What its card says now, and the money that is left."""
-        u.last_cost, u.level, u.needs, u.misses, u.vain, u.most = cost, u.level + 1, 0, 0, 0, 0
+        was, u.last_cost, u.level, u.needs, u.misses, u.vain, u.most = u.last_cost, cost, u.level + 1, 0, 0, 0, 0
         self.match.spent += cost
         self.match.ups += 1
         self.stats["upgrades"] += 1
@@ -3064,7 +3071,10 @@ class Bot:
             again = self._read_card(system.grab(self.win))           # only if it says so twice: nothing clicks that unit after that
             card = card if again is None else again
         if card is not None and card.price > cost * NEXT_PRICE:              # no upgrade costs that much, so it was read wrong
-            card = replace(card, price=0)
+            if layout.now.touch and card.price <= was * NEXT_PRICE:          # or a wave has ended meanwhile, and brought some of it back
+                u.last_cost = min(was, card.price)
+            else:
+                card = replace(card, price=0)
         if card is not None and (card.most or card.price) and not self._is_in_front(card, u):        # it knows better
             u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
         return card, money

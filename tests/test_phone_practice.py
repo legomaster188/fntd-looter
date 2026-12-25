@@ -426,6 +426,19 @@ def test_a_unit_that_no_tap_opens_is_left_alone_after_a_while(app, monkeypatch):
     assert len(world.bridge.done) == taps < 60, (taps, world.bridge.done[taps:], units)
 
 
+def test_learns_nothing_from_the_card_of_a_unit_from_before(app, monkeypatch, tmp_path):
+    """Android had closed the app in the middle of a match. A unit that makes others stronger, from before that, stands in front of one that it has placed
+    since. It took the card of that one for its own unit's, and kept that this slot only makes others stronger."""
+    monkeypatch.setattr(app.config, "FILE", tmp_path / "settings.json")
+    world = Told([NIGHT_1], money=3000, income=0)
+    play(app, monkeypatch, world, 5, lambda: world.bot.match, slots=["2", "3"])
+    bot, unit = world.bot, stands(world, app, "2", *at(-10, 26))
+    bot.match.units, bot.match.joined, bot.mine = [unit], True, world.MINE
+    stands(world, app, "3", *at(-11, 23))
+    bot._upgrade(world.runner.hands, unit, 3000, world.now)
+    assert not bot._slot("2").booster and not list(tmp_path.glob("boosters/*.png")) and levels(world) == [1, 1], (world.units, world.said)
+
+
 class Slow(PhoneMap):
     """What Confirm has bought stands there and costs money only so many seconds later, as over a bad connection."""
     answers, orders, due = 1.5, (), False
@@ -490,10 +503,123 @@ class WaveEnds(PhoneMap):
             self.money, self.due = self.money + self.PRICES[self.units[0]["slot"]], math.inf
 
 
-def test_knows_a_unit_that_was_placed_as_the_wave_ended(app, monkeypatch):
+class Dark(WaveEnds):
+    """And its units are hardly darker than the floor, as those of a real player were."""
+
+    def frame(self):
+        img, floor = super().frame(), self._background()
+        for colour in (150, 60, 170), (40, 120, 230):
+            there = (img == colour).all(axis=2)
+            img[there] = np.clip(floor[there].astype(int) - 24, 0, 255).astype(np.uint8)
+        return img
+
+
+@pytest.mark.parametrize("kind", [WaveEnds, Dark], ids=["", "a dark one on a dark floor"])
+def test_knows_a_unit_that_was_placed_as_the_wave_ended(app, monkeypatch, kind):
     """The money goes up then. It took that for a unit that couldn't be placed, so that one never got a level."""
-    world = play(app, monkeypatch, WaveEnds([NIGHT_1], money=620, income=0, caps=TWO), 20)
+    world = play(app, monkeypatch, kind([NIGHT_1], money=620, income=0, caps=TWO), 20)
     assert fine(world) and len(world.bot.match.units) == len(world.units) == 2, (world.units, world.bot.match.units, world.said)
+
+
+class EndsAndLate(Slow):
+    """The unit is there a moment after Confirm, and right then the wave ends."""
+    brought = False
+
+    def _step(self, dt):
+        before = len(self.units)
+        super()._step(dt)
+        if len(self.units) > before and not self.brought:
+            self.money, self.brought = self.money + 600, True
+
+
+@pytest.mark.parametrize("answers", [0.35, 0.6])
+def test_knows_a_unit_that_comes_late_as_the_wave_ends(app, monkeypatch, answers):
+    """The first picture showed Confirm gone and no unit yet, and the money never went down. That unit stayed unknown for the whole match, and
+    from then on it took the limit of its slot to be one less."""
+    world = EndsAndLate([NIGHT_1], money=620, income=0, caps={**TWO, "3": 0, "5": 0}, begins=11.0)
+    world.answers = answers
+    play(app, monkeypatch, world, 26, slots=["2"])
+    world.money = 5000
+    play(app, monkeypatch, world, 25)
+    assert fine(world) and len(world.bot.match.units) == len(world.units) == 2 and min(levels(world)) > 1, (world.units, world.bot.match.units, world.said)
+    assert set(world.bot.limits.values()) <= {2}, world.bot.limits
+
+
+class Brings(PhoneMap):
+    """The wave ends right after the first upgrade was paid, and brings back half of that."""
+    brought, vain = False, 0
+
+    def on_key(self, k):
+        was = self.selected and self.selected["level"]
+        super().on_key(k)
+        if k == "E" and self.selected:
+            self.vain += self.selected["level"] == was
+            if not self.brought and self.selected["level"] > was:
+                self.money, self.brought = self.money + 450, True
+
+
+def test_the_next_level_when_a_wave_ends_as_it_pays_for_one(app, monkeypatch):
+    """It saw less money go than the level had cost. So the next price on the card seemed too high, and it tapped Upgrade in vain again and again."""
+    world = Brings([NIGHT_1], money=640, income=40, caps={**TWO, "2": 1, "3": 0, "5": 0})
+    play(app, monkeypatch, world, 90, lambda: levels(world) == [3], slots=["2"])
+    assert levels(world) == [3] and world.brought and world.vain <= 2, (world.now, world.vain, world.said)
+
+
+class Drops(Crowd):
+    """The second and the fifth tap on a slot get lost, and then nothing is in its hand."""
+    count, empty = 0, ()
+
+    def _take(self, slot, x, y):
+        self.count += 1
+        self.empty = *self.empty, 0
+        if self.count not in (2, 5):
+            super()._take(slot, x, y)
+
+    def on_tap(self, x, y):
+        count, on_card = self.count, bool(self.selected) and self.hits(self._card(), x, y)
+        floor = not self.holding and not on_card and self.count in (2, 5) and not any(self.hits(name, x, y) for name in ("bar", self.speed, "corner", "roblox"))
+        super().on_tap(x, y)
+        if floor and self.count == count:
+            self.empty = *self.empty[:-1], self.empty[-1] + 1
+
+
+def test_a_lost_tap_on_a_slot_costs_little(app, monkeypatch):
+    """It went on tapping the floor with nothing in its hand, also when one of those taps had opened the card of a unit."""
+    world = play(app, monkeypatch, Drops([NIGHT_1], money=1900, income=60, caps=TWO), 40, slots=["2", "3"])
+    assert fine(world) and world.count > 5 and max(world.empty) <= 2, (world.empty, world.said)
+
+
+class Tinted(PhoneMap):
+    """The range of the unit in hand tints nearly the whole screen, as on a real phone."""
+
+    def frame(self):
+        img = super().frame()
+        if self.holding:
+            over = img.copy()
+            cv2.ellipse(over, tuple(map(int, self.cursor)), (900, 480), 0, 0, 360, (40, 225, 30) if self.free(self.to_floor(*self.cursor)) else (25, 20, 235), -1)
+            cv2.addWeighted(over, 0.08, img, 0.92, 0, dst=img)
+        return img
+
+
+class Loses(Tinted):
+    """And every fourth tap on the floor gets lost, so the unit in hand stays where it was."""
+    count = 0
+
+    def on_tap(self, x, y):
+        held, before = self.holding, self.cursor
+        super().on_tap(x, y)
+        if held and self.holding == held and self.cursor == (x, y) != before:
+            self.count += 1
+            if self.count % 4 == 2:
+                self.cursor = before
+
+
+def test_a_tap_on_the_floor_that_gets_lost(app, monkeypatch):
+    """That tint is green at the place that was tapped, too. So it pressed Confirm, and never found the unit again."""
+    world = play(app, monkeypatch, Loses([NIGHT_1], money=1500, income=60, caps={**TWO, "2": 3, "3": 3}), 90, slots=["2", "3", "5"], speed=False)
+    known = [(u.fx * world.w, u.fy * world.h) for u in world.bot.match.units]
+    off = [min(math.dist(world.to_screen(u["x"], 0, u["z"])[:2], at) for at in known) for u in world.units]
+    assert fine(world) and world.count > 5 and len(off) == 8 and max(off) < 10, (off, world.said)
 
 
 def test_puts_a_unit_back_that_can_not_be_seen_any_more(app, monkeypatch):

@@ -440,6 +440,21 @@ public final class Check {
         until("it goes on", bridge::front);
     }
 
+    /** Behind another app Roblox loses a match soon. So the first time it doesn't wait as long as after that. */
+    static void comesBackSoonTheFirstTime() {
+        LooterService.opens = 3000;
+        LooterService.back = 9000;
+        LooterService.first = 1000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+        Phone.front(OTHER);
+        Phone.sleep(5000);
+        must(Phone.opened.size() == 1, "so often in five seconds: " + Phone.opened.size());
+    }
+
     /** Both are on the phone, and it plays in the one from Vietnam. */
     static void theOtherRoblox() {
         LooterService.opens = 3000;

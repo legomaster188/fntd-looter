@@ -50,15 +50,13 @@ def look(app, img, among=None):
 
 # ---- Confirm
 @pytest.mark.parametrize("name", ["Christmas 1-1", "Game 1, Night 1"])
-@pytest.mark.parametrize("before, soon", [(None, 9), (True, 5.5)], ids=["the first night", "the next one"])
-def test_places_units_while_robloxs_thumbstick_lies_on_confirm(app, monkeypatch, name, before, soon):
+def test_places_units_while_robloxs_thumbstick_lies_on_confirm(app, monkeypatch, name):
     """It rests in its corner until something touches the floor on the left, and in every match it is there again. So nothing was placed for more
-    than twenty seconds. Once the macro has seen that, a touch there is the first thing it does."""
+    than twenty seconds."""
     world = PhoneNight(known(app, name), money=1500, income=0, resting=True)
     start = world.now
-    play(app, monkeypatch, world, 25, lambda: world.units, christmas=name.startswith("Christmas"), stick=before)
-    assert world.units and world.now - start < soon and not world.wrong, (world.now - start, world.wrong, world.said)
-    assert world.runner.cfg["stick"] is True
+    play(app, monkeypatch, world, 25, lambda: world.units, christmas=name.startswith("Christmas"))
+    assert world.units and world.now - start < 5.5 and not world.wrong, (world.now - start, world.wrong, world.said)
 
 
 def test_a_slot_is_not_full_because_confirm_was_not_there(app, monkeypatch):

@@ -2373,3 +2373,12 @@ def test_a_lost_night_in_another_language_while_its_title_fades_in(bright):
     img = np.clip(shapes.end(1280, 720, won=False, foreign=True) * bright, 0, 255).astype(np.uint8)
     screen, hits = B.classify(img, T)
     assert screen == "end" and "you_lost" in hits
+
+
+@pytest.mark.parametrize("number", [277, 292], ids=["a lost connection", "low memory"])
+def test_the_log_says_which_button_it_pressed(number):
+    """Only on a phone does it press Keep Playing. On a PC it presses the white button, as for every other error."""
+    said, bot = [], B.Bot(FakeWin(), {"slots": ["1"]}, lambda who, text: said.append(text))
+    bot.reconnects, bot.hits = 1, {"number": number, "button": Hit(600, 400, 160, 36, 1.0)}
+    bot._reconnect(type("Hands", (), {"click": lambda self, *at: None})(), 0.0)
+    assert said[-1] == f"lost the connection (error {number}), pressed Reconnect"

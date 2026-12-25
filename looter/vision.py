@@ -910,7 +910,7 @@ def is_there(before, after, body):
         return False
     y, x = body.T
     a = after[y, x].astype(np.int16)
-    new = np.abs(a - before[y, x]).max(axis=1) > 40
+    new = np.abs(a - before[y, x]).max(axis=1) > (20 if layout.now.touch else 40)            # a dark one on a dark floor, on a real phone
     return float((new & (10 * a[:, 1] < 17 * a[:, (0, 2)].max(axis=1))).mean()) >= 0.3
 
 
@@ -1004,6 +1004,7 @@ BRIDGE = 11                             # so many pixels of a button's frame may
 FRAMED = 0.6                            # and so much of all of it has to be there
 LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is lower than that much of a button is no line of text
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
+LONG = 2.6                              # But on the long screen of a folding phone they are up to 2.2 times as wide
 
 
 def _buttons(mask):
@@ -1055,7 +1056,7 @@ def unit_card(img):
     if max(found, default=(0,))[0] < FRAMED:
         return None
     _, upgrade, sell, y, w, h, x = max(found)
-    aside, buttons = layout.now.touch or w < SQUARE * h, (upgrade, x, sell, y, w, h)       # by touch it always is. On a long screen they are wider
+    aside, buttons = w < (LONG if layout.now.touch else SQUARE) * h, (upgrade, x, sell, y, w, h)
     says = _says_on_phone if layout.now.touch else _says_aside if aside else _says
     most, digits = says(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
