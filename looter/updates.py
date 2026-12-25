@@ -139,6 +139,8 @@ def swap(new, here):
     old.unlink(missing_ok=True)
     try:
         shutil.copyfile(new, there)
+        with open(there, "rb+") as file:                # really on the disk, and not only on its way: a PC that goes off right after
+            os.fsync(file.fileno())                     # this would have nothing in the exe any more
         here.rename(old)
         there.rename(here)
     except OSError:
