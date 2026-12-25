@@ -15,7 +15,7 @@ from . import android, config, layout, system
 from .inputs import YOURS
 from .picker import LEVELS, NIGHTS, name_of
 from .reports import Reports, smear
-from .runner import Runner
+from .runner import NEEDS_YOU, Runner, trouble
 
 CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LEVELS), "slots": list("123456")}
 SWITCHES = "upgrade", "speed", "reports"
@@ -229,6 +229,8 @@ def doing():
     if bot.screen == "choose" and bot._on_endless() or bot.screen == "match" and bot.match is not None and bot.match.endless:
         return ENDLESS
     state = bot.state()
+    if bot.screen not in ("hidden", "lobby") and not state.startswith(NEEDS_YOU):
+        state = trouble(bot) or state
     return SAYS.get(state, state)
 
 

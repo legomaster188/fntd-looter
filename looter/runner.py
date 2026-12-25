@@ -23,8 +23,25 @@ VISIT_S = 3.0                          # so long a window in a match may keep th
                                        # next one hardly counts any more after two or three steps
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
+# How the lines begin that need you. Something is wrong when it lasts for so long, or that many nights in a row are lost
+NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Can't", "Lost the last")
+LASTS_S, IN_A_ROW = 120.0, 5
 waited = system.waited if layout.now.touch else lambda: 0.0            # a phone only gives three pictures a second. Waiting for the
 #                                        next one is no work
+
+
+def trouble(bot):
+    """What is wrong with an account that plays, in a few words, or None. Only what doesn't go away by itself: between two
+    matches most of it is over within seconds."""
+    what, lost = bot.trouble or "", bot.stats.get("lost_in_a_row", 0)
+    if "money" in what:
+        return "Can't see the money"
+    if "connection" in what and not bot.reconnects:
+        return "Can't reconnect"
+    if what and bot.screen not in ("error", "votes") and time.monotonic() - bot.since > LASTS_S:
+        return "Stuck? Have a look"
+    if lost >= IN_A_ROW and not bot.endless:
+        return f"Lost the last {lost} nights"
 
 
 class Runner(threading.Thread):

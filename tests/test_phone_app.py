@@ -120,6 +120,25 @@ def test_the_bar_says_what_to_do(app, screen, says):
     assert app.phone.doing() == says
 
 
+def test_the_bar_says_what_is_wrong(app):
+    """In the words of the PC. Otherwise it would say "Wave 7 of 15" for as long as something covers the money."""
+    begin(app, thread=False)
+    app.phone.play(True)
+    b, now = app.phone.bot, time.monotonic()
+    b.screen, b.since, b.match = "match", now - 400, app.bot.Match(now - 400, wave=7, total=15)
+
+    def says(lost=0):
+        b.stats["lost_in_a_row"], b.trouble = lost, b.problem()
+        return app.phone.doing()
+    assert says() == says(4) == "Wave 7 of 15" and says(5) == "Lost the last 5 nights"
+    b.match.blind = now - 60
+    assert says() == "Can't see the money"
+    b.match.blind, b.screen = None, "question"
+    assert says() == "Roblox asks something"
+    b.screen = "lobby"
+    assert says(5) == "Walk into an elevator"
+
+
 def test_the_bar_says_that_it_does_not_play_endless(app, monkeypatch):
     begin(app, thread=False)
     app.phone.play(True)

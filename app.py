@@ -16,7 +16,7 @@ import cv2
 from looter import __version__, config, reports, system, ui, updates
 from looter.bot import Bot, classify
 from looter.picker import LEVELS, NIGHTS, name_of
-from looter.runner import LOCKED, Runner
+from looter.runner import LOCKED, NEEDS_YOU, Runner, trouble
 from looter.ui import px
 from looter.vision import ASSETS, load
 
@@ -31,9 +31,6 @@ REPORTS = ("When something goes wrong, the log, without your account names, and 
            "A name above a player can be in a picture.")
 MENU = ("Settings", "Nights", "Log", "Help")
 NOBODY = "No account is switched on. Click on the switch beside its name."
-# How the lines begin that need you. Something is wrong when it lasts for so long, or that many nights in a row are lost
-NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Can't", "Lost the last")
-LASTS_S, IN_A_ROW = 120.0, 5
 NIGHT = "Night to play"
 CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
@@ -95,20 +92,6 @@ def doing(bot, fits=lambda line: True):
         went = [f"best {s['best_wave']}"]
     lines = [", ".join([start, *went]) for start in (state, state.replace(" of ", "/"), state.split(" of ")[0])]
     return next(filter(fits, lines), state)
-
-
-def trouble(bot):
-    """What is wrong with an account that plays, in a few words, or None. Only what doesn't go away by itself: between two
-    matches most of it is over within seconds."""
-    what, lost = bot.trouble or "", bot.stats.get("lost_in_a_row", 0)
-    if "money" in what:
-        return "Can't see the money"
-    if "connection" in what and not bot.reconnects:
-        return "Can't reconnect"
-    if what and bot.screen not in ("error", "votes") and time.monotonic() - bot.since > LASTS_S:
-        return "Stuck? Have a look"
-    if lost >= IN_A_ROW and not bot.endless:
-        return f"Lost the last {lost} nights"
 
 
 def details(bot):
