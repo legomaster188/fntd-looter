@@ -22,6 +22,7 @@ CHRISTMAS = {800: 1, 801: 2}            # what its two games are called on the p
 WAITS = {"game": 2.5, "level": 2.0, "night": 3.0, "vote": 5.0, "look": 8.0}       # seconds for a click to show, or for a page to come
 NIGHTS_HERE = "This is not the page of Endless."          # why it stops when it only knows the game, and there are nights after all
 UNREAD = "can't read this page."
+COLOUR = "can't read which difficulty is chosen."     # a filter on the screen can give it a colour that none of them has
 TRIES = 3
 CLICKS, LIMIT_S = 15, 90.0              # in all. If it isn't done by then, it is going back and forth
 SETTLE_S = 0.5                          # after a change, before the next click
@@ -539,7 +540,7 @@ class Picker:
             self.failed = {"game": f"Game {self.want['game']}{locked}", "level": f"{self.want.get('level')}{locked}",
                            "night": f"Night {night}{locked}", "vote": "VOTE doesn't do anything.",
                            "missing": f"This game has no Night {night}.",
-                           "colour": "can't read which difficulty is chosen."}.get(kind, UNREAD)
+                           "colour": COLOUR}.get(kind, UNREAD)
             return None
         self.ready = True
         return at

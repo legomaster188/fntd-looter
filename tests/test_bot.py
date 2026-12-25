@@ -656,8 +656,9 @@ class DeafAtTheSide(DeafToE, AtTheSide):
 
 @pytest.mark.parametrize("world", [DeafToE, DeafAtTheSide], ids=["above the unit", "at the side"])
 def test_clicks_the_button_on_the_card_when_e_buys_nothing(monkeypatch, world):
+    """E comes first every time: that one is known to work in the game, and a click on the button is not."""
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=world)
-    assert world.levels == [4] and world.clicked == 3 and _e(hands) == 1
+    assert world.levels == [4] and world.clicked == 3 and _e(hands) == 3
 
 
 @pytest.mark.parametrize("price", [0, 10 ** 6], ids=["no price", "a price that no upgrade has"])
@@ -666,14 +667,14 @@ def test_clicks_the_button_also_when_the_price_on_the_card_is_not_read(monkeypat
     real = B.unit_card
     monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), price=0 if real(img).most else price))
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=DeafAtTheSide)
-    assert world.levels == [4] and bot.clicks
+    assert world.levels == [4] and world.clicked == 3
 
 
 def test_gives_up_the_button_after_a_few_clicks_in_vain(monkeypatch):
     """Each one takes a second in which nothing else is done."""
     monkeypatch.setattr(DeafAtTheSide, "on_click", lambda self: setattr(self, "open", 0) if self.cursor[0] < 900 else None)
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=300, world=DeafAtTheSide)
-    assert world.levels == [1] and not bot.clicks and bot.match.pushed == B.PUSHES
+    assert world.levels == [1] and bot.match.pushed == B.PUSHES
 
 
 def test_never_clicks_a_button_beside_the_window(monkeypatch):

@@ -35,7 +35,7 @@ import numpy as np
 from . import camera, config, endless, maps, system
 from .config import night_of
 from .inputs import YOURS
-from .picker import NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
+from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
@@ -467,7 +467,6 @@ class Bot:
         self.tints = self.cards = False            # a green preview, or a unit's card, was seen here before: so they can be
         self.aside = False                         # and the cards are at the side of the screen, where they may slide in
         self.misread = False                       # one of them said MAX, and there was another level all the same
-        self.clicks = False                        # E has bought no level here, and a click on the card's green button has
         self.told = {}                             # what the open cards said that a slot's units do: (its picture, that, how often read)
         self.limits = {}                           # how many units of a slot, at that price, the game has let it place
         self.known = {}                            # and for the same night and loadout: [that number, how many matches in a row the game
@@ -697,7 +696,8 @@ class Bot:
         self._now_on(screen, hits)
         self._see_after_ok()
         if screen == "loading" and time.monotonic() - self.since > STUCK_S:
-            self.say_once("stuck", "there has been nothing it knows in this window for 3 minutes, so it can't go on by itself. Have a look at it")
+            self.say_once("stuck", "there has been nothing it knows in this window for 3 minutes, so it can't go on by itself. Have a look "
+                                   "at it. If the game isn't in English there, switch Roblox to English: it goes by the game's words")
         self.fresh = True
         if screen not in ("error", "loading", "question") and time.monotonic() - self.reconnect_at >= RECONNECT_S:
             self.reconnects = RECONNECTS               # sooner it could be the old picture, before the message comes back
@@ -734,8 +734,6 @@ class Bot:
         self._see_endless(img)
         if self.screen == "lobby":
             self.say_once("lobby", self._in_lobby())
-        if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
-            self.say_once("english", ENGLISH)
         if self.screen == "choose" and self._knows_page() and not self._both() and not self.wanted():
             self.say_once("novote", "pick a night yourself: it remembers it, difficulty too, and picks the same next time")
         if screen in LEFT:
@@ -1567,7 +1565,8 @@ class Bot:
                 self.say_once("english", ENGLISH)
             if not self.picker.voted:                  # without the ones that did nothing: you go on from there
                 del self.clicks[len(self.clicks) - self.picker.tries:]
-            if self._both() and (not self.clicks or self._on_endless()):       # those are for a page on which nothing is picked
+            start = not self.clicks or self.picker.failed == COLOUR          # then it has clicked the game and nothing after it
+            if self._both() and (start or self._on_endless()):                 # those are for a page on which nothing is picked
                 self.gave_up, self.again_at, self.clicks = dict(night), now + LATER_S, []       # yet, or for the one of Endless
                 self.log(self.name, self.picker.failed.rstrip(".") + ", so it plays the one you picked last")
             else:
@@ -2489,13 +2488,12 @@ class Bot:
             more = (cost and card is not None and not front and card.price and money is not None
                     and u.next_cost <= self._spare(money, time.monotonic()))
         plenty = card is not None and not card.most and (money >= 10 * card.price > 0 or money >= most > 0)
-        if pressed and not ups and plenty and not (self.clicks or theirs or front) and self.match.pushed < PUSHES:
+        if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES:
             clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
             self.match.pushed += clicked and not cost
-            if cost:
-                self.clicks = True
-                self.log(self.name, "E bought no level for a unit, but a click on the button of its card did, so from now on it clicks that")
+            if cost:                                     # E stays what it tries first: that one is known to work in the game
+                self.say_once("button", "E bought no level for a unit, but a click on the button of its card did")
                 self._is_own(letters)
                 card, money = self._went_up(u, cost)
                 front, ups = self._is_in_front(card, u), ups + 1
@@ -2570,9 +2568,9 @@ class Bot:
             u.tried = (*u.tried, f"{aimed[0] / stud:+.1f} {-aimed[1] * h / w / stud:.1f} {did}")[-2 * len(AIMS):]
 
     def _buy(self, hands, card, click=False):
-        """Asks for the next level of the unit whose card is open: with E, or with a click on the card's green button where E has
-        bought nothing before. Whether it has clicked. Not on a button that isn't there any more or that something lies on."""
-        if (click or self.clicks) and card is not None and card.buttons:
+        """Asks for the next level of the unit whose card is open: with E, or with a click on the card's green button, and then says
+        whether it has clicked. Not on a button that isn't there any more or that something lies on."""
+        if click and card is not None and card.buttons:
             x, _, _, y, w, h = card.buttons
             high, wide = self.frame.shape[:2]            # a card above a unit at the edge can be partly out of the picture
             if 0 < x + w // 2 < wide and 0 < y + h // 2 < high and self._is_open(card) and not self._in_the_way(hands, x + w // 2, y + h // 2):

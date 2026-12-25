@@ -2032,6 +2032,17 @@ def test_then_the_one_you_picked_last_is_played(desk):
     assert sum("so it plays the one you picked last" in text for _, text in runner.said) == 1
 
 
+def test_plays_the_night_you_picked_last_when_it_can_not_tell_the_difficulty(desk):
+    """A filter on the colours of the screen gives the difficulty a colour that none of them has. By then it has clicked the game, and
+    so it stopped there and waited for you, though it had the clicks from before to go by."""
+    tinted = Picked(tint=lambda colour: (colour[2] // 2, colour[1] // 2, colour[0]))
+    game, runner, wrong = _watched(desk, tinted, night=HARD, vote_steps=OLD)
+    game.go("choose")
+    _play(desk, runner, 120)
+    assert game.plays and game.plays[0] == OLDER, (game.plays, [text for _, text in runner.said])
+    assert sum("can't read which difficulty is chosen, so it plays the one you picked last" in text for _, text in runner.said) == 1
+
+
 def test_says_when_another_night_gets_played(desk):
     game, runner, wrong = _watched(desk, Picked(), night=HARD)
     game.others = {"game": 1, "night": 2, "level": "Easy"}
