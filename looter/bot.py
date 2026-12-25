@@ -512,7 +512,7 @@ class Bot:
         self.forgot = False                        # it has dropped what it knew of a match that still goes on: the next one is that one
         self.cut_short = False                     # the last step didn't get to its end
         self.screen, self.since, self.frame, self.hits = "none", time.monotonic(), None, {}
-        self.lately = deque(maxlen=6)              # on a phone: when the last pictures were taken, of which side, and those pictures, small
+        self.lately = deque(maxlen=6)              # on a phone: when the last pictures were taken, of which side, and those pictures
         self.match = self.last = None              # the match being played, and the one before
         self.counter, self.same = None, 0          # what the wave counter said, and for how many looks
         self.took = deque(maxlen=40)               # how many seconds the last looks took
@@ -804,7 +804,7 @@ class Bot:
                 self.match.side.heat.add(img)
                 self._see_health(img)
                 if layout.now.touch and self.match.units and not self.match.view and not self.match.side.astray:
-                    self.lately.append((time.monotonic(), self.match.at, camera.small(img)))           # in case your finger turns the camera
+                    self.lately.append((time.monotonic(), self.match.at, img))                         # in case your finger turns the camera
                 if not self.match.units and not self.match.view and self.match.to_sell is None:
                     self._see_floor(img)
                 # on a phone your finger can turn the camera, and it only finds out how that stands now when you are done, or even later
@@ -1021,6 +1021,7 @@ class Bot:
             for tries in side.tries.values():
                 tries.spots.clear()
         m.chat = 0.0, 0.0
+        self.lately.clear()                            # with those it can't tell any more what your finger does
 
     def _see_health(self, img):
         """Notices when the base loses health. Before the first unit is down that is no surprise."""
@@ -1210,6 +1211,7 @@ class Bot:
         self.ok_left = self.ok_left or time.monotonic() - self.ok_at > LATER_S       # never again and again
         self.speed_left = max(self.speed_left, SPEED_AGAIN)
         self.speed_at = min(self.speed_at, time.monotonic() + SPEED_COOL_S)        # it may just have clicked there
+        self.lately.clear()                            # the camera may have looked somewhere else in the match before
         self.log(self.name, "match started, window %d x %d" % img.shape[1::-1])
 
     # ------------------------------------------------------------ deciding (still no input)
@@ -1496,6 +1498,7 @@ class Bot:
                 m.turns += 1
                 m.sides[m.at] = Side(side.walked, time.monotonic())                        # all of it is somewhere else now
                 self._moved(camera.Change(camera.small(self.frame), camera.small(img), m.read_eye()), m.at)
+                self.lately.clear()                    # else it takes this turn for one by your finger
                 if not m.aside:
                     self.log(self.name, why)
             elif len(m.sides) == 1:
@@ -1631,7 +1634,7 @@ class Bot:
             return
         old = [picture for when, at, picture in self.lately if when < since - BEFORE_S and at == m.at]
         if old:
-            m.side.picture, m.side.astray, m.side.finger = old[-1], True, True
+            m.side.picture, m.side.astray, m.side.finger = camera.small(old[-1]), True, True
         self.lately.clear()
 
     def _find_back(self, hands, side, img):

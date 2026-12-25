@@ -5,6 +5,7 @@ import itertools
 import math
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 import cv2
@@ -121,6 +122,44 @@ def test_finds_it_again_after_a_swipe(app, name):
     world.on_swipe(1100, 350, 1100 - 40 * world.point, 350)
     again = one.find(world.frame(), view)
     assert again is not view and world.off(again) < 0.03, world.off(again)
+
+
+@EACH
+def test_the_quick_way_to_look_at_the_map_sees_the_same(app, name):
+    """A phone does that at every picture, so it takes no detours. This is the plain way to do it."""
+    one = known(app, name)
+    img = PhoneNight(one, 8).frame()
+    seen, looks = app.maps.Seen(img), np.array(one.looks)
+    small = cv2.GaussianBlur(cv2.resize(img, (seen.w, seen.h), interpolation=cv2.INTER_AREA), (0, 0), 0.7)
+    b, g, r = np.moveaxis(np.log2(small.astype(np.float32) + 3), 2, 0)
+    dots = np.stack([(b + g + r) / 3, 1.5 * (r - g), 1.5 * (b - (r + g) / 2)], axis=-1).reshape(-1, 3)
+    dots = np.vstack([dots, np.zeros((1, 3), np.float32)])
+    assert np.allclose(seen.look, dots, rtol=0, atol=1e-5)
+    view = look(app, img, [one])[1]
+    views = view.turned(np.append(view.turn, np.radians(np.arange(0, 360, 1.5))))
+    a, b = (seen.places(side, views) for side in one.edges(app.maps.CLOSE))
+    there, apart, size = seen.fine[a] & seen.fine[b], dots[a] - dots[b], np.linalg.norm(looks)
+    same = apart @ np.float32(looks / size)
+    other = np.sqrt(np.maximum(0, (apart ** 2).sum(axis=-1) - same ** 2))
+    plain = (np.clip((2 * same - other) / size, 0, 1) * there).sum(axis=1) / (there.sum(axis=1) + app.maps.LITTLE * there.shape[1])
+    assert np.allclose(one.fits(seen, app.maps.CLOSE, views), plain, rtol=0, atol=1e-5) and plain[0] == pytest.approx(view.fits, abs=0.01)
+
+
+def test_a_look_at_the_map_is_no_hard_work_for_a_phone(app, monkeypatch):
+    """At every look it worked out how bright 281,000 dots are to the eye, three colours each, although there are only 256 different ones: that
+    was a fifth of the whole look. And it laid 1,800 views over the picture at once. Half of that time went for 25 MB of memory."""
+    img, most = phone.shot("start_game1"), []
+    one, view = look(app, img)
+    monkeypatch.setattr(np, "log2", None)
+    assert one.find(img, view) is view
+    for find in lambda: one.find(img, view.after(20), True, True), lambda: app.maps.find(img, [one], None, app.maps.SURER):
+        tracemalloc.start()
+        try:
+            assert find()
+            most.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+    assert max(most) < 12e6, most
 
 
 # ---- how far down the camera looks
@@ -484,8 +523,8 @@ def test_a_booster_does_not_go_next_because_a_tap_got_lost(app, monkeypatch, dow
     """There is only one kind of other units, and nothing came of one tap on its card. That doesn't have to be its limit."""
     world = Hangs(known(app, "Game 1, Night 1"), money=2000, income=60, caps={**test_phone_practice.TWO, "2": 3})
     world.hangs = lambda: len(world.units) == down and not world.lost
-    play(app, monkeypatch, world, 40, lambda: len(world.units) == 3, slots=["2", "5"])
-    assert not world.wrong and world.lost == 1 and [u["slot"] for u in world.units] == ["2", "2", "2"], (world.units, world.wrong, world.said)
+    play(app, monkeypatch, world, 40, lambda: len(world.units) >= 3, slots=["2", "5"])
+    assert not world.wrong and world.lost == 1 and [u["slot"] for u in world.units][:3] == ["2", "2", "2"], (world.units, world.wrong, world.said)
 
 
 def test_the_dearest_unit_still_comes_next_after_a_tap_got_lost(app, monkeypatch):

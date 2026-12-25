@@ -148,13 +148,18 @@ def _edges(grey, mask):
     lean = np.degrees(np.arctan(down / np.where(fine, right, 1)))
     # what is lighter to its right is another edge than what is darker there, also where they touch: so the picture is there twice
     fine, lean, much = np.hstack([fine & (right > 0), fine & (right < 0)]), np.hstack([lean, lean]), np.hstack([much, much]).ravel()
+    at = np.flatnonzero(fine)                          # few dots are on an edge. Going through all the others nine times takes longer
+    lean = lean.ravel()[at]                            # than the rest of this
     for middle in LEAN:
-        n, parts, stats, _ = cv2.connectedComponentsWithStats((fine & (np.abs(lean - middle) <= ALIKE)).astype(np.uint8), connectivity=8)
+        dots, alike = at[np.abs(lean - middle) <= ALIKE], np.zeros(fine.shape, np.uint8)
+        alike.flat[dots] = 1
+        n, parts, stats, _ = cv2.connectedComponentsWithStats(alike, connectivity=8)
         large = (stats[:, 3] >= 0.7 * UPRIGHT[0]) & (np.arange(n) > 0)         # the first one is all the rest
-        dots = np.flatnonzero(large[parts])
+        edge = parts.ravel()[dots]
+        dots, edge = dots[large[edge]], (np.cumsum(large) - 1)[edge[large[edge]]]
         if not len(dots):
             continue
-        edge, (y, x) = (np.cumsum(large) - 1)[parts.ravel()[dots]], np.divmod(dots, 2 * w)
+        y, x = np.divmod(dots, 2 * w)
         mean = lambda what: np.bincount(edge, much[dots] * what) / np.bincount(edge, much[dots])
         x, x0, y0 = x % w, mean(x % w), mean(y)
         x, y = x - x0[edge], y - y0[edge]

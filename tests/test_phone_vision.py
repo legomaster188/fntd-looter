@@ -411,6 +411,27 @@ def test_enemies():
         assert V.enemies(shown(name)) == []
 
 
+def test_looks_for_enemies_only_where_something_is_green(monkeypatch):
+    """It does that at every look, and most of the picture isn't green. With a green dot in two corners it has to go through all of it, and
+    finds the same. And so it does each of them when their bar is all there is."""
+    dots, less, parts = [], [], cv2.connectedComponentsWithStats
+    monkeypatch.setattr(cv2, "connectedComponentsWithStats", lambda green, **more: dots.append(green.size) or parts(green, **more))
+    for name in PHONE:
+        img = shown(name)
+        (h, w), found, few = img.shape[:2], V.enemies(img), sum(dots)
+        for x, y, wide in found:
+            bar, half, alone = y * h - V.FEET * wide * w, 0.6 * wide * w, np.full_like(img, 60)
+            there = slice(round(bar - 0.25 * half), round(bar + 0.25 * half)), slice(round(x * w - half), round(x * w + half))
+            alone[there] = img[there]
+            assert (x, y, wide) in V.enemies(alone), (name, x, y)
+        dots.clear()
+        img[int(0.1 * h), 0] = img[int(0.9 * h) - 1, -1] = 0, 255, 0
+        assert V.enemies(img) == found, name
+        less.append(few / dots[0])
+        dots.clear()
+    assert np.mean(less) < 0.5, dict(zip(PHONE, less))
+
+
 def test_the_drawn_path():
     right, ahead, sure = V.drawn_path(shown("calm"))
     assert sure.sum() > 20

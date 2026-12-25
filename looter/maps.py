@@ -35,6 +35,10 @@ KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if i
 #                                         another direction is that good, and so many times better than this one
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
 LATER = 1.0                             # the end of a way counts so much more than where the enemies come in
+PARTS, TOGETHER = 18, 80                # a picture is worked out in so many parts, and so many views are laid over it at once: what doesn't
+#                                         fit into the quick memory of a processor takes it two to four times as long, and there is a
+#                                         look at the map three times a second
+STEPS = np.log2(np.arange(256, dtype=np.float32) + 3)          # how bright each colour from 0 to 255 is, in steps like the eye's
 
 
 class Seen:
@@ -44,12 +48,14 @@ class Seen:
         h, w = img.shape[:2]
         self.h, self.w = HIGH, round(HIGH * w / h)
         small = cv2.GaussianBlur(cv2.resize(img, (self.w, self.h), interpolation=cv2.INTER_AREA), (0, 0), 0.7)
-        b, g, r = np.moveaxis(np.log2(small.astype(np.float32) + 3), 2, 0)
-        look = np.stack([(b + g + r) / 3, 1.5 * (r - g), 1.5 * (b - (r + g) / 2)], axis=-1)
+        look = []
+        for lines in np.array_split(small, PARTS):
+            b, g, r = cv2.split(cv2.LUT(lines, STEPS))
+            look.append(cv2.merge([(b + g + r) / 3, 1.5 * (r - g), 1.5 * (b - (r + g) / 2)]).reshape(-1, 3))
         fine = np.ones((self.h, self.w), bool)
         for x0, y0, x1, y1 in layout.front_of(img):
             fine[round(y0 * self.h):round(y1 * self.h), round(x0 * self.w):round(x1 * self.w)] = False
-        self.look = np.vstack([look.reshape(-1, 3), np.zeros((1, 3), np.float32)])         # the last one is for all that is nowhere
+        self.look = np.vstack([*look, np.zeros((1, 3), np.float32)])                       # the last one is for all that is nowhere
         self.fine = np.append(fine.ravel(), False)
 
     def places(self, points, views):
@@ -123,10 +129,13 @@ class Map:
 
     def fits(self, seen, away, views, few=1):
         """How much of the path's edges is where it should be, for each of those views, 0 to 1. few: only every so manyth place."""
+        if len(views) > TOGETHER:
+            return np.concatenate([self.fits(seen, away, views[i:i + TOGETHER], few) for i in range(0, len(views), TOGETHER)])
         a, b = (seen.places(side[:, ::few], views) for side in self.edges(away))
-        there, apart, size = seen.fine[a] & seen.fine[b], seen.look[a] - seen.look[b], np.linalg.norm(self.looks)
+        there, apart, size = seen.fine[a] & seen.fine[b], seen.look.take(a, axis=0) - seen.look.take(b, axis=0), np.linalg.norm(self.looks)
         same = apart @ np.float32(np.array(self.looks) / size)
-        other = np.sqrt(np.maximum(0, (apart ** 2).sum(axis=-1) - same ** 2))
+        light, red, blue = np.moveaxis(apart ** 2, -1, 0)
+        other = np.sqrt(np.maximum(0, light + red + blue - same ** 2))
         return (np.clip((2 * same - other) / size, 0, 1) * there).sum(axis=1) / (there.sum(axis=1) + LITTLE * there.shape[1])
 
     @cached_property

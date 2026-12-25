@@ -161,6 +161,58 @@ def test_the_floor_tells_where_a_place_is_after_a_tilt(app, turn, tilt):
         assert math.dist(now, (said[0] * world.w, said[1] * world.h)) < 0.04 * world.h, (change.angle, now, said)
 
 
+def test_what_a_finger_needs_costs_nothing_until_there_is_one(app, monkeypatch):
+    """It keeps its last pictures for that. Making each of them small took a sixth of every look, for a finger that hardly ever comes."""
+    world, made, small = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=0, caps=ONE), 45), [], app.camera.small
+    monkeypatch.setattr(app.camera, "small", lambda img: made.append(world.now) or small(img))
+    looks = world.bot.looks
+    play(app, monkeypatch, world, 20)
+    assert world.units and world.bot.looks - looks > 30 and not made, (world.bot.looks - looks, len(made), world.said)
+    finger(world, 25, 0)
+    play(app, monkeypatch, world, 10)
+    assert made and abs(world.yaw) < 4, (len(made), world.yaw, world.swiped)
+
+
+def test_a_touch_in_the_next_match_has_nothing_to_do_with_where_the_camera_looked_in_the_last_one(app, monkeypatch):
+    """While the first unit had only just been placed, it still had the pictures of the match before. So it took the other view for what your
+    finger had done, couldn't tell how far that was, and left the unit alone for the whole match."""
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=0, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 1}), 20)
+    assert world.units and not world.swiped
+    before, world.units, world.money, world.begins = world.bot.match, [], 0, world.now + 8
+    play(app, monkeypatch, world, 8, lambda: world.bot.match is not before)
+    world.yaw, world.money = world.yaw + 40, 700
+    play(app, monkeypatch, world, 40, lambda: world.units)
+    assert world.units and world.bot.match is not before and not world.swiped
+    finger(world, 0, 0)
+    world.money = 2000
+    play(app, monkeypatch, world, 20)
+    assert world.units[0]["level"] > 1 and not world.swiped and not world.wrong, (world.units, world.swiped, world.said)
+
+
+def test_a_touch_right_after_a_turn_of_its_own_takes_nothing_back(app, monkeypatch):
+    """It couldn't read the money, so it had turned the camera a little. Then it took that for what your finger had done: it turned back, and its
+    units were somewhere else than it thought. None of them got an upgrade any more."""
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=0, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 1}), 20)
+    assert world.units and not world.swiped
+    world.hidden = -6, 6
+    play(app, monkeypatch, world, 20, lambda: world.swiped)
+    turned, world.money = list(world.swiped), 2000
+    finger(world, 0, 0)
+    play(app, monkeypatch, world, 20)
+    assert turned and world.units[0]["level"] > 1 and world.swiped == turned and not world.wrong, (world.units, world.swiped, world.said)
+
+
+def test_a_touch_right_after_the_picture_has_got_another_shape(app, monkeypatch):
+    """A phone folds, or shows two apps side by side. A picture from before can't be compared with those, so it left all of its units alone."""
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=0, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 1}), 20)
+    world.resize((1680, 720))
+    play(app, monkeypatch, world, 0.7)
+    finger(world, 0, 0)
+    world.money = 2000
+    play(app, monkeypatch, world, 20)
+    assert world.units[0]["level"] > 1 and not world.swiped and not world.wrong, (world.units, world.swiped, world.said)
+
+
 # ---- the bar at the top
 @pytest.mark.parametrize("down, back", [(21, 14.0), (24, 16.0)])
 def test_sees_enemies_behind_the_bar_at_the_top_by_what_moves_on_the_carpet(app, monkeypatch, down, back):

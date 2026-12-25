@@ -1506,10 +1506,14 @@ def enemies(img):
     h, w = img.shape[:2]
     dark = lambda y0, y1, x, bw: (img[y0:y1, x:x + bw].max(axis=2) < 70).any(axis=0).mean() > 0.7
     top = int(0.1 * h)
-    n, _, stats, _ = cv2.connectedComponentsWithStats(_green(img[top:int(0.9 * h)]), connectivity=4)
+    green = _green(img[top:int(0.9 * h)])
+    left, above, wide, high = cv2.boundingRect(green)            # most of the picture has nothing green, and going through all of it takes longer
+    if not wide:                                                 # than the rest of this
+        return []
+    n, _, stats, _ = cv2.connectedComponentsWithStats(green[above:above + high, left:left + wide], connectivity=4)
     parts = []
     for x, y, bw, bh, area in stats[1:].tolist():
-        y += top
+        x, y = x + left, y + above + top
         if (2 <= bh <= h / 45 and max(5, 2.2 * bh) <= bw <= 16 * bh and area > 0.75 * bw * bh
                 and dark(y - 2, y, x, bw) and dark(y + bh, y + bh + 2, x, bw)):
             parts.append((x, y, bw, bh))
