@@ -98,25 +98,40 @@ test("nobody can read them here", async () => {
   assert.equal(kept().length, 1)
 })
 
-test("nobody can fill it up: only the newest 300 stay", async () => {
+test("nobody can fill it up: only the newest 350 stay", async () => {
   const add = db.prepare("INSERT INTO reports (at, what, about, log) VALUES (datetime('now', '-2 days'), ?, '', 'x')")
-  for (let i = 1; i <= 305; i++) add.run(`number ${i}`)
+  for (let i = 1; i <= 355; i++) add.run(`number ${i}`)
   await report()
   const all = kept()
-  assert.equal(all.length, 300)
+  assert.equal(all.length, 350)
   assert.equal(all[0].what, "number 7")
   assert.equal(all.at(-1).what, "back in the lobby")
 })
 
-test("there are at most 100 a day, whoever sends them", async () => {
+test("there are at most 300 a day, whoever sends them", async () => {
   const add = db.prepare("INSERT INTO reports (at, what, about, log) VALUES (datetime('now', ?), '', '', 'x')")
   add.run("-25 hours")
-  for (let i = 0; i < 99; i++) add.run("-1 hours")
+  for (let i = 0; i < 299; i++) add.run("-1 hours")
   assert.equal((await report()).status, 204)
   assert.equal((await report()).status, 429)
-  assert.equal(kept().length, 101)
+  assert.equal(kept().length, 301)
   db.exec("UPDATE reports SET at = datetime('now', '-25 hours') WHERE id = 2")
   assert.equal((await report()).status, 204)
+})
+
+test("one copy of the app can't use them all up, but what somebody sends by hand always comes through", async () => {
+  const mine = { about: "2.0.8, copy 1a2b, Windows-11, window 816 x 638" }
+  const add = db.prepare("INSERT INTO reports (at, what, about, log) VALUES (datetime('now', ?), 'lost the night', ?, 'x')")
+  add.run("-25 hours", mine.about)
+  for (let i = 0; i < 11; i++) add.run("-1 hours", mine.about.replace("2.0.8", "2.0.7"))        // it was updated meanwhile
+  for (let i = 0; i < 20; i++) add.run("-1 hours", mine.about.replace("1a2b", "3c4d"))
+  assert.equal((await report(mine)).status, 204)
+  assert.equal((await report(mine)).status, 429)
+  assert.equal((await report({ ...mine, what: "sent by hand" })).status, 204)
+  assert.equal((await report({ about: mine.about.replace("1a2b", "5e6f") })).status, 204)
+  assert.equal((await report()).status, 204)                                                    // the first versions don't say which copy
+  db.exec("UPDATE reports SET at = datetime('now', '-25 hours') WHERE id IN (2, 3)")
+  assert.equal((await report(mine)).status, 204)
 })
 
 test("they are deleted after 30 days", async () => {

@@ -16,6 +16,8 @@ class Layout:
     hud: tuple              # but not here
     still: tuple            # what stays in its place when the camera turns: the buttons, waves and base and money, the hotbar, you
     others: tuple           # and where something moves that is no enemy
+    front: tuple            # what is in front of the map: the buttons, waves and base and money, the units, you
+    hides: tuple            # and what is in front of the card above a unit: the wave, the base's health and the money
     chat: tuple             # how far from the top left Roblox's chat window may reach. On a PC it is as many pixels in every window,
     players: float          # and so is the width of the list of players on the right
     #                         on a phone they are parts of it as well
@@ -40,6 +42,9 @@ PC = Layout(waves=(0.04, 0.2), slash=(0.06, 0.16), health=(0.08, 0.27), base=(0.
             still=((0, 0, 1, 0.08), (0.27, 0, 0.73, 0.27), (0, 0.73, 0.08, 1), (0.28, 0.79, 0.72, 1), (0.8, 0.9, 1, 1), (0.43, 0.3, 0.57, 0.8)),
             others=((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.2), (0.42, 0.2, 0.58, 0.26), (0.29, 0.8, 0.71, 1), (0, 0.73, 0.07, 1),
                     (0.45, 0.42, 0.55, 0.72)),
+            front=((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.21), (0.42, 0.2, 0.58, 0.26), (0.29, 0.79, 0.71, 1), (0, 0.73, 0.07, 1), (0.85, 0.9, 1, 1),
+                   (0.45, 0.33, 0.55, 0.72)),
+            hides=((0.29, 0, 0.71, 0.22), (0.4, 0, 0.6, 0.27)),
             chat=(500, 350), players=200)
 
 # from the pictures of a Galaxy A55, where the bar at the top is 0.15 of the height. On other phones that is 0.07 to 0.18
@@ -52,6 +57,9 @@ PHONE = Layout(waves=(0.06, 0.28), slash=(0.08, 0.26), health=(0.10, 0.33), base
                       (0.28, 0.79, 0.72, 1), (0.43, 0.33, 0.57, 0.8)),
                others=((0, 0, 0.26, 0.18), (0.29, 0, 0.71, 0.29), (0.42, 0.29, 0.58, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8),
                        (0.72, 0.72, 1, 1), (0, 0.72, 0.13, 1), (0.29, 0.79, 0.71, 1), (0.45, 0.42, 0.55, 0.72)),
+               front=((0, 0, 0.26, 0.18), (0.42, 0.1, 0.58, 0.33), (0.29, 0.15, 0.71, 0.31), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8),
+                      (0.72, 0.72, 1, 1), (0, 0.72, 0.13, 1), (0.29, 0.79, 0.71, 1), (0.45, 0.33, 0.55, 0.72)),
+               hides=((0.29, 0, 0.71, 0.29), (0.4, 0, 0.6, 0.33)),
                chat=(0.42, 0.65), players=0.25, names=((0, 0, 0.42, 0.65), (0.75, 0, 1, 0.55)), votes=((0, 0.29, 1, 0.44),), touch=True, look_s=0.35, looks=3, rest=1.0)
 
 now = PHONE if hasattr(sys, "getandroidapilevel") else PC               # the one in use

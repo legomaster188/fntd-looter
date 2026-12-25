@@ -11,7 +11,7 @@ Farm **Endless**: play to wave 150, sell every unit so the run ends, press Play 
 ## Rules
 
 - Screen reading plus normal mouse and keyboard only. No memory reading, injection, or scripts running inside Roblox.
-- Sell only to end an Endless run at the wave the user set. The base clicks the red button on a unit's card for that. The `X` key is not among the keys it can press: leave it that way.
+- Sell only to end an Endless run at the wave the user set. The base presses `X` for that while the unit's card is open, and clicks the red button on the card if that does nothing. `X` is not among the keys that `key()` can press, only the step that sells can: leave it that way.
 - Never click Back To Lobby, Notify Me, or anything in a shop.
 - Don't count an action as done because you clicked. Check it on screen, as the base does with the money.
 - Say plainly what you tested and what you didn't.

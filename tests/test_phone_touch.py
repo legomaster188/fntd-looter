@@ -296,17 +296,18 @@ def test_puts_things_away_after_you_have_touched_it(holds):
     assert hands.focus(1) and near(taps(bridge), CROSS)
 
 
-@pytest.mark.parametrize("angle", [-30, -9, 4, 24])
-def test_measures_a_turn_without_what_can_crash_on_a_phone(app, monkeypatch, angle):
+@pytest.mark.parametrize("angle, down", [(-30, 24), (-9, 24), (4, 24), (24, 24), (24, 12), (-9, 18), (-30, 30), (9, 38)])
+def test_measures_a_turn_without_what_can_crash_on_a_phone(app, monkeypatch, angle, down):
     """The app has an older OpenCV. MAGSAC can end the whole app there when two pictures don't show the same place."""
     asked, real = set(), cv2.findEssentialMat
     monkeypatch.setattr(cv2, "findEssentialMat", lambda *args: asked.add(args[3]) or real(*args))
-    world = phone.PhoneMap([WAY])
+    world = phone.PhoneMap([WAY], down=down)
     world.advance(12)
     before = app.camera.small(world.frame())
     world.yaw += angle
     world.advance(2)
-    assert app.camera.Change(before, app.camera.small(world.frame())).angle == pytest.approx(angle, abs=0.5)
+    near = 0.5 if down == 24 else 1              # when it looks down more or less than usual that isn't as exact
+    assert app.camera.Change(before, app.camera.small(world.frame())).angle == pytest.approx(angle, abs=near)
     assert app.camera.Change(before, app.camera.small(phone.shot("card_800"))).angle is None
     assert asked == {cv2.RANSAC}
 

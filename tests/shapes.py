@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from looter import vision
 from looter.vision import DIGITS, DOLLAR
 
 SCREENS = Path(__file__).parent / "screens"
@@ -325,16 +326,21 @@ WAVE = {"W": (198, 198, 214, 254, 254, 238, 198, 0), "a": (0, 0, 124, 6, 126, 19
         "e": (0, 0, 124, 198, 254, 192, 124, 0), "/": (2, 4, 8, 16, 32, 64, 128, 0), "∞": (0, 0, 108, 146, 146, 108, 0, 0)}
 
 
+HIGHER = 16, 126, 208, 208, 124, 22, 22, 252, 16, 16         # the $ on a card: nearly half as high again as the digits
+
+
 def _written(line, size):
-    """A line in the game's letters, 0 to 1. Every one of them is as wide as it is high."""
-    dots = np.array([[DOTS[c][y] >> (7 - x) & 1 for c in line for x in range(8)] for y in range(8)], np.float32)
+    """A line in the game's letters, 0 to 1. Every one of them is as wide as it is high, only a space is narrower. Above and below
+    there is room for the ends of the $."""
+    rows = {c: HIGHER if c == "$" else (0, *DOTS[c], 0) for c in line}
+    dots = np.array([[rows[c][y] >> (7 - x) & 1 for c in line for x in range(6 if c == " " else 8)] for y in range(10)], np.float32)
     big = cv2.resize(dots, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
-    return cv2.resize(big, (round(size * len(line)), round(size)), interpolation=cv2.INTER_AREA)
+    return cv2.resize(big, (round(size * dots.shape[1] / 8), round(size * 10 / 8)), interpolation=cv2.INTER_AREA)
 
 
-def side_card(w, h, price="$ 2200", left=False):
+def side_card(w, h, price="$ 2200", left=False, many=None):
     """That card in a window of w x h: (its picture, where that begins, where the middle of its Sell button is). What is written on a
-    button is as large as it can be there, in two lines if that makes it larger."""
+    button is as large as it can be there, in two lines if that makes it larger, or the price in as many as `many` says."""
     wide, high = round(0.2505 * w), round(0.526 * h)
     out = np.full((high, wide, 3), 14, np.uint8)
     cv2.rectangle(out, (wide // 11, high // 10), (wide - wide // 11, round(0.73 * high)), (250, 250, 250), 3)
@@ -344,13 +350,44 @@ def side_card(w, h, price="$ 2200", left=False):
         cv2.rectangle(out, (x + 1, top + 1), (x + bw - 3, top + bh - 3), colour, 4)
         ways = [[text]] + ([text.rsplit(" ", 1)] if " " in text else [])
         fits = lambda lines: min(0.79 * bw / max(map(len, lines)), 0.55 * bh / 1.45 / len(lines))  # noqa: E731
-        lines = max(ways, key=fits)
+        lines = max(ways, key=fits) if x > 0.1 * wide or not many or len(ways) < many else ways[many - 1]
         size = fits(lines)
         for i, line in enumerate(lines):
             letters = _written(line, size)
             x0 = x + round(bw / 2 - letters.shape[1] / 2)
-            y0 = top + round(bh / 2 + (i - len(lines) / 2 + 0.5) * 1.45 * size - size / 2)
+            y0 = top + round(bh / 2 + (i - len(lines) / 2 + 0.5) * 1.45 * size - size * 5 / 8)
             part = out[y0:y0 + letters.shape[0], x0:x0 + letters.shape[1]]
             part[:] = np.maximum(part, (letters[..., None] * colour).astype(np.uint8))
     x0, y0 = (round(0.008 * w) if left else w - wide - round(0.008 * w)), round(0.275 * h)
     return out, (x0, y0), (x0 + round(0.671 * wide) + bw // 2, y0 + top + bh // 2)
+
+
+def owner(img, name, x, y, size):
+    """Writes whose unit it is above its card, with the middle of that line at (x, y): in white with a dark edge, `size` pixels a letter."""
+    dots = np.hstack([vision.DOTS[(vision.LETTERS + ":@ ").index(letter)] for letter in f"Owner: @{name}"])
+    edge, shape = max(1, round(size / 12)), (round(size * dots.shape[1] / 8), round(size))
+    white = np.pad(cv2.resize(np.kron(dots, np.ones((8, 8), np.float32)), shape, interpolation=cv2.INTER_AREA), edge + 1)
+    dark = cv2.dilate(white, np.ones((2 * edge + 1, 2 * edge + 1), np.uint8))
+    x0, y0 = round(x - white.shape[1] / 2), round(y - white.shape[0] / 2)
+    place = img[max(0, y0):max(0, y0 + white.shape[0]), max(0, x0):max(0, x0 + white.shape[1])]
+    white, dark = (part[max(0, -y0):, max(0, -x0):][:place.shape[0], :place.shape[1], None] for part in (white, dark))
+    place[:] = (place * (1 - dark) + 255 * white).astype(np.uint8)
+
+
+def owned_above(img, name, card, x, y, size=1):
+    """Puts a card on a picture as it is above a unit, with its owner above it: in the middle over the blue button, and all of it grows
+    with the card."""
+    card = cv2.resize(card, None, fx=size, fy=size, interpolation=cv2.INTER_CUBIC if size > 1 else cv2.INTER_AREA)
+    h, w = card.shape[:2]
+    part = img[max(0, y):max(0, y + h), max(0, x):max(0, x + w)]
+    part[:] = card[max(0, -y):, max(0, -x):][:part.shape[0], :part.shape[1]]
+    owner(img, name, x + 0.483 * w, y - 0.13 * h, 0.0351 * w)
+
+
+def owned(img, name, price="$ 2200", left=False):
+    """Puts side_card() on a picture, with its owner above it. That line is as large as it can be there: hardly wider than the card."""
+    card, (x, y), sell = side_card(*img.shape[1::-1], price, left)
+    img[y:y + card.shape[0], x:x + card.shape[1]] = card
+    bw, bh = 0.275 * card.shape[1], 0.171 * card.shape[0]
+    owner(img, name, sell[0] - 0.3085 * card.shape[1], sell[1] - 5.36 * bh, min(0.41 * bh, 3.78 * bw / len(f"Owner: @{name}")))
+    return card, (x, y), sell

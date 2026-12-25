@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import camera, vision  # noqa: E402
+from practice import Practice, at  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
                            in_hand, is_there, no_more, preview_verdict, ui_scale, unit_card)
 
@@ -407,17 +408,121 @@ def test_specks_of_the_three_colours_are_no_card():
 
 
 @pytest.mark.parametrize("left", [False, True], ids=["right", "left"])
+@pytest.mark.parametrize("many", [1, 2], ids=["one line", "two lines"])
 @pytest.mark.parametrize("price", ["MAX", "$ 800", "$ 2200", "$ 10000"])
 @pytest.mark.parametrize("size", [(683, 705), (801, 599), (958, 599), (1280, 720), (1366, 705), (1920, 1080), (2560, 1440), (3440, 1440)], ids=str)
-def test_reads_the_card_at_the_side_of_the_screen(size, price, left):
+def test_reads_the_card_at_the_side_of_the_screen(size, price, many, left):
     """A setting of the game moves it there from above the unit. Its buttons are nearly square, and no unit was ever sold with it."""
     img = cv2.resize(cv2.imread(str(SCREENS / "match_night_15x.jpg")), size)
     assert unit_card(img) is None
-    card, (x, y), sell = shapes.side_card(*size, price, left)
+    card, (x, y), sell = shapes.side_card(*size, price, left, many)
     img[y:y + card.shape[0], x:x + card.shape[1]] = card
     got = unit_card(img)
     assert got is not None and math.dist(got.sell, sell) <= max(3, size[0] / 300)
-    assert (got.most, got.price) == (price == "MAX", 0 if price == "MAX" else 10 ** (len(price) - 3))
+    least = 0 if price == "MAX" else 10 ** (len(price) - 3)
+    small = size[0] < 900 and many == 1 and len(price) > 6          # letters of 6 pixels. A digit less only means that it tries
+    assert got.most == (price == "MAX") and got.price in ([least, least // 10] if small else [least])
+
+
+@pytest.mark.parametrize("name, digits", [("1200", 4), ("1800", 4), ("1800", 3), ("10000_near", 5), ("max", 0)])
+@pytest.mark.parametrize("size", [(66, 54), (88, 65), (132, 97), (176, 130), (237, 123)], ids=str)
+def test_reads_real_letters_in_one_line_on_a_button_at_the_side(name, digits, size):
+    """The $ is higher than the digits, so in a large window every price was MAX, and no unit got better."""
+    card = cv2.imread(str(ROOT / "tests" / "unit_cards" / f"{name}.png"))
+    green = (card[..., 1] > 90) & (card[..., 2] < 60)
+    x, y, w, h, _ = max(cv2.connectedComponentsWithStats(green.astype(np.uint8))[2][1:].tolist(), key=lambda s: s[2] * s[3])
+    edge = max(3, round(h / 6))
+    text = card[y + edge:y + h - edge, x + edge:x + w - edge]
+    lit = vision._lit(text)
+    rows, columns = np.flatnonzero(lit.any(axis=1)), np.flatnonzero(lit.any(axis=0))
+    right = columns[-1]
+    if digits == 3:                                                 # without the last one
+        right = columns[np.flatnonzero(np.diff(columns) > 1)[-1]]
+    text = text[rows[0]:rows[-1] + 1, columns[0]:right + 1]
+    (wide, high), scale = size, (0.78 if digits else 0.5) * size[0] / text.shape[1]
+    text = cv2.resize(text, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    button = np.full((high, wide, 3), 14, np.uint8)
+    cv2.rectangle(button, (0, 0), (wide - 1, high - 1), (16, 250, 16), 7)
+    top, left = (high - text.shape[0]) // 2, (wide - text.shape[1]) // 2
+    button[top:top + text.shape[0], left:left + text.shape[1]] = text
+    assert vision._says_aside(button) == (not digits, digits)
+
+
+# ---------------------------------------------------------------- whose unit it is
+
+OWNERS = "TestFox_12", "TestFox_21", "SomebodyElse", "Nobody_7", "abc", "AVeryLongName_123456"        # nobody is one of them
+ABOVE = cv2.imread(str(ROOT / "tests" / "frames" / "match_17609d4.png"))[174:216, 850:930]
+
+
+def _owned(img, name, near=0, left=False):
+    """That picture with the card of a unit of theirs: above it if near tells how near the camera is, else at the side of the screen."""
+    img, (h, w) = img.copy(), img.shape[:2]
+    if near:
+        shapes.owned_above(img, name, ABOVE, round(0.45 * w), round(0.5 * h), near * h / 720)
+    else:
+        shapes.owned(img, name, left=left)
+    return img
+
+
+def _whose(img):
+    return vision.owner(img, unit_card(img))
+
+
+@pytest.mark.parametrize("size, near, left", [
+    (size, near, left) for size in [(640, 360), (801, 599), (958, 599), (1280, 720), (1366, 705), (1920, 1080), (2560, 1440), (3440, 1440)]
+    for near, left in ((0, False), (0, True), (2, False), (2.6, False)) if not near or 2 <= near * size[1] / 720 <= 3.5], ids=str)
+def test_reads_whose_unit_it_is(size, near, left):
+    """Names can differ in a single letter. Some of those look so much alike that it doesn't say for sure that it is another one."""
+    for name in OWNERS[:4]:
+        letters = _whose(_owned(np.full((*size[::-1], 3), 70, np.uint8), name, near, left))
+        assert vision.is_name(letters, name) is True and vision.name_in(letters) in (name, None), name
+        for other in *OWNERS[:4], name[:-1] + "_", "_" + name[1:]:
+            assert other == name or vision.is_name(letters, other) is False, (name, other)
+        for other in name[:-1] + "z", name[:-1] + "8", name + "1", name[:-1]:
+            assert not vision.is_name(letters, other), (name, other)
+
+
+@pytest.mark.parametrize("near", [0, 1, 1.5, 2, 3], ids=["at the side", "far away", "nearer", "near", "very near"])
+@pytest.mark.parametrize("size", [(800, 450), (958, 599), (1280, 720), (1920, 1080)], ids=str)
+def test_never_takes_its_own_unit_for_one_of_another_player(size, near):
+    """Behind that line can be anything, and the wave and the money in front of it. When that makes it hard to read, it can't tell."""
+    for i, path in enumerate(FRAMES[::4]):
+        img = cv2.resize(cv2.imread(str(path)), size, interpolation=cv2.INTER_AREA)
+        name = OWNERS[i % len(OWNERS)]
+        letters = _whose(_owned(img, name, near, i % 2))
+        assert vision.is_name(letters, name) is not False and vision.name_in(letters) in (name, None), path.stem
+        assert not any(vision.is_name(letters, other) for other in OWNERS if other != name), path.stem
+
+
+@pytest.mark.parametrize("colour", [(255, 255, 255), (60, 200, 40), (40, 40, 200), (0, 0, 0)], ids=["snow", "a tree", "red", "black"])
+@pytest.mark.parametrize("near", [0, 3], ids=["at the side", "above the unit"])
+def test_cannot_tell_whose_unit_it_is_when_something_is_in_front_of_the_name(near, colour):
+    """Not of all of it, so some letters are still there."""
+    plain = np.full((720, 1280, 3), 70, np.uint8)
+    img = _owned(plain, "TestFox_12", near)
+    y0, y1 = np.flatnonzero((img != plain).any(axis=(1, 2)))[[0, 0]] + (0, 24)
+    x0, x1 = np.flatnonzero((img[y0:y1] != plain[y0:y1]).any(axis=(0, 2)))[[0, -1]]
+    for begins, ends in ((0.55, 0.8), (0.75, 1), (0.45, 1), (0, 0.5)):          # of the whole line, and the name is the second half
+        hidden = img.copy()
+        hidden[y0 - 4:y1, round(x0 + begins * (x1 - x0)):round(x0 + ends * (x1 - x0)) + 1] = colour
+        letters = _whose(hidden)
+        assert vision.is_name(letters, "TestFox_12") is None and vision.name_in(letters) is None
+        assert not vision.is_name(letters, "SomebodyElse")
+
+
+@pytest.mark.parametrize("x", [-50, 1100, 1150])
+def test_cannot_tell_whose_unit_it_is_when_the_name_is_cut_off(x):
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    shapes.owned_above(img, "TestFox_12", ABOVE, x, 300, 3)
+    letters = _whose(img)
+    assert vision.is_name(letters, "TestFox_12") is not False and not vision.is_name(letters, "TestFox_1")
+
+
+def test_a_name_that_is_not_known_yet_tells_nothing():
+    letters = _whose(_owned(np.full((720, 1280, 3), 70, np.uint8), "TestFox_12"))
+    assert vision.is_name(letters, "Account 1") is None and vision.is_name(letters, "") is None
+    assert vision.is_name(None, "TestFox_12") is None and vision.name_in(None) is None
+    assert vision.is_name(letters, "TestFox_l2") is not False           # an l looks nearly like a 1
 
 
 # ---------------------------------------------------------------- the base's health, enemies, and which way the camera looks
@@ -657,6 +762,55 @@ def test_path_heat_prefers_motion():
     assert heat.score(0.5, 0.72) > heat.score(0.5, 0.2)
 
 
+# ---------------------------------------------------------------- how far the camera looks down
+@pytest.mark.parametrize("size", [(1280, 720), (801, 599), (1920, 1009), (3440, 1369)], ids=str)
+@pytest.mark.parametrize("down, back", [(18, 19), (21, 13), (24, 16), (27, 19), (30, 13)], ids=lambda v: str(v))
+def test_reads_how_far_the_camera_looks_down(size, down, back):
+    """The game picks that anew for every match. What stands upright shows it."""
+    world = Practice([[at(-45, 45), at(-15, 20), at(40, 24)]], size=size, down=down, back=back)
+    for world.yaw in -14, 0, 100:
+        read = camera.tilt(camera.upright(world.frame()))
+        assert read is not None and abs(read - down) <= 1, (world.yaw, read)
+
+
+def test_several_looks_at_it_count_together():
+    world = Practice([[at(-45, 45), at(-15, 20), at(40, 24)]], down=19)
+    looks = [camera.upright(world.frame()) for world.yaw in (0, 72)]
+    assert abs(camera.tilt(sum(looks)) - 19) <= 1
+
+
+MATCHES = [*FRAMES, *sorted(SCREENS.glob("match_night_*.jpg")), *sorted((ROOT / "tests" / "path").glob("endless_[ac].png"))]
+
+
+@pytest.mark.parametrize("path", MATCHES, ids=lambda p: p.stem)
+def test_every_real_match_shows_how_far_it_looks_down(path):
+    """The game picks 18 to 30 degrees."""
+    assert 18 <= camera.tilt(camera.upright(cv2.imread(str(path)))) <= 30
+
+
+def test_one_or_two_lines_do_not_tell_how_far_it_looks_down():
+    """Both sides of one white line on the floor seemed to stand upright, and nothing else said anything. The first picture is a real one,
+    and it looks down 26 degrees there, not 31.5. The other one has a single door in it, 18 degrees and not 22.5."""
+    assert camera.tilt(camera.upright(cv2.imread(str(ROOT / "tests" / "path" / "endless_b.png")))) is None
+    world = Practice([[(30, 50), (-13, 25), (-36, 52)]], down=18, drawn=(14, 10, 30), on=(30, 21, 17))
+    world.doors = 2
+    assert camera.tilt(camera.upright(world.frame())) is None
+
+
+@pytest.mark.parametrize("down", [12, 38])
+def test_does_not_believe_what_the_game_never_does(down):
+    world = Practice([[at(-45, 45), at(-15, 20), at(40, 24)]], down=down)
+    assert camera.tilt(camera.upright(world.frame())) is None
+
+
+@pytest.mark.parametrize("what", ["nothing", "noise", "a page"])
+def test_does_not_guess_how_far_it_looks_down(what):
+    img = {"nothing": lambda: np.full((720, 1280, 3), 60, np.uint8),
+           "noise": lambda: np.random.default_rng(3).integers(0, 255, (720, 1280, 3)).astype(np.uint8),
+           "a page": lambda: cv2.imread(str(SCREENS / "choose_1.jpg"))}[what]()
+    assert camera.tilt(camera.upright(img)) is None
+
+
 # ---------------------------------------------------------------- the path on the maps of Christmas
 MIDDLE = {"red": (0.72, 0.37), "orange": (0.80, 0.42), "blue": (0.81, 0.52), "pale": (0.35, 0.43), "glow": (0.23, 0.46), "presents": None,
           "door": None}
@@ -671,4 +825,36 @@ def test_sees_where_the_path_is_drawn_on_the_floor(path, size):
     right, ahead, sure = vision.drawn_path(cv2.resize(img, size, interpolation=cv2.INTER_CUBIC))
     assert sure.any() == (MIDDLE[what] is not None)
     if sure.any():
-        assert np.allclose(camera.on_screen(right[sure].mean(), ahead[sure].mean(), img.shape), MIDDLE[what], atol=0.03)
+        assert np.allclose(camera.Eye().on_screen(right[sure].mean(), ahead[sure].mean(), img.shape), MIDDLE[what], atol=0.03)
+
+
+# ---------------------------------------------------------------- and on the other maps
+CARPETS = {"frames/match_5f0708.png": [(0.31, 0.34), (0.35, 0.40), (0.53, 0.34)], "screens/match_night_1x.jpg": [(0.31, 0.34), (0.35, 0.40), (0.53, 0.34)],
+           "screens/match_night_15x.jpg": [(0.17, 0.39), (0.26, 0.46), (0.42, 0.40)]}
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (960, 540)], ids=str)
+@pytest.mark.parametrize("name", CARPETS, ids=lambda n: n.split("/")[1])
+def test_sees_a_dark_carpet_on_a_dark_floor(name, size):
+    """Game 1, Night 1. Right of it are red stools, and a wall with dark squares and a red edge along the floor. Those are no path."""
+    img = cv2.resize(cv2.imread(str(ROOT / "tests" / name)), size, interpolation=cv2.INTER_AREA)
+    right, ahead, sure = vision.carpet(img)
+    for place in CARPETS[name]:
+        x, z = camera.Eye().ground(*place, img.shape)
+        assert np.hypot(right[sure] - x, ahead[sure] - z).min(initial=99) < 3, place
+    x, y = camera.Eye().on_screen(right, ahead, img.shape)
+    assert ((x > 0.58) & (y > 0.33)).mean() < 0.16 and x.max() < 0.71, (x.max(), ((x > 0.58) & (y > 0.33)).mean())
+
+
+POPUPS = [p for p in sorted((ROOT / "tests" / "frames").glob("match_*.png")) if p.stem[6:] not in ("5f0708", "e10b9e", "21d051")]
+
+
+@pytest.mark.parametrize("path", POPUPS, ids=lambda p: p.stem)
+def test_neither_a_window_of_the_game_nor_a_beam_of_light_is_a_path(path):
+    """There is a window in the middle of all of these. And some of the units shoot with light."""
+    img = cv2.imread(str(path))
+    right, ahead, sure = vision.carpet(img)
+    x, y = camera.Eye().on_screen(right[sure], ahead[sure], img.shape)
+    assert not ((abs(x - 0.5) < 0.15) & (y > 0.3) & (y < 0.8)).any()
+    colours = img[(y * img.shape[0]).astype(int), np.clip(x * img.shape[1], 0, img.shape[1] - 1).astype(int)]
+    assert len(colours) == 0 or np.median(colours.max(axis=1)) < 160, np.median(colours, axis=0)

@@ -52,12 +52,17 @@ or it can't see or click anything. On Windows it keeps them awake while it plays
 
 In every match it then:
 - closes Roblox's pop-ups and turns on 1.5x speed, if your account has unlocked that
-- watches where the enemies walk and places units on the free spots from which they reach most of the path. It only clicks
-  where the unit's range preview turns green. The end of the path counts more than the entrance, which the first enemies have
-  already passed by then. On Endless it knows the map and places them near the exit, because every enemy comes by there
-- turns the camera when it sees no enemies at first, when the base keeps losing health, or when no more units fit on that
-  side. Where it finds enemies it places units as well, and in the next match it looks there early on. If it finds none on the
-  two nearest sides, it first spends its money and then looks at the others
+- reads from the picture how far down the camera looks, because that is different in every match
+- knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3, 1-5 and 2-3: there it sees how
+  the camera stands, and so where the whole path is, before anybody walks on it. If there are several paths, it covers all
+- on other maps it finds the path by its floor and watches where the enemies walk on it
+- places units on the free spots next to the path from which they reach most of it. It only clicks where the unit's range
+  preview turns green. The end of the path counts more than the entrance, which the first enemies have already passed by
+  then. On Endless it knows the map and places them near the exit, because every enemy comes by there
+- turns the camera towards the path at the beginning, and later only when enemies get through: to look at the other sides
+  if the base keeps losing health or no more units fit on this one. Where it finds enemies it places units as well, and in the
+  next match it looks there early on. If it finds none on the two nearest sides, it first spends its money and then looks at
+  the others
 - buys units first and upgrades them with what is left over: for the same money another unit does more than twice as much.
   With enough for both it takes turns, until the game allows no more units and all of them are at level 4
 - presses **Play Again? YES** at the end, wins or losses
@@ -67,8 +72,9 @@ In every match it then:
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (**Endless until** in Settings
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,
-also with **Pick it for me** switched off. If others play with you, the run goes on until their units are gone, too. It never
-sells at any other time, and never presses Back To Lobby or Notify Me.
+also with **Pick it for me** switched off. Each account sells its own units and leaves those of others alone. If others play
+with you, the run goes on until their units are gone, too. It never sells at any other time, and never presses Back To Lobby
+or Notify Me.
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it, and the macro waits until you have
 left it alone for 5 seconds. While **Play Again?** is on the screen it only waits 1, because that is gone after 10.

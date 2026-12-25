@@ -44,6 +44,9 @@ class FakeSystem:
     def key(self, name, down):
         self.done.append((name, "down" if down else "up"))
 
+    def sell(self, down):
+        self.done.append(("X", "down" if down else "up"))
+
 
 @pytest.fixture
 def pc(monkeypatch):
@@ -165,6 +168,22 @@ def test_never_clicks_on_what_is_on_top_of_the_game(pc):
     del pc.done[:]
     with pytest.raises(inputs.HandsOff):
         hands.click()
+    assert pc.done == []
+
+
+def test_sells_only_with_a_card_open(pc):
+    """That can't be taken back. So it looks first, and then once more whether the window is still in front."""
+    hands = inputs.Hands()
+    hands.focus(7)
+    assert not hands.sell(lambda: False) and pc.done == []
+    assert hands.sell(lambda: True) and pc.done == [("X", "down"), ("X", "up")]
+    del pc.done[:]
+    with pytest.raises(inputs.HandsOff):                 # you switch to another window meanwhile
+        hands.sell(lambda: pc.focus(8))
+    assert pc.done == []
+    pc.focus(7)
+    with pytest.raises(inputs.HandsOff):
+        inputs.Hands(lambda: False).sell(lambda: True)
     assert pc.done == []
 
 

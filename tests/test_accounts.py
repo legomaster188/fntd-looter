@@ -2,6 +2,7 @@
 Every window is a small game drawn with pieces of real screenshots, stacked on top of each other like on a full desk.
 Nothing here touches a real window, mouse or keyboard."""
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -128,6 +129,10 @@ class Desk:
         if down:
             self.games[self.in_front].on_key(name)
 
+    def sell(self, down):
+        if down:
+            self.games[self.in_front].on_key("X")
+
 
 def _shot(name):
     return cv2.imread(str(next(ROOT.glob(f"tests/*/{name}.*"))))
@@ -243,16 +248,13 @@ class Game(Idle):
             self.full(self.holding) and self.AT_LIMIT, self.dear(self.holding) and self.TOO_DEAR)
         said = self.clock.now - self.told < 1
         key = (self.wave, tuple(self.units and [tuple(u[:2]) for u in self.units]),
-               self.card and (*self.card[:2], self.card[3] == 4), self.holding and (self.holding, self.cursor, ok), said)
+               self.card and self.which(), self.holding and (self.holding, self.cursor, ok), said)
         if key not in self.cache:
             img = self.image.copy()
             img[self.COUNTER] = self.waves[self.wave][1]
-            for x, y, *_ in self.units:
-                cv2.rectangle(img, (x - 14, y - 22), (x + 14, y + 22), (60, 90, 130), -1)
+            self.stand(img)
             if self.card:
-                x, y = self.corner()
-                card = self.FULL if self.card[3] == 4 else self.CARD
-                img[y:y + card.shape[0], x:x + card.shape[1]] = card
+                self.show(img)
             if self.holding:
                 x, y = self.cursor
                 cv2.rectangle(img, (x - 14, y - 22), (x + 14, y + 22), (40, 225, 30) if ok else (25, 20, 235), -1)
@@ -283,6 +285,19 @@ class Game(Idle):
         out = self.cache["fitted", id(img)]
         out[0, :3] = img[0, :3]
         return out
+
+    def stand(self, img):
+        for x, y, *_ in self.units:
+            cv2.rectangle(img, (x - 14, y - 22), (x + 14, y + 22), (60, 90, 130), -1)
+
+    def which(self):
+        """What can be seen of the card that is open."""
+        return *self.card[:2], self.card[3] == 4
+
+    def show(self, img):
+        x, y = self.corner()
+        card = self.FULL if self.card[3] == 4 else self.CARD
+        img[y:y + card.shape[0], x:x + card.shape[1]] = card
 
     def corner(self):
         return min(1160, max(0, self.card[0] - 40)), max(0, self.card[1] - 72)
@@ -348,6 +363,9 @@ class Game(Idle):
             self.card[4] = int(self.card[4] * 1.3)
             self.card[3] += 1
             self.money -= self.card[4]
+        elif k == "X" and self.card:
+            self.units.remove(self.card)
+            self.card, self.sold = None, self.sold + 1
 
 
 @pytest.fixture
@@ -968,6 +986,203 @@ def test_three_accounts_on_endless_and_a_night(desk):
     assert not [text for _, text in runner.said if "failed" in text]
 
 
+NAMES = "TestFox_11", "TestFox_12", "SomebodyElse", "Nobody_7"            # accounts of the same person are often called nearly the same
+
+
+class Shared(Game):
+    """One run of Endless that several accounts play together. The units of all of them stand close to each other, and a click opens the
+    card of the one in front, whoever's it is: at the side of the screen, with its owner above it. Only the owner can upgrade or sell it.
+    The card closes at once whoever sells one, but only the owner's unit is gone a moment later."""
+    PAYS = 400
+    LATE = 0.2                  # so much later it is gone
+    KEY = CLICK = True          # whether X does something, and a click on Sell
+    STAYS = False               # whether a card stays open when it is somebody else's
+
+    def __init__(self, name, field, waves=ENDLESS, seconds=40):
+        self.name, self.field = name, field
+        super().__init__("endless", waves, seconds)
+
+    def new_match(self):
+        super().new_match()
+        self.units = self.field                     # x, y, slot, level, what it cost, whose it is, and when it is gone
+
+    def tick(self):
+        super().tick()
+        self.field[:] = [u for u in self.field if self.clock.now < u[6]]
+        if self.card not in self.field:
+            self.card = None
+
+    def own(self):
+        return [u for u in self.field if u[5] == self.name]
+
+    def full(self, slot):
+        return sum(u[2] == slot for u in self.own()) >= self.CAP
+
+    def fits(self, x, y):
+        return y > 215 and all(abs(x - u[0]) > 26 or abs(y - u[1]) > 14 for u in self.field)
+
+    def stand(self, img):
+        for x, y, *_ in sorted(self.field, key=lambda u: u[1]):                    # no two of them look the same
+            img[y - 22:y + 22, x - 14:x + 14] = np.random.default_rng(x * y).integers(0, 255, (11, 7, 3)).repeat(4, 0).repeat(4, 1)
+
+    def which(self):
+        return *self.card[:2], self.card[3]
+
+    def show(self, img):
+        _, (x, y), _ = shapes.owned(img, self.card[5], "MAX" if self.card[3] == 4 else f"$ {int(self.card[4] * 1.3)}")
+        damage = f"DAMAGE: {50 + 9.7 * NAMES.index(self.card[5]):.1f}"                     # the units of each account are of another level
+        cv2.putText(img, damage, (x + 40, y + 90), cv2.FONT_HERSHEY_PLAIN, 1.4, (0, 0, 230), 2)
+
+    def on_card(self, x, y):
+        """What a click on the card that is open hits: "Sell", nothing (""), or None if it is beside it."""
+        card, (left, top), sell = shapes.side_card(1280, 720)
+        if left <= x < left + card.shape[1] and top <= y < top + card.shape[0]:
+            return "Sell" if math.dist((x, y), sell) < 30 else ""
+
+    def on_map(self, x, y):
+        if self.holding:
+            before = len(self.field)
+            super().on_map(x, y)
+            for u in self.field[before:]:
+                u += [self.name, math.inf]
+            return
+        hit = self.on_card(x, y) if self.card else None
+        if hit is None:
+            self.card = max((u for u in self.field if abs(x - u[0]) <= 16 and abs(y - u[1]) <= 24), key=lambda u: u[1], default=None)
+        elif hit and self.CLICK:
+            self.sell()
+
+    def sell(self):
+        if self.card[5] == self.name and self.card[6] == math.inf:
+            self.card[6], self.sold = self.clock.now + self.LATE, self.sold + 1
+            self.money += self.card[4] / 2
+        elif self.STAYS:
+            return
+        self.card = None
+
+    def on_key(self, k):
+        if k == "X" and self.card:
+            self.events.append(("key", k))
+            if self.KEY:
+                self.sell()
+        elif k != "E" or self.card and self.card[5] == self.name:
+            super().on_key(k)
+        else:
+            self.events.append(("key", k))
+
+
+class Above(Shared):
+    """The same with the cards above the units, as most people have it. BIG: how near the camera is. At 1 nobody can read whose unit it
+    is, and at 3 the wave and the money are in front of some of those lines."""
+    BIG = 1
+
+    def show(self, img):
+        shapes.owned_above(img, self.card[5], self.FULL, *self.corner(), self.BIG)
+
+    def corner(self):
+        x, y = self.card[:2]
+        return min(1279 - 80 * self.BIG, max(0, x - 40 * self.BIG)), max(0, y - 30 - 42 * self.BIG)
+
+    def on_card(self, x, y):
+        (left, top), (sx, sy) = self.corner(), self.SELL[4]
+        return "Sell" if abs(x - left - sx * self.BIG) <= 10 * self.BIG and abs(y - top - sy * self.BIG) <= 3 * self.BIG else None
+
+
+def _together(desk, names=NAMES, **settings):
+    """Such a run from its beginning until just before the wave at which they sell everything."""
+    field = []
+    games = [desk.open(hwnd, Shared(name, field)) for hwnd, name in enumerate(names, 1)]
+    for hwnd, name in enumerate(names, 1):
+        desk.sign_in(hwnd, name)
+    runner = _runner(all_windows=True, vote_steps=_steps(), **settings)
+    runner.refresh(), runner.toggle()
+    _go_on(desk, runner, 158)
+    return games, runner, [runner.bots[hwnd] for hwnd in range(1, len(names) + 1)]
+
+
+def _crowd(desk, kind=Shared, known=None, groups=5, names=NAMES, **more):
+    """At that wave, with units that hide each other in part: in groups of four, one of each account. names: the accounts that the app
+    plays. known: which ones Roblox's log says are in those windows, if that isn't the same."""
+    field = [[150 + 200 * i + right, 290 + 90 * (i % 3) + down, "1", 4, 1300, NAMES[(i + n) % 4], math.inf]
+             for i in range(groups) for n, (right, down) in enumerate([(0, 0), (9, 14), (-10, 27), (2, 41)])]
+    games = [desk.open(hwnd, kind(name, field, ENDLESS[-1:])) for hwnd, name in enumerate(names, 1)]
+    for game in games:
+        vars(game).update(more)
+    for hwnd, name in enumerate(names if known is None else known, 1):
+        desk.sign_in(hwnd, name)
+    runner = _runner(all_windows=True, vote_steps=_steps())
+    runner.refresh()
+    while not all(b.match and b.match.wave == 150 for b in runner.bots.values()):          # it has a look before you press Start
+        runner.turn()
+        desk.clock.sleep(0.5)
+    bots = [runner.bots[hwnd] for hwnd in range(1, len(names) + 1)]
+    for game, bot in zip(games, bots):
+        bot.match.units = [B.Unit(u[0] / 1280, u[1] / 720, "1", level=4, last_cost=1300, aims=((0, 0), (0, -17 / 720), (0, 17 / 720)))
+                           for u in game.own()]
+    runner.toggle()
+    return games, runner, bots
+
+
+def _told(runner):
+    """Which windows have said by now what became of the units they had placed."""
+    return {who: text for who, text in reversed(runner.said) if "units in this run" in text}
+
+
+def test_four_accounts_in_one_run_sell_their_own_units_and_only_those(desk):
+    """They stand among each other, so a click often opens a unit of somebody else, and that card closes, too, when you sell it."""
+    games, runner, bots = _together(desk)
+    had = [len(game.own()) for game in games]
+    assert min(had) >= 4 and all(bot.stats["sold"] == 0 for bot in bots)
+    _go_on(desk, runner, 60, until=lambda: not games[0].field)
+    _go_on(desk, runner, 10)
+    assert [bot.stats["sold"] for bot in bots] == [game.sold for game in games] == had
+    assert games[0].field == [] and [bot.match.units for bot in bots] == [[]] * 4
+
+
+@pytest.mark.parametrize("kind, more", [
+    (Shared, {}), (Shared, {"known": ()}), (Shared, {"KEY": False}), (Shared, {"CLICK": False}), (Shared, {"STAYS": True}),
+    (Above, {}), (Above, {"STAYS": True}), (Above, {"KEY": False}), (Above, {"BIG": 3}), (Above, {"BIG": 3, "known": ()})],
+    ids=["at the side", "names unknown", "X does nothing", "only X", "others' cards stay", "above", "above, others' cards stay",
+         "above, X does nothing", "above and near", "above and near, names unknown"])
+def test_units_that_hide_each_other_are_sold_by_their_owners(desk, kind, more):
+    """And what it says it has sold is really gone: here a click in the middle of a unit mostly opens the one in front of it."""
+    games, runner, bots = _crowd(desk, kind, **more)
+    _go_on(desk, runner, 150, until=lambda: len(_told(runner)) == 4)
+    assert [game.sold for game in games] == [5] * 4 and games[0].field == []
+    assert [bot.stats["sold"] for bot in bots] == [5] * 4 and [bot.match.units for bot in bots] == [[]] * 4
+
+
+@pytest.mark.parametrize("kind", [Shared, Above], ids=["at the side", "above and near"])
+def test_two_accounts_whose_names_are_mixed_up_sell_their_own_units_as_well(desk, kind):
+    """Then its own cards seem to be somebody else's. When it has been at all it has placed and some are left, it tries one of each
+    name, and what works tells it what it is called."""
+    games, runner, bots = _crowd(desk, kind, (NAMES[1], NAMES[0], *NAMES[2:]), BIG=3)
+    _go_on(desk, runner, 240, until=lambda: not games[0].field)
+    assert [game.sold for game in games] == [bot.stats["sold"] for bot in bots] == [5] * 4
+    assert (bots[0].mine, bots[1].mine) == NAMES[:2]
+
+
+@pytest.mark.parametrize("kind, more", [(Shared, {}), (Shared, {"known": ()}), (Above, {}), (Above, {"BIG": 3})],
+                         ids=["at the side", "names unknown", "above", "above and near"])
+def test_units_of_somebody_who_plays_without_the_app_are_left_alone(desk, kind, more):
+    """They stay where they are, also in front of others. Then those can only be clicked at their head, their feet or their sides."""
+    games, runner, bots = _crowd(desk, kind, names=NAMES[:3], **more)
+    _go_on(desk, runner, 150, until=lambda: len(_told(runner)) == 3)
+    assert [game.sold for game in games] == [bot.stats["sold"] for bot in bots] == [5] * 3 and len(games[0].field) == 5
+    assert [bot.match.units for bot in bots] == [[]] * 3 and all(bot.match.theirs for bot in bots)
+    assert all("sold 5 units in this run, 0 of those" in text for text in _told(runner).values())
+
+
+@pytest.mark.parametrize("kind", [Shared, Above], ids=["at the side", "above"])
+def test_says_so_when_nothing_can_be_sold(desk, kind):
+    """That was so in a report, and the log didn't tell why."""
+    games, runner, bots = _crowd(desk, kind, KEY=False, CLICK=False)
+    _go_on(desk, runner, 300, until=lambda: len(_told(runner)) == 4)
+    assert len(_told(runner)) == 4 and len(games[0].field) == 20 and [bot.stats["sold"] for bot in bots] == [0] * 4
+    for text in _told(runner).values():
+        assert "sold 0 units in this run, 5 of those it has placed are left" in text and " 0 didn't react" not in text
+
+
 def test_a_folder_that_opens_in_the_middle_of_a_step_gets_nothing(desk):
     """Or you switch to another program with the keyboard. The rest of the step would go there, as if you had done it."""
     game, opened = desk.open(1, Game("night", NIGHT, seconds=45)), []
@@ -1102,10 +1317,13 @@ def test_units_that_are_too_dear_do_not_hold_up_the_others(desk, monkeypatch, pr
     game = desk.open(1, Game("night", NIGHT, seconds=400))
     runner = _runner(slots=["1", "2", "3", "4", "5"])
     runner.refresh(), runner.toggle()
-    _play(desk, runner, 150)
+    _play(desk, runner, 180)                             # when it can't read any price it upgrades the three of slot 1 first, because it
+    #                                                      knows this map and has them down at once. But after one of slot 2 went down the
+    #                                                      next one has to follow, however often that slot was tried in vain before
     tried = sum(e[0] == "key" and e[1] in "12345" for e in game.events)
-    # with the price on the card it only tries what it can pay for, and each of the two cheap ones twice at its limit
-    assert len(game.units) >= 5 and tried <= (len(game.units) + 4 if card == "readable" else 60)
+    # With the price on the card it only tries what it can pay for, and each of the two cheap ones twice at its limit. And once in vain,
+    # because it goes by studs and how far down the camera looks there, and here units have to be 34 pixels apart.
+    assert len(game.units) >= 5 and tried <= (len(game.units) + 5 if card == "readable" else 60)
 
 
 # ---------------------------------------------------------------- several steps in a row
@@ -1262,6 +1480,7 @@ def test_looks_somewhere_else_when_nothing_fits_there(desk):
     _play(desk, runner, 45)
     assert game.turned == 1 and len(game.units) >= 2
     assert [text for _, text in runner.said if "camera" in text] == ["found no place for a unit, so it turned the camera"]
+    assert "nothing fits where this map has room, so it must be another one" in [text for _, text in runner.said]
 
 
 # ---------------------------------------------------------------- the person takes over in the middle of a step
@@ -2661,6 +2880,7 @@ def test_a_mistake_in_one_account_does_not_stop_the_others(desk, monkeypatch, pa
             raise ZeroDivisionError("nobody thought of this")
         return real(self, *args)
     monkeypatch.setattr(B.Bot, part, broken)
+    monkeypatch.setattr(B, "HURRY_S", 0.3)               # so it asks for the others at every unit, and not only if that takes long
     games, runner = _rich(desk, windows=2, CAP=9)
     wrong = []
     runner.wrong = lambda what, bot=None, more="": wrong.append((bot.name, "in broken" in more))
@@ -2713,7 +2933,7 @@ def test_the_log_says_how_much_of_a_match_was_lost(desk, why, does):
     desk.covered = lambda hwnd, x, y: False
     _go_on(desk, runner, 20)
     lost = runner.bots[1].match.waited
-    assert set(lost) == {why} and 50 < lost[why] < 75
+    assert set(lost) == {why} and 45 < lost[why] < 75     # nobody is out here, so the first unit has to wait for 30 s
     assert f"{lost[why]:.0f} s lost {why}" in runner.bots[1].story()[0]
     game.go("end")
     _go_on(desk, runner, 10, until=lambda: game.yes)

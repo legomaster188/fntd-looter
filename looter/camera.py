@@ -1,5 +1,7 @@
-"""Turning the camera, and finding the way back. The arrow keys turn it round you, so everything in the picture moves: what is
-far away a lot, what is next to you hardly at all."""
+"""Where the camera stands, turning it, and finding the way back. The arrow keys turn it round you, so everything in the picture
+moves: what is far away a lot, what is next to you hardly at all."""
+import dataclasses
+
 import cv2
 import numpy as np
 
@@ -12,9 +14,16 @@ HALF_HIGH = np.tan(np.radians(35))      # the picture shows 70 degrees from top 
 WIDE = 640                              # pictures are compared at this width
 ENOUGH = 20                             # so many things have to agree. By chance up to 14 did, on two different maps
 NEAR = 8                                # and so many around a place tell where it is now
-DOWN = np.radians(24)                   # how it stands in a match, more or less: this far looking down,
-HIGH, BEHIND = 11.0, 14.6               # this many studs above the floor, and behind you
+HEAD = 4.5                              # it looks at your head, so many studs above the floor
 FAR = 0.08                              # so little below the horizon a place is as far away as it gets
+ANGLES = np.arange(10, 45.1, 0.5)       # how far it could look down, in degrees,
+MOSTLY = 16.5, 31.5                     # and what is more likely than the rest
+DOWN = 17.5, 30.5                       # what it really does, because the game picks 18 to 30. On a phone a finger that turns the
+TILTED = 10.5, 44.5                     # camera tilts it as well, so there it can be anything
+UPRIGHT = 14, 60                        # how long an edge has to be to count, and how long one counts the most, in a small picture
+LEANS = 1.2                             # so many degrees an upright one leans more or less than it should
+SPEAKS = 50, 2.4                        # so much of them has to fit, and so many times what fits the other angles,
+PLACES, APART = 3, 1 / 15               # at so many places, which are so far apart from left to right, in heights of the picture
 
 
 def hold(angle):
@@ -22,55 +31,61 @@ def hold(angle):
     return abs(angle) / DEGREES_S + LATE_S
 
 
-def ground(x, y, shape):
-    """About where that place of the picture is on the floor, in studs to the right of the camera and ahead of it."""
-    h, w = shape[:2]
-    right, below = (2 * np.asarray(x) - 1) * w / h * HALF_HIGH, (2 * np.asarray(y) - 1) * HALF_HIGH
-    away = HIGH / np.maximum(FAR, np.sin(DOWN) + below * np.cos(DOWN))
-    return away * right, away * (np.cos(DOWN) - below * np.sin(DOWN))
+@dataclasses.dataclass(frozen=True)
+class Eye:
+    """How the camera stands: it looks down so many degrees, from so many studs behind your head. The game picks both anew for
+    every match, 18 to 30 degrees and 13 to 19 studs."""
+    down: float = 24.0
+    back: float = 16.0
 
+    def __post_init__(self):
+        down = np.radians(self.down)
+        for name, value in (("sin", np.sin(down)), ("cos", np.cos(down)), ("high", HEAD + self.back * np.sin(down)),
+                            ("behind", self.back * np.cos(down))):             # so high above the floor, so far behind you
+            object.__setattr__(self, name, float(value))
 
-def stud(y):
-    """About how large a stud on the floor is at that height of the picture, as a fraction of the height."""
-    return np.maximum(FAR, np.sin(DOWN) + (2 * np.asarray(y) - 1) * HALF_HIGH * np.cos(DOWN)) / (2 * HALF_HIGH * HIGH)
+    def ground(self, x, y, shape):
+        """About where that place of the picture is on the floor, in studs to the right of the camera and ahead of it."""
+        h, w = shape[:2]
+        right, below = (2 * np.asarray(x) - 1) * w / h * HALF_HIGH, (2 * np.asarray(y) - 1) * HALF_HIGH
+        away = self.high / np.maximum(FAR, self.sin + below * self.cos)
+        return away * right, away * (self.cos - below * self.sin)
 
+    def stud(self, y):
+        """About how large a stud on the floor is at that height of the picture, as a fraction of the height."""
+        return np.maximum(FAR, self.sin + (2 * np.asarray(y) - 1) * HALF_HIGH * self.cos) / (2 * HALF_HIGH * self.high)
 
-def on_screen(right, ahead, shape):
-    """The other way round: where a place on the floor is in the picture. It has to be in front of the camera."""
-    h, w = shape[:2]
-    away = ahead * np.cos(DOWN) + HIGH * np.sin(DOWN)
-    x, y = right / away / (HALF_HIGH * w / h), (HIGH * np.cos(DOWN) - ahead * np.sin(DOWN)) / away / HALF_HIGH
-    return (x + 1) / 2, (y + 1) / 2
+    def on_screen(self, right, ahead, shape):
+        """The other way round: where a place on the floor is in the picture. It has to be in front of the camera."""
+        h, w = shape[:2]
+        away = ahead * self.cos + self.high * self.sin
+        x, y = right / away / (HALF_HIGH * w / h), (self.high * self.cos - ahead * self.sin) / away / HALF_HIGH
+        return (x + 1) / 2, (y + 1) / 2
 
+    def direction(self, right, ahead):
+        """How far the camera has to turn to the right to have that place on the floor in the middle."""
+        return float(np.degrees(np.arctan2(right, ahead - self.behind)))
 
-def direction(right, ahead):
-    """How far the camera has to turn to the right to have that place on the floor in the middle."""
-    return float(np.degrees(np.arctan2(right, ahead - BEHIND)))
+    def on_floor(self, area, shape, apart, least):
+        """Places in that part of the picture (x0, y0, x1, y1) that are as far apart on the floor as `apart` says, in studs. Far
+        away that is next to nothing in the picture: there they are `least` of its height apart."""
+        (x0, y, x1, top), out = (area[0], area[3], area[2], area[1]), []
+        while y > top:
+            right, ahead = self.ground(1.0, y, shape)
+            step = max(least, apart / (2 * float(right)))                      # to its right edge it is half of what can be seen there
+            out += [(0.5 + i * step, y) for i in range(-int((0.5 - x0) / step), int((x1 - 0.5) / step) + 1)]
+            y = min(y - least, float(self.on_screen(0, float(ahead) + apart, shape)[1]))
+        return out
 
-
-def on_floor(area, shape, apart, least):
-    """Places in that part of the picture (x0, y0, x1, y1) that are as far apart on the floor as `apart` says, in studs. Far away
-    that is next to nothing in the picture: there they are `least` of its height apart."""
-    (x0, y, x1, top), out = (area[0], area[3], area[2], area[1]), []
-    while y > top:
-        right, ahead = ground(1.0, y, shape)
-        step = max(least, apart / (2 * float(right)))  # to its right edge it is half of what can be seen there
-        out += [(0.5 + i * step, y) for i in range(-int((0.5 - x0) / step), int((x1 - 0.5) / step) + 1)]
-        ahead = float(ahead) + apart
-        below = (HIGH * np.cos(DOWN) - ahead * np.sin(DOWN)) / (ahead * np.cos(DOWN) + HIGH * np.sin(DOWN))
-        y = min(y - least, float((below / HALF_HIGH + 1) / 2))
-    return out
-
-
-def from_side(x, y, shape, steps):
-    """How far to the right that place is on the picture after turning so many sides to the right, as a fraction. None if it is
-    behind the camera then."""
-    h, w = shape[:2]
-    right, ahead = ground(x, y, shape)
-    a = np.radians(steps * SIDE)
-    right, ahead = right * np.cos(a) - (ahead - BEHIND) * np.sin(a), right * np.sin(a) + (ahead - BEHIND) * np.cos(a) + BEHIND
-    away = ahead * np.cos(DOWN) + HIGH * np.sin(DOWN)
-    return 0.5 + right / away / (2 * HALF_HIGH * w / h) if away > 1 else None
+    def from_side(self, x, y, shape, steps):
+        """How far to the right that place is on the picture after turning so many sides to the right, as a fraction. None if it
+        is behind the camera then."""
+        h, w = shape[:2]
+        right, ahead = self.ground(x, y, shape)
+        a, ahead = np.radians(steps * SIDE), ahead - self.behind
+        right, ahead = right * np.cos(a) - ahead * np.sin(a), right * np.sin(a) + ahead * np.cos(a) + self.behind
+        away = ahead * self.cos + self.high * self.sin
+        return 0.5 + right / away / (2 * HALF_HIGH * w / h) if away > 1 else None
 
 
 def small(img):
@@ -79,12 +94,91 @@ def small(img):
     return cv2.resize(img, (WIDE, round(h * WIDE / w)), interpolation=cv2.INTER_AREA)
 
 
-def _things(img):
-    h, w = img.shape[:2]
+def _moves(shape, but=None):
+    """Where the map is in a picture, as a mask, and not something that stays in its place."""
+    h, w = shape[:2]
     mask = np.full((h, w), 255, np.uint8)
-    for x0, y0, x1, y1 in layout.now.still:
+    for x0, y0, x1, y1 in but or layout.now.still:
         mask[round(y0 * h):round(y1 * h), round(x0 * w):round(x1 * w)] = 0
-    return cv2.SIFT_create(1500, contrastThreshold=0.015).detectAndCompute(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), mask)
+    return mask
+
+
+def upright(img):
+    """How much speaks for each of ANGLES to be how far the camera looks down, and at how many places. All that stands upright, doors and
+    walls and posts, points at one place below the picture: the further down it looks, the nearer that is."""
+    img = small(img)
+    (h, w), grey = img.shape[:2], cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    mask = _moves(img.shape, layout.now.front if layout.now.touch else None)   # there the buttons hide so much that every bit counts
+    lines = _edges(grey, mask) if layout.now.touch else cv2.createLineSegmentDetector().detect(grey)[0]
+    if lines is None:
+        return np.zeros((2, len(ANGLES)))
+    ends = lines.reshape(-1, 4).astype(float)
+    across, along = ends[:, 2] - ends[:, 0], ends[:, 3] - ends[:, 1]
+    x, y, long = (ends[:, 0] + ends[:, 2]) / 2, (ends[:, 1] + ends[:, 3]) / 2, np.hypot(across, along)
+    fine = (long >= UPRIGHT[0]) & (np.abs(across) < 0.7 * np.abs(along))
+    fine &= mask[np.clip(y, 0, h - 1).astype(int), np.clip(x, 0, w - 1).astype(int)] > 0
+    leans, x, y, long = np.degrees(np.arctan(across[fine] / along[fine])), x[fine] - w / 2, y[fine] - h / 2, long[fine]
+    below = h / 2 / HALF_HIGH / np.tan(np.radians(ANGLES))
+    off = leans - np.degrees(np.arctan2(-x, below[:, None] - y))
+    places, last = np.zeros(len(ANGLES)), np.full(len(ANGLES), -np.inf)
+    for i in np.argsort(x):                            # from left to right, because both sides of one thing are no two places
+        more = (np.abs(off[:, i]) <= LEANS) & (x[i] - last >= APART * h)
+        places[more], last[more] = places[more] + 1, x[i]
+    return np.stack([(np.minimum(long, UPRIGHT[1]) * np.exp(-0.5 * (off / LEANS) ** 2)).sum(axis=1), places])
+
+
+# ---- on a phone OpenCV has nothing to find straight edges with: the older one there only says that it was taken out
+STRONG, THIN = 4.0, 1.0                 # an edge is so strong in a small picture, from 0 to 255 for each dot, and so many dots wide
+LEAN, ALIKE = range(-32, 33, 8), 12     # its dots lean about as much as one of these, in degrees, and at most so much more or less
+
+
+def _edges(grey, mask):
+    """The straight edges in a small picture that stand more or less upright: (x0, y0, x1, y1) of each, or None. Dots next to each
+    other that lean about as much are one edge, and where that really is, all of them tell together."""
+    soft, (h, w) = cv2.GaussianBlur(grey, (0, 0), 0.6), grey.shape
+    right, down = cv2.Sobel(soft, cv2.CV_32F, 1, 0, scale=1 / 8), cv2.Sobel(soft, cv2.CV_32F, 0, 1, scale=1 / 8)
+    much, found, longest = cv2.magnitude(right, down), [], np.zeros(2 * h * w)
+    fine = (mask > 0) & (much > STRONG) & (np.abs(down) < np.abs(right))
+    lean = np.degrees(np.arctan(down / np.where(fine, right, 1)))
+    # what is lighter to its right is another edge than what is darker there, also where they touch: so the picture is there twice
+    fine, lean, much = np.hstack([fine & (right > 0), fine & (right < 0)]), np.hstack([lean, lean]), np.hstack([much, much]).ravel()
+    for middle in LEAN:
+        n, parts, stats, _ = cv2.connectedComponentsWithStats((fine & (np.abs(lean - middle) <= ALIKE)).astype(np.uint8), connectivity=8)
+        large = (stats[:, 3] >= 0.7 * UPRIGHT[0]) & (np.arange(n) > 0)         # the first one is all the rest
+        dots = np.flatnonzero(large[parts])
+        if not len(dots):
+            continue
+        edge, (y, x) = (np.cumsum(large) - 1)[parts.ravel()[dots]], np.divmod(dots, 2 * w)
+        mean = lambda what: np.bincount(edge, much[dots] * what) / np.bincount(edge, much[dots])
+        x, x0, y0 = x % w, mean(x % w), mean(y)
+        x, y = x - x0[edge], y - y0[edge]
+        turn = np.arctan2(2 * mean(x * y), mean(x * x) - mean(y * y)) / 2
+        go_x, go_y, begins, ends = np.cos(turn), np.sin(turn), np.zeros(len(turn)), np.zeros(len(turn))
+        along, beside = x * go_x[edge] + y * go_y[edge], y * go_x[edge] - x * go_y[edge]
+        np.minimum.at(begins, edge, along)
+        np.maximum.at(ends, edge, along)
+        long = ends - begins
+        longest[dots] = np.maximum(longest[dots], long[edge])
+        found.append((dots, edge, long, mean(beside ** 2) < THIN ** 2,
+                      np.stack([x0 + begins * go_x, y0 + begins * go_y, x0 + ends * go_x, y0 + ends * go_y], axis=1)))
+    # most edges are there for two or three of LEAN: of those the longest one counts
+    out = [ends[thin & (np.bincount(edge, longest[dots] == long[edge]) > np.bincount(edge) / 2)] for dots, edge, long, thin, ends in found]
+    return np.vstack(out) if out else None
+
+
+def tilt(speaks):
+    """How far down it looks, in degrees, going by that. None if it isn't sure."""
+    (much, places), (least, most) = speaks, TILTED if layout.now.touch else DOWN
+    if not layout.now.touch:
+        much = much * np.where((ANGLES >= MOSTLY[0]) & (ANGLES <= MOSTLY[1]), 1, 0.5)
+    best = int(np.argmax(much))
+    if not least <= ANGLES[best] <= most or places[best] < PLACES:
+        return None
+    return float(ANGLES[best]) if much[best] >= max(SPEAKS[0], SPEAKS[1] * np.median(much)) else None
+
+
+def _things(img):
+    return cv2.SIFT_create(1500, contrastThreshold=0.015).detectAndCompute(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), _moves(img.shape))
 
 
 def _angle(turn):
@@ -98,8 +192,10 @@ def _angle(turn):
 
 # ---- on a phone the way from one picture to the other is found without MAGSAC: that can crash in the older OpenCV there
 def _around(angle):
-    """What the camera does when it goes so many degrees around you to the right: (its turn, the direction it has moved in)."""
-    up, ahead = np.array([0, -np.cos(DOWN), -np.sin(DOWN)]), np.array([0, -np.sin(DOWN), np.cos(DOWN)])
+    """What the camera does when it goes so many degrees around you to the right: (its turn, the direction it has moved in). That is only
+    where the search begins, so it is good enough for every match, however far down it looks there."""
+    eye = Eye()
+    up, ahead = np.array([0, -eye.cos, -eye.sin]), np.array([0, -eye.sin, eye.cos])
     turn = cv2.Rodrigues(np.radians(angle) * up)[0]
     way = ahead - turn @ ahead
     return turn, way / np.linalg.norm(way)

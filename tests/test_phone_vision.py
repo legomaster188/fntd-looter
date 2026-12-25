@@ -1,4 +1,5 @@
 """What the game looks like on a phone: pictures from a Galaxy A55, made 720 high, without anybody's name and chat."""
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from looter import bot as B, layout, picker, vision as V  # noqa: E402
+from looter import bot as B, camera, layout, picker, vision as V  # noqa: E402
 
 PHONE = {path.stem: path for path in sorted((ROOT / "tests" / "phone").glob("*.jpg"))}
 MATCHES = {"calm": ((1, 15), 240, 1.0), "card_1200": ((4, 15), 502, 0.8), "card_800": ((3, 15), 245, 0.8), "christmas": ((2, 15), 632, 1.0),
@@ -225,3 +226,18 @@ def test_the_pc_is_as_it_was():
     assert not layout.PC.touch and layout.PC.hud == () and layout.PC.rest == 3
     assert layout.PC.play == (0.07, 0.19, 0.93, 0.805) and layout.PC.chat_of(1920, 1080) == (500, 350)
     assert [layout.PC.looks_in(s) for s in (0.1, 0.5, 0.6, 0.8, 1.0)] == [1, 5, 6, 8, 10]
+    assert layout.PC.front == ((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.21), (0.42, 0.2, 0.58, 0.26), (0.29, 0.79, 0.71, 1), (0, 0.73, 0.07, 1),
+                               (0.85, 0.9, 1, 1), (0.45, 0.33, 0.55, 0.72))
+    assert layout.PC.hides == ((0.29, 0, 0.71, 0.22), (0.4, 0, 0.6, 0.27))
+
+
+def test_a_pc_reads_the_tilt_with_opencvs_own_way(monkeypatch):
+    """What stands in for that on a phone isn't used there, although it finds the same."""
+    monkeypatch.setattr(layout, "now", layout.PC)
+    monkeypatch.setattr(camera, "_edges", None)
+    img = cv2.imread(str(ROOT / "tests" / "screens" / "match_night_1x.jpg"))
+    down = camera.tilt(camera.upright(img))
+    monkeypatch.undo()
+    monkeypatch.setattr(layout, "now", dataclasses.replace(layout.PC, touch=True))
+    monkeypatch.setattr(cv2, "createLineSegmentDetector", None)
+    assert camera.tilt(camera.upright(img)) == pytest.approx(down, abs=1)

@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -15,10 +16,24 @@ import shapes
 from practice import Practice
 
 SHOTS = Path(__file__).resolve().parent / "phone"
-PARTS = "android", "bot", "camera", "config", "inputs", "layout", "phone", "picker", "reports", "runner", "system", "touch", "vision"
+PARTS = ("android", "bot", "camera", "config", "endless", "inputs", "layout", "maps", "phone", "picker", "plans", "reports", "runner",
+         "system", "touch", "vision")
 LEFT_OUT = "windows", "mac", "ui", "updates"            # see android/app/build.gradle
 SIZE, POINT = (1561, 720), 1.875                        # an A55's screen when it is made 720 high, and one of its points there
 SIDE, TOP = 59, 109                                     # Roblox keeps so much free beside the camera's hole, and at the top
+
+
+def _gone(*_, **__):
+    raise cv2.error("Implementation has been removed due original code license conflict/issues")
+
+
+def _only_ransac(at, to, lens, how, *more, real=cv2.findEssentialMat):
+    assert how == cv2.RANSAC, "on a phone the others can end the whole app"
+    return real(at, to, lens, how, *more)
+
+
+# the app has OpenCV 4.5.1. This is what isn't in it, or doesn't work there
+OLDER = {"createLineSegmentDetector": _gone, "findEssentialMat": _only_ransac}
 
 
 @contextmanager
@@ -31,7 +46,8 @@ def on_android(home):
     try:
         app = SimpleNamespace(**{name: importlib.import_module("looter." + name) for name in PARTS})
         app.reports.ADDRESS = ""                        # no test ever reaches the real receiver
-        yield app
+        with mock.patch.multiple(cv2, **OLDER):
+            yield app
     finally:
         del sys.getandroidapilevel
         os.environ.pop("HOME") if had is None else os.environ.update(HOME=had)
@@ -187,6 +203,7 @@ def _piece(name, size):
 class PhoneMap(Practice):
     """A match that only knows touches. side, top: so much is free on both sides, and at the top. point: a point of the screen in pixels.
     far: how many times as far as it should a swipe turns the camera."""
+    bar = 0.367
     PRICES, UPGRADES = {"1": 5000, "2": 600, "3": 500, "4": 7500, "5": 1000}, (800, 1200, 1200)
 
     def __init__(self, paths, size=SIZE, point=POINT, side=SIDE, far=1.0, caps=None, **more):
@@ -225,11 +242,8 @@ class PhoneMap(Practice):
 
     def _hud(self, x, y):
         """Where the map puts what it draws over itself: the base's bar and the red text are further down here."""
-        if y == 177:
-            return round(self.w / 2 - 291 * self.k), round(self.spot(0, 214)[1])
         if y < 200:
-            x, y = self.spot(494 + (x - 396) * 573 / 487, 152 + (y - 108) * 38 / 36)
-            return round(x), round(y)
+            return round(self.w / 2 + (x - 640) * self.k), round(self.spot(0, 214 if y == 177 else 152 + (y - 108) * 38 / 36)[1])
         return super()._hud(x, y)
 
     # ---- what it looks like

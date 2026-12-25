@@ -99,6 +99,10 @@ class TouchHands(Hands):
         else:
             self._take(name)
 
+    def sell(self, is_open, hold=0.05):
+        """That is only for Endless, which isn't played here yet. So nothing is ever sold."""
+        return False
+
     @staticmethod
     def _sees(what):
         img = android.fresh()

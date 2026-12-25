@@ -112,3 +112,15 @@ class Hands:
         system.key(name, True)
         time.sleep(hold)
         system.key(name, False)
+
+    def sell(self, is_open, hold=0.05):
+        """X, which sells the unit whose card is open. It can't be taken back, so is_open() has a look right before whether there still is
+        such a card. Without one it isn't pressed. Returns whether it was."""
+        self._reaches()
+        if not is_open():
+            return False
+        self._reaches()                          # looking takes a moment
+        system.sell(True)
+        time.sleep(hold)
+        system.sell(False)
+        return True

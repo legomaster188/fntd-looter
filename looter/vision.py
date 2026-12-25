@@ -815,7 +815,12 @@ class Card:
     most: bool                 # MAX: there are no more upgrades for this unit
     price: int                 # the next one costs at least that much, going by how many digits it has. 0 if that can't be told
     aside: bool = False        # it is at the side of the screen, not above the unit: a setting of the game
-    upgrade: tuple = field(default=None, compare=False)          # the outline of its green button (x, y, w, h)
+    buttons: tuple = field(default=(), compare=False)      # where the three begin on the left, and their top, width and height
+
+    @property
+    def upgrade(self):
+        """The outline of its green button (x, y, w, h), or None if that can't be seen."""
+        return (self.buttons[0], *self.buttons[3:]) if self.buttons and self.buttons[0] >= 0 else None
 
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
@@ -868,16 +873,15 @@ def unit_card(img):
         like, sell = _beside(red, x, y, w, h, 1)
         if like >= FRAMED:
             also, upgrade = _beside(green, x, y, w, h, -1)
-            found.append((min(like, also), upgrade, sell, y, w, h))
+            found.append((min(like, also), upgrade, sell, y, w, h, x))
     if max(found, default=(0,))[0] < FRAMED:
         return None
-    _, upgrade, sell, y, w, h = max(found)
-    aside = w < SQUARE * h
+    _, upgrade, sell, y, w, h, x = max(found)
+    aside, buttons = w < SQUARE * h, (upgrade, x, sell, y, w, h)
     says = _says_on_phone if layout.now.touch else _says_aside if aside else _says
     most, digits = says(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside,
-                (upgrade, y, w, h) if upgrade >= 0 else None)
+    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside, buttons)
 
 
 def _lit(button):
@@ -898,7 +902,8 @@ def _says(button):
 
 def _says_aside(button):
     """The same on a card at the side of the screen. There everything is as large as it can be, and $ may have a line of its own. The
-    letters are always as wide as high, with one part in eight left free, so a line tells how many it has."""
+    digits are always as wide as high, with one part in eight left free, so a line tells how many it has. Not with $ in it: that is
+    higher. But then there is a space, which MAX doesn't have."""
     lit = _lit(button)
     for _ in range(2):                                 # without its frame, first above and below, then on both sides
         line, end = lit.mean(axis=1) > FRAMED, len(lit) // 4
@@ -907,9 +912,133 @@ def _says_aside(button):
     if not len(rows):
         return False, 0
     lines = np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)
-    at = np.flatnonzero(lit[lines[-1][0]:lines[-1][-1] + 1].any(axis=0))
-    letters = round(((at[-1] - at[0] + 1) * 7 / len(lines[-1]) + 1) / 8)
-    return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else letters - 2 if letters >= 5 else 0
+    line = lines[-1]
+    at = np.flatnonzero(lit[line[0]:line[-1] + 1].any(axis=0))
+    words = np.split(at, np.flatnonzero(np.diff(at) > 0.7 * len(line)) + 1) if len(lines) == 1 else [at]
+    wide = words[-1][-1] - words[-1][0] + 1
+    if len(words) > 1:                                 # the first digit is 13.7 eighths of one behind the $, or 14.7 if it is a 1
+        return False, max(1, round((wide * 14.2 / (words[-1][0] - words[0][0]) + 1) / 8))
+    letters = round((wide * 7 / len(line) + 1) / 8)
+    return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else 0
+
+
+# ---------------------------------------------------------------- whose unit it is
+
+# What the name of an account is made of. These letters of the game's font, and then ":", "@" and a space, have 8 rows of 8 dots each
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+DOTS = np.unpackbits(np.frombuffer(bytes.fromhex(
+    "386cc6c6fec6c600fcc6c6fcc6c6fc003c66c0c0c0663c00f8ccc6c6c6ccf800fec0c0fcc0c0fe00fec0c0fcc0c0c0003e60c0cec6663e00"
+    "c6c6c6fec6c6c6007e18181818187e000606060606c67c00c6ccd8f0f8dcce006060606060607e00c6eefefed6c6c600c6e6f6fedecec600"
+    "7cc6c6c6c6c67c00fcc6c6c6fcc0c0007cc6c6c6decc7a00fcc6c6cef8dcce0078ccc07c06c67c007e18181818181800c6c6c6c6c6c67c00"
+    "c6c6c6ee7c381000c6c6d6fefeeec600c6ee7c387ceec6006666663c18181800fe0e1c3870e0fe0000007c067ec67e00c0c0fcc6c6c67c00"
+    "00007ec0c0c07e0006067ec6c6c67e0000007cc6fec07c000e187e181818180000007ec6c67e067cc0c0fcc6c6c6c6001800381818187e00"
+    "0c001c0c0c0c0c78c0c0cefcf8dcce003818181818187e000000fcb6b6b6b6000000fcc6c6c6c60000007cc6c6c67c000000fcc6c6fcc0c0"
+    "00007ec6c67e060600006e706060600000007cc07c06fc0018187e18181818000000c6c6c6c67e0000006666663c18000000b6b6b6b67e00"
+    "0000c6fe38fec6000000c6c6c67e067c0000fe1c3870fe00384cc6c6c66438001838181818187e007cc60e3c78e0fe007e0c183c06c67c00"
+    "1c3c6cccfe0c0c00fcc0fc0606c67c003c60c0fcc6c67c00fec60c183030300078c4e4789e867c007cc6c67e060c780000000000000000fe"
+    "00303000303000007c82baaabe807c000000000000000000"), np.uint8)).reshape(-1, 8, 8).astype(np.float32)
+OWNER = np.hstack([DOTS[(LETTERS + ":@ ").index(letter)] for letter in "Owner: @"])
+HALF, ROOM = 14, 5                      # so many letters that line has at most on each side of its middle: a name has 3 to 20. And it can
+#                                         be so many dots higher or lower than it should be
+NARROW = 5.0                            # pixels: narrower letters can't be read
+GONE = -4000.0                          # what is out of the picture, or behind the wave and the money. The rest is 0 to 255
+CLEAR, UNLIKE, ANOTHER = 0.75, 0.25, 0.4      # a letter can be read if it looks that much like one of the font. Two of them that look so
+#                                         much less like the ones of a name, or one that does even less, make it another name
+
+
+def owner(img, card):
+    """Whose unit an open card belongs to. "Owner: @name" stands above the card, in white with a dark edge. Returns how much each letter
+    of the name looks like each of LETTERS, 0 to 1, or None if that line can't be read. The larger the card, the larger it is, but at the
+    side of the screen it also has to fit in there."""
+    if not card.buttons:
+        return None
+    upgrade, middle, sell, y, w, h = card.buttons
+    high, wide = img.shape[:2]
+    between = sell - middle if upgrade < 0 else middle - upgrade if sell + w > wide else (sell - upgrade) / 2    # one can be cut off
+    x, size = middle + w / 2, between / 8 if not card.aside else 0.36 * w
+    y += h / 2 - (12.95 * size if not card.aside else 5.36 * h)
+    if size < NARROW:
+        return None
+    x0, x1, y0, y1 = (max(0, round(v)) for v in (x - (HALF + 1) * size, x + (HALF + 1) * size, y - 2 * size, y + 2 * size))
+    light = img[y0:y1, x0:x1].min(axis=2).astype(np.float32) if y1 > y0 else np.zeros((0, 0), np.float32)
+    if min(light.shape) < size:
+        return None
+    for a, b, c, d in layout.now.hides:
+        light[max(0, round(b * high) - y0):max(0, round(d * high) - y0), max(0, round(a * wide) - x0):max(0, round(c * wide) - x0)] = GONE
+    if card.aside:
+        size = max(size * np.geomspace(0.35, 1, 36), key=lambda size: _owner_line(light, x - x0, y - y0, size)[0])
+    lines = [_owner_line(light, x - x0, y - y0 + down * size / 8, size * more)          # between two dots nothing is white
+             for more in (0.985, 0.9925, 1, 1.0075, 1.015) for down in (0, 0.5)]
+    names = [_letters(*line[1:]) for line in lines if line[0] >= 0.45 and line[-1] >= NARROW]
+    return max((name for name in names if name is not None), key=lambda name: name.max(axis=1).mean(), default=None)
+
+
+def _soft(dots, size):
+    """Dots as they look in letters that are so many pixels wide."""
+    return cv2.GaussianBlur(dots, (0, 0), 0.35 * 8 / size) if size < 12 else dots
+
+
+def _owner_line(light, x, y, size):
+    """That line, taken apart into dots: 8 of them are as wide as a letter, that is `size` pixels. (how much it looks like it begins
+    with "Owner: @", the dots, the column and the row where the name begins, size). The middle of it is about at (x, y)."""
+    dot, wide, high = size / 8, 16 * HALF, 8 + 2 * ROOM
+    several = max(1, round(dot))
+    way = np.array([[dot, 0, x - (wide / 2 - 1) * dot - 0.5], [0, dot, y - (high - 1) / 2 * dot - 0.5]])
+    dots = cv2.warpAffine(cv2.blur(light, (several, several), borderType=cv2.BORDER_REPLICATE), way, (wide, high),
+                          flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=GONE)
+    likes = cv2.matchTemplate(np.maximum(dots, 0)[:, :8 * (HALF + 3)], _soft(np.pad(OWNER, 1), size), cv2.TM_CCOEFF_NORMED)
+    _, like, _, (column, row) = cv2.minMaxLoc(likes)
+    return like, dots, column + 1 + OWNER.shape[1], row + 1, size
+
+
+@functools.lru_cache(100)
+def _font(size):
+    """The letters a name can have, each as one row of numbers with a length of 1."""
+    font = np.stack([_soft(np.pad(dots, 1), size)[1:-1, 1:-1] for dots in DOTS[:len(LETTERS)]]).reshape(len(LETTERS), -1)
+    font -= font.mean(axis=1, keepdims=True)
+    return font / np.linalg.norm(font, axis=1, keepdims=True)
+
+
+def _letters(dots, column, row, size):
+    """How much each letter of the name looks like each of the font. How many there are, tells the place where it begins, because
+    the line has its middle where the card has it. None if that is between two numbers, or if there is one more letter after that."""
+    many = 2 * (8 * HALF - column) / 8 + 8
+    if abs(many - round(many)) > 0.3 or not 3 <= round(many) <= 20:
+        return None
+    many, dots = round(many) + 1, np.pad(dots, ((0, 0), (0, 24)))
+    slack = [(up, left) for up in (-1, 0, 1) for left in (-1, 0, 1)]       # it can be a dot beside its place
+    each = np.stack([[dots[row + up:row + up + 8, at + left:at + left + 8] for up, left in slack]
+                     for at in range(column, column + 8 * many, 8)]).reshape(many, len(slack), 64)
+    there = np.sort(each[:, len(slack) // 2], axis=1)
+    white = (there[:, 0] >= 0) & (there[:, -6:].mean(axis=1) >= 170) & (there[:, -6:].mean(axis=1) - there[:, :12].mean(axis=1) >= 100)
+    each -= each.mean(axis=2, keepdims=True)
+    each /= np.maximum(1e-3, np.linalg.norm(each, axis=2, keepdims=True))
+    likes = (each @ _font(round(2 * min(size, 12)) / 2).T).max(axis=1) * white[:, None]
+    return likes[:-1] if likes[-1].max() < CLEAR else None
+
+
+def is_name(letters, name):
+    """Whether what owner() has read is that name: True, False, or None if it can't tell. Some letters look nearly the same, like l and
+    1, and names can differ in a single one, so all of it has to be there for a yes, and a letter has to be clearly another one for a no.
+    That there are more or fewer letters is no reason for one: how many there are is only reckoned from where the line begins."""
+    if letters is None or not name or not set(name) <= set(LETTERS):
+        return None
+    many = min(len(name), len(letters))
+    best = letters[:many].max(axis=1)
+    less, clear = best - letters[range(many), [LETTERS.index(letter) for letter in name[:many]]], best >= CLEAR
+    if clear.mean() < 0.6:
+        return None                                    # it could be anything
+    if (less[clear] > UNLIKE).sum() > 1 or (less[clear] > ANOTHER).any():
+        return False
+    return True if len(name) == len(letters) and best.min() >= 0.65 and less.max() <= 0.1 else None
+
+
+def name_in(letters):
+    """The name that owner() has read, or None if one of its letters isn't clear, or could just as well be another one."""
+    if letters is not None:
+        second, best = np.sort(letters, axis=1)[:, -2:].T
+        if best.min() >= CLEAR and (best - second).min() >= 0.04:
+            return "".join(LETTERS[i] for i in letters.argmax(axis=1))
 
 
 def _says_on_phone(button):
@@ -1067,14 +1196,20 @@ ABOVE, SIDEWAYS, AHEAD = 2, 45, 110     # the floor seen from above: so many pix
 CLOSE = 62                              # up to here it can be told how wide something is
 PATH_WIDE, PATH_LEAST = (3.8, 8.3), 130  # how wide the path can seem there, and how much of it has to be there, in square studs
 STRONG = (150, 130), (110, 100)         # its colour is stronger than the first, the one of the ground beside it weaker than the second
-_places = {}                            # where all of that is in a picture of some shape
+AROUND = 22                             # studs: so much of the floor around a place tells what the ground looks like there
+DIFFERS = 13, 13, 24                    # so much redder, bluer or lighter than that, each from 0 to 255, is something else
+BOTH, BESIDE, GAP = 0.5, 2.5, 8         # so much of a path has ground on both sides, so many studs away from its edges. And there
+#                                         can be gaps in that of so many studs, at a corner or where somebody stands
+CARPET_WIDE = 3.8, 10.0                 # the camera can stand higher or lower than it does most of the time
+SQUARES, CHEQUERED = 4.4, 0.5           # studs: two squares of a chequered floor. So much of the floor nearby has to look like one
 
 
-def drawn_path(img):
+def drawn_path(img, eye=camera.Eye()):
     """(right, ahead, sure) for places along the middle of the path where it is drawn on the floor, the first two in studs. On the
     Christmas maps it is: a band in a strong colour on white ground. From above it is equally wide everywhere, unlike walls, doors
     and trees. Whatever else has that colour may be part of the path as well, but isn't sure to be."""
-    hue, strong, light = (one.astype(np.int16) for one in cv2.split(cv2.cvtColor(_from_above(camera.small(img)), cv2.COLOR_BGR2HSV)))
+    top = _from_above(camera.small(img), eye)
+    hue, strong, light = (one.astype(np.int16) for one in cv2.split(cv2.cvtColor(top, cv2.COLOR_BGR2HSV)))
     much, places = PATH_LEAST * ABOVE ** 2, np.zeros(hue.shape, bool)
     path = places
     for least, most in STRONG:
@@ -1084,7 +1219,8 @@ def drawn_path(img):
             near = np.abs((hue - tone + 90) % 180 - 90) <= 10
             if (near & coloured).sum() < much:
                 continue
-            band = sum((part for part, half, far in _parts(near & coloured) if _is_band(part, half, far, white)), np.zeros_like(path))
+            band = sum((part for part, half, far in _parts(near & coloured) if _is_band(part, half, far) and _ground_beside(part, white) >= 0.6),
+                       np.zeros_like(path))
             if band.sum() >= much:
                 much, path = band.sum(), band
                 alike = near & (np.abs(strong - np.median(strong[band])) <= 50) & (np.abs(light / np.median(light[band]) - 1) <= 0.35)
@@ -1093,13 +1229,78 @@ def drawn_path(img):
     return columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE, path[rows, columns]
 
 
-def _from_above(img):
-    h, w = img.shape[:2]
-    if (h, w) not in _places:
-        right, ahead = np.meshgrid(np.arange(-SIDEWAYS, SIDEWAYS, 1 / ABOVE), np.arange(AHEAD, 4, -1 / ABOVE))
-        x, y = camera.on_screen(right, ahead, img.shape)
-        _places[h, w] = (x * w).astype(np.float32), (y * h).astype(np.float32)
-    return cv2.remap(img, *_places[h, w], cv2.INTER_LINEAR)
+def carpet(img, eye=camera.Eye()):
+    """The same for the other maps. There it is a carpet on a floor that is just as dark, only redder, greener or bluer than the
+    ground around it. Or the floor is chequered, and the path a plain dark one: from far away the squares are grey. A path has
+    ground on both sides. A wall, or the red edge along its foot, only has some on one."""
+    top = _from_above(camera.small(img), eye)
+    path, places = _other_ground(top, ((0, 1), (0, -1), (1, 1), (1, -1)))
+    if not path.any() and _chequered(top) >= CHEQUERED:
+        path, places = _other_ground(cv2.blur(top, (round(SQUARES * ABOVE),) * 2), ((2, -1),))
+    rows, columns = np.nonzero(places)
+    return columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE, path[rows, columns]
+
+
+def _tints(top):
+    """How red, how blue and how light each place is, from 0 to 255. A shadow only changes the last."""
+    b, g, r = cv2.split(top.astype(np.float32) + 4)
+    tints = 128 + 255 * (r - g) / (b + g + r), 128 + 255 * (b - (r + g) / 2) / (b + g + r), 40 * np.log2((b + g + r) / 12)
+    return [cv2.medianBlur(np.clip(one, 0, 255).astype(np.uint8), 3).astype(np.int16) for one in tints]
+
+
+def _other_ground(top, ways):
+    """(the path, the middle of it and of what looks like it further away) as masks of the floor. The ways are what it differs in
+    from the ground around it: which of the tints, and whether it has more or less of that."""
+    tints, known = _tints(top), top.max(axis=2) > 0
+    off = [one - cv2.medianBlur(one.astype(np.uint8), round(AROUND * ABOVE) | 1) for one in tints]
+    ground = known & np.all([np.abs(one) < 0.6 * least for one, least in zip(off, DIFFERS)], axis=0)
+    ground = cv2.morphologyEx(ground.astype(np.uint8), cv2.MORPH_CLOSE, _round(0.8)) > 0
+    much, path = PATH_LEAST * ABOVE ** 2, np.zeros(known.shape, bool)
+    places = path
+    for i, sign in ways:
+        differs = known & (off[i] * sign > DIFFERS[i])
+        solid = cv2.blur(differs.astype(np.float32), (3 * ABOVE + 1,) * 2) > 0.97             # chairs are not
+        near = differs.copy()
+        near[:(AHEAD - CLOSE) * ABOVE] = False
+        band = np.zeros_like(path)
+        for part, half, far in _parts(near):           # a beam of light is no carpet
+            if _is_band(part, half, far, CARPET_WIDE) and np.median(off[2][part]) < DIFFERS[2]:
+                middle = _between(part, half, far, ground)
+                if middle.sum() >= BOTH * _ridge(part, far).sum():
+                    band |= part & _around(middle & solid)
+        if band.sum() >= much:
+            much, path = band.sum(), band
+            alike = differs & np.all([np.abs(one - np.median(one[band])) <= most for one, most in zip(tints, (14, 14, 40))], axis=0)
+            places = np.any([part & (far > 0.6 * half) & _around(_between(part, half, far, ground) & solid)
+                             for part, half, far in _parts(alike | band)], axis=0)
+    return path, places
+
+
+def _around(middle):
+    return cv2.dilate(middle.astype(np.uint8), _round(GAP)) > 0
+
+
+def _chequered(top):
+    """How much of the floor nearby is made of light and dark squares: there every place is about as far from the middle of the two
+    as any other."""
+    light, size = _tints(top)[2].astype(np.float32), (round(SQUARES * ABOVE),) * 2
+    off = (light - cv2.blur(light, size)) ** 2
+    much = cv2.blur(off, size)
+    squares = (much > 14 ** 2) & (cv2.blur(off * off, size) < 2.2 * much * much)
+    near = slice((AHEAD - 45) * ABOVE, (AHEAD - 8) * ABOVE), slice((SIDEWAYS - 25) * ABOVE, (SIDEWAYS + 25) * ABOVE)
+    known = top.max(axis=2)[near] > 0
+    return squares[near][known].mean() if known.any() else 0.0
+
+
+@functools.lru_cache(32)
+def _places(h, w, eye):
+    right, ahead = np.meshgrid(np.arange(-SIDEWAYS, SIDEWAYS, 1 / ABOVE), np.arange(AHEAD, 4, -1 / ABOVE))
+    x, y = eye.on_screen(right, ahead, (h, w))
+    return (x * w).astype(np.float32), (y * h).astype(np.float32)
+
+
+def _from_above(img, eye):
+    return cv2.remap(img, *_places(*img.shape[:2], eye), cv2.INTER_LINEAR)
 
 
 def _round(studs):
@@ -1119,19 +1320,35 @@ def _ridge(part, far):
     return part & (far >= cv2.dilate(far, np.ones((3, 3), np.uint8)) - 0.01)
 
 
-def _is_band(part, half, far, white):
-    """Whether that part of the floor is as wide as the path everywhere, and has white ground on both sides. What stands upright,
-    like a present, turns into a long streak that leads away from the camera."""
-    wide, grown = 2 * half / ABOVE, part.astype(np.uint8)
-    if not (PATH_WIDE[0] <= wide <= PATH_WIDE[1] and part.sum() >= 6.4 * half ** 2):
+def _is_band(part, half, far, wide=PATH_WIDE):
+    """Whether that part of the floor is as wide as the path everywhere. What stands upright, like a present, turns into a long
+    streak that leads away from the camera."""
+    if not (wide[0] <= 2 * half / ABOVE <= wide[1] and part.sum() >= 6.4 * half ** 2):
         return False
-    beside = cv2.dilate(grown, _round(4)) > cv2.dilate(grown, _round(1.5))
     rows, columns = np.nonzero(part)
     places = np.stack([columns / ABOVE - SIDEWAYS, AHEAD - rows / ABOVE])
     (across, along), ways = np.linalg.eigh(np.cov(places))
     middle = places.mean(axis=1) / np.linalg.norm(places.mean(axis=1))
-    return (white[beside].mean() >= 0.6 and (np.abs(far[_ridge(part, far)] - half) < 0.3 * half).mean() >= 0.6
+    return ((np.abs(far[_ridge(part, far)] - half) < 0.3 * half).mean() >= 0.6
             and not (along > 9 * across and abs(ways[:, 1] @ middle) > np.cos(np.radians(12))))
+
+
+def _ground_beside(part, ground):
+    """How much of what is next to that part of the floor is ground."""
+    grown = part.astype(np.uint8)
+    return ground[cv2.dilate(grown, _round(4)) > cv2.dilate(grown, _round(1.5))].mean()
+
+
+def _between(part, half, far, ground):
+    """The places in the middle of that band that have ground to their left and to their right, as a mask."""
+    middle, away = _ridge(part, far), round(half + BESIDE * ABOVE)
+    rows, columns = np.nonzero(middle)
+    ground, has = np.pad(ground, away), np.zeros(len(rows), bool)
+    for way in np.arange(8) * np.pi / 8:
+        y, x = round(away * np.sin(way)), round(away * np.cos(way))
+        has |= ground[rows + away + y, columns + away + x] & ground[rows + away - y, columns + away - x]
+    middle[rows, columns] = has
+    return middle
 
 
 class PathHeat:

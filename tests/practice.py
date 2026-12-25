@@ -27,12 +27,15 @@ def _noise(rng, high, wide):
 
 class Practice:
     WALL = 75.0                                         # how far away the wall is
+    bar = 0.375                                         # how wide that of the base is, in widths of the window
     PRICES, UPGRADES = {"1": 200, "2": 800}, (300, 500, 700)
     last_ones = None                                    # the background is the same for all of them
+    doors = 18
 
     def __init__(self, paths, money=600, income=25.0, slip=0.0, turns=True, strong=True, caps=(4, 9), down=24, back=16.0,
                  hidden=None, size=(1280, 720), reach=16.0, chat=None, blocked=(), drawn=None, tough=None, flies=(), late=0.0,
-                 shy=0.0, falls=0.0):
+                 shy=0.0, falls=0.0, on=(225, 229, 233), squares=None, lamp=None, begins=8.0):
+        self.lamp, self.begins = lamp, begins           # something flickers there, all the time. And when the first enemies come out
         self.falls = falls                              # it takes you so long to fall down to the map, from high above it
         self.flies, self.late, self.shy = flies, late, shy                  # slots whose unit hovers above its place. So much later
         #                                                 than the mouse the one in hand gets somewhere, and so long after a click nobody
@@ -56,9 +59,11 @@ class Practice:
             rng = np.random.default_rng(8)
             Practice.last_ones = _noise(rng, 1024, 1024) + 120, _noise(rng, 256, 2048) + 90, {}
         self.floor, self.wall, self.seen = Practice.last_ones
-        self.drawn = drawn                              # the colour of the paths on white ground, like on the maps of Christmas
-        if drawn:
-            self.seen, self.ground = {}, np.full((1024, 1024, 3), (225, 229, 233), np.uint8)
+        self.drawn = drawn                              # the colour of the paths on the ground, that is white like on the maps of
+        if drawn:                                       # Christmas, or has another colour, and a second one in every other square
+            self.seen, self.ground = {}, np.full((1024, 1024, 3), on, np.uint8)
+            if squares:
+                self.ground[np.indices((1024, 1024)).__floordiv__(15).sum(axis=0) % 2 > 0] = squares
             for path in self.paths:
                 cv2.polylines(self.ground, [np.int32((path / self.WALL + 1) * 511)], False, drawn, 34)
 
@@ -89,7 +94,7 @@ class Practice:
     def _step(self, dt):
         self.now += dt
         self.money += self.income * dt
-        self.wave = 0 if self.now < 8 else 1 + int(self.now - 8) // 15
+        self.wave = 0 if self.now < self.begins else 1 + int(self.now - self.begins) // 15
         if self.wave and self.now - self.born > 2.2:
             self.born = self.now
             self.enemies += [[path, 0.0, 0.0] for path in self.paths]
@@ -202,7 +207,18 @@ class Practice:
                 near = cv2.resize((down < out).astype(np.uint8), (self.w, self.h), interpolation=cv2.INTER_NEAREST) > 0
                 self.seen[key][near] = cv2.resize(ground, (self.w, self.h), interpolation=cv2.INTER_LINEAR)[near]
             self._paint(self.seen[key], x, z, down < out)
+            self._doors(self.seen[key])
         return self.seen[key].copy()
+
+    def _doors(self, img):
+        """Something upright all round, along the wall: that shows how far the camera looks down."""
+        for i in range(self.doors):
+            a, colour = math.radians(360 / self.doors * i + 7), (70, 62, 58) if i % 2 else (168, 160, 150)
+            x, z = at(math.degrees(a), self.WALL - 3)
+            corners = [self.to_screen(x + side * 2.5 * math.cos(a), y, z - side * 2.5 * math.sin(a))
+                       for side, y in ((-1, 0), (1, 0), (1, 16), (-1, 16))]
+            if all(corners):
+                cv2.fillPoly(img, [np.int32([c[:2] for c in corners])], colour)
 
     def _paint(self, img, x, z, floor):
         """What else is on the ground. x and z are the places in the picture at half its size."""
@@ -236,6 +252,8 @@ class Practice:
             things.append((body, (40, 225, 30) if self.free(spot) else (25, 20, 235), False))
         for path, far, hit in self.enemies:
             things.append((self._box(*self.along(path, far), 6.2, 2.6), (25, 215, 235), True))
+        if self.lamp:
+            things.append((self._box(*self.lamp, 6, 5), (235, 190, 90) if round(self.now * 5) % 2 else (70, 50, 40), False))
         for (box, stud, deep), colour, enemy in sorted([t for t in things if t[0]], key=lambda t: -t[0][2]):
             if colour is None:
                 part = img[max(0, box[1]):max(0, box[3]), max(0, box[0]):max(0, box[2])]
@@ -250,9 +268,10 @@ class Practice:
                 cv2.rectangle(img, (x - wide // 2, y), (x + wide // 2 - 1, y + high - 1), (60, 205, 45), -1)
                 cv2.rectangle(img, (x - wide // 6, y), (x + wide // 6, y + high - 1), (235, 235, 235), -1)
         cv2.rectangle(img, self._hud(612, 340), self._hud(668, 480), (60, 190, 230), -1)        # you
-        cv2.rectangle(img, self._hud(396, 108), self._hud(883, 144), (10, 10, 10), -1)          # what the base has left
-        (x, y), (right, bottom) = self._hud(400, 112), self._hud(399 + 4.8 * self.lives, 140)
-        cv2.rectangle(img, (x, y), (right, bottom), (70, 235, 90), -1)
+        x, wide = round((1 - self.bar) / 2 * self.w), self.bar * self.w                         # what the base has left
+        (_, y), (_, bottom) = self._hud(0, 112), self._hud(0, 140)
+        cv2.rectangle(img, (x - 4, y - 4), (self.w - x + 3, bottom + 4), (10, 10, 10), -1)
+        cv2.rectangle(img, (x, y), (round(x - 1 + wide * self.lives / 100), bottom), (70, 235, 90), -1)
         if self.told and self.now - self.told[-1] < 1:
             text = cv2.resize(load(ASSETS / "no_more.png", 0), None, fx=self.k, fy=self.k)
             x, y = self._hud(349, 177)

@@ -82,7 +82,8 @@ class Runner(threading.Thread):
         if not name or name == b.name:
             return
         new = b.own if b.name not in self.cfg["accounts"] else {}          # else another account was in this window until now
-        b.name, b.own = name, self.cfg["accounts"].setdefault(name, new)
+        b.name, b.own, b.mine = name, self.cfg["accounts"].setdefault(name, new), None
+        b.paid.clear()
         # What you did here before anybody knew whose window it is wins, but not what its own settings only began with
         done = {k: v for k, v in new.items() if k not in b.own or v != b.copied.get(k)}
         if done.get("own", b.own.get("own")):
@@ -285,7 +286,8 @@ class Runner(threading.Thread):
             return False
         for o in [o for o in list(self.bots.values()) if o is not b and o.win.hwnd in self.chosen]:
             self._look(o)
-            if self._ask(o, o.wants_hands, time.monotonic()) and not (o.screen == "match" and o.match and o.match.units):
+            if self._ask(o, o.wants_hands, time.monotonic()) and not (
+                    o.screen == "match" and o.match and (o.match.units or o.match.to_sell is not None)):
                 return False
         self._look(b)
         return b.fresh and b.screen == "match" and "popup" not in b.hits and self._ask(b, b.wants_hands, time.monotonic())

@@ -244,6 +244,8 @@ class Game : Form
             Note("upgraded");
             if (bought == 8) Later(4000, "popup");
         }
+        if (scan == 0x2D)                                                                                        // X
+            if (screen == "late" && chosen != null) Sell(); else Note("pressed X too early");
         Invalidate();
     }
 }

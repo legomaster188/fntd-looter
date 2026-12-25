@@ -20,23 +20,27 @@ Match policy (this is how 3,700+ logged nights were won):
   - then the night chosen in the app (picker.py), or the clicks you picked your last one with
   - Endless pays nothing special after wave 150 and only ends by losing: at that wave (you can change it)
     every unit is sold, so the run ends and the next one starts
-Never: a sale at any other time, the X key, Back To Lobby, Notify Me, anything in a shop."""
+  - a click also opens units of other players. Whose it is stands above the card, so those are left alone. A unit counts as sold
+    when it is gone
+Never: a sale at any other time, the X key anywhere else, Back To Lobby, Notify Me, anything in a shop."""
 import itertools
 import math
 import time
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
 
-from . import camera, endless, layout, system
+from . import camera, endless, layout, maps, system
 from .config import night_of
 from .inputs import YOURS, Unseen
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, two_games
-from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, drawn_path, enemies, health, in_hand,
-                     is_there, no_more, phone_box, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
+from .plans import MAPS
+from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
+                     is_name, is_there, name_in, no_more, owner, phone_box, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
+BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
 APART, LEAST = 4.0, 0.02                # candidate spots are so many studs apart, and at least this fraction of the picture
 LOW, YOU = 0.60, (0.40, 0.60)           # further down than that, the middle isn't free: you stand there, over the hotbar
@@ -45,18 +49,27 @@ GAP, SMALLER = (0.055, 0.088), (25, 45) # fractions of the width and the height 
 # For the same money another unit does two to three times as much as an upgrade, so the units come first.
 NEARLY_S, INCOME_S = 30.0, 15.0         # no upgrades while there will be enough for one this soon, going by what came in within so long
 FEW = 6                                 # and with fewer units than that, none unless there is enough for all that are missing
-HEAT_WAIT_S = 10.0                      # look at the path this long before the first unit (unless a spot is marked)
-CLEAR = 400                             # so much has moved around the best spot: that is where they walk
+LONGEST_S = 30.0                        # the first unit goes down after so long at the latest, even if nobody has come out
+CLEAR = 400                             # so much has moved around the best spot: that is where they walk, on the maps of Christmas. On
+#                                         the others there are lamps and screens that flicker
 # On the Christmas maps the path is often out of sight, but it is drawn on the floor.
 LANDED_S = 1.0                          # after a match has begun it takes at least so long until the camera stands still: you fall from
 #                                         above, and see no path until then
 NOTHING_S, TURNS = 4.0, camera.SIDES    # how long without anybody before it turns the camera, and how often: once round
 VIEW = 51.0                             # degrees from the middle of the picture to its edge
-# On Endless it knows the map.
-TO = 0.74                               # there it wants the last stretch before the exit in the picture, if most of it is beside it.
+# On Endless it knows the map, and those of some nights.
+TO = 0.74                               # there it wants the best places in the picture, if most of them are beside it.
 #                                         Not in the middle, where the money is in front of it
+EVERY, OFTEN = 6, 3                     # on a phone it takes the best of all directions, every so many degrees, and turns so often at most
 MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in sight again, and between tries to find it
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
+MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so soon which map that is, and so often if it is none it
+#                                         knows, each time so much later
+BEST, POOR = 0.9, 2                     # some places that are worth so much have to be in sight, and those worth less than so many
+#                                         fifths of the best one are poor,
+SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
+#                                         them may be next to it as well
+OFF_MAP, SEEN_ON_MAP = 7.0, 8           # it was the wrong map if most enemies walk so many studs beside the path, at so many pieces
 LOSSES = 2                              # so often the base loses health before it looks at the other sides: the very first
 #                                         enemy may just have been past the first unit already
 WATCH_S, WATCH, ENOUGH_S = 3.0, 6, 8.0  # so long, and for so many looks, it looks for enemies there, but on a slow computer no longer
@@ -80,6 +93,9 @@ SAVE_S, HOPE_S = 120.0, 10.0            # it saves up to so long for the first u
 CELL, REACH = 3.0, (8.0, 15.0)          # studs: the path is kept in pieces of this size. A unit reaches all that is this close,
 #                                         and maybe nothing further away than that: at level 1 it is 9 to 15 for most of them
 BESIDE = 4.0                            # and it has to stand so far from the middle of the path
+WAVERS = 0, -1, 1                       # degrees: it looks for the path as if the camera looked down so much more, in turns
+FLOOR_S, AGREES = 1.0, 5                # so often it looks at the floor, because that takes as long as the rest of a look. And how far down
+#                                         the camera looks is sure when it has read the same so often in a row
 FURTHEST = 24.0                         # some reach further than that. When all better places are taken it goes that far: money that
 #                                         is left at the end is worth nothing
 WIDE, TALL, APART_LEAST = 1.9, 6.5, 2.6 # studs: a unit is in the way of the mouse so far to its sides and up, and nothing can stand
@@ -112,6 +128,8 @@ NEXT_PRICE = 2.5                        # no upgrade costs more than this many t
 AIMS = tuple((0, -up / REF_H) for up in (0, 28, 48))       # where to click a unit whose body it hasn't seen: its spot, then higher
 #                                         up. How far away from the spot that is, as fractions of the picture
 BODY = 0.5, 0.12, 0.88                  # else in the middle of its body, near its head, which others don't hide, and at its feet
+HALF = 0.8                              # and then the same places turned round, the usual ones, and so many studs to the left and to the
+#                                         right: that may stick out behind another one
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
 MISSED_COOL_MAX_S = 300.0
 BEHIND = 0.08                           # so near in the picture somebody can stand whose click opens another unit instead
@@ -133,8 +151,11 @@ KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no inp
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
 SOLD_S = 1.0                            # how long the card of a sold unit may take to close
+VANISH_S = 0.4                          # it closes at once, also when the game then refuses. A sold unit is gone so much later
 SLIDES = 8                              # so many pictures more for a card that is still on its way to the side of the screen
-SELL_TRIES = 3                          # on one unit that won't sell: it isn't yours
+SELL_TRIES = 3                          # on one unit of its own that won't sell
+SEEMS_SOLD = 2                          # so often one may seem to be sold at the same place, if nobody knows whose they are
+SAME = 4                                # pixels: a card above a unit that opens so close to where one was belongs to the same one
 SEARCH_S, SEARCH_MAX_S = 60.0, 480.0    # until it looks for units that weren't sold again, then twice as long each time
 STUCK_S = 180.0
 LATER_S = 300.0                         # before it tries again what didn't work: picking the chosen night, reconnecting, closing a pop-up
@@ -183,6 +204,7 @@ class Unit:
     aims: tuple = AIMS         # where to click it,
     aim: int = 0               # and which of these is next
     misses: int = 0            # times in a row no card opened
+    vain: int = 0              # so much money there was when E did nothing on a card with the name of another player
     most: int = 0              # tries since a card there said MAX, without finding one that doesn't
     sure: bool = False         # nothing else can be opened there
     again_at: float = 0.0
@@ -191,11 +213,21 @@ class Unit:
     def maxed(self):
         return self.level >= MAX_LEVEL
 
-    def aimed(self, i, way):
+    @property
+    def ways(self):
+        """Which ways to aim at it there are. For a unit whose body it hasn't seen some of them would be the same."""
+        return (0, 3, 4) if self.aims == AIMS else (0, 1, 2, 3, 4)
+
+    def aimed(self, i, way, stud):
         """How far away from its spot to click next, or i clicks after that. It turns to the enemies, so it can lean the other way
-        by now (1). And if that wasn't its body (2), where units usually are."""
+        by now (1). And if that wasn't its body (2), where units usually are. Or somebody else's stands in front of it, and only its left
+        (3) or its right half (4) can be seen. But never where the speed button is. stud: how large one is where it stands, as a fraction
+        of the picture's width."""
         right, down = (AIMS if way == 2 else self.aims)[(self.aim + i) % len(AIMS)]
-        return -right if way == 1 else right, down
+        if way > 2:
+            right += (HALF if way == 4 else -HALF) * stud
+        right = -right if way == 1 else right
+        return right if self.fy + down < BUTTON else max(right, layout.now.play[0] - self.fx), down
 
     @property
     def next_cost(self):
@@ -234,6 +266,11 @@ class Side:
     leaving: list = field(default_factory=list)            # where the ones are that have got as far as anybody ever has
     drawn: set = field(default_factory=set)                # and those where the path is drawn on it
     middle: tuple = None       # the middle of that, in studs to the right and ahead, if it is there
+    seen: deque = field(default_factory=lambda: deque(maxlen=len(WAVERS)))                 # what the last looks made out of it,
+    glances: int = 0           # how often it has looked for it,
+    hurry: int = len(WAVERS)   # how many of the next times come right away,
+    floor_at: float = 0.0      # when it may do so again after that,
+    agrees: int = 0            # and how often in a row the camera looked down as far as it had thought
     new: set = field(default_factory=set)                  # those of them that can't be seen from another side they walk on
     full: int = 0              # times in a row a unit found nothing but red
     heat: PathHeat = field(default_factory=PathHeat)
@@ -253,7 +290,10 @@ class Side:
 
     def path(self):
         """The pieces of the floor that are the enemies' path: where some have walked, and how that goes on if it is drawn on the
-        floor. Not all of what is drawn: there can be other paths, and the first pieces are the most useful."""
+        floor. Not all of what is drawn: there can be other paths, and the first pieces are the most useful. But as long as nobody
+        has walked here, that is all there is to go by."""
+        if not self.trail:
+            return set(self.drawn) if self.middle else set()
         gap = lambda p, q: max(abs(p[0] - q[0]), abs(p[1] - q[1]))
         ends = {min(self.drawn, key=lambda q: gap(p, q)) for p in self.trail} if self.drawn else set()
         path, rest = set(self.trail), set(self.drawn)
@@ -275,7 +315,11 @@ class Match:
     looked: int = 0            # how often it was turned before that, to find the path,
     turns: int = 0             # and after it, before the first unit was down
     facing: float = 0.0        # how far it has turned until then
-    view: object = None        # where the camera stands on the map of Endless,
+    eye: object = camera.Eye()                             # how the camera stands,
+    upright: dict = field(default_factory=dict)            # and what each view until then said about how far it looks down
+    map: object = None         # the map of Endless, or of the night if it knows that one,
+    proven: bool = False       # whether enemies walk where the path is on it,
+    view: object = None        # where the camera stands on it,
     view_at: float = 0.0       # when it may look for that again,
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
@@ -319,8 +363,12 @@ class Match:
     had: int = 0               # how many were sold before the last time,
     sell_at: float = 0.0       # and when it does so again,
     pause: float = 0.0         # that long after the last time
-    others: list = field(default_factory=list)             # where the Sell buttons are that do nothing
-    tries: int = 0
+    others: list = field(default_factory=list)             # where the cards are that belong to somebody else, or do nothing
+    theirs: int = 0            # so many cards belonged to other players,
+    deaf: int = 0              # and so many units of its own didn't sell
+    told: int = None           # how many were sold when it last said so
+    doubted: set = field(default_factory=set)              # what stood on cards of others that it has tried to sell all the same
+    sales: Counter = field(default_factory=Counter)        # how often another card opened at a place where it had just sold one
     blind: float = None        # since when its money can't be read
     aside: float = 0.0         # how far it has turned because of that,
     aside_at: float = 0.0      # and when it may do so again
@@ -343,11 +391,13 @@ class Bot:
     def __init__(self, win, cfg, log, number=1):
         self.win, self.cfg, self.log, self.number = win, cfg, log, number
         self.name, self.own = f"Account {number}", {}      # its real name once that is known, and what you chose for it
+        self.mine, self.paid = None, Counter()     # what stands on the cards of its own units, once that is proven, and where it has paid
         self.T = Templates()
         self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader()
         self.tints, self.cards = layout.now.touch, False           # a green preview, or a unit's card, was seen here before: so they
         #                                            can be. By touch nothing is placed without one
         self.aside = False                         # and the cards are at the side of the screen, where they may slide in
+        self.misread = False                       # one of them said MAX, and there was another level all the same
         self.limits = {}                           # how many units of a slot, at that price, the game has let it place
         self.cut_short = False                     # the last step didn't get to its end
         self.screen, self.since, self.frame, self.hits = "none", time.monotonic(), None, {}
@@ -382,6 +432,7 @@ class Bot:
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
+        self.plays = None                          # (game, night) that gets played, by the page with the votes
         self.before = None                         # the picker that was on this page before it
         self.gave_up, self.again_at = None, 0.0    # the night it couldn't pick, and when it tries that one again
         self.again = None                          # when you pressed Start, so it tries that at once
@@ -438,10 +489,20 @@ class Bot:
         many = Counter(u.side for u in m.units)
         lines = [f"side {s}: {'enemies' if it.walked else 'nobody'}, {len(it.trail)} pieces of their path, {many[s]} units"
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
-        lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + (f", missed {u.misses}" if u.misses else "")
-                  for u in m.units]
+        lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
+                  + (f", missed {u.misses}" if u.misses else "") for u in m.units]
+        if m.map and m.map is not endless:
+            lines.append(f"knows the map: {m.map.name}" + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it"))
+        if m.upright or m.seen_at:
+            sure = m.seen_at or camera.tilt(sum(m.upright.values()))
+            lines.append(f"the camera looks down {m.eye.down:.3g} degrees" + ("" if sure else ", but that is a guess"))
+        lines.append("cards of units: " + ("none seen" if not self.cards else "at the side of the screen" if self.aside else "above the unit")
+                     + (", one said MAX by mistake" if self.misread else ""))
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   for s in m.slots.values()]
+        if m.to_sell is not None:
+            lines.append(f"selling: {m.sold} sold, {m.theirs} cards of other players, {m.deaf} didn't react, "
+                         f"its own name is {'known' if self.mine else 'not known yet'}")
         lines.append("money " + (", ".join(f"${much:,} after {after:.0f} s" for after, much in m.cash) or "never seen"))
         lines.append("health " + (", ".join(f"{left:.2f} after {after:.0f} s" for after, left in m.hurt[-20:]) or "never lost"))
         lines += [f"{much:.0f} s lost {why}" for why, much in m.waited.items()]
@@ -451,6 +512,17 @@ class Bot:
             lines.append(f"YES: {m.asked} clicks, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
                          "no end screen seen")
         return "\n".join(lines), [it.picture for s, it in sorted(m.sides.items()) if it.picture is not None and s != m.at]
+
+    @staticmethod
+    def _how_far(m, u):
+        """How far that unit stands from where the enemies walk, as far as it knows."""
+        if u.stands and m.map and m.map is not endless:
+            return f", {m.map.away(*u.stands):.0f} studs from the path"
+        path = m.sides[u.side].path() if u.side in m.sides else ()
+        if not path or not m.shape:
+            return ""
+        right, ahead = m.eye.ground(u.fx, u.fy, m.shape)
+        return f", {min(math.hypot(x * CELL - right, y * CELL - ahead) for x, y in path):.0f} studs from the path"
 
     def problem(self):
         """What is wrong with a window that is played, or None."""
@@ -522,14 +594,17 @@ class Bot:
                     self.match.came, self.match.side.heat = time.monotonic(), PathHeat()
                 self.match.side.heat.add(img)
                 self._see_health(img)
-                if self.christmas and not self.match.units:
-                    self._see_path(img)
-                if self.match.side.walked is None or self._left():
+                if not self.match.units and not self.match.view and self.match.to_sell is None:
+                    self._see_floor(img)
+                # on a phone your finger can turn the camera, and it only finds out how that stands now when you are done
+                lost = layout.now.touch and self.match.view and self.match.map_in < self.looks - 1
+                if not lost and (self.match.side.walked is None or self._left()):
                     self._see_enemies(img)
+                    self._check_map()
         if screen == "votes":
             self.christmas = self.christmas or is_christmas(img)
         elif screen in ("choose", "lobby"):
-            self.christmas = False
+            self.christmas, self.plays = False, None
         self._see_endless(img)
         if self.screen == "lobby":
             self.say_once("lobby", self._in_lobby())
@@ -618,7 +693,8 @@ class Bot:
         self.waits = self.waits if self.screen == "end" else None
         while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
             self.clicks.pop()                                  # all but the vote is still picked there
-        night = self.asked and self.screen == "votes" and chosen(img)
+        here = chosen(img) if self.screen == "votes" and (self.asked or not self.plays) else None
+        night = self.asked and here
         game = {"game": self.hits["endless"]} if self.asked and self.hits.get("endless") else None
         if game:
             self.log(self.name, f"playing {name_of(game)}" if game["game"] == self.asked["game"] else
@@ -632,6 +708,8 @@ class Bot:
                      f"{name_of(night)} gets played, not {name_of(self.asked)}")
             if self.other_nights > 1 and self.cfg.get("vote_steps"):       # better the clicks that you made
                 self.gave_up, self.again_at = self.asked, math.inf
+        if here:
+            self.plays = here["game"], here["night"]
         if night or game or self.screen != "votes":
             self.asked = None
 
@@ -733,23 +811,65 @@ class Bot:
             m.health = left
         m.glance = left
 
-    def _see_map(self, now):
-        """On Endless: where the camera stands. Whether it can go on: not while that changes, or while something is in front of the
-        map. When it has changed, the units are somewhere else in the picture."""
+    def _which_map(self):
+        """Where the camera stands on the map of this night, if that is one it knows. The page with the votes says which night it is.
+        Without that it is the chosen one most of the time, else maybe any other."""
         m = self.match
+        this = self.christmas, *(self.plays or [(m.night or {}).get(part) for part in ("game", "night")])
+        tilt = camera.tilt(sum(m.upright.values())) if m.upright else None
+        first = [m.map] if m.map else [one for one in MAPS if this in one.nights]
+        # on a phone a player's finger may have been on the map already, and what is in front of it hides more there
+        sure = maps.SURER if layout.now.touch else maps.SAID if self.plays else maps.SURE
+        found = maps.find(self.frame, first, tilt, sure)
+        if not found and not m.map and not self.plays:
+            found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER)
+        if not found:
+            return None
+        if not m.map:
+            self.log(self.name, f"knows this map: {found[0].name}")
+        m.map, view = found
+        return view
+
+    def _check_map(self):
+        """Gives up the map if the enemies walk somewhere else."""
+        m = self.match
+        if m.proven or not m.view or m.map is endless or len(m.side.trail) < SEEN_ON_MAP:
+            return
+        right, ahead = np.array(list(m.side.trail)).T * CELL
+        x, z = m.view.x + ahead * math.sin(m.view.turn) + right * math.cos(m.view.turn), m.view.z - ahead * math.cos(m.view.turn) + right * math.sin(
+            m.view.turn)
+        m.proven = float(np.median([m.map.away(*p) for p in zip(x, z)])) < OFF_MAP
+        if not m.proven:
+            self._not_this_map("the enemies walk somewhere else, so it goes by that")
+
+    def _not_this_map(self, why):
+        """It goes on like on a map that it doesn't know."""
+        self.log(self.name, why)
+        self.match.map, self.match.view, self.match.view_at = None, None, math.inf
+
+    def _see_map(self, now):
+        """On Endless, and on the maps of nights that it knows: where the camera stands. Whether it can go on: not while that changes,
+        or while something is in front of the map. When it has changed, the units are somewhere else in the picture."""
+        m = self.match
+        if m.endless and m.map is not endless:
+            m.map, m.view, m.view_at, m.missed = endless, None, 0.0, 0
         if self.looks == m.map_in or now < m.view_at:
             return m.view is None or m.still
+        if m.map is None and (m.wave is None or m.units or m.missed >= MAP_TRIES):
+            return True
         m.map_in = self.looks
-        before, view = m.view, endless.find(self.frame, m.view, m.still)
+        before = m.view
+        view = m.map.find(self.frame, before, m.still) if before or m.endless else self._which_map()
         if view is None:
             m.still, m.missed = False, m.missed + 1
-            m.view_at = now + MAP_AGAIN_S * (1 if before else min(8, m.missed))
+            m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
             if before and now - m.seen_at > MAP_S:     # you have turned the camera somewhere else, or walked away
                 m.view = None
             return m.view is None
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
             m.view = view
+            self._set_eye(view.eye(), turned=layout.now.touch and before is not None)          # by your finger. It can be on the map any time
             for u in m.units:
                 if u.stands:
                     u.fx, u.fy = (float(v) for v in view.on_screen(*u.stands, self.frame.shape)[:2])
@@ -757,10 +877,48 @@ class Bot:
                         u.side = m.at
         return m.still
 
+    def _see_floor(self, img):
+        """How the camera looks down on the floor, and where the path is. When it has just come to a stop, the first looks at that come one
+        after the other: at the beginning you fall down to the map, and until then the path is somewhere else."""
+        side, now = self.match.side, time.monotonic()
+        if not side.heat.still:
+            side.hurry, side.agrees = len(WAVERS), 0
+        elif side.hurry:
+            side.hurry, side.floor_at = side.hurry - 1, 0.0
+        if now >= side.floor_at:
+            side.floor_at = now + FLOOR_S
+            if side.agrees < AGREES:
+                self._see_tilt(img)
+            self._see_path(img)
+
+    def _see_tilt(self, img):
+        """How far the camera looks down. The game picks that anew for every match, and turning it doesn't change it."""
+        m, side = self.match, self.match.side
+        m.upright[round(m.facing)] = camera.upright(img)
+        down = camera.tilt(sum(m.upright.values()))
+        side.agrees = side.agrees + 1 if down and abs(down - m.eye.down) < 1 else 0
+        if down and not side.agrees:
+            self._set_eye(camera.Eye(down))
+
+    def _set_eye(self, eye, turned=False):
+        """Keeps how the camera stands. If it went by something else until now, all it knew about the floor was somewhere else. So it was if
+        the camera has turned."""
+        m, side = self.match, self.match.side
+        if turned or abs(eye.down - m.eye.down) >= 1:
+            side.trail, side.leaving, side.drawn, side.middle, side.new = {}, [], set(), None, set()
+            side.seen.clear()
+        m.eye = eye
+
     def _see_path(self, img):
-        """On the Christmas maps the path is drawn on the floor, so it can be seen before anybody walks on it."""
-        side, (right, ahead, sure) = self.match.side, drawn_path(img)
-        if self.match.came is None or sure.any():
+        """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it. Enemies on it or a chequered
+        floor can hide some of it or all, but not from a little lower and higher as well. So the last few looks count together."""
+        m, side = self.match, self.match.side
+        eye = camera.Eye(m.eye.down + WAVERS[side.glances % len(WAVERS)])
+        side.glances += 1
+        right, ahead, sure = (drawn_path if self.christmas else carpet)(img, eye)
+        side.seen.append((*m.eye.ground(*eye.on_screen(right, ahead, img.shape), img.shape), sure))
+        right, ahead, sure = map(np.concatenate, zip(*side.seen))
+        if m.came is None or sure.any():
             side.drawn = set(zip(np.rint(right / CELL).astype(int).tolist(), np.rint(ahead / CELL).astype(int).tolist()))
             side.middle = (float(right[sure].mean()), float(ahead[sure].mean())) if sure.any() else None
 
@@ -772,11 +930,11 @@ class Bot:
             for x, y, _ in bars:
                 if any(abs(x - a) + abs(y - b) <= 0.003 for a, b, _ in side.bars):
                     continue
-                right, ahead = camera.ground(x, y, img.shape)
+                right, ahead = m.eye.ground(x, y, img.shape)
                 piece = round(float(right) / CELL), round(float(ahead) / CELL)
                 side.trail.setdefault(piece, now)
                 walking.append((x, y, piece))
-                if not any(0.05 < (camera.from_side(x, y, img.shape, steps) or 0) < 0.95 for steps in others):
+                if not any(0.05 < (m.eye.from_side(x, y, img.shape, steps) or 0) < 0.95 for steps in others):
                     side.new.add(piece)
         if side.trail:
             when = [side.when(p) for p in side.trail]
@@ -794,6 +952,7 @@ class Bot:
             if last.rounds and not self.match.known and last.night == self.match.night:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
         self.said.discard("lobby")
+        self.misread = False                           # that may have been money that went away for another reason
         self.speed_left = max(self.speed_left, SPEED_AGAIN)
         self.speed_at = min(self.speed_at, time.monotonic() + SPEED_COOL_S)        # it may just have clicked there
         self.log(self.name, "match started, window %d x %d" % img.shape[1::-1])
@@ -852,7 +1011,7 @@ class Bot:
             self.say_once("speed", NO_SPEED)
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
-        if m.endless and not self._see_map(now):
+        if not self._see_map(now):
             return None
         if self._time_to_sell(now):
             return self._sell if m.to_sell else None
@@ -876,9 +1035,12 @@ class Bot:
             if angle != 0:                             # watching where the enemies walk
                 return angle and (lambda hands, now: self._turn(hands, angle, now))
         self._read_prices(now)
-        if not m.units and not m.view and m.turns < TURNS and sum(s.refused + m.side.tries[k].vain for k, s in m.slots.items()
-                                                                  if 0 < s.price <= money) >= NO_PLACE:
-            return lambda hands, now: self._turn(hands, camera.SIDE, now, "found no place for a unit, so it turned the camera")
+        if not m.units and not (m.view and m.map is endless) and sum(s.refused + m.side.tries[k].vain for k, s in m.slots.items()
+                                                                     if 0 < s.price <= money) >= NO_PLACE:
+            if m.view:
+                self._not_this_map("nothing fits where this map has room, so it must be another one")
+            if m.turns < TURNS:
+                return lambda hands, now: self._turn(hands, camera.SIDE, now, "found no place for a unit, so it turned the camera")
         to = self._where(money, now) if m.units and not m.stuck and not m.view else m.at
         if to is None:
             return None
@@ -906,38 +1068,57 @@ class Bot:
         first unit can go down, None to go on watching."""
         m, side, shape = self.match, self.match.side, self.frame.shape
         if m.view:
-            if m.turns >= TURNS or m.stuck or 2 * endless.good(self._in_sight()[3]) >= endless.good(endless.places()[2]):
+            there, which = m.map.places()[2], self._in_sight()[3]
+            here = there[which]
+            if m.turns >= TURNS or m.stuck or (2 * endless.good(here) >= endless.good(there) if m.map is endless else
+                                               3 * endless.good(here) >= endless.good(there) and here.max(initial=0) >= BEST and
+                                               m.map.shares()[:, which].max(axis=1).min() >= endless.GOOD):          # of every way
                 return 0
-            angle = m.view.to_last()
+            if layout.now.touch:
+                return self._clearest()
+            angle = m.view.to(*m.map.middle)
             return angle - math.copysign(math.degrees(math.atan((2 * TO - 1) * camera.HALF_HIGH * shape[1] / shape[0])), angle)
-        if not self.christmas:
-            return None if now - m.started < HEAT_WAIT_S or m.turns and now - m.came < NOTHING_S else 0
         beside = lambda x: not 0.2 < x < 0.8
+        in_view = side.middle and not beside(m.eye.on_screen(*side.middle, shape)[0])
         if m.came is None:                             # nobody is out yet: time to find the path
-            seen = side.middle and not beside(camera.on_screen(*side.middle, shape)[0])
-            if seen or m.stuck or m.looked >= TURNS:
-                return None if now - m.started < HEAT_WAIT_S else 0
+            if now - m.started >= LONGEST_S:
+                return 0
+            if in_view or m.stuck or m.looked >= TURNS or not side.middle and not self.christmas:      # not every map has one
+                return None                            # it goes on by where they walk, so that can't be a wall or a shadow
             if not m.looked and (now - m.started < LANDED_S or not side.heat.still):
                 return None                            # on a slow computer it takes longer
-            return camera.direction(*side.middle) if side.middle else camera.SIDE
-        path, (x, y) = side.path(), max(_grid(0.5, 0.5), key=lambda p: side.heat.score(*p))
+            return m.eye.direction(*side.middle) if side.middle else camera.SIDE
+        path, (x, y) = side.path() if side.trail else (), max(_grid(0.5, 0.5), key=lambda p: side.heat.score(*p))
         if len(path) >= TRAIL:
-            x, y = camera.on_screen(*np.mean(list(path), axis=0) * CELL, shape)
+            x, y = m.eye.on_screen(*np.mean(list(path), axis=0) * CELL, shape)
         clear = CLEAR / 4 if layout.now.touch and side.middle else CLEAR       # there the base's bar hides those that are far away
-        if len(path) >= TRAIL or side.heat.score(x, y) >= clear:       # turns to them if they are close and about to leave it
-            angle = math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW))))
+        if len(path) >= TRAIL or self.christmas and side.heat.score(x, y) >= clear:        # turns to them if they are close and
+            angle = math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW))))             # about to leave it
             return float(angle) if y > 0.5 and beside(x) and m.turns < TURNS else 0
         back = (180 - m.facing) % 360 - 180
         if m.looked and not m.turns and not m.stuck and not side.trail and side.middle is None and abs(back) > 5:
             return back                                # it hasn't found any path. Most likely it begins where the match does
-        if now - m.came < NOTHING_S * (2 if side.middle else 1):       # they may still have to walk to where the path is in sight
+        long = 3 if not self.christmas and not m.turns else 2 if side.middle else 1
+        if now - m.came < NOTHING_S * long:            # they may still have to walk to where the path is in sight
             return None
-        return camera.SIDE if m.turns < TURNS and not side.trail else 0
+        return camera.SIDE if m.turns < TURNS and not side.trail and not in_view else 0
+
+    def _clearest(self):
+        """On a phone the buttons hide more of the map. How many degrees to turn the camera there, so that most of the good places are clear
+        of them, and some for every way the enemies walk. 0 if it is as good as it gets."""
+        m, there = self.match, self.match.map.places()[2]
+
+        def shows(angle):
+            which = self._in_sight(m.view.after(angle))[3]
+            here, ways = there[which], m.map.shares()[:, which].max(axis=1, initial=0)
+            return here.max(initial=0) >= BEST and ways.min() >= endless.GOOD, endless.good(here)
+        best = max(range(-180, 180, EVERY), key=lambda angle: (*shows(angle), -abs(angle)))
+        return best if m.looked + m.turns < OFTEN and shows(best) > shows(0) else 0
 
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
         m, after, done = self.match, self._turn_by(hands, angle), now + camera.hold(angle)
-        if self.christmas and m.came is None:
+        if m.came is None:
             m.looked += 1
         else:
             m.turns, m.came = m.turns + 1, done
@@ -1051,8 +1232,8 @@ class Bot:
             known, m.known, m.all_round = {round((a - m.facing) / camera.SIDE) % camera.SIDES for a in m.known}, [], False
             return [s for s in others if s in known]
         lost = m.losses >= LOSSES
-        if now < m.look_at or not lost and m.side.full < NO_PLACE:
-            return None
+        if now < m.look_at or not lost and (m.side.full < NO_PLACE or not m.hurt):
+            return None                                # while nobody gets through, more units would only stand around
         if not lost and self._pick_upgrade(money, now + SOON_S):
             return None                                # that helps for sure
         self.log(self.name, ("the base loses health" if lost else "no room left for a unit here") + ", so it looks at the other sides")
@@ -1312,12 +1493,13 @@ class Bot:
     # ---- the end of an Endless run
     def _sell_points(self):
         """What to click to find every unit: (side, unit, how far from its spot, how long to wait for its card). First the
-        ones placed there, side by side and twice over. Then the floor for those put down by hand: all over it the first time,
+        ones placed there, side by side and several times over. Then the floor for those put down by hand: all over it the first time,
         and after that on one side at a time, with half as many places."""
-        m = self.match
+        m, points = self.match, []
         sides = [m.at] + [s for s in m.sides if s != m.at and any(u.side == s for u in m.units)]
-        points = [(s, u, u.aimed(i, way), CARD_S) for way in (0, 1) for s in sides for i in range(len(AIMS))
-                  for u in m.units if u.side == s]
+        for ways in (0,), (1, 3, 4):
+            for s, way, i in itertools.product(sides, ways, range(len(AIMS))):
+                points += [(s, u, u.aimed(i, way, self._stud(u)), CARD_S) for u in m.units if u.side == s and way in u.ways]
         shifts = ((0.5, 0.5), (0.0, 0.0), (0.5, 0.0), (0.0, 0.5))
         if m.searches:
             sides, shifts = [m.at if m.stuck else (m.searches - 1) % camera.SIDES], shifts[m.searches % 2 * 2:][:2]
@@ -1330,11 +1512,11 @@ class Bot:
 
     def _piece(self, p):
         """Which piece of the floor that place is on. No unit can stand where enemies walk."""
-        right, ahead = camera.ground(*p, self.frame.shape)
+        right, ahead = self.match.eye.ground(*p, self.frame.shape)
         return round(float(right) / CELL), round(float(ahead) / CELL)
 
     def _sell(self, hands, now):
-        """Clicks one place after the other for a moment, and wherever a unit's card opens, the Sell button on it."""
+        """Clicks one place after the other for a moment, and sells the unit wherever a card opens, unless that is somebody else's."""
         m, began, quick = self.match, time.monotonic(), []
         h, w = self.frame.shape[:2]
         while m.to_sell and time.monotonic() - began < HURRY_S:
@@ -1346,47 +1528,181 @@ class Bot:
             if side != m.at or not _in_reach(u) or self._in_the_way(hands, *at):
                 m.to_sell.pop(0)
                 continue
+            if not u.slot and m.told is None and (m.units or m.sold):       # those were all it has placed itself
+                again = m.units and m.theirs + m.deaf  # what stood in front of the ones that are left may be gone by now
+                self._tell_sold("Now it tries those once more" if again else "Now it looks for more all over the floor")
+                if again:
+                    m.to_sell = self._sell_points()
+                    continue
             self._click(hands, *at)
             last = len(m.to_sell) == 1 or time.monotonic() - began >= HURRY_S - QUICK_S
             slow = self.aside or m.searches and not self.cards         # then the next click would close it before it was seen
-            card = self._card(True, CARD_S if last or slow else seconds)[0]
+            seconds = CARD_S if last or slow else seconds
+            card, img = self._card(True, seconds)
             if card is None:
-                quick = [*quick, m.to_sell.pop(0)][-3:]
+                place = m.to_sell.pop(0)
+                quick = [*quick, place][-3:] if seconds < CARD_S else []
                 continue
-            if seconds < CARD_S:                       # it may have opened late, and belong to one of the places before
-                m.to_sell[:1] = [(*point[:3], CARD_S) for point in (*quick, m.to_sell[0])]
-            quick = []
-            self._sell_it(hands, card)
+            letters, sold = owner(img, card), m.sold
+            mine, name = self._whose(letters, bool(m.searches)), name_in(letters)
+            met = not mine and not card.aside and any(math.dist(_place(card), place) < SAME for place in m.others)
+            # some of its own are left after all that. Maybe it is wrong about what it is called, so each other name gets one try
+            doubt = mine is False and m.told is not None and m.units and name not in m.doubted
+            if (mine is False or met) and not doubt:   # that costs one click, and no more
+                m.theirs += not met
+                self._leave(hands, card, met)
+            elif quick:                                # it may have opened late, and belong to one of the places before
+                m.to_sell[:1], quick = [(*point[:3], CARD_S) for point in (*quick, m.to_sell[0])], []
+                hands.key("Q")
+            else:
+                self._sell_it(hands, card, img, mine or None, at)
+                if doubt and m.sold == sold:
+                    m.doubted.add(name)
         if not m.to_sell:
             found, m.others = m.sold - m.had, []
             m.pause = SEARCH_S if found or not m.pause else min(SEARCH_MAX_S, 2 * m.pause)
             m.searches, m.had, m.sell_at = m.searches + 1, m.sold, now + m.pause
-            if found or m.searches == 1:
-                self.log(self.name, f"sold {m.sold} units in this run. If it goes on, units of other players hold it, "
-                                    "and it looks again later")
+            m.sales.clear()
+            if m.searches == 1 or m.sold != m.told:
+                self._tell_sold("If it goes on, units of other players hold it, and it looks again later")
         self.next_at = now + 0.2
 
-    def _sell_it(self, hands, card):
-        """Sells the unit whose card is open. The place it clicked for that is the next one again, because units stand behind
-        each other, unless the unit there belongs to somebody else. Where Sell is tells which unit that was, but not at the side of
-        the screen: there it is the same place for all of them."""
-        m, (_, u, _, _) = self.match, self.match.to_sell[0]
-        theirs = card.sell is None or not card.aside and any(math.dist(card.sell, at) < 4 for at in m.others)
-        if not theirs:
-            self._click(hands, *card.sell)
-            if self._card(False, SOLD_S)[0] is None:
-                m.sold, m.tries, self.stats["sold"] = m.sold + 1, 0, self.stats["sold"] + 1
-                if u in m.units:                       # no need to look for that one any more
-                    m.units = [other for other in m.units if other is not u]
-                    m.to_sell[1:] = [point for point in m.to_sell[1:] if point[1] is not u]
+    def _tell_sold(self, then):
+        m = self.match
+        m.told = m.sold
+        self.log(self.name, f"sold {m.sold} units in this run, {len(m.units)} of those it has placed are left. {m.theirs} cards belonged "
+                            f"to other players, {m.deaf} didn't react. {then}")
+
+    def _sell_it(self, hands, card, img, mine, at):
+        """Sells the unit whose card is open. The card closes at once, also when the game then refuses, so that proves nothing: the unit
+        is gone when a click there doesn't open the same card again. mine: whether it surely is its own."""
+        m, u = self.match, self.match.to_sell[0][1]
+        for _ in range(SELL_TRIES if mine else 1):
+            closed = self._closes(hands, card)
+            if not closed:
+                break
+            time.sleep(VANISH_S)
+            again, gone = self._opens_again(hands, card, img, mine, at)
+            if not again:
+                name, here = self.mine or self.name, (m.at, at)
+                m.sales[here] += 1
+                often = m.sales[here] >= (SELL_TRIES if mine else SEEMS_SOLD)
+                if gone:
+                    self._is_own(owner(img, card))
+                if gone or not card.aside:
+                    self._sold(at)
+                elif often:                            # it is still there, and only looks different every time
+                    m.theirs += 1
+                if (self.mine or self.name) != name:   # so what is left of its own may have seemed to be somebody else's
+                    m.to_sell = self._sell_points()
+                elif again is None or often:           # else the place is the next one again, because units stand behind each other
+                    m.to_sell.pop(0)
                 return
-            m.tries += 1
+        m.theirs, m.deaf = m.theirs + (closed and not mine), m.deaf + (not closed or bool(mine))
+        self._leave(hands, card, mine)
+        if mine:                                       # it isn't sold with a click somewhere else on it either
+            m.to_sell = [point for point in m.to_sell if point[1] is not u]
+
+    def _closes(self, hands, card):
+        """Asks the game to sell the unit with this card, which closes it. Whether it did."""
+        if hands.sell(lambda: self._is_open(card)) and self._card(False)[0] is None:
+            return True
+        if card.sell and self._is_open(card):          # that key did nothing, but maybe a click on the button does
+            self._click(hands, *card.sell)
+            return self._card(False, SOLD_S)[0] is None
+        return False
+
+    def _is_open(self, card):
+        """Whether that card is still there."""
+        img = system.grab(self.win)
+        now = unit_card(img) if img is not None else None
+        return now is not None and math.dist(_place(now), _place(card)) < SAME
+
+    def _leave(self, hands, card, known):
+        """Closes the card of a unit that can't be sold, and goes on with the next place. known: there is no need to remember that one."""
+        m = self.match
+        if not known and not card.aside:
+            m.others.append(_place(card))
+        m.to_sell.pop(0)
         hands.key("Q")
-        if theirs or m.tries >= SELL_TRIES:
-            if card.sell and not theirs and not card.aside:
-                m.others.append(card.sell)
-            m.to_sell.pop(0)
-            m.tries = 0
+        if card.aside:
+            self._card(False)                          # the next click has to reach the map
+
+    def _opens_again(self, hands, card, img, mine, at):
+        """Whether a click there opens that card once more: True, False if it is the one of another unit now, or None if there is none. If
+        it may be somebody else's, it clicks twice, because units turn, and a click can go past one that is still there. And whether the
+        unit is surely gone: another card proves that only if another name stands above it. The rest of it can change any time."""
+        for _ in range(1 if mine else 2):
+            self._click(hands, *at)
+            other, now = self._card(True)
+            if other is not None and not self._is_another(other, now, card, img, mine, at):
+                return True, False
+            if other is not None:
+                hands.key("Q")
+                self._card(False)
+        if other is None:
+            return None, True
+        return False, bool(mine) or is_name(owner(now, other), name_in(owner(img, card))) is False
+
+    def _is_another(self, card, img, was, before, mine, at):
+        """Whether this card belongs to another unit than the one before it. Above a unit its place tells. At the side of the screen it is
+        the same one for all of them, but there what stands on it does. Only two of its own that stand there can be alike in that, too."""
+        if not card.aside or not was.aside:
+            return math.dist(_place(card), _place(was)) >= SAME
+        return not same_card(before, img, card) or mine and (len(self._there(at)) > 1 or self._whose(owner(img, card)) is False)
+
+    def _stud(self, u):
+        """How large a stud is where that unit stands, as a fraction of the picture's width."""
+        h, w = self.frame.shape[:2]
+        return float(self.match.eye.stud(u.fy)) * h / w
+
+    def _there(self, at):
+        """The units it has placed that a click there can open, the nearest one first."""
+        h, w = self.frame.shape[:2]
+        x, y = at[0] / w, at[1] / h
+        stud = self.match.eye.stud(y)
+        there = [u for u in self.match.units if u.side == self.match.at and abs(u.fx - x) * w / h < WIDE * stud and
+                 -2 < (u.fy - y) / stud < TALL]
+        return sorted(there, key=lambda u: math.hypot(u.fx - x, u.fy - y))
+
+    def _sold(self, at):
+        """The unit there is gone, so there is no need to look for it any more. If that was already so, this was another one that stood in
+        front of it or behind it."""
+        m, u = self.match, self.match.to_sell[0][1]
+        m.sold, self.stats["sold"] = m.sold + 1, self.stats["sold"] + 1
+        if any(u is other for other in m.units):
+            m.to_sell[1:] = [point for point in m.to_sell[1:] if point[1] is not u]
+        else:
+            u = next(iter(self._there(at)), None)
+        m.units = [other for other in m.units if other is not u]
+
+    def _whose(self, letters, sure=True):
+        """Whose unit a card belongs to, by what owner() has read there: True if it is its own, False if it is somebody else's, None if
+        it can't tell. The name in Roblox's log might be wrong. So as long as nothing has proven it, it can't tell either if it has to be
+        sure."""
+        mine = is_name(letters, self.mine or self.name)
+        return None if mine is False and sure and not self.mine else mine
+
+    def _is_own(self, letters):
+        """The money went down for E on a card with that name, or its unit is gone after X, so it is its own. Another name than the one in
+        the log has to be there twice. When it isn't the one that seemed to be proven, one of them was read wrong, and it begins anew."""
+        if self._whose(letters) is False:
+            self.mine = None
+            self.paid.clear()
+            self.say_once("name", "one of its units seemed to belong to another player, so it learns again what stands on its cards")
+        name = self.mine or self.name
+        known, new = is_name(letters, name), name_in(letters)
+        if known:
+            self.mine = name
+        elif new and (known is False or " " in name):  # it is still called Account 1, say
+            self.paid[new] += 1
+            if self.paid[new] > 1:
+                self.mine = new
+
+    def _read_card(self, img):
+        """The open card of a unit, or None. What is written on it doesn't count any more once that was wrong."""
+        card = unit_card(img) if img is not None else None
+        return replace(card, most=False, price=0) if card is not None and self.misread else card
 
     def _card(self, wanted, seconds=CARD_S):
         """Waits a moment for a unit's card to open (or to close). The card or None, and the last picture. At the side of the screen
@@ -1395,7 +1711,7 @@ class Bot:
         while looks:
             time.sleep(0.1)
             img = system.grab(self.win)
-            card = unit_card(img) if img is not None else None
+            card = self._read_card(img)
             if (card is not None) == wanted:
                 if not wanted or not card.aside or before and before.sell == card.sell:
                     break
@@ -1512,36 +1828,50 @@ class Bot:
         m, side = self.match, self.match.side
         tried, path = side.tries[slot.key].spots, side.path()
         if m.view:
-            near = [one for one in zip(*(some.tolist() for some in self._in_sight())) if one[2] < m.within]
+            x, y, away, which = self._in_sight()
+            best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in m.units if u.stands])
+            near = [one for one in zip(x.tolist(), y.tolist(), away.tolist(), best[which].tolist()) if one[2] < m.within]
             most = max((best for *_, best in near), default=1)
             worth = {(x, y): (round(5 * best / most), -away, 0) for x, y, away, best in near}     # as good ones: the nearest first
             worth, path = {p: worth[p] for p in _free(worth)}, [None] * TRAIL
         else:
-            worth = self._worth(_free(camera.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path)
+            worth = self._worth(_free(m.eye.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path)
         close = dict(zip(worth, self._close(list(worth))))
         worth.update({p: (math.inf, -i, 0) for i, p in enumerate(marked)})     # in the order you marked them, and only gone when
         close.update({p: 2 * self._taken(p) for p in marked})                  # a unit stands right there
         seen = lambda p: tried[p] + (p in side.bad)
-        poor = lambda p: not worth[p][0] and len(path) >= TRAIL            # it hardly reaches the path
+        least = POOR if m.view and m.map is not endless else 1
+        poor = lambda p: worth[p][0] < least and len(path) >= TRAIL        # it hardly reaches the path
         places = [p for p in worth if worth[p][2] <= FURTHEST and close[p] < 2 and not self._covered(p)]
         places.sort(key=lambda p: (seen(p), poor(p), close[p], -worth[p][0], poor(p) and worth[p][2], -worth[p][1],
                                    abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
-        return places, sum(not seen(p) and not poor(p) for p in places)
+        good = sum(not seen(p) and not poor(p) for p in places)
+        return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
+
+    def _spread(self, places):
+        """The same places, but the first ones are further apart: what is in the way at one of them may be next to it as well."""
+        if not places:
+            return places
+        at, first = np.stack(self.match.view.on_map(*np.array(places).T, self.frame.shape), axis=1), []
+        for i in range(len(places)):
+            if len(first) < SPOTS and all(np.hypot(*(at[i] - at[j])) >= SPREAD for j in first):
+                first.append(i)
+        return [places[i] for i in first] + [p for i, p in enumerate(places) if i not in set(first)]
 
     def _taken(self, p):
         """Whether a unit stands there already."""
-        at = lambda x, y: np.array(camera.ground(x, y, self.frame.shape))
+        at = lambda x, y: np.array(self.match.eye.ground(x, y, self.frame.shape))
         return any(np.hypot(*at(*p) - at(u.fx, u.fy)) < APART_LEAST for u in self.match.units if u.side == self.match.at)
 
     def _close(self, places):
         """For each of these places: 2 if a unit is in the way there, 1 if one of the two would hide the other from a click, 0 if
         it is clear. All of them at once, because it is asked for hundreds at every look."""
-        (h, w), (x, y) = self.frame.shape[:2], np.array(places, float).reshape(-1, 2).T
-        found, here, floor = np.zeros(len(x), int), camera.stud(y), np.stack(camera.ground(x, y, self.frame.shape))
+        (h, w), (x, y), eye = self.frame.shape[:2], np.array(places, float).reshape(-1, 2).T, self.match.eye
+        found, here, floor = np.zeros(len(x), int), eye.stud(y), np.stack(eye.ground(x, y, self.frame.shape))
         for u in self.match.units:
             if u.side != self.match.at:
                 continue
-            there, at = camera.stud(u.fy), camera.ground(u.fx, u.fy, self.frame.shape)
+            there, at = eye.stud(u.fy), eye.ground(u.fx, u.fy, self.frame.shape)
             off, behind = abs(x - u.fx), u.fy - y
             beside, (across, down) = off * w / h, (gap * min(1, far / at[1]) for gap, far in zip(GAP, SMALLER))
             hides = (off <= across) & (abs(behind) <= down) | (beside < WIDE * here) & (behind <= 0) & (-behind < TALL * here)
@@ -1550,14 +1880,16 @@ class Bot:
             found = np.maximum(found, np.where(stands, 2, hides))
         return found.tolist()
 
-    def _in_sight(self):
-        """The places on the map of Endless where a unit can stand, those in the picture: x and y there, how far away each is, and
-        what it is worth."""
-        x, z, worth = endless.places()
-        x, y, away = self.match.view.on_screen(x, z, self.frame.shape)
+    def _in_sight(self, view=None):
+        """The places on the map where a unit can stand, those in the picture: x and y there, how far away each is, and which of all
+        of them it is. view: how the camera stands, if that isn't how it does now."""
+        x, z, _ = self.match.map.places()
+        x, y, away = (view or self.match.view).on_screen(x, z, self.frame.shape)
         x0, y0, x1, y1 = layout.now.play
         fine = (away > 1) & (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
-        return x[fine], y[fine], away[fine], worth[fine]
+        for x0, y0, x1, y1 in layout.now.hud:
+            fine &= (x < x0) | (x > x1) | (y < y0) | (y > y1)
+        return x[fine], y[fine], away[fine], np.flatnonzero(fine)
 
     def _worth(self, spots, path):
         """What each of these spots is good for: how much of the enemies' path a unit there would reach, in fifths of the most,
@@ -1568,7 +1900,7 @@ class Bot:
             when = [(side.when(p) if p in side.trail else began + WALK_S) - began for p in path]       # what is only drawn is further on
             count = np.array([1 + LATER * t / WALK_S if t <= WALK_S else late for t in when])
             path = np.array(list(path)) * CELL
-            there = np.stack(camera.ground(*np.array(spots).T, self.frame.shape), axis=1)
+            there = np.stack(self.match.eye.ground(*np.array(spots).T, self.frame.shape), axis=1)
             far = np.linalg.norm(path[None] - there[:, None], axis=2)
             reached = (np.clip((REACH[1] - far) / (REACH[1] - REACH[0]), 0, 1) * count).sum(axis=1)
             near = far.min(axis=1)                     # nothing can stand on the path itself, and not every unit reaches far
@@ -1637,6 +1969,7 @@ class Bot:
             if down:
                 slot.price = max(slot.price, cost)
                 slot.refused = tries.refused = tries.vain = side.full = 0
+                slot.cool_until = tries.cool_until = 0.0
                 self.tints = self.tints or green
                 side.bad.update(red)                     # it could be placed, only not there
                 if chat:                                 # nor there: the chat is open, and swallowed the click
@@ -1661,7 +1994,7 @@ class Bot:
         now += time.monotonic() - began
         slot.floor, slot.tried_at = max(slot.floor, money), now
         self.next_at = now + 0.4
-        if m.view and not m.units:                       # maybe that is too far away. Then it tries nearer places right away
+        if m.view and m.map is endless and not m.units:  # maybe that is too far away. Then it tries nearer places right away
             m.within = NEARER * min(m.view.away(*p, img.shape) for p in tries.spots if tries.spots[p])
             if m.within < TOO_NEAR:
                 m.view, m.view_at = None, math.inf       # that isn't it either, so it goes on as on any other map
@@ -1703,7 +2036,7 @@ class Bot:
         level for as long as the card tells what that costs and there is enough for it."""
         self.match.turn = "place"
         h, w = self.frame.shape[:2]
-        aimed = u.aimed(0, 2 if u.most >= len(AIMS) else u.misses // len(AIMS) % 3)
+        aimed = u.aimed(0, 2 if u.most >= len(AIMS) else u.ways[u.misses // len(AIMS) % len(u.ways)], self._stud(u))
         at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
         if layout.inside(at[0] / w, at[1] / h, layout.now.hud):      # its head is behind a button
             at = [int(u.fx * w), int(u.fy * h)]
@@ -1714,13 +2047,22 @@ class Bot:
         card, img = self._card(True)
         fresh = self.money.read(img) if img is not None else None
         money, cost, ups = money if fresh is None else fresh, 0, 0
-        more = not (u.most if card is None else card.most or card.price > money) and (card is not None or not layout.now.touch)
+        letters = owner(img, card) if card is not None else None
+        theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
+        more = not (u.most if card is None else card.most and u.most or card.price > money) and not (theirs and money < 2 * u.vain)
+        more = more and (card is not None or not layout.now.touch)             # by touch E is a button on the card
         while more:
-            hands.key("E")                               # at first also without a card: it may have come up late, or not be readable
-            cost = self._paid(money, 0.6)
+            hands.key("E")                               # at first also without a card: it may have come up late, or not be readable,
+            cost = self._paid(money, 0.6)                # and once when it says MAX: that may be read wrong
+            if cost and card is not None and card.most:
+                self.misread = True
+                self.log(self.name, "a unit's card said MAX, but it could go up, so from now on it doesn't go by the cards")
             if cost:
+                self._is_own(letters)
                 card, money = self._went_up(u, cost)
-                ups += 1
+                letters, theirs, ups = None, False, ups + 1
+            elif theirs:
+                u.vain = money
             more = (cost and card is not None and card.price and money is not None
                     and u.next_cost <= self._spare(money, time.monotonic()))
         hands.key("Q")
@@ -1729,7 +2071,7 @@ class Bot:
         self.next_at = now + 0.4
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return
-        other = card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0           # its own can't be so dear
+        other = theirs or card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0      # its own can't be so dear
         if card is not None and money < 10 * card.price and not other:
             u.needs = card.price if money < card.price else min(10 * card.price, round(money * MORE_MONEY))
             u.most = 0
@@ -1737,14 +2079,16 @@ class Bot:
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
             if u.most == len(AIMS) * (1 if u.aims == AIMS else 2):       # the usual places, too
                 self._levels_went_there(u, h / w)
-        elif money < u.last_cost * NEXT_PRICE and (card or not self.cards):
+        elif not theirs and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
             u.needs = round(money * MORE_MONEY)          # may just be too dear yet
         else:                                            # there is enough or no card, so the click missed or opened another one
             u.aim = (u.aim + 1) % len(AIMS)
             u.misses += 1
-            if u.misses % len(AIMS) == 0:
-                u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** (u.misses // len(AIMS) - 1))
-                self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units, trying it again later")
+            if u.misses % len(AIMS) == 0:                # with somebody else's in front of it, it tries all the other places first
+                rounds = u.misses // len(AIMS) - (len(u.ways) if theirs else 1)
+                u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** max(0, rounds))
+                why = ", one of another player is in front of it" if theirs else ""
+                self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.
@@ -1757,12 +2101,12 @@ class Bot:
 
     def _went_up(self, u, cost):
         """Notes the new level of a unit. What its card says now, and the money that is left."""
-        u.last_cost, u.level, u.needs, u.misses, u.most = cost, u.level + 1, 0, 0, 0
+        u.last_cost, u.level, u.needs, u.misses, u.vain, u.most = cost, u.level + 1, 0, 0, 0, 0
         self.match.spent += cost
         self.stats["upgrades"] += 1
         self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
         img = system.grab(self.win)
-        card, money = (unit_card(img), self.money.read(img)) if img is not None else (None, None)
+        card, money = self._read_card(img), self.money.read(img) if img is not None else None
         if card is not None and (card.most or card.price):             # it knows better: another one may stand in front
             u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
         return card, money
@@ -1803,6 +2147,21 @@ def has_turned(before, after):
     return bool(angle) if angle is not None else same_map(map_signature(before), map_signature(after)) >= 2
 
 
+def same_card(before, after, card):
+    """Whether the same stands on a card at the side of the screen as before: its unit, level, damage and range. That looks exactly the
+    same every time, but it may have been a pixel away from its place yet."""
+    upgrade, _, sell, y, w, h = card.buttons
+    x0, y0, x1, y1 = max(1, round(upgrade)), max(1, round(y - 3.8 * h)), round(sell + w), round(y + h)
+    now = after[y0:y1, x0:x1].astype(np.int16)
+    was = (before[y0 + down:y1 + down, x0 + right:x1 + right] for down, right in itertools.product((0, -1, 1), repeat=2))
+    return any(img.shape == now.shape and (np.abs(now - img).max(axis=2) > 60).mean() < 0.0002 for img in was)
+
+
+def _place(card):
+    """Where a card is. Its Sell button can be out of the picture."""
+    return card.sell or card.buttons[:4:3]
+
+
 def _aims(body, x, y, w, h):
     """Where to click a unit that was placed at (x, y), as in AIMS, by where its body was in the picture."""
     if not len(body):
@@ -1814,7 +2173,7 @@ def _aims(body, x, y, w, h):
 def _in_reach(u):
     """Whether a unit is where a click hits it and nothing else. Coming back to a side can move one to the edge."""
     x0, y0, x1, y1 = layout.now.play
-    more = 0.03 if u.fy < 0.7 else 0                   # the speed button is further down
+    more = 0.03 if u.fy < BUTTON else 0
     return x0 - more <= u.fx <= x1 + more and y0 <= u.fy <= y1 and not layout.inside(u.fx, u.fy, layout.now.hud)
 
 
