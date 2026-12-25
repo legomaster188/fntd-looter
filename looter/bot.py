@@ -937,7 +937,8 @@ class Bot:
             m.map, m.view, m.view_at, m.missed = endless, None, 0.0, 0
         if self.looks == m.map_in or now < m.view_at:
             return m.view is None or m.still
-        if m.map is None and (m.wave is None or m.units or m.missed >= MAP_TRIES):
+        # Without the waves it could be Endless, unless the page with the votes said which night it is
+        if m.map is None and (m.wave is None and not self.plays or m.units or m.missed >= MAP_TRIES):
             return True
         m.map_in = self.looks
         before = m.view
