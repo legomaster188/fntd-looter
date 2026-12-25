@@ -591,6 +591,55 @@ def test_a_unit_at_its_highest_level_is_left_alone(monkeypatch, world):
     assert _e(hands) == 1 and hands.focused <= len(B.AIMS) and bot.match.units[0].maxed
 
 
+class BehindTheSpeedButton(AtTheSide):
+    """Its card is on the left, where the game's round button for the speed lies over the lower left corner of the green one."""
+    size, off = (1280, 720), 0
+
+    def __init__(self, money, bodies):
+        super().__init__(money, bodies)
+        self.base, self.pictures = cv2.resize(self.base, self.size), {}
+
+    def frame(self):
+        level = None if self.open is None else self.levels[self.open]
+        if level not in self.pictures:
+            self.pictures[level] = self.base if level is None else self.drawn("MAX" if level == 4 else f"$ {self.COSTS[level - 1]}")
+        return self.pictures[level].copy()
+
+    def drawn(self, price):
+        (w, h), img = self.size, self.base.copy()
+        card, _, _ = shapes.side_card(w, h, price, left=True)
+        green = unit_card(np.pad(card, ((9, 9), (9, 9), (0, 0)))).buttons
+        x, y = round(0.038 * h) - (green[0] - 9), round(0.677 * h) + self.off - (green[3] - 9)     # where the green one is in the game
+        img[y:y + card.shape[0], max(0, x):x + card.shape[1]] = card[:, max(0, -x):]
+        real = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))[540:614, 9:83]       # the round one, from a window 720 high
+        shape = np.zeros(real.shape[:2], np.uint8)
+        cv2.fillConvexPoly(shape, np.array([(22, 1), (51, 1), (72, 22), (72, 51), (51, 72), (22, 72), (1, 51), (1, 22)]), 255)
+        real, shape = (cv2.resize(part, None, fx=h / 720, fy=h / 720, interpolation=cv2.INTER_AREA) for part in (real, shape))
+        x, y = round(9 * h / 720), round(543 * h / 720)
+        img[y:y + len(real), x:x + real.shape[1]][shape > 127] = real[shape > 127]
+        return img
+
+
+@pytest.mark.parametrize("off", [0, 2, 4])
+@pytest.mark.parametrize("size", [(1366, 697), (1920, 1080)], ids=str)
+def test_the_speed_button_over_a_corner_of_the_card_holds_no_upgrade_up(monkeypatch, size, off):
+    """What was left of the covered frame was taken for a price with a dozen digits and more, and E waited for that much money. The
+    game puts the card there when its setting for that says left. How much is covered depends on the window, so it tries a few."""
+    monkeypatch.setattr(BehindTheSpeedButton, "size", size), monkeypatch.setattr(BehindTheSpeedButton, "off", off)
+    where = [(round(0.6 * size[0]), round(0.4 * size[1]))]
+    world, bot, hands = _upgrade_run(monkeypatch, where, plays=20, world=BehindTheSpeedButton)
+    assert world.levels == [4] and _e(hands) == 3 and bot.match.units[0].maxed and not bot.match.odd
+
+
+@pytest.mark.parametrize("size", [(1366, 697), (1920, 1080)], ids=str)
+def test_max_is_read_with_the_speed_button_over_a_corner_of_the_card(monkeypatch, size):
+    """Read as a price it would be tried again and again. So E is pressed once, to be sure, and then the unit is left alone."""
+    monkeypatch.setattr(BehindTheSpeedButton, "size", size)
+    where = [(round(0.6 * size[0]), round(0.4 * size[1]))]
+    world, bot, hands = _upgrade_run(monkeypatch, where, plays=60, world=BehindTheSpeedButton, levels=[4])
+    assert _e(hands) == 1 and bot.match.units[0].maxed
+
+
 @pytest.mark.parametrize("money, level, presses", [(50000, 4, 3), (3000, 3, 2), (2500, 2, 1)],
                          ids=["enough for all", "enough for two", "most likely not enough for a second one"])
 @WHERE
