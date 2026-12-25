@@ -204,6 +204,19 @@ def test_cannot_tell_who_it_is_when_something_covers_half_of_the_picture(size):
     assert prices.boosters(img) == {"1": False, "2": None, "3": False, "4": False, "5": False}
 
 
+def test_gives_the_picture_of_a_card_also_when_it_cannot_tell_who_that_is():
+    """What an opened card said is kept together with that picture, for the next matches. Only a card that hasn't come up has none."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+    whole = prices.plain(img, "2")
+    for slot in range(1, 6):
+        x = round(640 + 91.4 * (slot - 3))
+        img[630:676, x:x + 34] = 0
+    half = prices.plain(img, "2")
+    assert prices.boosters(img)["2"] is None and half is not None and half.shape == whole.shape and 0.2 < float((half * whole).sum()) < 0.9
+    img[600:680] = 0
+    assert prices.plain(img, "2") is None and prices.plain(img, "9") is None
+
+
 def test_never_takes_one_for_another_in_the_smallest_window():
     """The picture on the card is 25 pixels wide there. Who only makes others stronger may be one it can't tell, but none that hits."""
     for name, right in PRICES.items():

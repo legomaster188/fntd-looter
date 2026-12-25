@@ -1194,7 +1194,11 @@ class Bot:
         self.match.fits.clear()
         for u in self.match.units:
             if u.side == at:
+                was = self._stud(u)
                 u.fx, u.fy = change.place(u.fx, u.fy)
+                if u.aims != AIMS and was > 0:           # there it looks larger or smaller, and so is the way to its head
+                    larger = self._stud(u) / was
+                    u.aims = tuple((right * larger, down * larger) for right, down in u.aims)
                 if not _in_reach(u):                   # maybe the next time it comes here
                     u.again_at = max(u.again_at, time.monotonic() + AGAIN_S)
 
@@ -1917,9 +1921,7 @@ class Bot:
 
     def _picture(self, s):
         """What is on the hotbar card of that slot, or None while that can't be seen."""
-        low, row = self.prices.cards(self.frame)
-        picture = self.prices.picture(low, row[s.key]) if row.get(s.key) else None
-        return None if self.prices._boosts(picture) is None else self.prices._plain(picture)
+        return self.prices.plain(self.frame, s.key)
 
     def _recall(self, s):
         """What the cards of that slot said in a match before, or how often they couldn't be read: reading one takes a moment, and no other

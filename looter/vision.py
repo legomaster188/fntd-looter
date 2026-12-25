@@ -281,6 +281,12 @@ class PriceReader:
         part = low[max(0, y - round(0.68 * w)):max(0, y - round(0.04 * w)), x + round(0.02 * w):x + round(0.98 * w)]
         return cv2.resize(part, CARD, interpolation=cv2.INTER_AREA).astype(np.float32) if part.size else None
 
+    def plain(self, img, slot):
+        """The picture on that slot's card as it gets compared, or None while there is none: no card, or it hasn't come up yet."""
+        low, row = self.cards(img)
+        picture = self.picture(low, row[slot]) if row.get(slot) else None
+        return None if picture is None or picture.max(axis=2).mean() < BLANK else self._plain(picture)
+
     @staticmethod
     def _plain(picture):
         """The same, however bright it is and however strong its colours are."""
