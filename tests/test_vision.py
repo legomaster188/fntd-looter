@@ -170,6 +170,19 @@ def test_tells_by_the_picture_on_its_card_who_only_makes_others_stronger(size):
         assert prices.boosters(img) == {str(slot): price == 1000 for slot, price in enumerate(right, 1)}, name
 
 
+@pytest.mark.parametrize("size", [None, (801, 451), (958, 539), (1366, 768), (1920, 1080), (2560, 1440)], ids=str)
+def test_others_for_the_same_price_are_not_taken_for_them(size):
+    """A Toy Bonnie costs what an Endo does, and a Nutcracker Chica and a Shadow Freddy (in slot 4) what two others of them
+    do. One that is taken for a booster by mistake would have to wait for the others."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+    for slot, name in (1, "toy_bonnie"), (3, "nutcracker_chica"):
+        card, x = cv2.imread(str(ROOT / "tests" / "cards" / f"{name}.png")), round(640 + 91.4 * (slot - 3))
+        img[607:705, x - 42:x + 42] = card
+    if size:
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA if size[0] < 1280 else cv2.INTER_CUBIC)
+    assert prices.boosters(img) == {"1": False, "2": True, "3": False, "4": False, "5": False}
+
+
 def test_does_not_know_that_before_the_picture_is_there():
     """The cards come up with their prices, and the pictures some seconds later."""
     img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
