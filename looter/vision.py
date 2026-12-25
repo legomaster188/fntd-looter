@@ -634,13 +634,14 @@ def yes_place(img) -> Hit:
 
 
 def yes_button(img):
-    """YES under "Play Again?", known by its green outline, or None. In a match nothing green is that big there."""
-    want = yes_place(img)
+    """YES under "Play Again?", known by its green outline, or None. In a match nothing green is that big there. On a phone the game
+    stays clear of the camera on both sides, so it can be narrower: 0.86 times as wide on a Pixel 9."""
+    want, least = yes_place(img), 0.78 if layout.now.touch else 0.88
     x0, y0, wide = want.x - want.w // 4, want.y - want.h // 2, want.w * 3 // 2
     b, g, r = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + wide])
     _, _, boxes, _ = cv2.connectedComponentsWithStats(_mostly(g, (r, b), 60, 255), connectivity=8)
     for x, y, w, h, _ in boxes[1:]:              # the first one is the background. What goes on at an edge is a wider button
-        if 0.88 < w / want.w < 1.12 and 0.8 < h / want.h < 1.25 and 0 < x < wide - w:
+        if least < w / want.w < 1.12 and 0.8 < h / want.h < 1.25 and 0 < x < wide - w:
             return Hit(int(x0 + x), int(y0 + y), int(w), int(h), 1.0)
     return None
 
@@ -1341,6 +1342,14 @@ def phone_box(img):
     return False
 
 
+def in_the_game(img):
+    """Whether Roblox's own buttons are at the top left. In the game they always are, 7 bright parts in all. The page on which Roblox loads the
+    game has a plain panel in the middle, too, but there is nothing at the top left but an X."""
+    h, w = img.shape[:2]
+    lit = (img[:h // 6, :w // 3].min(axis=2) > 50).astype(np.uint8)
+    return cv2.connectedComponents(lit)[0] > 3           # the first one is the background
+
+
 # ---------------------------------------------------------------- what an open card says the unit does
 
 # The letters of the lines on a card, 5 rows of dots each. They aren't those of the names above it: these are lower, and not all as wide
@@ -1358,9 +1367,10 @@ ALIKE = 0.09                            # another letter may look so much more l
 THIN, LIT = 0.75, 80                    # a line can't be read when its dots are lower than so many pixels. And a letter is that bright
 # How it looks for words with a mouse, and by touch: the letters, how wide a dot can be, in fifths of their height, first for one word, then for
 # all of them, how high it is then, in widths of that, and MAYBE. A phone would take a second or two for all of those sizes. But its cards are
-# larger, so there the letters can be exact, with the second free dot behind each of them: the right words reach 0.88 and more, others up to 0.77
+# larger, so there the letters can be exact, with the second free dot behind each of them: the right words reach 0.85 and more, others hardly 0.79.
+# Small letters can be up to a pixel lower than they are wide for, and only whole rows of them count: so a dot can be 1.17 of those fifths wide
 SHAPES = {False: (SMALL, np.linspace(0.95, 1.45, 17), np.linspace(0.95, 1.05, 11), (0.77, 0.86, 0.95), MAYBE),
-          True: ({c: np.pad(dots, ((0, 0), (0, int(c != " ")))) for c, dots in SMALL.items()}, np.linspace(0.86, 1.04, 7),
+          True: ({c: np.pad(dots, ((0, 0), (0, int(c != " ")))) for c, dots in SMALL.items()}, np.linspace(0.86, 1.175, 10),
                  np.linspace(0.97, 1.03, 5), (1,), 0.79)}
 
 

@@ -40,8 +40,8 @@ from .plans import MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
-                     enemies, health, in_hand, is_name, is_ok, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box, ui_scale,
-                     unit_card, yes_button, yes_place, yes_state)
+                     enemies, health, in_hand, in_the_game, is_name, is_ok, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box,
+                     ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -3126,7 +3126,7 @@ def classify(img, T, games=()):
     look before."""
     hits, (kind, button, number) = {}, roblox_box(img) or (None, None, None)
     if kind == "question":
-        return kind, {}
+        return kind if not layout.now.touch or in_the_game(img) else "loading", {}
     if kind == "error":
         only = button is not None and is_ok(button)
         return kind, {"button": None if only else button, "ok": button if only else None, "number": number}
@@ -3144,7 +3144,7 @@ def classify(img, T, games=()):
             hits["you_lost"] = lost
         return "end", hits
     if layout.now.touch and not kind and phone_box(img):         # one it doesn't know is left to you
-        return "question", {}
+        return "question" if in_the_game(img) else "loading", {}
     a, b = T.find(img, "speed_1x"), T.find(img, "speed_15x")
     if a or b:
         hits["speed"] = ("1x", a) if a and (not b or a.score > b.score) else ("1.5x", b)

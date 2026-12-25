@@ -222,12 +222,12 @@ SCREENS = {"A55": ((2340, 1080), 2.81, 88), "20 to 9": ((2400, 1080), 2.63, 118)
          "tablet": ((2560, 1600), 2.0, 0)}
 
 
-def opened(lines, size="A55"):
-    """The screen of that phone with the open card of a unit on which these lines stand."""
+def opened(lines, size="A55", lower=0):
+    """The screen of that phone with the open card of a unit on which these lines stand. lower: see phone.says."""
     (w, h), point, side = SCREENS[size]
     img, room = np.full((h, w, 3), 90, np.uint8), h - 58 * point
     card, (x, _), _ = shapes.side_card(w - 2 * side, round(1.106 * room), "$ 1200", left=True)
-    phone.says(card, lines)
+    phone.says(card, lines, lower)
     y = round(h - 0.8 * room)
     img[y:y + card.shape[0], side + x:side + x + card.shape[1]] = card
     return made_smaller(img)
@@ -248,6 +248,26 @@ def test_reads_on_an_open_card_that_a_unit_only_makes_others_stronger(stat, size
     """There is no picture of one on a phone. Its longest lines have no room there, so they go on in the next one."""
     for much in "+16.5% -> +22.2%", "+12%":
         assert only_boosts(opened([line.replace("DAMAGE", stat).replace("+16.5% -> +22.2%", much) for line in phone.BOOSTS], size)) is True, much
+
+
+@pytest.mark.parametrize("lower", [0.5, 0.8])
+def test_reads_what_a_unit_does_on_a_screen_with_few_pixels(lower):
+    """Small letters can be lower than they are wide for: on a PC by up to 0.8 pixels. Those on such a phone are not much larger."""
+    for damage, cooldown in ("10 -> 12.5", "0.5 -> 0.5"), ("151 -> 205.5", "0.15 -> 0.15"), ("15 -> 25", "6 -> 5"):
+        lines = f"DAMAGE: {damage}", "RANGE: 20 -> 22", f"COOLDOWN: {cooldown}", "TYPE: SINGLE"
+        assert only_boosts(opened(lines, "HD", lower)) is False, lines
+    for stat in V.STATS:
+        assert only_boosts(opened([line.replace("DAMAGE", stat) for line in phone.BOOSTS], "HD", lower)) is True, stat
+
+
+@pytest.mark.parametrize("near", [0.85, 1, 1.4])
+@pytest.mark.parametrize("name", ["booster", "hits"])
+def test_reads_what_a_unit_does_on_a_card_above_it(name, near):
+    """Where the cards are can be set in the game. These two are from a PC, with letters a lot smaller than those at the side of a phone."""
+    img, card = np.full((720, 1561, 3), 70, np.uint8), cv2.imread(str(ROOT / "tests" / "open_cards" / f"{name}.png"))
+    card = cv2.resize(card, None, fx=near, fy=near, interpolation=cv2.INTER_AREA if near < 1 else cv2.INTER_CUBIC)
+    img[200:200 + card.shape[0], 600:600 + card.shape[1]] = card
+    assert not V.unit_card(img).aside and only_boosts(img) is (name == "booster")
 
 
 @pytest.mark.parametrize("word", ["BURST", "BONUS", "BLAST", "TOTAL"])
@@ -460,6 +480,41 @@ def test_what_only_looks_like_a_box_of_robloxs(name, says):
     assert B.classify(img, T)[0] == says
     img[40:560, -90:] = 20
     assert B.classify(img, T)[0] == says
+
+
+@pytest.mark.parametrize("name", ["choose", "end_lost", "calm"])
+@pytest.mark.parametrize("behind", [1.0, 0.5, 0.25])
+def test_a_question_with_the_game_dark_behind_it(name, behind):
+    """That has to be told from the page on which Roblox loads the game."""
+    assert B.classify(shapes.dialog(made_smaller(shown(name)), 480, 280, 1.875, False, behind), T) == ("question", {})
+
+
+@pytest.mark.parametrize("wide, size", [(1280, 2.0), (1561, 1.875), (1600, 1.75), (1680, 1.75)])
+@pytest.mark.parametrize("around, panel", [((15, 13, 12), (36, 31, 30)), ((49, 41, 39), (43, 37, 35)), ((12, 9, 8), (31, 26, 25))])
+def test_the_page_on_which_roblox_loads_the_game_asks_nothing(wide, size, around, panel):
+    """There is a plain panel in its middle, with the game's picture and name on it, and an X at the top left. size: pixels for a point."""
+    img, (x, y) = np.full((720, wide, 3), around, np.uint8), (wide // 2, 360)
+    side, half, icon = round(0.3 * (wide - 88 * size)), round(80 * size), round(75 * size)
+    cv2.rectangle(img, (x - side, y - half), (x + side, y + half), panel, -1)
+    cv2.rectangle(img, (x - icon, y - half - icon), (x + icon, y - half + icon), (190, 120, 60), -1)
+    cv2.putText(img, "Game", (x - round(24 * size), y + round(24 * size)), cv2.FONT_HERSHEY_SIMPLEX, 0.6 * size, (240, 240, 240), 2)
+    cv2.putText(img, "X", (round(48 * size), round(52 * size)), cv2.FONT_HERSHEY_SIMPLEX, size, (255, 255, 255), 4)
+    img[80:300, -140:-10], img[130:200, -120:-30] = 29, 69                      # this app's own bar
+    cv2.putText(img, "STOP", (wide - 110, 175), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 3)
+    assert B.classify(img, T) == ("loading", {})
+
+
+@pytest.mark.parametrize("wide, strip", [(1561, 59), (1600, 91), (1603, 107), (1606, 115), (1616, 115)])
+def test_play_again_beside_a_wide_strip(wide, strip):
+    """An A55, a Pixel 7 and the three of Pixel 9. The game stays clear of the camera, on both sides, so its buttons are narrower there. In a game
+    in another language only the outline of YES tells what that is."""
+    img = shown("end_lost")
+    for x0, y0, x1, y1 in ((578, 185, 982, 240), (676, 518, 882, 550), (600, 602, 745, 626), (822, 602, 954, 624)):
+        img[y0:y1, x0:x1] = img[y0:y1, x0:x1][::-1, ::-1].copy()
+    img = cv2.resize(img[:, 59:-59], (wide - 2 * strip, 720), interpolation=cv2.INTER_AREA)
+    img = cv2.copyMakeBorder(img, 0, 0, strip, strip, cv2.BORDER_REPLICATE)
+    screen, hits = B.classify(img, T)
+    assert screen == "end" and hits["you_lost"] and near(hits["yes"].center, strip + (672 - 59) * (wide - 2 * strip) / 1443, 614, 8)
 
 
 def test_unit_in_hand():

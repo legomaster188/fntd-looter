@@ -402,9 +402,9 @@ SMALL = {**vision.SMALL, **{c: np.array([[dot == "1" for dot in row] for row in 
     "+": "000 010 111 010 000", "%": "11001 11010 00100 01011 10011", "(": "01 10 10 10 01", ")": "10 01 01 01 10"}.items()}}
 
 
-def says(card, lines):
+def says(card, lines, lower=0):
     """Writes these four lines on the picture of an open card, as the game does it: each is as large as its room allows, in more than one
-    line if that makes it larger."""
+    line if that makes it larger. lower: by so many pixels the letters are lower than they are wide for that."""
     (h, w), high = card.shape[:2], 0.1155 * card.shape[0]
     card[round(0.27 * h):round(0.7 * h), round(0.1 * w):round(0.9 * w)] = 14
     for text, down, colour in zip(lines, (0.336, 0.449, 0.5455, 0.6475), ((30, 14, 235), (255, 150, 20), (215, 180, 160), (215, 180, 160))):
@@ -412,7 +412,7 @@ def says(card, lines):
                           if rows is not None and len(rows) * size <= high)
         for i, row in enumerate(rows):                  # a line is 9.65 dots high, and the letters are 5 of them
             dot, light = size / 9.65, np.kron(_dots(row), np.ones((8, 8), np.float32))
-            light = cv2.resize(light, (round(light.shape[1] / 8 * dot), round(5 * dot)), interpolation=cv2.INTER_AREA)[..., None]
+            light = cv2.resize(light, (round(light.shape[1] / 8 * dot), round(5 * dot - lower)), interpolation=cv2.INTER_AREA)[..., None]
             x, y = round(0.128 * w), round(down * h + (i - len(rows) / 2 + 0.5) * size - 2.5 * dot)
             card[y:y + light.shape[0], x:x + light.shape[1]] = 14 + light * (np.array(colour) - 14)
 

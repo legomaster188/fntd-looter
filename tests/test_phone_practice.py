@@ -261,17 +261,20 @@ class Told(Shared):
 
 @pytest.fixture
 def reads(app, monkeypatch, tmp_path):
-    """What it reads on the cards of its units: (the slot, where it had tapped, whether they only make others stronger). What it learns from
+    """What it learns from on the cards of its units: (the slot, where it had tapped, whether they only make others stronger). What comes of
     that stays in this folder."""
-    read, units, learn, only_boosts = [], [], app.bot.Bot._learn, app.bot.only_boosts
+    read, learn, only_boosts = [], app.bot.Bot._learn, app.bot.only_boosts
 
-    def reads_it(img, card):
-        assert app.vision.unit_card(img) == card         # that is the picture with the card
-        read.append((*units[-1], only_boosts(img, card)))
-        return read[-1][-1]
+    def learns(self, u, *what):
+        def reads_it(img, card):
+            assert app.vision.unit_card(img) == card     # that is the picture with the card
+            read.append((u.slot, tuple(what[-1]), only_boosts(img, card)))
+            return read[-1][-1]
+        with monkeypatch.context() as only_here:
+            only_here.setattr(app.bot, "only_boosts", reads_it)
+            learn(self, u, *what)
     monkeypatch.setattr(app.config, "FILE", tmp_path / "settings.json")
-    monkeypatch.setattr(app.bot, "only_boosts", reads_it)
-    monkeypatch.setattr(app.bot.Bot, "_learn", lambda self, u, *what: (units.append((u.slot, tuple(what[-1]))), learn(self, u, *what)))
+    monkeypatch.setattr(app.bot.Bot, "_learn", learns)
     return read
 
 
