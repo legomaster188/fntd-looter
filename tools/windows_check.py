@@ -170,6 +170,19 @@ def close():
     return wait(lambda: not window(), 20)
 
 
+def mark(exe, original):
+    """Makes the installed exe another file, so that one can tell whether it was replaced. The app whose window has just closed, or
+    a virus scanner, can still hold it for a moment: on one of GitHub's PCs the check ended right here with "Permission denied"."""
+    def written():
+        try:
+            exe.write_bytes(original + bytes(16))
+        except PermissionError:
+            return False
+        return True
+    if not wait(written, 30):
+        raise PermissionError(f"{exe.name} is still held half a minute after the app closed")
+
+
 def play(exe):
     """Two accounts play for some minutes, against two stand-ins for Roblox."""
     one = Roblox("Kiki_77", 20, 10, SMALL, won=True, chosen=CHOSEN)
@@ -498,15 +511,15 @@ def install(setup):
     update("last installed", exe, SETUP, lambda: exe.read_bytes() != before and parts() == [f"_internal-{__version__}"],
            __version__)
     original, older = exe.read_bytes(), programs / "_internal-1.9.9"
-    exe.write_bytes(original + bytes(16))                    # so that one can tell whether it was replaced
+    mark(exe, original)
     older.mkdir()
     (older / "part.dll").write_bytes(b"of the version before")
     update("installed", exe, SETUP, lambda: same(exe, original))
     checks["installed: has only the parts of its own version"] = parts() == [f"_internal-{__version__}"]
-    exe.write_bytes(original + bytes(16))
+    mark(exe, original)
     update_now("installed", exe, lambda: same(exe, original))
     time.sleep(2)
-    exe.write_bytes(original + bytes(16))
+    mark(exe, original)
     stopped(exe)
     checks["and its Start menu entry is still there"] = menu.exists()
     broken(exe)
