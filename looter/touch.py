@@ -3,6 +3,7 @@ button that does the same, and only while that can be seen. An arrow key is a sw
 point of the screen. How far it really is on this phone, it finds out the first time it turns."""
 import math
 import time
+from collections import deque
 
 from . import android, camera, config, layout
 from .inputs import YOURS, Hands, HandsOff, Unseen
@@ -31,6 +32,7 @@ class TouchHands(Hands):
         self.eye = None                          # how the camera stands, if that is known
         self.points = 0.0                        # how far it has swiped to the right for the last turn, in points of the screen
         self.begun = -self.PAUSE_S
+        self.diary = deque(maxlen=30)            # its last touches for a report: when, what for and where, and whether Android let it through
 
     def begin(self):
         super().begin()
@@ -60,9 +62,14 @@ class TouchHands(Hands):
         if android.age() > OLD_S:
             raise HandsOff
 
-    def _tap(self, x, y):
+    def _tap(self, x, y, what="the game"):
         self._reaches(x, y)
-        if not android.tap(x, y):
+        self._did(what, x, y, android.tap(x, y))
+
+    def _did(self, what, x, y, went):
+        w, h = android.GAME.size
+        self.diary.append((time.monotonic(), f"{what} at {x / w:.2f} {y / h:.2f}" + ("" if went else ", cancelled")))
+        if not went:
             self._refused()
 
     def _refused(self):
@@ -82,7 +89,8 @@ class TouchHands(Hands):
             return self._tap(x, y)
         there, self.holds = self._sees(confirm_button), False
         if there:                                # without it there is nothing in hand
-            self._tap(*there.center)
+            self._tap(*there.center, "Confirm")
+        return bool(there)
 
     def key(self, name, hold=0.05):
         self._reaches()
@@ -98,7 +106,7 @@ class TouchHands(Hands):
             card = self._sees(unit_card)
             if card and card.upgrade:
                 x, y, w, h = card.upgrade
-                self._tap(x + w // 2, y + h // 2)
+                self._tap(x + w // 2, y + h // 2, "Upgrade")
         else:
             self._take(name)
 
@@ -120,7 +128,7 @@ class TouchHands(Hands):
             raise Unseen(f"it can't see the unit in slot {slot}, so it goes on without that one until it can")
         if self.covered(*places[slot]) and not self.covered(w // 2, h // 2):         # else all of the game is covered, and it has to wait
             raise Unseen(f"something is in front of the unit in slot {slot}, so it goes on without that one until that is gone")
-        self._tap(*places[slot])
+        self._tap(*places[slot], f"slot {slot}")
         self.slot, self.holds = slot, True
 
     def _no_card(self):
@@ -143,7 +151,7 @@ class TouchHands(Hands):
             if not places:
                 raise HandsOff("it can't see any of the units, so it waits until it can")
             slot = self.slot if self.slot in places else min(places)
-            self._tap(*places[slot])
+            self._tap(*places[slot], f"slot {slot} once more")
             if self.holds and slot == self.slot:
                 self.holds = False
                 return
@@ -153,7 +161,7 @@ class TouchHands(Hands):
         card = self._sees(unit_card)
         cross = card and card_close(android.last, card)
         if cross:
-            self._tap(*cross.center)
+            self._tap(*cross.center, "the X of a card")
 
     # ---- swipes
     def _turn(self, angle):
@@ -197,8 +205,7 @@ class TouchHands(Hands):
         dx = points * android.point()
         x, y = self._begins(dx)
         self._reaches(x, y)
-        if not android.swipe(x, y, x + dx, y, 150 + 2.2 * abs(points)):
-            self._refused()
+        self._did(f"a swipe by {points:.0f} points", x, y, android.swipe(x, y, x + dx, y, 150 + 2.2 * abs(points)))
         self.points += points
 
     def _begins(self, dx):

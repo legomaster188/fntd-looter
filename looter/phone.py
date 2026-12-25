@@ -4,9 +4,12 @@ import json
 import sys
 import threading
 import time
+import traceback
 import uuid
+from collections import deque
 
 import cv2
+import numpy as np
 
 from . import android, config, layout, system
 from .inputs import YOURS
@@ -18,8 +21,10 @@ CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LE
 SWITCHES = "upgrade", "speed", "reports"
 SAYS = {"Minimized": "Open Roblox", "In the lobby": "Walk into an elevator", "Pick a night": "Can't pick that night"}
 ENDLESS, WAITS, COVERED = "No Endless on phones yet", "Waits for you", "Waits: something is in front"
+ASKS = "A question: see the app"        # nobody has said yes or no to reports, and a night is over
 
 NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobody's vote is on
+DAY_S = 24 * 3600
 SURE_S = 0.5                            # so long after a picture it is known whether something else was about to come up on it
 TIMED = 40                              # after so many looks at a match the log says how long they take here
 STACK = 8 << 20                         # bytes for each thread. A phone gives them a lot less than Python is used to
@@ -36,13 +41,29 @@ class Player(Runner):
     def __init__(self, *args):
         super().__init__(*args)
         self.times = []                 # how long the first looks at a match took
+        self.on = None                  # the screen that the log says it is on
+        self.seen, self.last_at = deque(maxlen=3), 0.0          # its last pictures for a report that is sent from the app's page: (when, it, which screen)
 
     def _look(self, b):
         super()._look(b)
+        if b.frame is not None:
+            self.last_at = android.last_at
+            if not self.seen or self.last_at - self.seen[-1][0] >= android.SLIDES_S:
+                self.seen.append((self.last_at, b.frame, b.screen))
+        if b.screen != self.on and time.monotonic() - b.since > 1:                  # not one that is only there for a moment
+            self.on = b.screen
+            log("", f"the screen is: {b.screen}")
         if b.screen == "match" and len(self.times) < TIMED:
             self.times.append(b.took[-1])
             if len(self.times) == TIMED:
                 log("", f"a look at a match takes {sorted(self.times)[TIMED // 2]:.2f} s on this phone")
+
+    def failed(self, what, ex, b=None):
+        """A report that is sent by hand has nothing but the log, so that says where it was as well, once."""
+        many = len(self.failures)
+        super().failed(what, ex, b)
+        if len(self.failures) > many:
+            log("", "".join(traceback.format_exception(ex)).rstrip())
 
     def turn(self):
         if self.running:
@@ -59,20 +80,47 @@ class Player(Runner):
 
 class Mail(Reports):
     """The log in a report is the one of the app, and its pictures show no names and nothing of other apps."""
+    TRIES = 0, 60, 900                  # a phone is without internet for a moment more often than a PC, and at night nobody is there to send it
+    day = -DAY_S                        # since when it counts them
+
+    def wrong(self, *more):
+        """On a PC they are counted until the app is closed. Here that can be weeks."""
+        if time.monotonic() - self.day >= DAY_S:
+            self.day, self.count = time.monotonic(), 0
+        super().wrong(*more)
 
     def _computer(self):
         return about
 
     def _heard(self):
-        return [android.bridge.log()]
+        now, waits, ages = time.monotonic(), *(sorted(one) for one in zip(*(android.pace or [(0, 0)])))
+        return [android.bridge.log(), "its last touches:", *(f"{at - now:.0f} s  {what}" for at, what in list(runner.hands.diary)),
+                f"it waits {waits[len(waits) // 2]:.2f} s for a picture, which is {ages[len(ages) // 2]:.2f} s old then",
+                f"a swipe turns the camera {cfg.get('turn') or '?'} times as far as on the first phone"]
 
     def _parts(self, what, bot, more):
         match = bot and (bot.match or bot.last)
-        return {**super()._parts(what, bot, more), "screen": bot.screen if bot else None, "since": match.started if match else 0.0}
+        parts = super()._parts(what, bot, more)
+        if match and not match.units and match.tried is not None:      # that says more than the same match without one in hand
+            parts["before"] = match.tried
+        return {**parts, "screen": bot.screen if bot else None, "since": match.started if match else 0.0}
+
+    def _deliver(self, parts):
+        for pause in self.TRIES:
+            time.sleep(pause)
+            if self._send(dict(parts)):
+                return True
+            if getattr(self.why, "code", 0) == 429:      # the receiver has enough of them
+                break
+        return False
 
     def _send(self, parts):
         time.sleep(SURE_S)
         screen, since, img, before = parts.pop("screen"), parts.pop("since"), parts["picture"], parts["before"]
+        if android.others_on(img) is None:      # the app's page is in front by now, and the last picture can show the game going away: so an older one
+            at, img, screen = next((one for one in list(runner.seen)[::-1] if runner.last_at - one[0] >= 2 * android.SLIDES_S
+                                    and android.others_on(one[1]) is not None), (0, None, screen))
+            parts["about"] += f", the picture is {time.monotonic() - at:.0f} s old and shows: {screen}" if img is not None else ""
         parts["picture"] = _for_others(img, layout.now.names + (() if screen in NAMELESS else layout.now.votes), android.others_on(img))
         played, sides = before if isinstance(before, tuple) else (before, [])
         others = android.others_on(played)
@@ -80,7 +128,13 @@ class Mail(Reports):
         if sides and before is not None and android.changed_at + android.SLIDES_S < since:     # when those were taken isn't known, so they only
             small = sides[0].shape[1] / played.shape[1]                                        # count if nothing has come up in all of that match
             parts["before"] = before, [_for_others(one, layout.now.names, others, small) for one in sides]
-        return super()._send(parts)
+        if not super()._send(parts):
+            log("", f"couldn't send the report: {self.why}")
+            return False
+        if parts["what"].startswith(_first()):
+            cfg["first_night"] = about.split(",")[0]
+            _save()
+        return True
 
 
 def _for_others(img, areas, others, small=1.0):
@@ -94,16 +148,29 @@ def _for_others(img, areas, others, small=1.0):
         img[y0:y1, x0:x1] = 0
     for x0, y0, x1, y1 in areas:
         smear(img[round(y0 * h):round(y1 * h), round(x0 * w):round(x1 * w)], small)
+    dull, said = img.copy(), _bubbles(img)
+    smear(dull, small)
+    img[said] = dull[said]
     return img
+
+
+def _bubbles(img):
+    """Where the chat is over somebody's head: on light grey plates. Nothing else in a match is so grey over the size of a word."""
+    h, dark, light = len(img), img.min(axis=2), img.max(axis=2)
+    plate = ((dark > 185) & (light - dark < 16)).astype(np.float32)
+    words = cv2.blur(plate, (max(1, round(0.13 * h)), max(1, round(0.055 * h)))) > 0.35
+    return cv2.dilate(words.astype(np.uint8), np.ones((round(0.12 * h) | 1, round(0.34 * h) | 1), np.uint8)) > 0
+
+
+def _first():
+    return f"the first night of {about.split(',')[0]}: "
 
 
 def _first_night():
     """Also a good night is reported once for each version: that shows how it goes on other phones."""
-    version, s = about.split(",")[0], bot.stats
-    if s["wins"] + s["losses"] and cfg["reports"] and cfg.get("first_night") != version:
-        cfg["first_night"] = version
-        _save()
-        mail.wrong(f"the first night of {version}: {'won' if s['wins'] else 'lost'}", bot)
+    s = bot.stats
+    if s["wins"] + s["losses"] and cfg["reports"] and cfg.get("first_night") != about.split(",")[0]:
+        mail.wrong(_first() + ("won" if s["wins"] else "lost"), bot)
 
 
 def begin(bridge, phone, thread=True):
@@ -156,7 +223,7 @@ def play(on):
 def doing():
     """What it is doing, in few words: the bar is small."""
     if not runner.running:
-        return ""
+        return ASKS if cfg["reports"] is None and bot.stats["wins"] + bot.stats["losses"] else ""
     if runner.hands.waits():
         return WAITS if runner.hands.why == YOURS else COVERED
     if bot.screen == "choose" and bot._on_endless() or bot.screen == "match" and bot.match is not None and bot.match.endless:
@@ -199,6 +266,7 @@ def change(name, value):
     else:
         return settings()
     _save()
+    tell()
     return settings()
 
 

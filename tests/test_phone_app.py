@@ -143,6 +143,18 @@ def test_state(app):
     assert json.loads(app.phone.state()) == {"running": False, "text": "", "wins": 0, "losses": 0, "night": "Game 1, Night 3, Easy"}
 
 
+def test_the_bar_reminds_you_of_the_question_after_a_night(app):
+    """Without an answer nothing is ever reported by itself, and the page that asks isn't in sight while you play."""
+    bridge = begin(app, thread=False)
+    app.phone.tell()
+    assert shown(bridge)[-1:] in ([], [("", False)])
+    app.phone.bot.stats["losses"] = 1
+    app.phone.tell()
+    assert shown(bridge)[-1] == ("A question: see the app", False)
+    app.phone.change("reports", "false")
+    assert shown(bridge)[-1] == ("", False)
+
+
 # ---- settings
 def test_settings_stay_after_a_restart(tmp_path):
     for _ in range(2):

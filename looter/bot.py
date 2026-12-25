@@ -131,6 +131,7 @@ FULL = 2                                # times in a row nothing comes of a clic
 NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
 BLIND_S = 20.0                          # money that can't be read for this long is a problem
 UNSEEN_S = 20.0                         # and so is a window without a picture
+DARK_S = 60.0                           # after so long without one a phone reports it
 STILL_S = 300.0                         # and so is a wave that takes this long: none does
 CASH_S = 15.0                           # so often it takes down the money, for a report
 LOST_S = 20.0                           # and this much time in which nothing could be done is worth a word in the log
@@ -385,6 +386,8 @@ class Match:
     asked: int = 0             # how often it has clicked YES there,
     held: str = ""             # and what kept it from doing so
     waited: Counter = field(default_factory=Counter)       # for how many seconds nothing could be done here, and why
+    unplaced: Counter = field(default_factory=Counter)     # and how often a unit wasn't placed on a phone, and why,
+    tried: object = None       # with the last picture of that
     fits: set = field(default_factory=set)                 # the slots of which a card was where it has to be for the unit it clicked,
     fronts: int = 0            # and how often the card of another one of its units opened instead
     spent: int = 0             # what it has paid,
@@ -568,6 +571,11 @@ class Bot:
         lines.append("money " + (", ".join(f"${much:,} after {after:.0f} s" for after, much in m.cash) or "never seen"))
         lines.append("health " + (", ".join(f"{left:.2f} after {after:.0f} s" for after, left in m.hurt[-20:]) or "never lost"))
         lines += [f"{much:.0f} s lost {why}" for why, much in m.waited.items()]
+        lines += [f"slot {slot} wasn't placed {often} times: {why}" for (slot, why), often in m.unplaced.most_common()]
+        if layout.now.touch:
+            lines.append(f"the camera has turned by {m.facing:.0f} degrees" + (", but a swipe didn't turn it" if m.stuck else ""))
+            if m.view:
+                lines.append(f"on that map it stands at {m.view.x:.0f} {m.view.z:.0f} and looks to {math.degrees(m.view.turn):.0f} degrees")
         if self.took:
             lines.append(f"a look takes {np.median(self.took):.2f} s")
         if self.match is None:
@@ -610,6 +618,8 @@ class Bot:
                 return "lost the night" + ("" if self.last.units else " without placing a unit")
         if self.match is not None and self.match.blind is not None and now - self.match.blind > BLIND_S:
             return "can't read the money"
+        if layout.now.touch and self.dark is not None and now - self.dark > DARK_S:
+            return "the phone gives no pictures of the game"
         if self.screen == "match" and self.match is not None and self.match.wave_at and now - self.match.wave_at > STILL_S:
             return "the wave hasn't changed for 5 minutes"
         if self.waits is not None and now - self.waits > STUCK_S and self.screen in ("choose", "loading") and (
@@ -1287,13 +1297,19 @@ class Bot:
             m.turns, m.came = m.turns + 1, done
         m.facing += angle
         if after is not None and not has_turned(self.frame, after, m.read_eye()):                  # it can't be turned here
-            m.turns, m.stuck = TURNS, True
+            m.turns = TURNS
+            self._is_stuck(m)
         elif m.looked + m.turns == 1:
             self.log(self.name, why)
         m.sides = {0: Side(walked=True)}               # nothing was tried here yet
         for s in m.slots.values():
             s.refused, s.cool_until = 0, 0.0
         self.next_at = done + 0.3
+
+    def _is_stuck(self, m):
+        m.stuck = True
+        if layout.now.touch:                           # on a PC it is known why: you hold the camera's button, or lock it with Shift
+            self.log(self.name, "a swipe didn't turn the camera, so it stays as it is")
 
     def _aside(self, hands, now):
         """Turns the camera a little, so that something else is behind the money. The units stay in sight."""
@@ -1314,7 +1330,7 @@ class Bot:
                 if not m.aside:
                     self.log(self.name, why)
             elif len(m.sides) == 1:
-                m.stuck = True
+                self._is_stuck(m)
         m.aside, m.aside_at = m.aside + angle, time.monotonic() + ASIDE_AGAIN_S
 
     def _moved(self, change, at):
@@ -1421,7 +1437,7 @@ class Bot:
         steps = (to - m.at + camera.SIDES // 2) % camera.SIDES - camera.SIDES // 2
         img = self._turn_by(hands, steps * camera.SIDE)
         if len(m.sides) == 1 and img is not None and not has_turned(self.frame, img, m.read_eye()):                    # the very first time
-            m.stuck = True
+            self._is_stuck(m)
             return
         m.at = to
         if m.round and to in m.round:
@@ -2360,7 +2376,7 @@ class Bot:
             slot.floor, slot.tried_at, self.next_at = max(slot.floor, money), now, now + 0.4
             return _refused(slot, now)
         time.sleep(0.3)
-        red, blind, green, full, asked, chat = [], 0, False, False, began, None
+        red, blind, green, full, asked, chat, sure = [], 0, False, False, began, None, None
         for p in itertools.islice((p for p in spots if not (chat and self._covered(p, chat))), SPOTS):
             if time.monotonic() - asked >= HURRY_S:
                 if self.hurry():
@@ -2394,7 +2410,7 @@ class Bot:
                     continue
             green = colour == "green"
             money = money if fresh is None else fresh
-            hands.click()
+            sure = hands.click()
             cost, down, full = self._placed(money, before, after, body)
             if down:
                 slot.price = max(slot.price, cost)
@@ -2421,6 +2437,11 @@ class Bot:
         if chat and not layout.now.touch:                # takes the keys back from it
             self._click(hands, (layout.now.chat[0] + w - layout.now.players) // 2, h // 10)
         hands.key("Q")                                   # let go of the preview
+        if layout.now.touch:                             # nobody has seen most kinds of phones play, so a report has to tell this
+            why = ("the game says there can't be more" if full else "no money went after Confirm" if sure else "it didn't see Confirm" if sure is False
+                   else "most of it was red" if len(red) > blind else "there was none in hand after the tap on its slot")         # who walks by looks red, too
+            m.unplaced[slot.key, why] += 1
+            m.tried = after
         if green or slot.price and money >= slot.price:
             side.bad.update(red)
         now += time.monotonic() - began

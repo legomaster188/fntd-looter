@@ -3,6 +3,7 @@ swipes, and knows which app is in front. Here everything is in pixels of the gam
 import ssl
 import time
 import weakref
+from collections import deque
 
 import cv2
 import numpy as np
@@ -21,6 +22,7 @@ over, changed_at = None, -NEVER         # where something of other apps lies on 
 known = []                              # where that is on the pictures that are still in use: (a weak link to one, the areas). Only on those where it is sure
 touch_at = -NEVER                       # when the macro's own last touch ended
 waiting = 0.0                           # for how many seconds it has waited for pictures so far
+pace = deque(maxlen=40)                 # and how long for each of the last ones, with how old it was then
 
 
 class Window:
@@ -61,6 +63,8 @@ def grab(win=GAME):
     shot = bridge.picture()
     waiting += time.monotonic() - began
     at = time.monotonic() - (shot.age / 1000 if shot is not None else 0)
+    if shot is not None:
+        pace.append((time.monotonic() - began, shot.age / 1000))
     _compare(shot.over if shot is not None else None, at)
     if shot is None or shot.high > shot.wide:            # the game is never held upright
         last, last_at = None, -NEVER

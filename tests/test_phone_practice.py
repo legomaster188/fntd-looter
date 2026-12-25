@@ -2,6 +2,7 @@
 import dataclasses
 import itertools
 import math
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -312,3 +313,38 @@ def test_from_the_night_page_to_play_again(app, monkeypatch):
     assert fine(world) and world.stages == ["choose", "votes", "match", "end", "choose", "votes", "match"], (world.stages, world.wrong, world.said)
     assert said.count("playing Game 1, Night 1, Nightmare") == 2 and [text for text in said if text.startswith("lost, playing again (0 won, 1 lost)")], said
     assert world.units and world.bot.stats["placed"] > 3
+
+
+# ---- what a report says when it doesn't work on somebody's phone
+@pytest.mark.parametrize("broken, why", [("bar", "there was none in hand after the tap on its slot"), ("confirm", "it didn't see Confirm"),
+                                         ("red", "most of it was red")])
+def test_a_report_says_why_no_unit_was_placed(app, monkeypatch, broken, why):
+    world, real = PhoneMap([NIGHT_1], money=1500), app.bot.in_hand
+    if broken == "bar":
+        monkeypatch.setattr(world, "_take", lambda *at: None)
+    elif broken == "confirm":
+        monkeypatch.setattr(app.touch, "confirm_button", lambda img: None)
+    else:
+        monkeypatch.setattr(app.bot, "in_hand", lambda *all: ("red" if real(*all)[0] else None, real(*all)[1]))
+    play(app, monkeypatch, world, 40)
+    story = world.bot.story()[0]
+    assert not world.units and world.bot.match.tried is not None and re.search(rf"slot \d wasn't placed \d+ times: {why}", story), story
+    assert re.search(r"slot \d at 0\.\d\d 0\.\d\d", " ".join(what for _, what in world.runner.hands.diary))
+
+
+def test_the_log_says_that_a_swipe_did_nothing(app, monkeypatch):
+    world = PhoneMap([BACK], money=1500, income=60, far=0.0)
+    play(app, monkeypatch, world, 150, until=lambda: world.bot.match and world.bot.match.stuck)
+    assert "a swipe didn't turn the camera, so it stays as it is" in [text for _, text in world.said]
+    assert "but a swipe didn't turn it" in world.bot.story()[0] and "a swipe by" in " ".join(what for _, what in world.runner.hands.diary)
+
+
+def test_a_phone_that_gives_no_pictures_is_reported(app, monkeypatch):
+    world, wrong = PhoneMap([NIGHT_1], money=0), []
+    play(app, monkeypatch, world, 5)
+    world.runner.wrong = lambda what, *more: wrong.append(what)
+    monkeypatch.setattr(world.bridge, "picture", lambda: world.advance(0.4))
+    play(app, monkeypatch, world, 50)
+    assert not wrong
+    play(app, monkeypatch, world, 60)
+    assert wrong == ["the phone gives no pictures of the game"]

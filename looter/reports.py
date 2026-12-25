@@ -96,7 +96,11 @@ class Reports:
                 return
             self.sent[what], self.count = now, self.count + 1
         parts = self._parts(what, bot, more)
-        threading.Thread(target=lambda: self._send(parts) and self.log("", f"reported a problem: {what}"), daemon=True).start()
+        threading.Thread(target=lambda: self._deliver(parts) and self.log("", f"reported a problem: {what}"), daemon=True).start()
+
+    def _deliver(self, parts):
+        """Sends one that goes out by itself."""
+        return self._send(parts)
 
     def send(self, what, bot=None, more=""):
         """Sends a report now. True once it has arrived."""
@@ -128,5 +132,6 @@ class Reports:
             ask = urllib.request.Request(ADDRESS, body, {"Content-Type": kind, "User-Agent": "fntd-looter"})
             with urllib.request.urlopen(ask, timeout=30, context=trusted()):
                 return True
-        except Exception:                                # no internet, or the receiver has enough of them
+        except Exception as ex:                          # no internet, or the receiver has enough of them
+            self.why = ex
             return False

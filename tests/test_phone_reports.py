@@ -82,6 +82,31 @@ def test_which_phone_and_the_log_of_the_app(app, begin, receiver):
     assert b"a line of the Java part" in report["log"] and b'"slots": ["1"' in report["log"] and picture(report).shape[1] == 1280
 
 
+@pytest.mark.parametrize("name", ["calm", "votes_game1", "end_lost"])
+@pytest.mark.parametrize("stops", [True, False], ids=["after STOP", "while it plays"])
+def test_a_report_from_the_apps_page_shows_the_game(app, begin, receiver, name, stops):
+    """That button is on the app's own page, so the game is never in front when somebody presses it. And while it goes away, other apps can be
+    seen already before the phone says so."""
+    bridge = begin(name)
+    looks(app, 5)
+    if not stops:
+        bridge.world.all = [np.full_like(CALM, 255)]    # another app comes up
+        looks(app, 1)
+    bridge.there = False
+    if not stops:
+        looks(app, 1)
+    assert app.phone.report("sent by hand")
+    report = got(receiver)
+    assert "picture" in report and sharp(picture(report), 0.36, 0.46, 0.64, 0.98) > 0.5 * sharp(phone.shot(name), 0.36, 0.46, 0.64, 0.98)
+    assert re.search(rb", the picture is \d+ s old and shows: (match|votes|end)$", report["about"])
+
+
+def looks(app, times):
+    for _ in range(times):
+        time.sleep(app.android.SLIDES_S * 1.2)
+        app.phone.runner._look(app.phone.bot)
+
+
 def test_the_same_copy_after_a_restart(tmp_path):
     copies = set()
     for _ in range(2):
@@ -99,7 +124,72 @@ def test_how_long_a_look_takes(app, begin):
     assert 0 < float(re.search(r"takes (\d+\.\d\d) s on this phone", line)[1]) < 5
 
 
+def test_the_log_says_which_screens_it_was_on(app, begin):
+    """A page that it doesn't know on that phone passes without another word."""
+    bridge = begin("calm")
+    for name, screen in ("calm", "match"), (np.full_like(CALM, (60, 50, 40)), "loading"), ("votes_game1", "votes"):
+        bridge.world.all = [phone.shot(name) if isinstance(name, str) else name]
+        app.phone.bot.observe()
+        app.phone.bot.since -= 2                        # it is there for a while
+        looks(app, 2)
+        assert bridge.said[-1] == f"the screen is: {screen}"
+    assert len([line for line in bridge.said if "the screen is" in line]) == 3
+
+
+def test_the_log_says_where_a_mistake_was(app, begin):
+    """Whoever sends a report by hand may have said no to the ones that go out by themselves, and those have it."""
+    bridge = begin()
+
+    def broken():
+        raise KeyError("something")
+    for _ in range(2):
+        try:
+            broken()
+        except KeyError as ex:
+            app.phone.runner.failed("step", ex, app.phone.bot)
+    assert "step failed: KeyError: 'something'" in bridge.log() and bridge.log().count("in broken") == 1
+
+
 # ---- when there is one
+@pytest.mark.parametrize("says, many", [(500, 2), (429, 1)], ids=["no answer", "too many"])
+def test_one_that_could_not_be_sent_is_tried_again(app, begin, receiver, says, many):
+    bridge = begin()
+    app.phone.mail.TRIES, receiver.answers = (0, 0.4, 0.4), says
+    app.phone.wrong("something")
+    got(receiver)
+    time.sleep(0.1)
+    receiver.answers = 204
+    time.sleep(1)
+    assert len(receiver.got) == many and ("reported a problem: something" in bridge.log()) == (many == 2)
+    assert f"couldn't send the report: HTTP Error {says}" in bridge.log()
+
+
+def test_so_many_a_day(app, begin, receiver, monkeypatch):
+    """On a PC they are counted until the app is closed, and on a phone nobody closes it for weeks."""
+    begin()
+    most, app.phone.mail.TRIES = app.reports.MOST, (0,)
+    monkeypatch.setattr(app.phone, "SURE_S", 0)
+    for day in 1, 2:
+        for n in range(most + 3):
+            app.phone.wrong(f"something {day} {n}")
+        got(receiver, day * most)
+        time.sleep(0.3)
+        assert len(receiver.got) == day * most
+        app.phone.mail.day -= app.phone.DAY_S
+
+
+def test_the_first_night_counts_once_it_has_arrived(app, begin, receiver):
+    begin()
+    app.phone.mail.TRIES, receiver.answers, app.phone.bot.stats["wins"] = (0,), 500, 1
+    for many, arrived in (1, None), (2, "Android app 0.1"), (2, "Android app 0.1"):
+        app.phone._first_night()
+        got(receiver, many)
+        time.sleep(0.2)
+        assert app.phone.cfg.get("first_night") == arrived
+        app.phone.mail.sent.clear()                     # an hour later
+        receiver.answers = 204
+
+
 @pytest.mark.parametrize("yes", [False, None])
 def test_nothing_goes_out_without_a_yes(app, begin, receiver, yes):
     begin(yes=yes)
@@ -152,6 +242,19 @@ def test_names_and_chat_can_not_be_read(app, begin, receiver, shot, x, y):
     app.phone.wrong("something")
     place = x, y - 0.03, x + 0.08, y + 0.005
     assert sharp(written, *place) > 25 and sharp(picture(got(receiver)), *place) < 6
+
+
+@pytest.mark.parametrize("x, y", [(0.42, 0.40), (0.70, 0.62)], ids=["over your head", "over somebody else's"])
+def test_the_chat_over_a_head_can_not_be_read(app, begin, receiver, x, y):
+    """Roblox shows what somebody says there as well, dark on a light grey plate, for a quarter of a minute."""
+    written, (h, w) = CALM.copy(), CALM.shape[:2]
+    cv2.rectangle(written, (round(x * w) - 15, round(y * h) - 35), (round((x + 0.16) * w), round(y * h) + 15), (247, 249, 250), -1)
+    cv2.putText(written, "Somebody says", (round(x * w), round(y * h)), 0, 0.95, (61, 59, 57), 2, cv2.LINE_AA)
+    begin(written)
+    app.phone.wrong("something")
+    sent, place = picture(got(receiver)), (x, y - 0.04, x + 0.14, y + 0.01)
+    assert sharp(written, *place) > 25 and sharp(sent, *place) < 6
+    assert sharp(sent, 0.36, 0.84, 0.64, 0.98) > 0.5 * sharp(CALM, 0.36, 0.84, 0.64, 0.98)          # and the rest of it can
 
 
 @pytest.mark.parametrize("name, place", [("card_1200", (0.05, 0.69, 0.27, 0.79)), ("calm", (0.43, 0.16, 0.57, 0.31)), ("calm", (0.36, 0.84, 0.64, 0.98)),
