@@ -52,7 +52,8 @@ def must(what, right):
 
 def test():
     said = run(sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *sorted((ROOT / "tests").glob("test_phone_*.py")), "../tests/test_reports.py")
-    must("tests: " + said.strip().splitlines()[-1], "skipped" not in said.splitlines()[-1])
+    result = re.findall(r"^.*\d+ passed.*$", said, re.M)[-1]              # some of pytest's plugins say something after it
+    must("tests: " + result, "skipped" not in result)
 
 
 def build():
