@@ -649,6 +649,7 @@ def roblox_box(img):
     window. Only where Windows shows all things bigger, they are bigger, too."""
     h, w = img.shape[:2]
     mid, half = h // 2, min(w // 2, 840)
+    small = 0.72 if layout.now.touch else 0.97       # a tablet has less than a pixel for each of theirs once its picture is 720 high
     if h < 240:
         return None
     for colour, widths, crosses in BOXES:
@@ -658,7 +659,7 @@ def roblox_box(img):
         band = plain(img[mid - 50:mid + 50, w // 2 - half:w // 2 + half], 0)
         left, right = band[:half][::-1], band[half:]     # by how far they are from the middle
         for start, end in reversed(_runs(left & right)):
-            sizes = sorted(2 * end / wide for wide in widths if 0.97 < 2 * end / wide < 2.6)
+            sizes = sorted(2 * end / wide for wide in widths if small < 2 * end / wide < 2.6)
             if not sizes or end - start < 12:
                 continue
             a, b = int(8 * sizes[0]), int(14 * sizes[0])
@@ -693,6 +694,8 @@ def _error(box, x, y):
     white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
     for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
         if 120 < wide < 240 and 28 < high < 46:
+            if layout.now.touch and number == LOW_MEMORY:
+                bx = 400 - bx - wide                         # the white one leaves the game, the one beside it goes on
             return "error", Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
     return "error", None, number
 
@@ -719,6 +722,7 @@ def _runs(flags):
 
 # The numbers Roblox has for a connection that is gone, a game it can't join and one it can't teleport to
 ERRORS = *range(256, 330), *range(512, 620), *range(768, 780), *range(1024, 1040)
+LOW_MEMORY = 292                        # no error yet: a phone or tablet is about to run out of memory. Its buttons are Keep Playing and Leave
 
 
 def error_number(box):
@@ -727,7 +731,7 @@ def error_number(box):
     gray = cv2.cvtColor(box, cv2.COLOR_BGR2GRAY)
     words = load(ASSETS / "error_code.png", cv2.IMREAD_GRAYSCALE)
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, words, cv2.TM_CCOEFF_NORMED))
-    if score >= 0.58:
+    if score >= 0.58 and not layout.now.touch:           # on a phone the letters are 3 % narrower, so its digits aren't so far from the words
         return _error_digits(gray, x + 88, y, 3)[0]
     # In another language it is still the last line, and all of it is in brackets. The number is between a colon and the
     # bracket at the end, or in Arabic the one at the beginning.
@@ -1251,8 +1255,8 @@ def card_close(img, card):
 
 
 def phone_box(img):
-    """Whether something large and plain in the colour of Roblox's own boxes is in the middle. How large those are on a phone isn't
-    known, nor where their buttons are, so this only tells that there is one."""
+    """Whether something large and plain in the colour of Roblox's own boxes is in the middle. For those that roblox_box doesn't know: this
+    only tells that there is one."""
     h, w = img.shape[:2]
     part = cv2.resize(img[h // 4:h - h // 4, w // 4:w - w // 4], (120, 60), interpolation=cv2.INTER_NEAREST)
     for colour, _, _ in BOXES:

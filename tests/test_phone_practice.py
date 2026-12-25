@@ -306,6 +306,55 @@ class Night(PhoneMap):
             self.wrong.append((self.stage, x, y))
 
 
+class Announced(PhoneMap):
+    """The game announces its next event in a box of Roblox's, over everything, until its X is tapped."""
+    there, on_it = True, 0
+
+    def frame(self):
+        img = super().frame()
+        if self.there:
+            img, self.x, self.place = phone.event(img, self.point)
+        return img
+
+    def on_tap(self, x, y):
+        x0, y0, x1, y1 = self.place
+        if self.there and abs(x - self.x[0]) < 18 * self.point and abs(y - self.x[1]) < 18 * self.point:
+            self.there = False
+        elif self.there and x0 <= x < x1 and y0 <= y < y1:
+            self.on_it += 1
+        else:
+            super().on_tap(x, y)
+
+
+def test_a_pop_up_of_robloxs_in_front_of_the_match(app, monkeypatch):
+    world = play(app, monkeypatch, Announced([NIGHT_1], money=1500, income=60), 30)
+    assert fine(world) and not world.there and not world.on_it and len(world.units) >= 3, (world.on_it, world.units, world.said)
+
+
+class Cut(Night):
+    """The connection is lost in the middle of the night. Reconnect leads to another server, and there to the page for picking one."""
+    gone, pressed = False, False
+
+    def frame(self):
+        self.gone = self.gone or not self.pressed and self.stage == "match" and self.now - self.since > 20
+        return shapes.error(super().frame(), 277, self.point) if self.gone else super().frame()
+
+    def on_tap(self, x, y):
+        if not self.gone:
+            super().on_tap(x, y)
+        elif abs(x - self.w / 2 - 93 * self.point) < 87 * self.point and abs(y - self.h / 2 - 87 * self.point) < 18 * self.point:
+            self.gone, self.pressed = False, True
+            self.go("choose")
+        else:
+            self.wrong.append(("beside Reconnect", x, y))
+
+
+def test_goes_on_after_the_connection_was_lost(app, monkeypatch):
+    world, night = Cut([NIGHT_1], income=60), {"game": 1, "night": 1, "level": "Nightmare"}
+    play(app, monkeypatch, world, 100, lambda: world.stages.count("match") == 2 and world.units, night=night)
+    assert fine(world) and world.stages == ["choose", "votes", "match"] * 2 and world.units, (world.stages, world.wrong, world.said)
+
+
 def test_from_the_night_page_to_play_again(app, monkeypatch):
     world, night = Night([NIGHT_1], income=60), {"game": 1, "night": 1, "level": "Nightmare"}
     play(app, monkeypatch, world, 150, lambda: world.stages.count("match") == 2 and world.units, night=night)

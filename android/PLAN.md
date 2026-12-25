@@ -37,7 +37,8 @@ before it ends, it stays switched off until the next one **(my call)**.
 It must never:
 - buy anything. It only taps while the last picture shows a page or a match that it knows, with nothing in front of it. As long as a box
   of Roblox's is there (large and plain, in the middle, in one of the colours in `BOXES`, at the phone's scale) it taps nothing, says so in the bar
-  and reports it with a picture. Closing pop-ups and pressing Reconnect, as on the PC, comes once there are pictures of them from a phone **(my call)**
+  and reports it with a picture. Three kinds are known: it closes the ones about an event and presses Reconnect, as on the PC, and in the one about too
+  little memory, which only phones have, it presses Keep Playing. They are as large as on a PC, counted in Roblox's points
 - press where a button should be. It only presses buttons it sees. On an end screen it doesn't know, the PC presses blind, the phone doesn't
 - tap in another app, or send a picture that shows anything but the game
 - make the PC macro worse. Its tests have to pass without being changed
@@ -81,7 +82,8 @@ repo because they show a player's name and chat.
 | Wave | 139 of 139 once it looks lower: everything at the top is about a tenth of the height further down than on a PC |
 | End of a lost night | recognised right away, with its YES button |
 | Health bar, the boxes of the night picker, the page with the votes | there are pictures, but the code doesn't read them yet |
-| End of a won night, lost connection, Roblox's pop-ups, a window for buying something | no pictures yet |
+| End of a won night | no picture yet |
+| Lost connection, Roblox's pop-ups, a window for buying something | no pictures from this game yet. Drawn into the others, as large as in Roblox's own pictures from phones, they are told apart |
 
 Since 0.1 it reads the health bar, the boxes and the votes as well. What 2.0.9 has brought was tried on the same pictures:
 

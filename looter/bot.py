@@ -38,9 +38,9 @@ from .inputs import YOURS, Unseen
 from .picker import NIGHTS_HERE, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import MAPS
 from .vision import SAME as SAME_UNIT
-from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
-                     is_name, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box, ui_scale, unit_card, yes_button, yes_place,
-                     yes_state)
+from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health,
+                     in_hand, is_name, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box, ui_scale, unit_card, yes_button,
+                     yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -1581,7 +1581,8 @@ class Bot:
     def _reconnect(self, hands, now):
         self._click(hands, *self.hits["button"].center)
         if self.reconnects:
-            self.log(self.name, f"lost the connection (error {self.hits['number']}), pressed Reconnect")
+            self.log(self.name, "Roblox says that this phone is low on memory, pressed Keep Playing" if self.hits["number"] == LOW_MEMORY else
+                     f"lost the connection (error {self.hits['number']}), pressed Reconnect")
         self.reconnects, self.reconnect_at = max(0, self.reconnects - 1), now
 
     def _needs_yes(self, img, now):
@@ -2684,7 +2685,7 @@ def classify(img, T, games=()):
     """(screen, hits): error / end / choose / votes / lobby / match / loading, plus the buttons found. The screens it sees
     the most of come first, so that a look at a match is a quick one. games: the boxes that are "games" in the hits of the
     look before."""
-    hits, (kind, button, number) = {}, not layout.now.touch and roblox_box(img) or (None, None, None)
+    hits, (kind, button, number) = {}, roblox_box(img) or (None, None, None)
     if kind == "question":
         return kind, {}
     if kind == "error":
@@ -2702,7 +2703,7 @@ def classify(img, T, games=()):
         if lost:
             hits["you_lost"] = lost
         return "end", hits
-    if layout.now.touch and phone_box(img):              # what those look like there isn't known, so all of them are left to you
+    if layout.now.touch and not kind and phone_box(img):         # one it doesn't know is left to you
         return "question", {}
     a, b = T.find(img, "speed_1x"), T.find(img, "speed_15x")
     if a or b:

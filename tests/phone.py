@@ -79,6 +79,18 @@ def shot(name):
     return cv2.imread(str(SHOTS / f"{name}.jpg"))
 
 
+def event(img, size):
+    """Roblox's Join Event in front, as wide as on a PC in Roblox's points, and as high as there is room for, less 84 of them.
+    (the picture, where its X is, where the box is)"""
+    piece = cv2.imread(str(SHOTS.parent / "screens" / "match_popup_over_end.jpg"))[178:600, 440:840]
+    piece = np.vstack([piece[:280 - max(0, 422 - round(img.shape[0] / size - 84))], piece[280:]])
+    piece = cv2.resize(piece, None, fx=size, fy=size, interpolation=cv2.INTER_LINEAR)
+    (h, w), (high, wide), out = img.shape[:2], piece.shape[:2], img.copy()
+    x, y = (w - wide) // 2, round((h + 58 * size - high) / 2)
+    out[y:y + high, x:x + wide] = piece[:h - y]
+    return out, (x + 42 * size, y + 24 * size), (x, y, x + wide, y + high)
+
+
 class Picture:
     """One as it comes from Java: four bytes for each pixel, and maybe some more at the end of each line."""
 

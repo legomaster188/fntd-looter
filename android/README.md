@@ -32,7 +32,8 @@ STOP. All of its code is here.
    Again.
 3. Leave the phone on the charger with the game in front. When you touch the game yourself, it waits for 5 seconds. If you want to go on yourself, press **STOP**.
 
-It plays the nights and the Christmas nights. It can't play Endless yet, and it doesn't close pop-ups or reconnect: then it waits for you.
+It plays the nights and the Christmas nights. It can't play Endless yet. It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as
+on a PC. When Roblox asks anything else, it waits for you.
 
 It knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3, 1-5 and 2-3. There its first units are down next to the path before the
 first enemy comes. For that you have to stay where the night begins, so don't walk around on the map. In Roblox's own settings **Movement Mode** has to be Default: with

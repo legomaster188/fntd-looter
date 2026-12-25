@@ -10,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import phone  # noqa: E402
+import shapes  # noqa: E402
 from looter import bot as B, camera, layout, picker, vision as V  # noqa: E402
 
 PHONE = {path.stem: path for path in sorted((ROOT / "tests" / "phone").glob("*.jpg"))}
@@ -275,6 +276,44 @@ def test_a_box_of_robloxs(colour, wide):
         cv2.putText(img, "Do you want to buy this?", (w // 2 - 200, h // 2 - 60), cv2.FONT_HERSHEY_SIMPLEX, 1, (240, 240, 240), 2)
         assert V.phone_box(img)
         assert B.classify(img, T) == ("question", {})
+
+
+SIZES = 0.9, 1.2, 1.674, 1.75, 1.834, 1.875, 2.0, 2.25      # pixels for each of Roblox's points in a picture 720 high: two tablets, then phones
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("number", [277, 279, 288, 264, 273, V.LOW_MEMORY])
+def test_a_lost_connection(size, number):
+    """That box has the same size on a phone, counted in Roblox's points. Only its letters are 3 % narrower than on a PC."""
+    box = shapes.error(np.zeros((250, 400, 3), np.uint8), number)
+    text = cv2.resize(box[60:190, 25:375], None, fx=0.97, fy=1, interpolation=cv2.INTER_AREA)
+    box[60:190, 25:375] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
+    box[60:190, 200 - text.shape[1] // 2:][:, :text.shape[1]] = text
+    for name in "calm", "enemies", "choose", "end_lost":
+        img = (made_smaller(shown(name)) * 0.5).astype(np.uint8)
+        shapes._put(img, shapes._bigger(box, size), 0.5, 0.54)
+        screen, hits = B.classify(img, T)
+        if size < 1 and screen == "question":                  # the digits are too small to be sure there, so it waits
+            continue
+        assert screen == "error" and hits["number"] == number, (name, screen, hits)
+        side = -1 if number == V.LOW_MEMORY else 1             # Keep Playing is the one that isn't white
+        assert near(hits["button"].center, img.shape[1] / 2 + side * 93 * size, 0.54 * 720 + 87 * size, 6 * size), name
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_robloxs_pop_up(size):
+    """It has a picture in the middle, so hardly anything there is plain. Behind it are the money and YES, so the macro did nothing any more."""
+    for name in "calm", "enemies", "choose", "end_lost":
+        img, x, _ = phone.event(made_smaller(shown(name)), size)
+        assert near(B.classify(img, T)[1]["popup"].center, *x, 7 * size), name
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_never_taps_what_buys_something(size):
+    for name in "calm", "choose", "end_lost":
+        for old in True, False:
+            for last in None, "Gems (277)", "(Gems: 199)", "(Gems: 277 Robux)":
+                assert B.classify(shapes.purchase(made_smaller(shown(name)), size, old, last), T) == ("question", {}), (name, old, last)
 
 
 def test_unit_in_hand():
