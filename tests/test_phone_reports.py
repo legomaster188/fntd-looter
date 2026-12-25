@@ -1,0 +1,246 @@
+"""What the reports of a phone have in them, and what they never have."""
+import re
+import time
+
+import cv2
+import numpy as np
+import pytest
+
+import phone
+from test_reports import receiver as a_receiver
+
+ABOUT = "Android app 0.1, samsung SM-A556B, Android 17 (37)"
+CARD, VOTES, CALM = phone.shot("card_1200"), phone.shot("votes_game1"), phone.shot("calm")
+POPUP = 0, 612, 123, 720                                # where the first tester had a small window of another app all the time
+
+
+@pytest.fixture
+def app(tmp_path):
+    with phone.on_android(tmp_path) as app:
+        yield app
+        app.phone.end()
+
+
+receiver = a_receiver
+
+
+@pytest.fixture
+def begin(app, receiver, monkeypatch):
+    """begin(picture, ...): the app has just looked at the last one of these."""
+    app.reports.ADDRESS = f"http://127.0.0.1:{receiver.server_port}/"
+    app.phone.SURE_S = app.android.SLIDES_S = 0.02
+
+    def make(*shots, yes=True, world=None):
+        bridge = phone.Bridge(world or phone.Shown(*shots or [CALM]))
+        app.phone.begin(bridge, ABOUT, thread=False)
+        if yes is not None:
+            app.phone.change("reports", "true" if yes else "false")
+        app.phone.bot.observe()
+        return bridge
+    return make
+
+
+def looks_again(app):
+    """Until it is known that everything stays where it is."""
+    for _ in range(2):
+        app.phone.bot.observe()
+        time.sleep(0.03)
+    app.phone.bot.observe()
+
+
+def got(receiver, many=1):
+    end = time.monotonic() + 5
+    while len(receiver.got) < many and time.monotonic() < end:
+        time.sleep(0.01)
+    assert len(receiver.got) == many
+    return receiver.got[-1]
+
+
+def picture(report, name="picture"):
+    return cv2.imdecode(np.frombuffer(report[name], np.uint8), 1)
+
+
+def write(img, x, y, text="Somebody_12"):
+    """A name where the game or Roblox has one, about as large as there."""
+    h, w = img.shape[:2]
+    cv2.putText(img, text, (round(x * w), round(y * h)), 0, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
+    return img
+
+
+def sharp(img, x0, y0, x1, y1):
+    h, w = img.shape[:2]
+    return cv2.Laplacian(img[round(y0 * h):round(y1 * h), round(x0 * w):round(x1 * w)], cv2.CV_64F).std()
+
+
+# ---- what is in it
+def test_which_phone_and_the_log_of_the_app(app, begin, receiver):
+    bridge = begin()
+    bridge.said.append("==== opened, a line of the Java part")
+    assert app.phone.report("sent by hand")
+    report = got(receiver)
+    assert report["what"] == b"sent by hand" and re.search(rb", copy [0-9a-f]{4}, Android app 0.1, samsung SM-A556B, Android 17 \(37\), window 1561 x 720, ", report["about"])
+    assert b"a line of the Java part" in report["log"] and b'"slots": ["1"' in report["log"] and picture(report).shape[1] == 1280
+
+
+def test_the_same_copy_after_a_restart(tmp_path):
+    copies = set()
+    for _ in range(2):
+        with phone.on_android(tmp_path) as app:
+            app.phone.begin(phone.Bridge(phone.Shown("calm")), ABOUT, thread=False)
+            copies.add(app.phone.cfg["copy"])
+    assert len(copies) == 1 and re.fullmatch("[0-9a-f]{4}", copies.pop())
+
+
+def test_how_long_a_look_takes(app, begin):
+    bridge = begin()
+    for _ in range(45):
+        app.phone.runner._look(app.phone.bot)
+    line, = [it for it in bridge.said if "a look at a match takes" in it]
+    assert 0 < float(re.search(r"takes (\d+\.\d\d) s on this phone", line)[1]) < 5
+
+
+# ---- when there is one
+@pytest.mark.parametrize("yes", [False, None])
+def test_nothing_goes_out_without_a_yes(app, begin, receiver, yes):
+    begin(yes=yes)
+    app.phone.wrong("the app was closed while it played: a crash")
+    app.phone.runner.failed("look", ValueError("x"), app.phone.bot)
+    time.sleep(0.3)
+    assert not receiver.got
+
+
+def test_what_the_phone_did_to_the_app_is_reported(app, begin, receiver):
+    begin()
+    app.phone.wrong("the phone held the app up")
+    assert got(receiver)["what"] == b"the phone held the app up"
+
+
+def test_the_first_night_of_each_version(app, begin, receiver, monkeypatch):
+    """Good nights are worth knowing, too."""
+    begin()
+    turn = app.phone.Player.turn
+    monkeypatch.setattr(app.runner.Runner, "turn", lambda self: None)
+    app.phone.play(True)
+    turn(app.phone.runner)
+    app.phone.bot.stats["wins"] = 1
+    for _ in range(3):
+        turn(app.phone.runner)
+    assert got(receiver)["what"] == b"the first night of Android app 0.1: won"
+    app.phone.about = ABOUT.replace("0.1", "0.2")
+    turn(app.phone.runner)
+    assert got(receiver, 2)["what"] == b"the first night of Android app 0.2: won"
+
+
+def test_the_first_night_waits_for_a_yes(app, begin, receiver, monkeypatch):
+    begin(yes=None)
+    monkeypatch.setattr(app.runner.Runner, "turn", lambda self: None)
+    app.phone.play(True)
+    app.phone.bot.stats["losses"] = 1
+    app.phone.runner.turn()
+    app.phone.change("reports", "true")
+    app.phone.runner.turn()
+    assert got(receiver)["what"] == b"the first night of Android app 0.1: lost"
+
+
+# ---- what nobody can read
+@pytest.mark.parametrize("shot, x, y", [(CARD, 0.05, 0.28), (CARD, 0.20, 0.28), (CALM, 0.02, 0.2), (CALM, 0.3, 0.6), (CALM, 0.86, 0.15), (CALM, 0.78, 0.5),
+                                        (VOTES, 0.44, 0.40), (VOTES, 0.15, 0.40), (VOTES, 0.7, 0.33)],
+                         ids=["owner", "owner, long", "chat", "chat, low", "players", "players, low", "vote", "vote on the left", "vote on the right"])
+def test_names_and_chat_can_not_be_read(app, begin, receiver, shot, x, y):
+    written = write(shot.copy(), x, y)
+    begin(written)
+    app.phone.wrong("something")
+    place = x, y - 0.03, x + 0.08, y + 0.005
+    assert sharp(written, *place) > 25 and sharp(picture(got(receiver)), *place) < 6
+
+
+@pytest.mark.parametrize("name, place", [("card_1200", (0.05, 0.69, 0.27, 0.79)), ("calm", (0.43, 0.16, 0.57, 0.31)), ("calm", (0.36, 0.84, 0.64, 0.98)),
+                                         ("end_lost", (0.37, 0.26, 0.63, 0.33)), ("choose", (0.3, 0.3, 0.7, 0.42))],
+                         ids=["buttons of a card", "wave and money", "units", "won or lost", "nights"])
+def test_what_it_plays_by_can_be_seen(app, begin, receiver, name, place):
+    begin(name)
+    app.phone.wrong("something")
+    assert sharp(picture(got(receiver)), *place) > 0.5 * sharp(phone.shot(name), *place)
+
+
+def test_another_app_on_top_of_it_is_black(app, begin, receiver):
+    """Something small of one can stay there all the time, and the rest shows how it goes."""
+    bridge = begin()
+    bridge.above = [POPUP]
+    looks_again(app)
+    app.phone.wrong("something")
+    sent, (x0, y0, x1, y1) = picture(got(receiver)), (at / size for at, size in zip(POPUP, 2 * phone.SIZE))
+    h, w = sent.shape[:2]
+    assert sent[round(y0 * h):round(y1 * h), round(x0 * w):round(x1 * w)].max() < 25
+    assert sharp(sent, 0.36, 0.84, 0.64, 0.98) > 0.5 * sharp(CALM, 0.36, 0.84, 0.64, 0.98)
+
+
+def test_no_picture_when_nobody_knows_where_that_is(app, begin, receiver):
+    bridge = begin()
+    bridge.unsure = True
+    looks_again(app)
+    app.phone.wrong("something")
+    assert "picture" not in got(receiver)
+
+
+@pytest.mark.parametrize("comes", [True, False], ids=["comes", "goes"])
+def test_no_picture_while_something_is_on_its_way(app, begin, receiver, comes):
+    """It isn't where Android says it is then."""
+    app.android.SLIDES_S = 60
+    bridge = begin()
+    bridge.above = [] if comes else [POPUP]
+    looks_again(app)
+    bridge.above = [POPUP] if comes else []
+    looks_again(app)
+    app.phone.wrong("something")
+    assert "picture" not in got(receiver)
+
+
+def test_nor_the_one_right_before_it(app, begin, receiver):
+    """It can be on its way in already while nothing knows of it yet."""
+    bridge = begin()
+    before = app.phone.bot.frame
+    bridge.above = [(600, 0, 1700, 200)]
+    app.phone.bot.observe()
+    app.phone.bot.frame = before
+    app.phone.wrong("something")
+    assert "picture" not in got(receiver)
+
+
+@pytest.mark.parametrize("gone", [True, False], ids=["another app", "a message"])
+def test_nor_the_last_one_if_something_comes_right_after_it(app, begin, receiver, gone):
+    app.phone.SURE_S = 0.2
+    bridge = begin()
+    app.phone.wrong("something")
+    bridge.there, bridge.above = not gone, [] if gone else [(600, 0, 1700, 200)]
+    assert "picture" not in got(receiver)
+
+
+def test_the_other_sides_only_if_nothing_came_up_in_that_match(app, begin, receiver):
+    """Nobody knows when their pictures were taken."""
+    small = app.camera.small(CALM)
+    bridge, bot = begin(), app.phone.bot
+    seen = []
+    for above, new in (([], True), ([POPUP], False), ([], False), ([POPUP], True)):
+        bridge.above = above
+        looks_again(app)
+        bot.played, bot.story = bot.frame, lambda: ("", [small])
+        if new:
+            bot.match = app.bot.Match(time.monotonic())
+        app.phone.mail.sent.clear()
+        app.phone.wrong("something")
+        seen.append(picture(got(receiver, len(seen) + 1), "before"))
+    high = [img.shape[0] for img in seen]
+    assert high[0] == high[3] > high[1] == high[2]      # those two have a row with the other side
+    third, (x0, y0, x1, y1) = seen[3].shape[1] / 3 / phone.SIZE[0], POPUP
+    row = seen[3][high[1]:]
+    assert row[round(y0 * third) + 1:round(y1 * third), :round(x1 * third)].max() < 30 < row.max()
+
+
+def test_the_macro_still_sees_the_names(app, begin, receiver):
+    """What is sent is a copy."""
+    begin(CARD)
+    before = app.phone.bot.frame.copy()
+    app.phone.wrong("something")
+    got(receiver)
+    assert np.array_equal(app.phone.bot.frame, before)

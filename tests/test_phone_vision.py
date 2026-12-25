@@ -1,0 +1,227 @@
+"""What the game looks like on a phone: pictures from a Galaxy A55, made 720 high, without anybody's name and chat."""
+import sys
+from pathlib import Path
+
+import cv2
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+from looter import bot as B, layout, picker, vision as V  # noqa: E402
+
+PHONE = {path.stem: path for path in sorted((ROOT / "tests" / "phone").glob("*.jpg"))}
+MATCHES = {"calm": ((1, 15), 240, 1.0), "card_1200": ((4, 15), 502, 0.8), "card_800": ((3, 15), 245, 0.8), "christmas": ((2, 15), 632, 1.0),
+           "enemies": ((15, 15), 14735, 0.8), "green": ((1, 15), 48, 1.0), "no_money": ((0, 15), 300, 1.0), "red": ((0, 15), 0, 1.0)}
+T = V.Templates()
+
+
+@pytest.fixture(autouse=True)
+def on_a_phone(monkeypatch):
+    monkeypatch.setattr(layout, "now", layout.PHONE)
+
+
+def shown(name):
+    return cv2.imread(str(PHONE[name]))
+
+
+def near(at, x, y, off=6):
+    return at is not None and abs(at[0] - x) <= off and abs(at[1] - y) <= off
+
+
+def made_smaller(img):
+    """What the app does with a picture of the whole screen."""
+    h, w = img.shape[:2]
+    return cv2.resize(img, (round(w * 720 / h), 720), interpolation=cv2.INTER_AREA)
+
+
+def first_click(one, img, title):
+    """Where a picker clicks once it has seen the page for a moment."""
+    return [one.next(img, title, now) for now in (10.0, 11.0)][-1]
+
+
+@pytest.mark.parametrize("name", MATCHES)
+def test_reads_wave_money_health(name):
+    img, (wave, money, health) = shown(name), MATCHES[name]
+    assert B.classify(img, T)[0] == "match"
+    assert V.WaveReader().read(img) == wave
+    assert V.MoneyReader().read(img) == money
+    assert V.health(img) == pytest.approx(health, abs=0.01)
+
+
+def test_health_with_a_high_number_on_it():
+    """It says how much is left in the middle of the bar. Where that is a little larger, the bar is in two parts."""
+    for name, much in ("card_1200", 0.8), ("calm", 1.0):
+        img = shown(name)
+        img[156:186, 740:822] = 10
+        assert V.health(img) == pytest.approx(much, abs=0.01)
+
+
+def test_the_speed_button():
+    for name in MATCHES:
+        what, at = B.classify(shown(name), T)[1]["speed"]
+        assert what == ("1.5x" if name in ("enemies", "no_money") else "1x") and near(at.center, 107, 592)
+
+
+def test_night_page():
+    img = shown("choose")
+    screen, hits = B.classify(img, T)
+    page = picker.read(img, hits["choose_game"])
+    assert screen == "choose"
+    assert [box.colour for box in page.games] == ["green", "white"] and near(page.games[1].center, 810, 299)
+    assert len(page.nights) == 5 and near(page.nights[0].center, 1082, 281)
+    assert page.level == "Easy" and near(page.arrows[0], 1003, 500) and near(page.arrows[1], 1160, 500)
+    assert page.vote is None                             # it isn't lit yet
+
+
+def test_picks_the_night():
+    img = shown("choose")
+    title, easy = B.classify(img, T)[1]["choose_game"], {"game": 1, "night": 2, "level": "Easy"}
+    assert near(first_click(picker.Picker(easy), img, title), 1082, 311)
+    assert near(first_click(picker.Picker({**easy, "level": "Medium"}), img, title), 1160, 500)
+    assert near(first_click(picker.Picker({**easy, "game": 2}), img, title), 810, 299)
+
+
+def test_votes_for_it():
+    img = shown("choose_vote")
+    hits = B.classify(img, T)[1]
+    assert near(picker.read(img, hits["choose_game"]).vote, 1082, 547)
+    one = picker.Picker({"game": 1, "night": 1, "level": "Nightmare"})
+    one.level = "Nightmare"                              # black, so only its last click tells
+    assert near(first_click(one, img, hits["choose_game"]), 1082, 547)
+
+
+@pytest.mark.parametrize("name", ["votes_christmas", "votes_game1"])
+def test_votes_page(name):
+    img = shown(name)
+    assert B.classify(img, T)[0] == "votes"
+    assert picker.chosen(img) == {"game": 1, "night": 1, "level": None}
+    assert picker.is_christmas(img) == (name == "votes_christmas")
+
+
+@pytest.mark.parametrize("name, price", [("card_1200", 1000), ("card_800", 100)])
+def test_card(name, price):
+    img = shown(name)
+    card = V.unit_card(img)
+    assert card.price == price and not card.most and card.aside
+    x, y, w, h = card.upgrade
+    assert near(card.sell, 361, 535) and near((x + w / 2, y + h / 2), 139, 535)
+    assert near(V.card_close(img, card).center, 389, 270)
+
+
+def test_the_highest_level():
+    img = shown("card_1200")
+    img[515:548, 96:182] = 12                            # so large MAX would be there, in the middle
+    cv2.putText(img, "MAX", (107, 546), cv2.FONT_HERSHEY_SIMPLEX, 0.95, (16, 250, 16), 3)
+    card = V.unit_card(img)
+    assert card.most and not card.price
+
+
+def test_no_card_where_there_is_none():
+    for name in PHONE:
+        if "card" not in name:
+            assert V.unit_card(shown(name)) is None, name
+
+
+def test_confirm_only_with_a_unit_in_hand():
+    for name in PHONE:
+        found = V.confirm_button(shown(name))
+        assert near(found.center, 299, 645) if name in ("green", "red") else found is None
+
+
+def test_confirm_on_other_phones():
+    """It is as high as the hotbar everywhere, so it is as large in a wider or a narrower picture."""
+    img = shown("green")
+    for wide in 1280, 1600, 1680:
+        phone = cv2.resize(img, (wide, 720)) if wide > img.shape[1] else img[:, :wide]
+        assert V.confirm_button(phone)
+
+
+def test_the_whole_screen():
+    """2340 x 1080 pixels, as the phone has them."""
+    img = made_smaller(shown("full"))
+    assert B.classify(img, T)[0] == "match"
+    assert V.WaveReader().read(img) == (1, 15) and V.MoneyReader().read(img) == 144 and V.health(img) > 0.99
+    assert V.PriceReader().read(img) == {"1": 5000, "2": 600, "3": 500, "4": 7500, "5": 1000}
+
+
+def test_slots():
+    for name in "full", "calm", "enemies", "card_800":
+        places = V.PriceReader().places(made_smaller(shown(name)))
+        for slot, x in zip("12345", (611, 695, 780, 865, 949)):
+            assert near(places[slot], x, 653, 8)
+
+
+def test_end_screen_lost():
+    img = shown("end_lost")
+    screen, hits = B.classify(img, T)
+    assert screen == "end" and hits["you_lost"] and not hits.get("strange")
+    assert near(hits["yes"].center, 672, 614, 8)
+    assert V.yes_state(img) == "waiting"
+
+
+def test_end_screen_without_a_button():
+    """On a PC it presses where YES always is. On a phone nobody knows yet whether that is so, and a tap could buy something."""
+    img = shown("end_lost")
+    img[570:660] = 6
+    screen, hits = B.classify(img, T)
+    assert screen == "end" and hits.get("strange") and "yes" not in hits
+
+
+def test_enemies():
+    assert len(V.enemies(shown("enemies"))) >= 4
+    assert len(V.enemies(shown("christmas"))) >= 2
+    for name in "calm", "green", "red", "no_money":
+        assert V.enemies(shown(name)) == []
+
+
+def test_the_drawn_path():
+    right, ahead, sure = V.drawn_path(shown("calm"))
+    assert sure.sum() > 20
+
+
+def test_no_box_of_robloxs_in_any_picture():
+    for name in PHONE:
+        img = made_smaller(shown(name))
+        assert B.classify(img, T)[0] != "question"
+        assert not V.phone_box(img) or name == "end_lost"      # there is a panel in the colour of one of them
+
+
+@pytest.mark.parametrize("colour", [colour for colour, _, _ in V.BOXES])
+@pytest.mark.parametrize("wide", [400, 640])
+def test_a_box_of_robloxs(colour, wide):
+    """So many of its pixels are as large as `density` / 160 of the phone's, and the picture is made smaller after that."""
+    for name in "calm", "enemies", "choose":
+        img, s = shown(name), 450 / 160 * 720 / 1080
+        h, w = img.shape[:2]
+        x, y = round(wide * s / 2), round(125 * s)
+        cv2.rectangle(img, (w // 2 - x, h // 2 - y), (w // 2 + x, h // 2 + y), colour, -1)
+        cv2.putText(img, "Do you want to buy this?", (w // 2 - 200, h // 2 - 60), cv2.FONT_HERSHEY_SIMPLEX, 1, (240, 240, 240), 2)
+        assert V.phone_box(img)
+        assert B.classify(img, T) == ("question", {})
+
+
+def test_unit_in_hand():
+    before, green, red = shown("calm"), shown("green"), shown("red")
+    x, y = round(0.695 * green.shape[1]), round(0.36 * 720)
+    without = green.copy()
+    without[180:300, 1040:1130] = (118, 118, 110)
+    assert V.in_hand(without, green, x, y, V.ui_scale(green))[0] == "green"
+    assert before.shape == green.shape and red is not None
+
+
+def test_more_money_is_not_the_limit():
+    assert not V.no_more(shown("calm"), shown("no_money"))
+
+
+def test_a_tap_never_goes_on_a_button():
+    """Places for units, and those to look at, are clear of Roblox's buttons, this app's bar and the game's own."""
+    for x, y in B._grid(0.5, 0.5):
+        assert not layout.inside(x, y, layout.PHONE.hud)
+    for x, y in ((0.04, 0.09), (0.93, 0.05), (0.93, 0.4), (0.89, 0.85), (0.8, 0.86), (0.07, 0.83), (0.5, 0.2)):
+        assert layout.inside(x, y, layout.PHONE.hud)
+
+
+def test_the_pc_is_as_it_was():
+    assert not layout.PC.touch and layout.PC.hud == () and layout.PC.rest == 3
+    assert layout.PC.play == (0.07, 0.19, 0.93, 0.805) and layout.PC.chat_of(1920, 1080) == (500, 350)
+    assert [layout.PC.looks_in(s) for s in (0.1, 0.5, 0.6, 0.8, 1.0)] == [1, 5, 6, 8, 10]

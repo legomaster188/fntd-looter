@@ -8,11 +8,12 @@ import time
 import traceback
 from collections import ChainMap
 
-from . import config, system
+from . import config, layout, system
 from .accounts import Names
 from .bot import Bot, same_map, MAP_MATCH
 from .inputs import YOURS, Hands, HandsOff
 from .picker import name_of
+from .touch import TouchHands
 
 BEGIN_S = 5.0                          # so long after Start it doesn't rest on a slow computer
 ROUND_S = 4.0                          # later its looks begin so far apart at most, or as long as they take. Play Again is only
@@ -22,6 +23,8 @@ VISIT_S = 3.0                          # so long a window in a match may keep th
                                        # next one hardly counts any more after two or three steps
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
+waited = system.waited if layout.now.touch else lambda: 0.0            # a phone only gives three pictures a second. Waiting for the
+#                                        next one is no work
 
 
 class Runner(threading.Thread):
@@ -33,7 +36,7 @@ class Runner(threading.Thread):
         self.running = False
         self.awake = False             # whether it keeps the computer from going to sleep
         self.stop_flag = False
-        self.hands = Hands(lambda: self.running)
+        self.hands = TouchHands(lambda: self.running, cfg) if layout.now.touch else Hands(lambda: self.running)
         self.lock = threading.Lock()
         self.names = Names(lambda win: system.log_of(win))
         self.last_act = {}
@@ -151,7 +154,8 @@ class Runner(threading.Thread):
 
     # ---- the loop
     def run(self):
-        threading.Thread(target=self._watch, daemon=True).start()
+        if not layout.now.touch:
+            threading.Thread(target=self._watch, daemon=True).start()
         while not self.stop_flag:
             try:
                 self.turn()
@@ -174,7 +178,7 @@ class Runner(threading.Thread):
                 b.win.hwnd in self.chosen and b.screen == "end" and not self._stays(b) and (b.last is None or b.last.yes != "pressed")
                 for b in list(self.bots.values()))):
             return 0.15
-        due = 3 * self.looking - self.working
+        due = layout.now.rest * self.looking - self.working
         return max(0.15, min(due, ROUND_S - self.looking)) if self.running else max(0.5, due)
 
     def turn(self):
@@ -224,7 +228,7 @@ class Runner(threading.Thread):
             self.acting = None
 
     def _look(self, b):
-        began = time.monotonic()
+        began = time.monotonic() - waited()
         try:
             b.observe()
             if b.win.hwnd in self.chosen:
@@ -232,13 +236,15 @@ class Runner(threading.Thread):
             self._check(b)
         except Exception as ex:                        # a window closing mid-grab
             self.failed("look", ex, b)
-        b.took.append(time.monotonic() - began)
+        b.took.append(time.monotonic() - waited() - began)
         self.looking += b.took[-1]
 
     def _lost(self, b, seconds):
         """So long nothing could be done in a match. That is often why it went badly."""
         if b.match is not None:
-            b.match.waited["while you used the mouse" if self.hands.why == YOURS else "while another window was in front"] += seconds
+            yours, others = (("while you played yourself", "while something else was in front") if layout.now.touch else
+                             ("while you used the mouse", "while another window was in front"))
+            b.match.waited[yours if self.hands.why == YOURS else others] += seconds
 
     def _ask(self, b, question, *args):
         """What a window answers to that. A mistake in there counts as a no: it must only hold up this window, not all of them."""
@@ -257,7 +263,7 @@ class Runner(threading.Thread):
             return True
         except HandsOff as why:                        # it goes on from there later
             if why.args:                               # something is in the way, and maybe only here: then the others go on
-                b.say_once("covered", *why.args)
+                b.say_once(str(why), str(why))
                 b.next_at = time.monotonic() + self.hands.pause_s
                 if not self.hands.user_active():
                     self._lost(b, self.hands.pause_s)
@@ -275,7 +281,7 @@ class Runner(threading.Thread):
         over there, or no unit is down yet. Nor on a slow computer, where it looks at the others too rarely for that. Nor when a
         pop-up has come up: that may still be opening."""
         if not self.running or self.stop_flag or b.win.hwnd not in self.chosen or self.hands.user_active() or (
-                3 * self.looking - self.working > 1):
+                layout.now.rest * self.looking - self.working > 1):
             return False
         for o in [o for o in list(self.bots.values()) if o is not b and o.win.hwnd in self.chosen]:
             self._look(o)

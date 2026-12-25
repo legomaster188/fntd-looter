@@ -13,7 +13,12 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import __version__, system, updates
+from . import __version__, layout, system
+
+if layout.now.touch:
+    from .android import trusted        # updates.py isn't there
+else:
+    from .updates import trusted
 
 ADDRESS = "https://fntd-looter-reports.legomaster188.workers.dev/"      # the receiver, see reports/. Empty: no reports at all
 AGAIN_S = 3600                          # before the same problem is reported again
@@ -26,14 +31,18 @@ SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "severa
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
 
 
+def smear(part, small=1.0):
+    """Leaves nothing of a part of a picture but the colours of squares of 24 pixels. small: what one of them is by now."""
+    h, w = part.shape[:2]
+    few = cv2.resize(part, (max(1, round(w / small) // 24), max(1, round(h / small) // 24)), interpolation=cv2.INTER_AREA)
+    part[:] = cv2.resize(few, (w, h))
+
+
 def _private(frame, wide, small=1.0):
     """The game that wide, without what other people say in it. It can be a smaller picture of the window already."""
     img = frame.copy()
     (x0, y0), (x1, y1) = ((round(x * small), round(y * small)) for x, y in (CHAT, PLAYERS))
-    for corner in (img[:y0, :x0], img[:y1, -x1:]):
-        h, w = corner.shape[:2]
-        few = cv2.resize(corner, (max(1, round(w / small) // 24), max(1, round(h / small) // 24)), interpolation=cv2.INTER_AREA)
-        corner[:] = cv2.resize(few, (w, h))
+    smear(img[:y0, :x0], small), smear(img[:y1, -x1:], small)
     h, w = img.shape[:2]
     return cv2.resize(img, (wide, h * wide // w), interpolation=cv2.INTER_AREA) if w > wide else img
 
@@ -97,13 +106,19 @@ class Reports:
         frame, played, cfg = (bot.frame, bot.played, bot.cfg) if bot else (None, None, self.cfg)
         story, sides = bot.story() if bot else ("", [])
         self.cfg["copy"] = self.cfg["copy"] or uuid.uuid4().hex[:4]
-        about = f"{__version__}, copy {self.cfg['copy']}, {platform.platform()}" + (", mouse buttons swapped" if system.swapped() else "")
+        about = f"{__version__}, copy {self.cfg['copy']}, {self._computer()}"
         if frame is not None:
             about += f", window {frame.shape[1]} x {frame.shape[0]}, {bot.state()}"
-        log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self.lines, story, more])[-CHARS:]
+        log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self._heard(), story, more])[-CHARS:]
         if sides and played is not None:
             return {"what": what, "about": about, "log": log, "picture": frame, "before": (played, sides)}
         return {"what": what, "about": about, "log": log, "picture": frame, "before": None if played is frame else played}
+
+    def _computer(self):
+        return platform.platform() + (", mouse buttons swapped" if system.swapped() else "")
+
+    def _heard(self):
+        return self.lines
 
     def _send(self, parts):
         try:
@@ -111,7 +126,7 @@ class Reports:
                      picture(*part) if isinstance(part, tuple) else picture(part) for name, part in parts.items() if part is not None}
             body, kind = _pack(parts)
             ask = urllib.request.Request(ADDRESS, body, {"Content-Type": kind, "User-Agent": "fntd-looter"})
-            with urllib.request.urlopen(ask, timeout=30, context=updates.trusted()):
+            with urllib.request.urlopen(ask, timeout=30, context=trusted()):
                 return True
         except Exception:                                # no internet, or the receiver has enough of them
             return False

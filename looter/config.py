@@ -11,7 +11,9 @@ from pathlib import Path
 
 def home():
     """The folder for the settings: next to the source. The built app has them in your own app folder, unless there is a
-    settings.json next to the exe."""
+    settings.json next to the exe. On a phone every app has a folder of its own."""
+    if hasattr(sys, "getandroidapilevel"):
+        return Path(os.environ["HOME"])
     if not getattr(sys, "frozen", False):
         return Path(__file__).resolve().parent.parent
     beside = Path(sys.executable).parent
@@ -39,6 +41,7 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "steps_before": [],              # those from before that, in case the last ones don't pick one
             "endless_steps": [],             # and how you did it on Endless, that has another page for it
             "maps": [],
+            "turn": None,                    # on a phone: how many times as far as it should a swipe turns the camera
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those, "picked": without its own
 #                                              settings, how you picked a night in its window}
 FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play

@@ -1,0 +1,424 @@
+"""Touch instead of mouse and keys: what the macro taps on a phone, and when it doesn't."""
+import json
+import math
+import re
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import phone  # noqa: E402
+from practice import at  # noqa: E402
+
+SLOTS = {"1": (611, 655), "2": (695, 655), "3": (780, 655), "4": (865, 655), "5": (949, 655)}
+CONFIRM, CROSS, PRICE = (299, 645), (389, 270), (139, 535)
+WAY = [at(-45, 45), at(-15, 20), at(40, 24)]
+
+
+@pytest.fixture(scope="module")
+def app(tmp_path_factory):
+    with phone.on_android(tmp_path_factory.mktemp("app")) as it:
+        yield it
+
+
+@pytest.fixture
+def holds(app, monkeypatch):
+    """holds(world) -> (the macro's hands, the bridge): a phone with that on its screen."""
+    def make(world, ready=True, turn=1.0, **more):
+        bridge = phone.Bridge(world, **more)
+        monkeypatch.setattr(time, "sleep", world.advance)
+        monkeypatch.setattr(time, "monotonic", lambda: world.now)
+        app.android.begin(bridge)
+        hands = app.touch.TouchHands(lambda: True, {**app.config.DEFAULTS, "turn": turn})
+        hands.begin()
+        app.android.grab()
+        if ready:
+            assert hands.focus(app.android.GAME.hwnd)
+        return hands, bridge
+    return make
+
+
+def taps(bridge):
+    assert all(what == "tap" for what, *_ in bridge.done), bridge.done
+    return [place for _, *place in bridge.done]
+
+
+def taps_of(bridge):
+    return [place for what, *place in bridge.done if what == "tap"]
+
+
+def near(got, *want):
+    return len(got) == len(want) and all(math.dist(a, b) <= 6 for a, b in zip(got, want))
+
+
+# ---- a unit
+def test_a_unit_goes_down_by_slot_floor_confirm(holds):
+    hands, bridge = holds(phone.Shown("calm", "green", "green", "calm"))
+    hands.move(700, 400)                                 # there is none in hand yet
+    assert not bridge.done
+    hands.key("2")
+    hands.move(700, 400)
+    hands.click()
+    assert near(taps(bridge), SLOTS["2"], (700, 400), CONFIRM), bridge.done
+
+
+def test_presses_confirm_only_where_it_sees_it(holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    hands.key("2")                                       # the tap got lost
+    hands.move(700, 400)
+    hands.click()
+    assert near(taps(bridge), SLOTS["2"], (700, 400)), bridge.done
+
+
+def test_puts_a_unit_back_only_while_confirm_is_there(holds):
+    hands, bridge = holds(phone.Shown("calm", "red", "calm"))
+    hands.key("5")
+    hands.key("Q")
+    assert near(taps(bridge), SLOTS["5"], SLOTS["5"]), bridge.done
+    hands.key("Q")                                       # that would take one
+    assert len(bridge.done) == 2
+
+
+def test_a_unit_that_you_have_left_in_hand(holds):
+    """Which one that is can't be seen. A tap on another one takes that instead, and the next one puts it back."""
+    hands, bridge = holds(phone.Shown("green", "green", "calm", "green"), ready=False)
+    hands.focus(1)
+    assert len(bridge.done) == 2 and near(bridge.done[:1] and taps(bridge)[:1], taps(bridge)[1]), bridge.done
+    hands.key("3")
+    assert near(taps(bridge)[2:], SLOTS["3"]), bridge.done
+
+
+def test_takes_no_unit_whose_place_it_cannot_see(app, holds):
+    hands, bridge = holds(phone.Shown("choose"))
+    with pytest.raises(app.inputs.HandsOff, match="slot 2"):
+        hands.key("2")
+    assert not bridge.done
+
+
+# ---- the card of a unit
+def test_closes_only_an_open_card(holds):
+    hands, bridge = holds(phone.Shown("calm", "card_1200", "calm"))
+    hands.click(530, 330)
+    hands.key("Q")
+    assert near(taps(bridge), (530, 330), CROSS), bridge.done
+    hands.key("Q")
+    assert len(bridge.done) == 2
+
+
+def test_upgrade_taps_the_price(holds):
+    hands, bridge = holds(phone.Shown("calm", "card_1200", "card_1200", "calm"))
+    hands.key("E")
+    assert not bridge.done                               # there is no card
+    hands.click(530, 330)
+    hands.key("E")
+    assert near(taps(bridge), (530, 330), PRICE), bridge.done
+
+
+def test_no_tap_on_what_has_popped_up(app, holds):
+    """A message or a call at the top of the screen: a tap there would open or answer it."""
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.above = [(600, 0, 1700, 200)]
+    with pytest.raises(app.inputs.HandsOff, match="something else is in front"):
+        hands.click(700, 190)
+    assert not bridge.done and hands.covered(700, 190) and not hands.covered(700, 210)
+    hands.click(700, 210)                                # the rest goes on
+    assert near(taps(bridge), (700, 210))
+
+
+def test_a_swipe_begins_beside_what_is_in_the_way(app, holds):
+    """The bubble of a chat can stay there for hours."""
+    hands, bridge = holds(phone.Shown("calm"))
+    hands.key("RIGHT", app.camera.hold(36))
+    _, x, y, _, _ = bridge.done[-1]
+    bridge.above = [(x - 60, y - 60, x + 60, y + 60)]
+    hands.key("RIGHT", app.camera.hold(36))
+    assert len(bridge.done) == 2 and bridge.done[-1][1:3] != (x, y)
+
+
+def test_never_taps_a_card_that_does_not_close(app, holds):
+    """The unit it wants may be right behind the Sell button."""
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.world.all = [phone.shot("card_1200")]
+    app.android.grab()
+    for what in lambda: hands.click(361, 535), lambda: hands.key("2"):
+        with pytest.raises(app.inputs.HandsOff, match="doesn't close"):
+            what()
+    assert near(taps(bridge), CROSS, CROSS), bridge.done
+
+
+def test_closes_the_card_you_have_left_open(holds):
+    """There is a Sell button on it, and it lies on top of the floor."""
+    hands, bridge = holds(phone.Shown("card_800", "calm"), ready=False)
+    hands.focus(1)
+    assert near(taps(bridge), CROSS), bridge.done
+
+
+def test_closes_a_card_that_a_swipe_has_opened(app, holds):
+    """A unit of another player, or one that you have put there."""
+    world = phone.PhoneMap([WAY])
+    bot, hands, bridge, said = bot_with(app, holds, world)
+    hands.key("RIGHT", app.camera.hold(72))
+    _, x, y, _, _ = bridge.done[-1]
+    hands.key("LEFT", app.camera.hold(72))
+    spot = world.to_floor(x, y + 20)
+    world.units.append({"x": spot[0], "z": spot[1], "slot": "1", "level": 1})
+    bot.observe()
+    bot._turn_by(hands, 72)
+    assert near(taps_of(bridge)[-1:], CROSS) and not world.selected and not world.wrong, bridge.done
+
+
+# ---- turning the camera
+@pytest.mark.parametrize("point", [1.33, 1.875, 2.33])
+def test_swipe_length_goes_by_density(app, holds, point):
+    hands, bridge = holds(phone.Shown("calm"), point=point)
+    for key, way in ("RIGHT", 1), ("LEFT", -1):
+        hands.key(key, app.camera.hold(72))
+        what, x0, y0, x1, y1 = bridge.done.pop()
+        assert what == "swipe" and x1 - x0 == pytest.approx(way * 72 * point, abs=1.5) and y0 == y1
+        assert min(x0, x1) > 0.4 * 1561 and max(x0, x1) < 0.98 * 1561
+
+
+def test_a_long_way_takes_several_swipes(app, holds):
+    hands, bridge = holds(phone.Shown("calm"), point=5.0)
+    hands.key("LEFT", app.camera.hold(180))
+    assert len(bridge.done) > 1 and sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) == pytest.approx(-180 * 5, abs=3)
+    assert all(0.4 * 1561 < x < 0.98 * 1561 for _, x0, _, x1, _ in bridge.done for x in (x0, x1))
+
+
+@pytest.mark.parametrize("far", [0.98, 1.3, 0.7, 2.2, 0.45, -1.0])
+def test_measures_the_first_turn(app, holds, far):
+    """On this phone it goes further than it should, or not as far, or the other way."""
+    world = phone.PhoneMap([WAY], far=far)
+    world.advance(9)
+    hands, bridge = holds(world, turn=None)
+    hands.key("RIGHT", app.camera.hold(72))
+    assert world.yaw == pytest.approx(72, abs=3) and hands.cfg["turn"] == pytest.approx(far, rel=0.04)
+    assert json.loads(app.config.FILE.read_text())["turn"] == hands.cfg["turn"]
+    hands.key("LEFT", app.camera.hold(144))
+    assert world.yaw == pytest.approx(-72, abs=6)
+
+
+def test_keeps_only_what_it_is_sure_of(app, holds, monkeypatch):
+    """What it finds out is kept for good, so it doesn't take what a few points could also say by chance."""
+    hands, bridge = holds(phone.PhoneMap([WAY]), turn=None)
+    monkeypatch.setattr(app.camera, "Change", lambda before, after: SimpleNamespace(angle=17.0, at=np.zeros((30, 2))))
+    hands.key("RIGHT", app.camera.hold(72))
+    assert not hands.cfg["turn"] and sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) == pytest.approx(72 * phone.POINT, abs=2)
+
+
+def test_a_turn_that_cannot_be_measured(app, holds):
+    """It is dark, or something is in front of the map. Then it goes as far as on any other phone, and measures the next one."""
+    hands, bridge = holds(phone.Shown(np.zeros((720, 1561, 3), np.uint8)), turn=None)
+    hands.key("RIGHT", app.camera.hold(72))
+    assert not hands.cfg["turn"] and sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) == pytest.approx(72 * phone.POINT, abs=2)
+
+
+def test_swipe_begins_beside_units(app, holds):
+    """Else it opens the card of the one it begins on."""
+    hands, bridge = holds(phone.Shown("calm"))
+    hands.key("RIGHT", app.camera.hold(72))
+    _, x, y, _, _ = bridge.done.pop()
+    hands.units = [(x, y), (x + 120, y), (x, y + 60)]
+    hands.key("RIGHT", app.camera.hold(72))
+    _, x, y, _, _ = bridge.done.pop()
+    assert min(math.dist((x, y), one) for one in hands.units) > 80
+
+
+def test_a_sign_of_life_leaves_the_camera_where_it_is(holds):
+    world = phone.PhoneMap([WAY])
+    hands, bridge = holds(world)
+    hands.key("SIGN")
+    assert bridge.done and world.yaw == pytest.approx(0, abs=0.3) and not world.wrong
+
+
+# ---- when it does nothing
+def every(hands, camera):
+    return [lambda: hands.move(700, 400), lambda: hands.click(700, 400), lambda: hands.key("2"), lambda: hands.key("LEFT", camera.hold(30))]
+
+
+def test_no_tap_when_something_else_is_in_front(app, holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.there = False
+    for what in every(hands, app.camera):
+        with pytest.raises(app.inputs.HandsOff, match="in front of the game"):
+            what()
+        bridge.world.advance(6)
+    assert not bridge.done and app.android.grab() is None and app.android.GAME.minimized()
+
+
+def test_no_tap_on_an_old_picture(app, holds):
+    """In the test the whole app stood still for up to 36 seconds."""
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.world.advance(36)
+    with pytest.raises(app.inputs.HandsOff):
+        hands.click(700, 400)
+    assert not bridge.done
+    app.android.grab()
+    hands.click(700, 400)
+    assert len(bridge.done) == 1
+
+
+def test_cancelled_tap_is_yours(app, holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.cancels = 1
+    with pytest.raises(app.inputs.HandsOff):
+        hands.click(700, 400)
+    assert hands.user_active() and hands.waits() == app.inputs.YOURS and "touched" in app.inputs.YOURS
+
+
+def test_waits_5_s_and_1_s(holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    world = bridge.world
+    assert not hands.user_active()
+    for pause, before, after in (hands.PAUSE_S, 4.9, 0.2), (hands.SHORT_S, 0.9, 0.2):
+        hands.pause_s, bridge.yours = pause, world.now
+        world.advance(before)
+        assert hands.user_active()
+        world.advance(after)
+        assert not hands.user_active()
+    bridge.yours = world.now
+    hands.begin()                                        # you have pressed START right after that
+    assert not hands.user_active()
+
+
+def test_puts_things_away_after_you_have_touched_it(holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.world.all = [phone.shot("card_800"), phone.shot("calm")]
+    bridge.yours = bridge.world.now
+    assert hands.user_active()
+    bridge.world.advance(5.1)
+    assert hands.focus(1) and near(taps(bridge), CROSS)
+
+
+@pytest.mark.parametrize("angle", [-30, -9, 4, 24])
+def test_measures_a_turn_without_what_can_crash_on_a_phone(app, monkeypatch, angle):
+    """The app has an older OpenCV. MAGSAC can end the whole app there when two pictures don't show the same place."""
+    asked, real = set(), cv2.findEssentialMat
+    monkeypatch.setattr(cv2, "findEssentialMat", lambda *args: asked.add(args[3]) or real(*args))
+    world = phone.PhoneMap([WAY])
+    world.advance(12)
+    before = app.camera.small(world.frame())
+    world.yaw += angle
+    world.advance(2)
+    assert app.camera.Change(before, app.camera.small(world.frame())).angle == pytest.approx(angle, abs=0.5)
+    assert app.camera.Change(before, app.camera.small(phone.shot("card_800"))).angle is None
+    assert asked == {cv2.RANSAC}
+
+
+# ---- pictures
+def test_picture_is_the_games_window(app, holds):
+    """In full size, with something beside the game and more bytes at the end of each line."""
+    hands, bridge = holds(phone.Shown("full"), left=40, top=8, more=64)
+    img = app.android.grab()
+    assert img.shape == (720, 1560, 3) and np.abs(img.astype(int) - cv2.resize(phone.shot("full"), (1560, 720), interpolation=cv2.INTER_AREA)).max() <= 1
+    assert app.android.GAME.client_rect() == (0, 0, 1560, 720)
+    hands.click(600, 300)
+    assert near(taps(bridge), (40 + 900, 8 + 450)), bridge.done
+    hands.click(1559, 719)
+    assert taps(bridge)[-1][0] <= 40 + 2339 and taps(bridge)[-1][1] <= 8 + 1079
+
+
+def test_where_other_apps_are_on_the_picture(app, holds):
+    hands, bridge = holds(phone.Shown("full"), left=40, top=8)
+    bridge.above = [(40 + 300, 8 + 150, 40 + 600, 8 + 450), (0, 0, 100, 200)]
+    app.android.grab()
+    assert app.android.others_on(app.android.last) is None             # they have just come up
+    bridge.world.advance(1)
+    img = app.android.grab()
+    edge = app.android.EDGE
+    assert app.android.others_on(img) == [pytest.approx((200 - edge, 100 - edge, 400 + edge, 300 + edge)), pytest.approx((-27 - edge, -5 - edge, 40 + edge, 128 + edge), abs=1)]
+    assert app.android.others_on(img.copy()) is None                    # nobody knows anything about that one
+
+
+def test_a_phone_held_upright_shows_no_game(app, holds):
+    holds(phone.Shown(np.zeros((1561, 720, 3), np.uint8)), ready=False)
+    assert app.android.grab() is None
+
+
+def test_a_picture_is_used_until_the_next_touch(app, holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    first = app.android.grab()
+    assert app.android.fresh() is first
+    hands.click(700, 400)
+    assert app.android.fresh() is not first
+    again = app.android.fresh()
+    bridge.world.advance(5)
+    assert app.android.fresh() is not again
+
+
+# ---- nothing blind
+def bot_with(app, holds, *names, **cfg):
+    hands, bridge = holds(names[0] if isinstance(names[0], phone.PhoneMap) else phone.Shown(*names))
+    said = []
+    bot = app.bot.Bot(app.android.GAME, {**app.config.DEFAULTS, **cfg}, lambda who, text: said.append(text))
+    return bot, hands, bridge, said
+
+
+def looks(bot, hands, bridge, seconds, apart=0.1):
+    end = bridge.world.now + seconds
+    while bridge.world.now < end:
+        bridge.world.advance(apart)
+        bot.observe()
+        if bot.wants_hands(bridge.world.now):
+            bot.act(hands, bridge.world.now)
+
+
+def boxed():
+    """A match with one of Roblox's boxes in front of it."""
+    img = phone.shot("calm")
+    img[180:540, 480:1080] = (48, 41, 39)
+    return img
+
+
+def hidden_yes():
+    """The end of a night with a message in front of YES. The question above it is there."""
+    img = phone.shot("end_lost")
+    img[570:670, 500:780] = 20
+    return img
+
+
+@pytest.mark.parametrize("img", [boxed, hidden_yes], ids=["a box of Roblox's", "no YES to be seen"])
+def test_nothing_blind(app, holds, img):
+    bot, hands, bridge, said = bot_with(app, holds, img())
+    looks(bot, hands, bridge, 700, apart=5)              # also not as a sign of life
+    assert not [what for what in bridge.done if what[0] == "tap"], (bridge.done, said, bot.screen)
+    assert said
+
+
+@pytest.mark.parametrize("img, gives", [(np.zeros((720, 1561, 3), np.uint8), False), (phone.shot("calm"), True)], ids=["somewhere", "a match"])
+def test_signs_of_life_only_in_a_match(app, holds, img, gives):
+    """Anywhere else a shop can be open, and nobody knows what is under the finger there."""
+    bot, hands, bridge, said = bot_with(app, holds, img, slots=[], speed=False)
+    looks(bot, hands, bridge, 1300, apart=5)
+    assert bool(bridge.done) == gives and all(what == "swipe" and abs(x1 - x0) < 20 for what, x0, _, x1, _ in bridge.done), bridge.done
+
+
+def test_nothing_while_the_game_is_away(app, holds):
+    bot, hands, bridge, said = bot_with(app, holds, "calm")
+    bridge.there = False
+    for _ in range(20):
+        bot.observe()
+        bridge.world.advance(60)
+        assert not bot.wants_hands(bridge.world.now)
+    assert bot.screen == "hidden" and not bridge.done
+
+
+def test_presses_the_yes_it_sees(app, holds):
+    bot, hands, bridge, said = bot_with(app, holds, "end_lost")
+    looks(bot, hands, bridge, 1)
+    assert near(taps(bridge)[:1], (672, 614)), (bridge.done, said)
+
+
+# ---- what the app has
+def test_the_rest_of_the_macro_finds_all_it_asks_for(app):
+    """What the shared files take from the system is there on a phone as well."""
+    for name in "bot", "runner", "accounts", "endless", "picker":
+        for what in set(re.findall(r"\bsystem\.(\w+)", (ROOT / "looter" / f"{name}.py").read_text(encoding="utf-8"))):
+            assert hasattr(app.system, what), (name, what)
+    assert app.system.grab is app.android.grab and app.layout.now is app.layout.PHONE

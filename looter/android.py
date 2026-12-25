@@ -1,0 +1,205 @@
+"""The same for a phone. The app around it is written in Java and hands over its `bridge` when it starts: that takes the pictures, taps,
+swipes, and knows which app is in front. Here everything is in pixels of the game's picture, and that is always as high."""
+import ssl
+import time
+import weakref
+
+import cv2
+import numpy as np
+
+HIGH = 720                              # so high every picture is made: what reads them was made for that
+FRESH_S = 2.0                           # so old the last picture may be to look at it once more,
+SHOWS_S = 0.05                          # and so long after a touch it has to be taken to show what came of that
+SLIDES_S = 0.5                          # so long something that comes up or goes away can be somewhere else than Android says
+EDGE = 8                                # so much around another app counts as part of it
+NEVER = 1e9
+
+bridge = None                           # what the app handed over, see Bridge.java
+last, last_at = None, -NEVER            # the last picture, and when it was taken
+newest = None                           # the same, but kept when there is none any more
+over, changed_at = None, -NEVER         # where something of other apps lies on top of the game, as the app says it, and when that was somewhere else
+known = []                              # where that is on the pictures that are still in use: (a weak link to one, the areas). Only on those where it is sure
+touch_at = -NEVER                       # when the macro's own last touch ended
+waiting = 0.0                           # for how many seconds it has waited for pictures so far
+
+
+class Window:
+    """The game. There is only one on a phone."""
+    hwnd, pid, title = 1, 0, "Roblox"
+    size = 0, 0                         # how wide and high its picture is,
+    left, top, scale = 0, 0, 1.0        # where that begins on the screen, and how many pixels of the screen one of it is
+
+    def alive(self) -> bool:
+        return True
+
+    def client_rect(self):
+        return 0, 0, *self.size
+
+    def minimized(self) -> bool:
+        """Whether another app is in front, or the screen is off."""
+        return not bridge.front()
+
+
+GAME = Window()
+
+
+def begin(b):
+    """The app has started, and this is what it hands over."""
+    global bridge, last, last_at, touch_at, newest, over, changed_at
+    bridge, last, last_at, touch_at, newest, over, changed_at = b, None, -NEVER, -NEVER, None, None, -NEVER
+
+
+def roblox_windows():
+    return [GAME]
+
+
+def grab(win=GAME):
+    """A new picture of the game, or None: there is none while something else is in front, and now and then Android gives none.
+    It allows three a second, so this can take a moment."""
+    global last, last_at, waiting, newest
+    began = time.monotonic()
+    shot = bridge.picture()
+    waiting += time.monotonic() - began
+    at = time.monotonic() - (shot.age / 1000 if shot is not None else 0)
+    _compare(shot.over if shot is not None else None, at)
+    if shot is None or shot.high > shot.wide:            # the game is never held upright
+        last, last_at = None, -NEVER
+        return None
+    lines = np.frombuffer(shot.pixels, np.uint8, shot.high * shot.row).reshape(shot.high, shot.row)
+    img = cv2.cvtColor(lines[:, :4 * shot.wide].reshape(shot.high, shot.wide, 4), cv2.COLOR_RGBA2BGR)
+    GAME.left, GAME.top, GAME.scale = shot.left, shot.top, shot.high / HIGH
+    if shot.high != HIGH:
+        img = cv2.resize(img, (round(shot.wide / GAME.scale), HIGH), interpolation=cv2.INTER_AREA if shot.high > HIGH else cv2.INTER_LINEAR)
+    GAME.size = img.shape[1::-1]
+    last = newest = img
+    last_at = at
+    if over is not None and at - changed_at >= SLIDES_S:
+        known.append((weakref.ref(img), _areas()))
+    return img
+
+
+def _compare(now, at):
+    """Where other apps are now. When that has changed, the picture before can show them on their way already."""
+    global known, over, changed_at
+    same = now is not None and now == over
+    known = [(one, areas) for one, areas in known if one() is not None and (same or one() is not newest)]
+    if not same and newest is not None:
+        changed_at = at
+    over = now
+
+
+def _areas():
+    """The same in pixels of the picture."""
+    at = [int(one) for one in (over or "").split()]
+    return [((x0 - GAME.left) / GAME.scale - EDGE, (y0 - GAME.top) / GAME.scale - EDGE, (x1 - GAME.left) / GAME.scale + EDGE,
+             (y1 - GAME.top) / GAME.scale + EDGE) for x0, y0, x1, y1 in zip(*[iter(at)] * 4)]
+
+
+def others_on(img):
+    """Where something of other apps is on that picture: (x0, y0, x1, y1) each. None if nobody can tell. Only right a moment after it was
+    taken: what comes up then can be on it already."""
+    if img is None or img is newest and bridge.over() != over:
+        return None
+    return next((areas for one, areas in known if one() is img), None)
+
+
+def fresh():
+    """The last picture as long as it shows what is there now, else a new one."""
+    return last if last is not None and last_at >= touch_at + SHOWS_S and age() <= FRESH_S else grab()
+
+
+def waited():
+    """How many seconds of all this were only waiting for a picture."""
+    return waiting
+
+
+def age():
+    """How many seconds ago the last picture was taken."""
+    return time.monotonic() - last_at
+
+
+# ---- touching the screen
+def point():
+    """How many pixels of the picture one point of the screen is. In points everything is about as large on every phone."""
+    return bridge.density() / GAME.scale
+
+
+def touched():
+    """How many seconds ago the player has touched the game."""
+    return bridge.touched() / 1000
+
+
+def tap(x, y, ms=60) -> bool:
+    """Taps there. False if Android has cancelled it, which it does when the player touches the screen, or if the game isn't in front."""
+    return _touch(bridge.tap, *_on_screen(x, y), ms)
+
+
+def swipe(x0, y0, x1, y1, ms) -> bool:
+    return _touch(bridge.swipe, *_on_screen(x0, y0), *_on_screen(x1, y1), round(ms))
+
+
+def _on_screen(x, y):
+    (w, h), scale = GAME.size, GAME.scale
+    return (GAME.left + int((min(max(x, 0), w - 1) + 0.5) * scale), GAME.top + int((min(max(y, 0), h - 1) + 0.5) * scale))
+
+
+def _touch(how, *what):
+    global touch_at
+    try:
+        return bool(how(*what))
+    finally:
+        touch_at = time.monotonic()
+
+
+# ---- the rest of what windows.py and mac.py have
+def front():
+    """The window in front, if that is the game."""
+    return GAME.hwnd if bridge.front() else None
+
+
+def focus(hwnd) -> bool:
+    """An app can't bring another one to the front here."""
+    return front() == hwnd
+
+
+def stay_awake(on):
+    bridge.awake(bool(on))
+
+
+def covered(hwnd, x, y) -> bool:
+    """Whether a tap there would go to something else, like a message that has just popped up. This app's own bar lets it through."""
+    return bool(bridge.covered(*_on_screen(x, y)))
+
+
+def cursor():
+    return 0, 0
+
+
+def clicked() -> bool:
+    """Where the player taps can't be seen here, only that."""
+    return False
+
+
+def log_of(win):
+    return None
+
+
+def flashes() -> bool:
+    return False
+
+
+def from_screen(on):
+    pass
+
+
+def several_windows(on):
+    return True
+
+
+def swapped() -> bool:
+    return False
+
+
+def trusted():
+    """Who may say that they are the one a report is for. Python brings the list of those along here."""
+    return ssl.create_default_context()

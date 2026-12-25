@@ -1,0 +1,342 @@
+"""A phone for the tests: `Bridge` is what the app's Java part is for the macro, and on the screen there is a saved picture or a match
+on the practice map, with the game's buttons where a Galaxy A55 has them."""
+import importlib
+import os
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+
+import shapes
+from practice import Practice
+
+SHOTS = Path(__file__).resolve().parent / "phone"
+PARTS = "android", "bot", "camera", "config", "inputs", "layout", "phone", "picker", "reports", "runner", "system", "touch", "vision"
+LEFT_OUT = "windows", "mac", "ui", "updates"            # see android/app/build.gradle
+SIZE, POINT = (1561, 720), 1.875                        # an A55's screen when it is made 720 high, and one of its points there
+SIDE, TOP = 59, 109                                     # Roblox keeps so much free beside the camera's hole, and at the top
+
+
+@contextmanager
+def on_android(home):
+    """The package as it is on a phone. It finds out where it runs while it gets imported, so that is done once more for this."""
+    mine = lambda: [name for name in sys.modules if name.split(".")[0] == "looter"]
+    before, had = {name: sys.modules.pop(name) for name in mine()}, os.environ.get("HOME")
+    sys.getandroidapilevel, os.environ["HOME"] = lambda: 36, str(home)
+    sys.modules.update({"looter." + name: None for name in LEFT_OUT})          # so nothing can import them
+    try:
+        app = SimpleNamespace(**{name: importlib.import_module("looter." + name) for name in PARTS})
+        app.reports.ADDRESS = ""                        # no test ever reaches the real receiver
+        yield app
+    finally:
+        del sys.getandroidapilevel
+        os.environ.pop("HOME") if had is None else os.environ.update(HOME=had)
+        for name in mine():
+            del sys.modules[name]
+        sys.modules.update(before)
+
+
+def play(app, monkeypatch, world, seconds, until=lambda: False, christmas=False, slow=0.0, **settings):
+    """Plays so long there, or until something is reached. slow: how long the phone takes to read a picture."""
+    monkeypatch.setattr(time, "sleep", world.advance)
+    monkeypatch.setattr(time, "monotonic", lambda: world.now)
+    if not hasattr(world, "runner"):
+        world.said, world.bridge = [], Bridge(world, getattr(world, "point", POINT), slow=slow)
+        app.android.begin(world.bridge)
+        world.runner = app.runner.Runner({**app.config.DEFAULTS, **settings}, lambda who, text: world.said.append((round(world.now, 1), text)))
+        world.runner.refresh()
+        world.bot = world.runner.bots[app.android.GAME.hwnd]
+        world.bot.christmas = christmas
+        world.runner.toggle()
+    end = world.now + seconds
+    while world.now < end and not until():
+        world.runner.turn()
+        world.runner._rest()
+    return world
+
+
+def shot(name):
+    return cv2.imread(str(SHOTS / f"{name}.jpg"))
+
+
+class Picture:
+    """One as it comes from Java: four bytes for each pixel, and maybe some more at the end of each line."""
+
+    def __init__(self, img, left=0, top=0, age=0, more=0, over=""):
+        self.high, self.wide = img.shape[:2]
+        self.over = over
+        self.left, self.top, self.age, self.row = left, top, age, 4 * self.wide + more
+        lines = np.full((self.high, self.row), 7, np.uint8)
+        lines[:, :4 * self.wide] = cv2.cvtColor(img, cv2.COLOR_BGR2RGBA).reshape(self.high, -1)
+        self.pixels = lines.tobytes()
+
+
+class Bridge:
+    """Does what the macro asks for, in a world that has a clock (`now`, `advance`), a picture (`frame`), and minds taps (`on_tap`)
+    and swipes (`on_swipe`)."""
+    APART, LATE = 0.34, 0.03                            # Android allows three pictures a second, and each takes a moment
+
+    def __init__(self, world, point=POINT, left=0, top=0, more=0, slow=0.0):
+        self.world, self.point, self.place, self.slow = world, point, (left, top, more), slow      # so long it takes to read a picture
+        self.done, self.lit, self.said = [], [], []     # what it was asked to do
+        self.there = True                               # the game is in front
+        self.yours, self.asked = -1e6, -1e6             # when the player touched it last, and when the last picture was taken
+        self.cancels = 0                                # the player's finger gets in the way of so many of the next ones
+        self.above = []                                 # what else is on the screen: (x0, y0, x1, y1), each in pixels of the screen
+        self.unsure = False                             # nobody can tell where that can be seen
+
+    def picture(self):
+        if not self.there:
+            return None
+        self.world.advance(max(0.001, self.asked + self.APART - self.world.now))
+        self.asked, img = self.world.now, self.world.frame()
+        self.world.advance(self.LATE + self.slow)
+        left, top, more = self.place
+        return Picture(img, left, top, round(1000 * (self.LATE + self.slow)), more, self.over())
+
+    def front(self):
+        return self.there
+
+    def covered(self, x, y):
+        assert type(x) is int and type(y) is int
+        return not self.there or any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in self.above)
+
+    def over(self):
+        return None if self.unsure or not self.there else " ".join(str(at) for one in self.above for at in one)
+
+    def log(self):
+        return "\n".join(line for line in self.said if isinstance(line, str))
+
+    def touched(self):
+        return round(1000 * (self.world.now - self.yours))
+
+    def density(self):
+        return self.point
+
+    def awake(self, on):
+        self.lit.append(on)
+
+    def show(self, text, playing):
+        self.said.append((text, playing))
+
+    def note(self, text):
+        self.said.append(text)
+
+    def tap(self, x, y, ms):
+        return self._touch(("tap", x, y), ms, self.world.on_tap)
+
+    def swipe(self, x0, y0, x1, y1, ms):
+        return self._touch(("swipe", x0, y0, x1, y1), ms, self.world.on_swipe)
+
+    def _touch(self, what, ms, then):
+        assert all(type(at) is int and at >= 0 for at in what[1:]) and type(ms) is int, what              # else Android throws an error
+        self.world.advance(ms / 1000 + 0.02)
+        if self.cancels:
+            self.cancels, self.yours = self.cancels - 1, self.world.now
+            return False
+        if self.there:
+            assert not self.covered(*what[1:3]), f"{what} is on something else"
+            self.done.append(what)
+            left, top, _ = self.place
+            then(*(at - (top if i % 2 else left) for i, at in enumerate(what[1:])))
+        return self.there
+
+
+class Shown:
+    """A screen with a saved picture. Every tap brings the next one, if there is one."""
+
+    def __init__(self, *names):
+        self.now, self.all = 100.0, [shot(one) if isinstance(one, str) else one for one in names]
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def frame(self):
+        return self.all[0]
+
+    def on_tap(self, x, y):
+        self.all = self.all[1:] or self.all
+
+    def on_swipe(self, *at):
+        pass
+
+
+# ---------------------------------------------------------------- a match
+LETTERS = {**shapes.DOTS, ",": (0, 0, 0, 0, 0, 24, 24, 48)}
+CARD = 66, 228, 434, 590                                # where the A55's pictures show these: x0, y0, x1, y1
+PIECES = {"roblox": ("full", (85, 20, 372, 110)), "feedback": ("full", (1262, 16, 1490, 70)), "bar": ("full", (550, 598, 1011, 718)),
+          "jump": ("full", (1198, 548, 1458, 686)), "corner": ("full", (0, 612, 146, 720)), "1x": ("full", (72, 556, 146, 626)),
+          "1.5x": ("enemies", (72, 556, 146, 626)), "confirm": ("green", (164, 592, 435, 698)), "card_800": ("card_800", CARD),
+          "card_1200": ("card_1200", CARD)}
+_cut = {}
+
+
+def _piece(name, size):
+    if (name, size) not in _cut:
+        source, (x0, y0, x1, y1) = PIECES[name]
+        img = shot(source)
+        img = cv2.resize(img, SIZE, interpolation=cv2.INTER_AREA)[y0:y1, x0:x1].copy()
+        _cut[name, size] = img if size == 1 else cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_CUBIC)
+    return _cut[name, size]
+
+
+class PhoneMap(Practice):
+    """A match that only knows touches. side, top: so much is free on both sides, and at the top. point: a point of the screen in pixels.
+    far: how many times as far as it should a swipe turns the camera."""
+    PRICES, UPGRADES = {"1": 5000, "2": 600, "3": 500, "4": 7500, "5": 1000}, (800, 1200, 1200)
+
+    def __init__(self, paths, size=SIZE, point=POINT, side=SIDE, far=1.0, caps=None, **more):
+        super().__init__(paths, size=size, **more)
+        self.point, self.side, self.top, self.far = point, side, 58 * point, far
+        self.cap = caps or dict.fromkeys(self.PRICES, 9)
+        self.much = min((size[0] - 2 * side) / (SIZE[0] - 2 * SIDE), (size[1] - self.top) / (SIZE[1] - TOP))
+        self.speed, self.wrong = "1x", []               # what was tapped that shouldn't have been
+        self.swiped, self.last = [], None               # every turn: how far, and where it began
+
+    # ---- where things are
+    def spot(self, x, y):
+        """The place on this phone of what is there on an A55."""
+        if y < TOP:                                     # Roblox's own buttons, and FEEDBACK
+            return self.side + (x - SIDE) * self.point / POINT if x < SIZE[0] / 2 else self.w - self.side - (SIZE[0] - SIDE - x) * self.point / POINT, y * self.point / POINT
+        return (self.side + (x - SIDE) * (self.w - 2 * self.side) / (SIZE[0] - 2 * SIDE),
+                self.top + (y - TOP) * (self.h - self.top) / (SIZE[1] - TOP))
+
+    def box(self, name):
+        """(x, y, w, h) of one of its pieces."""
+        x0, y0, x1, y1 = PIECES[name][1]
+        x, y = self.spot((x0 + x1) / 2, (y0 + y1) / 2)
+        img = _piece(name, self._size(name))
+        return round(x - img.shape[1] / 2), round(y - img.shape[0] / 2), img.shape[1], img.shape[0]
+
+    def _size(self, name):
+        return round(self.point / POINT if name in ("roblox", "feedback", "jump") else self.much, 3)
+
+    def hits(self, name, x, y, part=None):
+        """Whether a tap there is on that piece, or on a part of it: x0, y0, x1, y1 on an A55."""
+        left, top, w, h = self.box(name)
+        x0, y0, x1, y1 = PIECES[name][1]
+        a, b, c, d = part or (x0, y0, x1, y1)
+        across, down = w / (x1 - x0), h / (y1 - y0)
+        return left + (a - x0) * across <= x <= left + (c - x0) * across and top + (b - y0) * down <= y <= top + (d - y0) * down
+
+    def _hud(self, x, y):
+        """Where the map puts what it draws over itself: the base's bar and the red text are further down here."""
+        if y == 177:
+            return round(self.w / 2 - 291 * self.k), round(self.spot(0, 214)[1])
+        if y < 200:
+            x, y = self.spot(494 + (x - 396) * 573 / 487, 152 + (y - 108) * 38 / 36)
+            return round(x), round(y)
+        return super()._hud(x, y)
+
+    # ---- what it looks like
+    def frame(self):
+        img, much = super().frame(), self.much
+        for name in ("roblox", "feedback", "bar", "jump", *([self._card()] if self.selected else []), *(["confirm"] if self.holding else []),
+                     self.speed, "corner"):
+            x, y, w, h = self.box(name)
+            x0, y0 = max(0, x), max(0, y)
+            part = img[y0:y + h, x0:x + w]
+            part[:] = _piece(name, self._size(name))[y0 - y:y0 - y + part.shape[0], x0 - x:x0 - x + part.shape[1]]
+        if self.selected and self.selected["level"] == 4:
+            self._max(img)
+        self._write(img, _waves(f"Wave {self.wave}/{self.waves}", 16.9 * much), 135, (255, 255, 255))
+        if self.purse() is not None:
+            self._write(img, _line(f"${self.purse():,}", 11.3 * much), 207, (60, 235, 40))
+        return img
+
+    def _write(self, img, light, y, colour):
+        """Letters (0 to 1) in the middle, that far down on an A55, with a black edge."""
+        light = np.pad(light, 4)
+        x0, y0 = round((self.w - light.shape[1]) / 2), round(self.spot(0, y)[1] - light.shape[0] / 2)
+        part = img[y0:y0 + light.shape[0], x0:x0 + light.shape[1]]
+        black = np.clip(3.5 - cv2.distanceTransform((light < 0.5).astype(np.uint8), cv2.DIST_L2, 5), 0, 1)
+        part[:] = part * (1 - np.maximum(black, light))[..., None] + light[..., None] * colour
+
+    def _card(self):
+        return "card_800" if self.selected["level"] == 1 else "card_1200"
+
+    def _max(self, img):
+        """There is no picture of a card at its highest level on a phone, so this writes over the price what stands there on a PC."""
+        x, y, _, _ = self.box("card_1200")
+        across = self._size("card_1200")
+        a, b, c, d = (round(at * across) for at in (94 - CARD[0], 510 - CARD[1], 184 - CARD[0], 556 - CARD[1]))
+        part = img[y + b:y + d, x + a:x + c]
+        part[:] = 14
+        word = shapes._written("MAX", 18 * across)
+        left, top = (part.shape[1] - word.shape[1]) // 2, (part.shape[0] - word.shape[0]) // 2
+        part[top:top + word.shape[0], left:left + word.shape[1]] = (word[..., None] * (16, 250, 16)).astype(np.uint8)
+
+    # ---- what touches do
+    def on_tap(self, x, y):
+        self.last = x, y
+        if self.selected and self.hits(self._card(), x, y):
+            if self.hits(self._card(), x, y, (378, 246, 414, 292)):
+                self.selected = None
+            elif self.hits(self._card(), x, y, (88, 504, 190, 566)) and not self.hits(self.speed, x, y):
+                self.on_key("E")
+            else:
+                self.wrong.append(("card", x, y))
+        elif self.holding and self.hits("confirm", x, y):
+            if not self.free(self.to_floor(*self.cursor)):
+                self.wrong.append(("confirm on red", *self.cursor))
+            self.on_click()
+        elif slot := next((str(n + 1) for n in range(5) if self.hits("bar", x, y, (569 + 84.5 * n, 606, 653 + 84.5 * n, 712))), None):
+            self._take(slot, x, y)
+        elif self.hits(self.speed, x, y):
+            self.speed = "1.5x" if self.speed == "1x" else "1x"
+        elif any(self.hits(name, x, y) for name in ("roblox", "feedback", "bar", "jump", "corner")):
+            self.wrong.append(("button", x, y))
+        elif self.holding:
+            self.cursor = x, y                          # the one in hand goes there
+        else:
+            self.cursor, before = (x, y), self.selected
+            self.on_click()
+            self.selected = self.selected or before     # nobody knows yet whether a tap on the floor closes a card, so it doesn't
+
+    def _take(self, slot, x, y):
+        self.holding, self.selected = None if self.holding == slot else slot, None
+        self.cursor = x, y
+
+    def on_click(self):
+        """The game takes a unit out of your hand when there isn't enough money for it."""
+        short = self.holding and self.money < self.PRICES[self.holding]
+        super().on_click()
+        if short:
+            self.holding = None
+
+    def on_swipe(self, x0, y0, x1, y1):
+        for name in ("roblox", "feedback", "bar", "jump", "corner", self.speed):
+            if self.hits(name, x0, y0):
+                return self.wrong.append(("swipe on a button", x0, y0))
+        if x0 < 0.4 * self.w:
+            return self.wrong.append(("walks", x0, y0))
+        if not self.holding:
+            before, self.cursor = self.selected, (x0, y0)
+            Practice.on_click(self)                     # one that begins on a unit opens its card
+            self.selected = self.selected or before
+        angle = (x1 - x0) / self.point * self.far
+        self.swiped.append((angle, x0, y0))
+        if self.turns:
+            self.yaw += angle * (1 + next(self.slip))
+
+
+def _line(text, size):
+    """A line in the game's letters. Every one of them is as wide as it is high."""
+    dots = np.array([[LETTERS[c][y] >> (7 - x) & 1 for c in text for x in range(8)] for y in range(8)], np.float32)
+    big = cv2.dilate(cv2.resize(dots, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST), np.ones((3, 5)))        # a little bolder
+    return cv2.resize(big, (round(size * len(text)), round(size)), interpolation=cv2.INTER_AREA)
+
+
+def _waves(text, size):
+    """The same for the wave counter, where they are bolder."""
+    out = np.zeros((round(1.5 * size), round((len(text) + 1) * size)), np.float32)
+    for i, c in enumerate(text):
+        if c != " ":
+            one, x = shapes._bold(c, size), round((i + 0.5 - 1 / 8) * size)
+            place = out[:one.shape[0], x:x + one.shape[1]]
+            place[:] = np.maximum(place, one)
+    return out

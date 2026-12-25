@@ -3,15 +3,21 @@ computer takes the mouse, so the macro can back off, and that nothing goes into 
 import threading
 import time
 
-from . import system
+from . import layout, system
 
 
-COVERED = "another window is in front of this one, so it waits until it can go on here"
-YOURS = "The mouse is yours, so it waits until you leave it alone for 5 seconds."
+COVERED, YOURS = (("something else is in front of the game, so it waits until that is gone",
+                   "You have touched the game, so it waits until you leave it alone for 5 seconds.") if layout.now.touch else
+                  ("another window is in front of this one, so it waits until it can go on here",
+                   "The mouse is yours, so it waits until you leave it alone for 5 seconds."))
 
 
 class HandsOff(Exception):
     """It was stopped, the person took the mouse, or another window came to the front, in the middle of a step."""
+
+
+class Unseen(HandsOff):
+    """On a phone: it can't take that unit, because something is in front of it. The others may be free."""
 
 
 class Hands:

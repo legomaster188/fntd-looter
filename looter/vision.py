@@ -7,13 +7,13 @@ a text or an icon keeps its proportions and gets as big as one side allows: at 8
 import functools
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from . import camera
+from . import camera, layout
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 REF_W, REF_H = 1280, 720
@@ -209,10 +209,21 @@ class PriceReader:
     def read(self, img):
         """{"1": 600, "2": 1000, ...}, one for every unit in the hotbar, with None where the number can't be read. A slot
         without a unit is left out. Empty when the hotbar isn't there."""
-        low = img[int(0.65 * img.shape[0]):]
-        row = self._row(self._boxes(green_text(low)), low, ui_scale(img))
+        low, row = self._hotbar(img)
         cost = {slot: box and self._price(low[box[1]:box[1] + box[3], box[0]:box[0] + box[2]]) for slot, box in row.items()}
         return cost if any(cost.values()) else {}
+
+    def places(self, img):
+        """{"1": (x, y), ...}: where to tap for the unit in a slot, on its picture above the price. Only for those whose price can be
+        seen."""
+        low, row = self._hotbar(img)
+        above = img.shape[0] - low.shape[0]
+        return {slot: (box[0] + box[2] // 2, above + box[1] - round(1.6 * box[3])) for slot, box in row.items() if box}
+
+    def _hotbar(self, img):
+        """(the lower part of the picture, {"1": its price box there, ...})"""
+        low = img[int(0.65 * img.shape[0]):]
+        return low, self._row(self._boxes(green_text(low)), low, ui_scale(img))
 
     @staticmethod
     def _boxes(mask):
@@ -311,8 +322,6 @@ class WaveReader:
     STEP, EDGE = 18.55, 3                   # so many pixels from one letter to the next, and to the left of each in its picture
     FAR, NEARLY = 0.12, 0.25                # what differs by more isn't read. Up to the second it can be a letter all the same
     SIZES = sorted((k / 100 for k in range(60, 107)), key=lambda k: abs(k - 1))     # in a narrow window the text is smaller
-    HEIGHTS = 0.06, 0.16                    # where the middle of the text can be, as parts of the window's height. What is above
-    #                                         it is as high in every window, so in a large one it is further up
     WORDS = 1.5, 14                         # how long the word can be in another language, with the space after it
 
     def __init__(self):
@@ -341,18 +350,20 @@ class WaveReader:
     def read(self, img):
         """(wave, waves this night has); None in place of the second is Endless. None when no counter is on screen."""
         (h, w), side = img.shape[:2], max(0, int(img.shape[1] / 2 - 12 * self.STEP * img.shape[0] / REF_H))
-        b, g, r = cv2.split(img[h // 25:h // 5, side:w - side])
+        top, low = (int(round(at * h, 6)) for at in layout.now.waves)
+        b, g, r = cv2.split(img[top:low, side:w - side])
         grey = cv2.min(cv2.min(b, g), r)
         for size in (self.size, *self.SIZES):
-            got = self._read_at(grey, h, size * h / REF_H)
+            got = self._read_at(grey, [at * h - top for at in layout.now.slash], size * h / REF_H)
             if got:
                 self.size = size
                 return got
         return None
 
-    def _read_at(self, grey, h, s):
+    def _read_at(self, grey, middles, s):
         """The same if the letters are s times as large as in a window 720 high. The text is in the middle of the window, so
-        where it begins tells how long it is."""
+        where it begins tells how long it is. middles: between which heights its own middle can be. What is above it is as high in
+        every window, so in a large one it is further up."""
         side = max(0, int(grey.shape[1] / 2 - 11 * self.STEP * s))
         part = self._light(cv2.resize(grey[:, side:grey.shape[1] - side], None, fx=1 / s, fy=1 / s,
                                       interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_LINEAR))
@@ -370,7 +381,7 @@ class WaveReader:
             if got:
                 self.before = 5
                 return got
-        top, low = (max(0, round((at * h - h // 25) / s - self.high / 2)) for at in self.HEIGHTS)
+        top, low = (max(0, round(at / s - self.high / 2)) for at in middles)
         left = max(0, int(middle - 1.5 * self.STEP))     # with up to three digits on both sides it can't be further to the left
         far, x, y = self._best(part[top:low + self.high, left:int(middle + 9 * self.STEP)], *self.slash)
         return self._around(part, places, x + left, y + top) if far <= self.FAR else None
@@ -636,7 +647,7 @@ class Templates:
         """Best match of template `name` in its region, or None below the threshold."""
         tpl = self._tpl(name)
         m = self.meta.get(name, {})
-        region = region or m.get("region", (0, 0, 1, 1))
+        region = region or layout.now.regions.get(name) or m.get("region", (0, 0, 1, 1))
         threshold = threshold or m.get("threshold", 0.8)
         h, w = img.shape[:2]
         x0, y0 = int(region[0] * w), int(region[1] * h)
@@ -804,6 +815,7 @@ class Card:
     most: bool                 # MAX: there are no more upgrades for this unit
     price: int                 # the next one costs at least that much, going by how many digits it has. 0 if that can't be told
     aside: bool = False        # it is at the side of the screen, not above the unit: a setting of the game
+    upgrade: tuple = field(default=None, compare=False)          # the outline of its green button (x, y, w, h)
 
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
@@ -861,9 +873,11 @@ def unit_card(img):
         return None
     _, upgrade, sell, y, w, h = max(found)
     aside = w < SQUARE * h
-    most, digits = (_says_aside if aside else _says)(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
+    says = _says_on_phone if layout.now.touch else _says_aside if aside else _says
+    most, digits = says(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside)
+    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside,
+                (upgrade, y, w, h) if upgrade >= 0 else None)
 
 
 def _lit(button):
@@ -898,6 +912,81 @@ def _says_aside(button):
     return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else letters - 2 if letters >= 5 else 0
 
 
+def _says_on_phone(button):
+    """The same on a phone. The speed button is on top of a corner there, so the frame isn't complete, and the letters aren't as wide
+    as high. But each stands for itself: the price is what follows the space after $, or the last one of two lines."""
+    lit = _lit(button)
+    line = lit.mean(axis=1) > FRAMED                   # the frame is as thick on every side
+    edge = 3 + max(int(line[:len(lit) // 4].cumsum().argmax()), int(line[:-len(lit) // 4 - 1:-1].cumsum().argmax()))
+    lit = lit[edge:-edge, edge:-edge]
+    lines = [run for run in _runs(lit.any(axis=1)) if run[1] - run[0] > 0.08 * len(button)]
+    if not lines:
+        return False, 0
+    top, low = lines[-1]
+    solid = cv2.morphologyEx(lit[top:low].any(axis=0).astype(np.uint8)[None], cv2.MORPH_CLOSE, np.ones((1, 3), np.uint8))
+    letters = [run for run in _runs(solid[0]) if run[1] - run[0] > 0.03 * button.shape[1]]          # a thin line in one can be missing
+    gaps = [b[0] - a[1] for a, b in zip(letters, letters[1:])]
+    space = int(np.argmax(gaps)) if gaps else 0
+    if len(lines) > 1 or not letters:
+        return False, len(letters)
+    if gaps and space == 0 and len(gaps) > 1 and gaps[0] > 1.5 * max(gaps[1:]):
+        return False, len(letters) - 1
+    middle = (letters[0][0] + letters[-1][1]) / 2
+    return len(letters) < 5 and abs(middle - lit.shape[1] / 2) < 0.08 * lit.shape[1], 0
+
+
+# ---------------------------------------------------------------- what is only there on a phone
+
+CONFIRM = (0.0, 0.7, 0.45, 1.0), (1.9, 3.4), (0.09, 0.22)          # where the button is, how many times as wide as high, and how high
+CROSS_AT = 0.27, -4.26                  # where the X of a card is, from the middle of its Sell button, in widths and heights of that
+
+
+def confirm_button(img):
+    """Confirm, or None. It is there as long as a unit is in hand, and always green, also where the unit can't stand."""
+    h, w = img.shape[:2]
+    x0, y0, x1, y1 = (round(at * size) for at, size in zip(CONFIRM[0], (w, h, w, h)))
+    b, g, r = cv2.split(img[y0:y1, x0:x1])
+    green = _mostly(g, (r, b), 150, 255)
+    for x, y, bw, bh in _buttons(green):
+        if (CONFIRM[1][0] < bw / bh < CONFIRM[1][1] and CONFIRM[2][0] * h < bh < CONFIRM[2][1] * h and _framed(green, x, y, bw, bh) > 0.9
+                and np.median(img[y0 + y + bh // 5:y0 + y + bh - bh // 5, x0 + x + bw // 8:x0 + x + bw - bw // 8].max(axis=2)) < 60):
+            return Hit(x0 + x, y0 + y, bw, bh, 1.0)
+    return None
+
+
+def card_close(img, card):
+    """The X that closes this open card at the side of the screen, or None if it isn't where it has to be."""
+    if card.sell is None or card.upgrade is None:
+        return None
+    _, _, w, h = card.upgrade
+    cx, cy, near = card.sell[0] + CROSS_AT[0] * w, card.sell[1] + CROSS_AT[1] * h, 0.6 * h
+    x0, y0 = max(0, int(cx - near)), max(0, int(cy - near))
+    light = (img[y0:max(0, int(cy + near)), x0:max(0, int(cx + near))].min(axis=2) > 100).astype(np.uint8)
+    if not light.size:
+        return None
+    light = cv2.morphologyEx(light, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))             # it is made of single dots
+    best = 0.6, None
+    for x, y, bw, bh, _ in cv2.connectedComponentsWithStats(light, connectivity=8)[2][1:].tolist():
+        if 0.15 * h < bh < 0.6 * h and abs(bw - bh) <= 0.3 * bh:
+            shape = cv2.resize(light[y:y + bh, x:x + bw].astype(np.float32), (15, 15), interpolation=cv2.INTER_AREA)
+            like = np.corrcoef(shape.ravel(), CROSS.ravel())[0, 1] if shape.std() else 0.0
+            best = max(best, (like, (x0 + x, y0 + y, bw, bh)), key=lambda it: it[0])
+    return Hit(*best[1], float(best[0])) if best[1] else None
+
+
+def phone_box(img):
+    """Whether something large and plain in the colour of Roblox's own boxes is in the middle. How large those are on a phone isn't
+    known, nor where their buttons are, so this only tells that there is one."""
+    h, w = img.shape[:2]
+    part = cv2.resize(img[h // 4:h - h // 4, w // 4:w - w // 4], (120, 60), interpolation=cv2.INTER_NEAREST)
+    for colour, _, _ in BOXES:
+        plain = cv2.inRange(part, tuple(c - 7 for c in colour), tuple(c + 7 for c in colour)) > 0
+        rows, columns = plain.mean(axis=1) > 0.4, plain.mean(axis=0) > 0.4
+        if rows.mean() > 0.5 and columns.mean() > 0.4:
+            return True
+    return False
+
+
 # ---------------------------------------------------------------- the enemy path, learned from motion
 
 def _green(img):
@@ -905,19 +994,19 @@ def _green(img):
     return cv2.compare(cv2.min(cv2.subtract(g, 90), cv2.subtract(g, cv2.max(b, r))), 60, cv2.CMP_GT)
 
 
-BASE = 0.375                            # how wide the bar of the base is, in widths of the window
-
-
 def health(img):
     """How much of the green bar under the waves is left, 0 to 1. None where there is no such bar. It has a black frame."""
-    h, w = img.shape[:2]
-    top, left = int(0.08 * h), int(0.25 * w)
-    n, _, stats, _ = cv2.connectedComponentsWithStats(_green(img[top:int(0.27 * h), left:w - left]), connectivity=4)
+    (h, w), (narrow, wide) = img.shape[:2], layout.now.base
+    (top, low), left = (int(at * h) for at in layout.now.health), int(0.25 * w)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(_green(img[top:low, left:w - left]), connectivity=4)
     for x, y, bw, bh, area in stats[1:].tolist():
         x, y = x + left, y + top
         full = w - 2 * x                               # it is in the middle, and what is lost goes on the right
-        if (0.022 * h < bh < 0.06 * h and area > 0.5 * bw * bh and abs(full / w - BASE) < 0.02
+        if (0.022 * h < bh < 0.06 * h and area > 0.5 * bw * bh and narrow < full / w < wide
                 and (img[y:y + bh, x - 4:x - 1].max(axis=2) < 70).mean() > 0.7):
+            if layout.now.touch:                       # the number on it can be as high as the bar, and cut it in two
+                bw = max(a + c for a, b, c, d, _ in stats[1:].tolist() if a + left >= x and a + c + left <= w - x + 2
+                         and abs(b + top - y) < 0.3 * bh and d > 0.6 * bh) + left - x
             return min(1.0, bw / (full - bh / 5))
     return None
 
@@ -1049,10 +1138,6 @@ class PathHeat:
     """Where things move while the camera stands still: the enemies' path (and attack effects,
     which sit next to it anyway). Spots near the most heat are where units do the most."""
 
-    # what moves there is never an enemy: the top line, wave and base and money, the hotbar, the speed button, and you
-    OTHERS = ((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.2), (0.42, 0.2, 0.58, 0.26), (0.29, 0.8, 0.71, 1), (0, 0.73, 0.07, 1),
-              (0.45, 0.42, 0.55, 0.72))
-
     def __init__(self):
         self.prev, self.heat = None, None
         self.still = False                 # whether the camera stood still between the last two pictures
@@ -1070,7 +1155,7 @@ class PathHeat:
                 return
         self.still = True
         moved = moved.astype(np.float32)
-        for x0, y0, x1, y1 in self.OTHERS:
+        for x0, y0, x1, y1 in layout.now.others:
             moved[round(90 * y0):round(90 * y1), round(160 * x0):round(160 * x1)] = 0
         self.heat = moved if self.heat is None else self.heat + moved
 

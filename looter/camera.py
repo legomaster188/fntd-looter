@@ -3,13 +3,13 @@ far away a lot, what is next to you hardly at all."""
 import cv2
 import numpy as np
 
+from . import layout
+
 SIDES = 5                               # directions to look in, a fifth of a circle apart
 SIDE = 360 / SIDES
 DEGREES_S, LATE_S = 120.0, 0.026        # how fast an arrow key turns it, and how long that takes to begin
 HALF_HIGH = np.tan(np.radians(35))      # the picture shows 70 degrees from top to bottom
 WIDE = 640                              # pictures are compared at this width
-# what stays in its place when the camera turns: the top line, waves and base and money, the buttons, the hotbar, you
-FIXED = ((0, 0, 1, 0.08), (0.27, 0, 0.73, 0.27), (0, 0.73, 0.08, 1), (0.28, 0.79, 0.72, 1), (0.8, 0.9, 1, 1), (0.43, 0.3, 0.57, 0.8))
 ENOUGH = 20                             # so many things have to agree. By chance up to 14 did, on two different maps
 NEAR = 8                                # and so many around a place tell where it is now
 DOWN = np.radians(24)                   # how it stands in a match, more or less: this far looking down,
@@ -82,9 +82,76 @@ def small(img):
 def _things(img):
     h, w = img.shape[:2]
     mask = np.full((h, w), 255, np.uint8)
-    for x0, y0, x1, y1 in FIXED:
+    for x0, y0, x1, y1 in layout.now.still:
         mask[round(y0 * h):round(y1 * h), round(x0 * w):round(x1 * w)] = 0
     return cv2.SIFT_create(1500, contrastThreshold=0.015).detectAndCompute(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), mask)
+
+
+def _angle(turn):
+    """How many degrees to the right that is. None if it isn't a turn of this camera: that only turns about an upright axis."""
+    axis = np.array([turn[2, 1] - turn[1, 2], turn[0, 2] - turn[2, 0], turn[1, 0] - turn[0, 1]])
+    angle = np.degrees(np.arccos(np.clip((np.trace(turn) - 1) / 2, -1, 1)))
+    if angle < 0.4 or abs(axis[1]) < 0.75 * np.linalg.norm(axis):
+        return None
+    return float(angle if axis[1] < 0 else -angle)
+
+
+# ---- on a phone the way from one picture to the other is found without MAGSAC: that can crash in the older OpenCV there
+def _around(angle):
+    """What the camera does when it goes so many degrees around you to the right: (its turn, the direction it has moved in)."""
+    up, ahead = np.array([0, -np.cos(DOWN), -np.sin(DOWN)]), np.array([0, -np.sin(DOWN), np.cos(DOWN)])
+    turn = cv2.Rodrigues(np.radians(angle) * up)[0]
+    way = ahead - turn @ ahead
+    return turn, way / np.linalg.norm(way)
+
+
+def _off(turn, way, a, b):
+    """How far each point on the second picture is from where it can be after that."""
+    x, y, z = way
+    both = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]]) @ turn
+    to_b, to_a = a @ both.T, b @ both
+    return (to_b * b).sum(axis=1) / np.sqrt(np.maximum(1e-12, (to_b[:, :2] ** 2).sum(axis=1) + (to_a[:, :2] ** 2).sum(axis=1)))
+
+
+def _bad(d):
+    """How badly all of them fit. What is more than 3 pixels off isn't on the map, so it doesn't matter how much more."""
+    return np.minimum(d * d, 9).sum()
+
+
+def _better(turn, way, off):
+    """Moves both until the points fit as well as they can from there on: (how badly they fit, the turn, which ones do)."""
+    d = off(turn, way)
+    for _ in range(20):
+        across = np.linalg.svd(way[None])[2][1:]
+
+        def moved(by):
+            new = way + by[3:] @ across
+            return cv2.Rodrigues(by[:3])[0] @ turn, new / np.linalg.norm(new)
+        slopes = np.array([(off(*moved(by)) - d) / 1e-4 for by in 1e-4 * np.eye(5)]).T
+        weight = np.sqrt((d * d < 9) / (1 + d * d))
+        step = np.linalg.lstsq(slopes * weight[:, None], d * weight, rcond=None)[0]
+        new = next((how for much in (1, 0.5, 0.25, 0.1) for how in [moved(-much * step)] if _bad(off(*how)) < 0.999 * _bad(d)), None)
+        if new is None:
+            break
+        turn, way = new
+        d = off(turn, way)
+    return _bad(d), turn, np.abs(d) < 1
+
+
+def _on_a_phone(at, to, lens):
+    """(how the camera has turned, which points say so), or None. It begins with what RANSAC takes from five of the points, and with
+    the three ways around you that fit best. The best one of what becomes of those is it."""
+    back = np.linalg.inv(lens).T
+    a, b = (np.c_[places, np.ones(len(places))] @ back for places in (at, to))
+    off = lambda turn, way: lens[0, 0] * _off(turn, way, a, b)
+    starts = sorted((_around(angle) for angle in range(-60, 61, 3) if angle), key=lambda how: _bad(off(*how)))[:3]
+    how, fits = cv2.findEssentialMat(at, to, lens, cv2.RANSAC, 0.999, 1.0)
+    if how is not None and fits is not None and fits.sum() >= ENOUGH:
+        _, turn, way, _ = cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())
+        starts.append((turn, way.ravel()))
+    ends = [_better(*start, off) for start in starts]
+    ends = [end for end in ends if end[2].sum() >= ENOUGH and _angle(end[1]) is not None]
+    return min(ends, key=lambda end: end[0])[1:] if ends else None
 
 
 class Change:
@@ -110,17 +177,23 @@ class Change:
         w, h = self.size
         f = h / 2 / HALF_HIGH
         lens = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
-        how, fits = cv2.findEssentialMat(at, to, lens, cv2.USAC_MAGSAC, 0.999, 1.0)
-        if how is None or fits is None or fits.sum() < ENOUGH:
+        found = _on_a_phone(at, to, lens) if layout.now.touch else self._found(at, to, lens)
+        self.angle = found and _angle(found[0])
+        if self.angle is None:
             return
-        _, turn, _, _ = cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())
-        axis = np.array([turn[2, 1] - turn[1, 2], turn[0, 2] - turn[2, 0], turn[1, 0] - turn[0, 1]])
-        angle = np.degrees(np.arccos(np.clip((np.trace(turn) - 1) / 2, -1, 1)))
-        if angle < 0.4 or abs(axis[1]) < 0.75 * np.linalg.norm(axis):      # it only turns about an upright axis
-            return
-        self.angle = float(angle if axis[1] < 0 else -angle)
-        fits = fits.ravel() > 0
+        fits = found[1].ravel() > 0
         self.at, self.moved = at[fits], (to - at)[fits]
+
+    @staticmethod
+    def _found(at, to, lens):
+        """How it has turned, and which points say so. None if too few do."""
+        try:
+            how, fits = cv2.findEssentialMat(at, to, lens, cv2.USAC_MAGSAC, 0.999, 1.0)
+        except cv2.error:                              # not every OpenCV was built with what that needs
+            how, fits = cv2.findEssentialMat(at, to, lens, cv2.RANSAC, 0.999, 1.0)
+        if how is None or fits is None or fits.sum() < ENOUGH:
+            return None
+        return cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())[1], fits
 
     def _spread(self, places):
         """In how many parts of the picture there are some of these places."""

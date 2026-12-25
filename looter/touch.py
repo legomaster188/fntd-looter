@@ -1,0 +1,195 @@
+"""The macro's hands on a phone. There is no mouse and there are no keys, so what the rest of it knows as one of them is a tap on the
+button that does the same, and only while that can be seen. An arrow key is a swipe: the camera turns by about a degree for every
+point of the screen. How far it really is on this phone, it finds out the first time it turns."""
+import math
+import time
+
+from . import android, camera, config, layout
+from .inputs import YOURS, Hands, HandsOff, Unseen
+from .vision import PriceReader, card_close, confirm_button, unit_card
+
+OLD_S = 10.0                            # it taps nothing by a picture older than this: the phone can hold the whole app up for a while
+SETTLES_S = 0.2                         # so soon the game shows what came of a touch
+TRY, KNOWN, SURE = 12.0, (0.4, 2.5), 2 * camera.ENOUGH      # so many degrees it turns to find out how far that goes, how many times as
+#                                         far as it should that may be, and how many things have to say so, because it is kept for good
+SIGN = 6.0                              # so many points a swipe goes to and fro that is only a sign of life
+FREE = 0.42, 0.96, 0.36, 0.68           # where a swipe may be: left, right, top, bottom. On the left it would make you walk
+BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from every unit if it can, as a part of the height
+
+
+class TouchHands(Hands):
+    """See inputs.Hands. cfg: the settings, where it keeps how far a swipe turns the camera."""
+
+    def __init__(self, go=lambda: True, cfg=None):
+        super().__init__(go)
+        self.cfg = {} if cfg is None else cfg
+        self.prices = PriceReader()              # that finds the units in the bar
+        self.slot, self.holds = None, False      # the unit it took last, and whether that is still in hand
+        self.unsure = True                       # a unit of yours may be in hand, or a card open
+        self.units = []                          # where units are in the picture
+        self.begun = -self.PAUSE_S
+
+    def begin(self):
+        super().begin()
+        self.begun, self.unsure = time.monotonic(), True
+
+    def user_active(self) -> bool:
+        now = time.monotonic()
+        touched = now - android.touched()
+        if touched > max(self.begun, self.user_at) + 0.01:
+            self.user_at, self.why, self.unsure = touched, YOURS, True
+        return now - self.user_at < self.pause_s
+
+    def has_clicked(self):
+        return True
+
+    def focus(self, hwnd) -> bool:
+        self.window = hwnd
+        self._reaches()
+        if self.unsure:
+            self._put_away()
+            self.unsure = False
+        return True
+
+    # ---- taps
+    def _reaches(self, *at):
+        super()._reaches(*at)
+        if android.age() > OLD_S:
+            raise HandsOff
+
+    def _tap(self, x, y):
+        self._reaches(x, y)
+        if not android.tap(x, y):
+            self._refused()
+
+    def _refused(self):
+        """Android didn't let it through. Most of the time that is because you have touched the screen."""
+        self._reaches()
+        raise HandsOff
+
+    def move(self, x, y):
+        """With a unit in hand it goes there."""
+        self._reaches()
+        if self.holds:
+            self._tap(x, y)
+
+    def click(self, x=None, y=None, hold=0.06):
+        if x is not None:
+            self._no_card()
+            return self._tap(x, y)
+        there, self.holds = self._sees(confirm_button), False
+        if there:                                # without it there is nothing in hand
+            self._tap(*there.center)
+
+    def key(self, name, hold=0.05):
+        self._reaches()
+        if name in ("LEFT", "RIGHT"):
+            angle = max(0.0, hold - camera.LATE_S) * camera.DEGREES_S
+            self._turn(angle if name == "RIGHT" else -angle)
+        elif name == "SIGN":
+            for way in (1, -1):
+                self._swipe(way * SIGN)
+        elif name == "Q":
+            self._put_away()
+        elif name == "E":
+            card = self._sees(unit_card)
+            if card and card.upgrade:
+                x, y, w, h = card.upgrade
+                self._tap(x + w // 2, y + h // 2)
+        else:
+            self._take(name)
+
+    @staticmethod
+    def _sees(what):
+        img = android.fresh()
+        return what(img) if img is not None else None
+
+    def _take(self, slot):
+        if self._sees(confirm_button):           # there is one in hand already
+            self._put_away()
+        self._no_card()
+        places, (w, h) = self._sees(self.prices.places) or {}, android.GAME.size
+        if slot not in places:
+            raise Unseen(f"it can't see the unit in slot {slot}, so it goes on without that one until it can")
+        if self.covered(*places[slot]) and not self.covered(w // 2, h // 2):         # else all of the game is covered, and it has to wait
+            raise Unseen(f"something is in front of the unit in slot {slot}, so it goes on without that one until that is gone")
+        self._tap(*places[slot])
+        self.slot, self.holds = slot, True
+
+    def _no_card(self):
+        """Closes the card of a unit before it taps anything behind that: there is a button to sell it."""
+        self._reaches()
+        if self._sees(unit_card):
+            self._put_away()
+            time.sleep(SETTLES_S)
+            if self._sees(unit_card):
+                raise HandsOff("the card of a unit doesn't close, so it waits until that is gone")
+
+    def _put_away(self):
+        """A unit in hand goes back when it is tapped in the bar once more. Which one you have in hand can't be seen, and something can
+        be in front of the one that it took itself: then the first tap takes another one instead, and the second one puts that back.
+        An open card has an X."""
+        for _ in range(3):
+            if not self._sees(confirm_button):
+                break
+            places = {slot: at for slot, at in (self._sees(self.prices.places) or {}).items() if not self.covered(*at)}
+            if not places:
+                raise HandsOff("it can't see any of the units, so it waits until it can")
+            slot = self.slot if self.slot in places else min(places)
+            self._tap(*places[slot])
+            if self.holds and slot == self.slot:
+                self.holds = False
+                return
+            self.slot = slot
+            time.sleep(SETTLES_S)
+        self.holds = False
+        card = self._sees(unit_card)
+        cross = card and card_close(android.last, card)
+        if cross:
+            self._tap(*cross.center)
+
+    # ---- swipes
+    def _turn(self, angle):
+        """Turns the camera so many degrees to the right, or to the left if that is less than 0."""
+        if not self.cfg.get("turn") and abs(angle) >= TRY:
+            angle -= self._try_out(math.copysign(TRY, angle))
+        points = angle / (self.cfg.get("turn") or 1.0)
+        most = (FREE[1] - FREE[0]) * 0.8 * android.GAME.size[0] / android.point()
+        for _ in range(math.ceil(abs(points) / most)):
+            self._swipe(points / math.ceil(abs(points) / most))
+
+    def _try_out(self, angle):
+        """The first turn on this phone: a part of it, and how far that went. Kept for good, once it could be measured."""
+        before = android.fresh()
+        self._swipe(angle)
+        time.sleep(SETTLES_S)
+        after = android.grab()
+        if before is None or after is None:
+            return angle
+        seen = camera.Change(camera.small(before), camera.small(after))
+        if not seen.angle or len(seen.at) < SURE or not KNOWN[0] < abs(seen.angle / angle) < KNOWN[1]:
+            return angle
+        self.cfg["turn"] = round(seen.angle / angle, 3)
+        config.save(self.cfg)
+        return seen.angle
+
+    def _swipe(self, points):
+        dx = points * android.point()
+        x, y = self._begins(dx)
+        self._reaches(x, y)
+        if not android.swipe(x, y, x + dx, y, 150 + 2.2 * abs(points)):
+            self._refused()
+
+    def _begins(self, dx):
+        """Where a swipe begins that goes so far to the right: on no button, on nothing that is in front of the game, and as far from
+        the units as there is room for. One that begins on a unit opens its card."""
+        (w, h), (left, right, top, low) = android.GAME.size, FREE
+        places = [(x * w, y * h) for x in _spread(left, right, 14) for y in _spread(top, low, 9)
+                  if left * w <= x * w + dx <= right * w and not layout.inside(x, y, layout.now.hud)]
+        room = lambda p: min([ROOM * h, *(math.dist(p, one) for one in self.units)])
+        places.sort(key=lambda p: (-round(room(p) / h, 2), math.dist(p, (BEST[0] * w - dx / 2, BEST[1] * h))))
+        return next((p for p in places if not self.covered(*p)), places[0])
+
+
+def _spread(a, b, many):
+    return [a + (b - a) * i / (many - 1) for i in range(many)]
