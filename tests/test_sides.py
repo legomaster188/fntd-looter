@@ -956,3 +956,13 @@ def test_a_kind_of_unit_whose_cards_are_somewhere_else_still_gets_its_levels():
     tall, behind = bot.match.units
     assert not bot._is_in_front(_card_above(640, 330), behind)             # the card of the one behind, seen in its place
     assert not bot._is_in_front(_card_above(640, 360, up=6.9), tall)       # and its own one, which is no reason to click elsewhere
+
+
+def test_a_card_tells_nothing_after_a_turn_until_one_was_seen_in_its_place_again():
+    """The units are up to 1.7 studs beside where it thinks they are then. So the card of one could be taken for its neighbour's every time."""
+    bot = _in_a_match({"1": (600, False)}, 5000, [("1", 0.5, 0.5, 0, 1), ("1", 0.5 + 52 / 1280, 0.5, 0, 1)])
+    one, beside = bot.match.units
+    assert not bot._is_in_front(_card_above(640, 360), one) and bot._is_in_front(_card_above(692, 360), one)
+    bot._moved(SimpleNamespace(place=lambda x, y: (x - 35 / 1280, y)), 0)
+    assert not bot._is_in_front(_card_above(640, 360), one)                # its own card, and by now the other one seems to be nearer
+    assert not bot._is_in_front(_card_above(605, 360), one) and bot._is_in_front(_card_above(657, 360), one)

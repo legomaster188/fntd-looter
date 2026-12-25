@@ -37,6 +37,7 @@ from .config import night_of
 from .inputs import YOURS
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, two_games
 from .plans import MAPS
+from .vision import SAME as SAME_UNIT
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
                      is_name, is_there, name_in, no_more, only_boosts, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
@@ -166,6 +167,7 @@ ASKS = 3                                # so often it reads on an open card what
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
 BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit, and how far to the right of the middle one and below it
 #                                         the unit's spot is. So a card tells how large it is there, and whose it is
+OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
 SOLD_S = 1.0                            # how long the card of a sold unit may take to close
@@ -240,13 +242,15 @@ class Unit:
     def aimed(self, i, way, stud):
         """How far away from its spot to click next, or i clicks after that. It turns to the enemies, so it can lean the other way
         by now (1). And if that wasn't its body (2), where units usually are. Or somebody else's stands in front of it, and only its left
-        (3) or its right half (4) can be seen. But never where the speed button is. stud: how large one is where it stands, as a fraction
-        of the picture's width."""
+        (3) or its right half (4) can be seen. But never where there are buttons, or further out than the unit itself: a camera that has
+        turned can have moved it to the edge. stud: how large one is where it stands, as a fraction of the picture's width."""
         right, down = (AIMS if way == 2 else self.aims)[(self.aim + i) % len(AIMS)]
         if way > 2:
             right += (HALF if way == 4 else -HALF) * stud
-        right = -right if way == 1 else right
-        return right if self.fy + down < BUTTON else max(right, PLAY_AREA[0] - self.fx), down
+        right, (x0, y0, x1, y1) = -right if way == 1 else right, PLAY_AREA
+        y = min(max(self.fy + down, min(self.fy, y0)), max(self.fy, y1))
+        x = min(max(self.fx + right, min(self.fx, x0) if y < BUTTON else x0), max(self.fx, x1))
+        return x - self.fx, y - self.fy
 
     @property
     def next_cost(self):
@@ -424,6 +428,7 @@ class Bot:
         self.tints = self.cards = False            # a green preview, or a unit's card, was seen here before: so they can be
         self.aside = False                         # and the cards are at the side of the screen, where they may slide in
         self.misread = False                       # one of them said MAX, and there was another level all the same
+        self.told = {}                             # what the open cards said that a slot's units do: (its picture, that, how often read)
         self.limits = {}                           # how many units of a slot, at that price, the game has let it place
         self.cut_short = False                     # the last step didn't get to its end
         self.screen, self.since, self.frame, self.hits = "none", time.monotonic(), None, {}
@@ -1160,7 +1165,8 @@ class Bot:
         m.aside, m.aside_at = m.aside + angle, time.monotonic() + ASIDE_AGAIN_S
 
     def _moved(self, change, at):
-        """Where the units of that side are now."""
+        """Where the units of that side are now. That is less exact than before, so where their cards are has to be seen anew."""
+        self.match.fits.clear()
         for u in self.match.units:
             if u.side == at:
                 u.fx, u.fy = change.place(u.fx, u.fy)
@@ -1709,14 +1715,17 @@ class Bot:
         match: how far above a unit its card is can differ from one kind to the next, and with how the camera looks down."""
         if card is None or card.aside or not card.buttons:
             return False
-        (h, w), (_, x, _, y, wide, high), m = self.frame.shape[:2], card.buttons, self.match
-        stud = wide / BUTTON_WIDE
-        spot = x + wide / 2 + UNDER[0] * stud, y + high / 2 + UNDER[1] * stud
-        off = lambda o: math.dist((o.fx * w, o.fy * h), spot) / stud
+        m, off = self.match, lambda o: self._off(card, o)
         if off(u) < 1:
             m.fits.add(u.slot)
         return u.slot in m.fits and any(o.side == u.side and o.slot in m.fits and off(o) < min(1, off(u) - 0.8)      # it is 0.5 off
                                         for o in m.units)                                                            # at most
+
+    def _off(self, card, u):
+        """How many studs away from that unit the place is that a card above a unit belongs to."""
+        (h, w), (_, x, _, y, wide, high) = self.frame.shape[:2], card.buttons
+        stud = wide / BUTTON_WIDE
+        return math.dist((u.fx * w, u.fy * h), (x + wide / 2 + UNDER[0] * stud, y + high / 2 + UNDER[1] * stud)) / stud
 
     def _card(self, wanted, seconds=CARD_S):
         """Waits a moment for a unit's card to open (or to close). The card or None, and the last picture. At the side of the screen
@@ -1842,26 +1851,61 @@ class Bot:
     def _tell_booster(self, s):
         self.log(self.name, f"slot {s.key} only makes others stronger, so it goes between them")
 
+    def _is_surely_of(self, card, u, at):
+        """Whether the card that a click there has opened is surely the one of a unit from this slot. Above a unit its place has to be
+        the right one, too: somebody can have placed more units by hand."""
+        (h, w), m, (beside, (least, most)) = self.frame.shape[:2], self.match, OPENS
+
+        def opens(o):
+            stud = float(m.eye.stud(o.fy)) * h
+            return abs(o.fx * w - at[0]) < beside * stud and least < (o.fy * h - at[1]) / stud < most
+        if not card.aside and not (card.buttons and self._off(card, u) < 1):
+            return False
+        return not any(o.side == m.at and o.slot != u.slot and opens(o) for o in m.units)
+
     def _learn(self, u, card, img, letters, at):
-        """What a unit does stands on its open card, and that counts more than the picture of its slot. But only when it is surely its own,
-        and none from another slot stands there that could have opened instead."""
-        if card is None or not u.slot or self._whose(letters) is not True or any(o.slot != u.slot for o in self._there(at)):
+        """What a unit does stands on its open card, and that counts more than the picture of its slot. But only when it is surely its own:
+        what it learns stays on the disk."""
+        if card is None or not u.slot or self._whose(letters) is not True or not self._is_surely_of(card, u, at):
             return
         s = self._slot(u.slot)
+        if s.says is None and not s.asked:
+            self._recall(s)
         if s.says is False or s.kept or s.says is None and s.asked >= ASKS:
             return
         if s.says is None:
             s.asked += 1
             says = only_boosts(img, card)
             if says is False and s.booster and not self.prices.forget(self.frame, s.key):
-                return                                   # its picture came with the app, and that counts more than one card: the
+                says = None                              # its picture came with the app, and that counts more than one card: the
             if says and not s.booster:                   # card of a unit that stands in front of it may have opened instead
                 self._tell_booster(s)
             elif says is False and s.booster:
                 self.log(self.name, f"slot {s.key} doesn't only make others stronger, says its card")
             s.says, s.booster = says, s.booster if says is None else says
+            picture = self._picture(s)
+            if picture is not None:
+                self.told[s.key, s.price, self.frame.shape[:2]] = picture, s.says, s.asked
         if s.says:
             s.kept = self.prices.learn(self.frame, s.key)
+
+    def _picture(self, s):
+        """What is on the hotbar card of that slot, or None while that can't be seen."""
+        low, row = self.prices.cards(self.frame)
+        picture = self.prices.picture(low, row[s.key]) if row.get(s.key) else None
+        return None if self.prices._boosts(picture) is None else self.prices._plain(picture)
+
+    def _recall(self, s):
+        """What the cards of that slot said in a match before, or how often they couldn't be read: reading one takes a moment, and no other
+        window has the mouse then. Only for the same unit at the same price, in a window of the same size. And that it hits somebody
+        doesn't count when its picture says something else by now."""
+        picture, (was, says, asked) = self._picture(s), self.told.get((s.key, s.price, self.frame.shape[:2]), (None, None, 0))
+        if picture is None or was is None or float((picture * was).sum()) <= SAME_UNIT or says is False and s.booster:
+            return
+        if says and not s.booster:
+            s.booster = True
+            self._tell_booster(s)
+        s.says, s.asked = says, asked
 
     def _pick_slot(self, money, now, side=None):
         """One whose price isn't known yet and might be covered (to learn it), else the dearest the money covers. But first come
@@ -2175,10 +2219,12 @@ class Bot:
         level for as long as the card tells what that costs and there is enough for it."""
         self.match.turn = "place"
         h, w = self.frame.shape[:2]
-        aimed = u.aimed(0, 2 if u.most >= len(AIMS) else u.ways[u.misses // len(AIMS) % len(u.ways)], self._stud(u))
+        first = u.ways.index(2) if u.most >= len(AIMS) and 2 in u.ways else 0
+        aimed = u.aimed(0, u.ways[(first + u.misses // len(AIMS)) % len(u.ways)], self._stud(u))
         at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
         if self._in_the_way(hands, *at):
-            u.again_at = now + MISSED_COOL_S             # the others don't wait for that
+            u.again_at = now + MISSED_COOL_S             # the others don't wait for that, and it may lie there for the whole match
+            u.aim, u.misses = (u.aim + 1) % len(AIMS), u.misses + 1
             return
         self._click(hands, *at)
         card, img = self._card(True)
@@ -2200,10 +2246,11 @@ class Bot:
             if cost:
                 self._is_own(letters)
                 card, money = self._went_up(u, cost)
+                front = self._is_in_front(card, u)
                 letters, theirs, ups = None, False, ups + 1
             elif theirs:
                 u.vain = money
-            more = (cost and card is not None and card.price and money is not None
+            more = (cost and card is not None and not front and card.price and money is not None
                     and u.next_cost <= self._spare(money, time.monotonic()))
         hands.key("Q")
         if card is not None:
@@ -2219,6 +2266,8 @@ class Bot:
             u.most = 0
         elif not other and (u.most or card is not None and card.most):       # it, or one that stands in front of it
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
+            if u.most == len(AIMS):
+                u.misses = 0                             # now where units usually are, and from there on through the other ways
             if u.most == len(AIMS) * (1 if u.aims == AIMS else 2):       # the usual places, too
                 self._levels_went_there(u, h / w)
         elif not (theirs or front) and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
@@ -2226,9 +2275,9 @@ class Bot:
         else:                                            # there is enough or no card, so the click missed or opened another one
             u.aim = (u.aim + 1) % len(AIMS)
             u.misses += 1
-            if u.misses % len(AIMS) == 0:                # with somebody else's in front of it, it tries all the other places first
-                rounds = u.misses // len(AIMS) - (len(u.ways) if theirs else 1)
-                u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** max(0, rounds))
+            if u.misses % len(AIMS) == 0:                # with another one in front of it, it tries all the other places first
+                rounds = u.misses // len(AIMS) - (len(u.ways) if theirs or front else 1)
+                u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
 
@@ -2249,7 +2298,7 @@ class Bot:
         self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
         img = system.grab(self.win)
         card, money = self._read_card(img), self.money.read(img) if img is not None else None
-        if card is not None and (card.most or card.price):             # it knows better: another one may stand in front
+        if card is not None and (card.most or card.price) and not self._is_in_front(card, u):        # it knows better
             u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
         return card, money
 
@@ -2311,8 +2360,7 @@ def _aims(body, x, y, w, h, stud):
         return AIMS
     row = np.quantile(body[:, 0], HEAD)
     middle, down = float(np.median(body[abs(body[:, 0] - row) <= h / 180, 1])), float(row - y) / h
-    ends = PLAY_AREA[0] * w, PLAY_AREA[2] * w            # there are buttons further out
-    return tuple(((min(max(middle + more * stud, min(x, ends[0])), max(x, ends[1])) - x) / w, down) for more in (0, -ASIDE_OF, ASIDE_OF))
+    return tuple(((middle + more * stud - x) / w, down) for more in (0, -ASIDE_OF, ASIDE_OF))
 
 
 def _in_reach(u):
