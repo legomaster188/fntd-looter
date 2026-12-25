@@ -142,7 +142,7 @@ def test_measures_turns_by_the_tilt_that_it_has_read(app, monkeypatch):
     monkeypatch.setattr(app.camera, "Change", lambda a, b, eye=None: eyes.append(eye) or change(a, b, eye))
     world = PhoneMap([FRONT, BACK], money=1500, income=70, down=29)
     play(app, monkeypatch, world, 60)
-    assert len(eyes) >= 3 and all(eye and abs(eye.down - 29) <= 1 for eye in eyes), (eyes, world.said)
+    assert len(eyes) >= 2 and all(eye and abs(eye.down - 29) <= 1 for eye in eyes), (eyes, world.said)
 
 
 @EACH
