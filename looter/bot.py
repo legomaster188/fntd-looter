@@ -129,6 +129,7 @@ LATE_PREVIEW_S = 0.18                   # a slow computer shows the unit in hand
 DARKER_S = 0.6                          # so long the lower left of a phone is darker after the first touch there
 SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alone this long, then twice as long each time
 SLOT_COOL_MAX_S = 300.0
+COVERED_S = 20.0                        # on a phone something can lie on the card of a unit, and be gone at any moment. So often it looks again
 MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
 BLIND_TRIES = 3                         # clicks on spots whose preview tint could not be read
 HURRY_S = 2.0                           # how often it looks at the other windows while it searches a spot
@@ -2390,9 +2391,14 @@ class Bot:
         stays empty: the cards can come up one after the other, and what is on them even later."""
         m, slots = self.match, self._slots()
         knows = lambda s: s.key not in m.cards or s.price and (s.booster is not None or m.looks >= PICTURES)
-        if now < m.cards_at or m.looks >= LOOKS and all(map(knows, slots)):
+        done = m.looks >= LOOKS and all(map(knows, slots))
+        if done:
+            slots = [s for s in slots if layout.now.touch and s.key not in m.cards]
+        if now < m.cards_at or done and not slots:
             return
-        cards, m.cards_at = self.prices.read(self.frame), now + 1
+        cards, m.cards_at = self.prices.read(self.frame), now + (COVERED_S if done else 1)
+        if done and not any(s.key in cards for s in slots):
+            return
         boosters = self.prices.boosters(self.frame) if cards else {}
         for s in slots:
             s.price = s.price or cards.get(s.key) or 0
@@ -2687,7 +2693,10 @@ class Bot:
         except Unseen as why:                            # maybe for hours, so it goes on with the others
             self.say_once(str(why), str(why))
             slot.floor, slot.tried_at, self.next_at = max(slot.floor, money), now, now + 0.4
-            return _refused(slot, now)
+            slot.refused = min(slot.refused, HANGS)
+            _refused(slot, now)
+            slot.cool_until = min(slot.cool_until, now + COVERED_S)
+            return
         time.sleep(0.3)
         red, blind, green, full, asked, chat, sure = [], 0, False, False, began, None, None
         for p in itertools.islice((p for p in spots if not (chat and self._covered(p, chat))), SPOTS):

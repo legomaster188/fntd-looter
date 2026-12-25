@@ -138,6 +138,30 @@ def test_a_unit_that_something_lies_on_does_not_hold_up_the_others(app, monkeypa
     assert not [at for _, at in world.said if "waits" in at], world.said
 
 
+class Under(PhoneMap):
+    """Between these two moments something black lies on all of the card of slot 2."""
+    under = (0, 12)
+
+    def frame(self):
+        img = super().frame()
+        if self.under[0] <= self.now < self.under[1]:
+            x, y, w, h = self.box("bar")
+            img[y:y + h, x + round(103 * w / 461):x + round(188 * w / 461)] = 0
+        return img
+
+
+@pytest.mark.parametrize("under, by", [((0, 30), 55), ((21, 75), 100)], ids=["at the beginning", "for a long time"])
+def test_a_unit_comes_soon_after_nothing_lies_on_it_any_more(app, monkeypatch, under, by):
+    """Its slot counted as empty for the whole match when the card couldn't be seen in the first seconds. And what had lain on one for a while, it
+    only looked at again after minutes."""
+    world = Under([NIGHT_1], money=0, income=25)
+    world.under = under
+    play(app, monkeypatch, world, under[1], slots=["2"])
+    assert not world.units
+    play(app, monkeypatch, world, by - under[1], lambda: world.units)
+    assert fine(world) and world.units, world.said
+
+
 class Late(PhoneMap):
     """The Endo in slot 5 hits nobody here as well. What is on the cards comes up that much later than the prices."""
     BOOSTERS, pictures = ("5",), 32.0
