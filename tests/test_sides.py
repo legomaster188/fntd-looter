@@ -3,7 +3,9 @@ import math
 import re
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -868,3 +870,89 @@ def test_asks_for_the_pictures_only_when_there_are_cards():
     bot.prices.boosters = lambda img: pytest.fail("there are no cards")
     bot._read_prices(1.0)
     assert bot._slot("1").booster is None and bot.match.looks == 0
+
+
+class Reaching(Practice):
+    """A click opens a unit as in the real game: also up to 3.9 studs beside it, and 7.4 above its feet. With several there it is the one
+    in front. That is measured on 84 clicks in two recorded matches, and each of them opened somebody."""
+    BESIDE, HIGH = 3.9, 7.4
+
+    def _body(self, x, z, slot):
+        return self._box(x, z, 6, 2.2)
+
+    def on_click(self):
+        held, (x, y), there = self.holding, self.cursor, []
+        super().on_click()                              # that may also place one
+        if held or self.writing:
+            return
+        for u in self.units:
+            box, stud, deep = self._box(u["x"], u["z"], self.HIGH, 0) or ((0, 0, 0, 0), 1, 0)
+            if deep and abs(x - box[0]) <= self.BESIDE * stud and box[1] <= y <= box[3]:
+                there.append((deep, u))
+        self.selected = min(there, key=lambda t: t[0])[1] if there else None
+
+    def card(self):
+        """It is as large as things are where the unit stands, and right above it."""
+        card = super().card()
+        if not card:
+            return None
+        (x, y, _), stud = self.to_screen(self.selected["x"], 0, self.selected["z"]), self._box(self.selected["x"], self.selected["z"], 5, 2)[1]
+        wide, high = 2.85 * stud, 0.8 * stud
+        left = x + 0.7 * stud - wide / 2
+        return replace(card, buttons=(left - 1.05 * wide, left, left + 1.05 * wide, y - 5.4 * stud - high / 2, wide, high))
+
+
+@pytest.mark.parametrize("down, back", [(18, 19), (24, 16), (30, 13)], ids=["flat", "medium", "steep"])
+def test_the_first_click_on_a_unit_in_the_middle_opens_that_one(down, back):
+    """It opened the unit in front of it, so that one got the levels, or was taken for the one in the middle at its highest level."""
+    world = Reaching([FRONT], down=down, back=back)
+    world.units = [{"x": x, "z": z, "slot": "1", "level": 1} for z in (12, 36) for x in (-8, 0, 8)]
+    opened = []
+    for u in world.units:
+        (x, y, _), (box, stud, _) = world.to_screen(u["x"], 0, u["z"]), world._body(u["x"], u["z"], "1")
+        body = np.argwhere(np.ones((box[3] - box[1], box[2] - box[0]))) + (box[1], box[0])
+        unit = B.Unit(x / world.w, y / world.h, "1", aims=B._aims(body, x, y, world.w, world.h, stud))
+        right, up = unit.aimed(0, 0, stud / world.w)
+        world.cursor = x + right * world.w, y + up * world.h
+        world.on_click()
+        opened.append(world.selected is u)
+    assert all(opened), opened
+
+
+def test_levels_count_for_the_unit_that_got_them(monkeypatch):
+    """A click on one opened another one in front of it, and that one got the levels. The one behind was believed to be at its highest
+    level, and stayed at level 1 for the whole night."""
+    world = play(monkeypatch, Reaching([FRONT], money=2500, income=200), 1)
+    world.bot.match.fits |= {"1", "2"}                  # it has opened one of each with nobody in front before
+    go_on(world, 90)
+    m = world.bot.match
+    seen = [(u.level, real["level"]) for u, real in zip(m.units, world.units)]            # both in the order they were placed
+    assert len(seen) > 5 and all(thinks == real for thinks, real in seen), (seen, world.said)
+
+
+def _card_above(x, y, up=5.4, stud=20.0):
+    """A card as it is above a unit at that place in the picture, in pixels: so many studs above its feet."""
+    wide, high = 2.85 * stud, 0.8 * stud
+    left = x + 0.7 * stud - wide / 2
+    return SimpleNamespace(aside=False, buttons=(left - 1.05 * wide, left, left + 1.05 * wide, y - up * stud - high / 2, wide, high))
+
+
+def test_a_card_only_tells_whose_it_is_once_such_a_unit_was_seen_under_its_own():
+    """How far above a unit its card is can differ from one kind to the next, and with how the camera looks down in this match."""
+    bot = _in_a_match({"1": (600, False), "2": (800, False)}, 5000, [("1", 0.5, 0.5, 0, 1), ("1", 0.5, 0.6, 0, 1), ("2", 0.6, 0.6, 0, 1)])
+    behind, front, other = bot.match.units
+    card = _card_above(640, 432)                        # the one of the unit in front
+    assert not bot._is_in_front(card, behind)           # nobody knows yet where the cards of those are
+    assert not bot._is_in_front(card, front)            # now it does: this one is where it has to be for the unit it clicked
+    assert bot._is_in_front(card, behind) and not bot._is_in_front(_card_above(640, 360), behind)
+    assert not bot._is_in_front(card, other)            # but of the other kind it has seen none: its own may be anywhere
+    bot.match = B.Match(0.0, slots=bot.match.slots, units=bot.match.units)
+    assert not bot._is_in_front(card, behind)           # and in the next match the camera looks down differently
+
+
+def test_a_kind_of_unit_whose_cards_are_somewhere_else_still_gets_its_levels():
+    """It stands taller, so its card is higher up than those of the others, right where the card of the unit behind it would be."""
+    bot = _in_a_match({"1": (600, False), "2": (800, False)}, 5000, [("1", 0.5, 0.5, 0, 1), ("2", 0.5, 0.5 - 30 / 720, 0, 1)])
+    tall, behind = bot.match.units
+    assert not bot._is_in_front(_card_above(640, 330), behind)             # the card of the one behind, seen in its place
+    assert not bot._is_in_front(_card_above(640, 360, up=6.9), tall)       # and its own one, which is no reason to click elsewhere

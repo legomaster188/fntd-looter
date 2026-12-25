@@ -129,7 +129,9 @@ MAX_LEVEL = 4                           # every unit in the game has three upgra
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
 AIMS = tuple((0, -up / REF_H) for up in (0, 28, 48))       # where to click a unit whose body it hasn't seen: its spot, then higher
 #                                         up. How far away from the spot that is, as fractions of the picture
-BODY = 0.5, 0.12, 0.88                  # else in the middle of its body, near its head, which others don't hide, and at its feet
+HEAD, ASIDE_OF = 0.12, 3.0              # else so far down its body, and there so many studs to the left and to the right. A click opens
+#                                         whoever is in front, also up to 4 studs beside him and 7 above his feet, so of a unit behind
+#                                         others only the head and the sides can be reached
 HALF = 0.8                              # and then the same places turned round, the usual ones, and so many studs to the left and to the
 #                                         right: that may stick out behind another one
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
@@ -162,6 +164,8 @@ LIKELY = 1000                           # and what one costs whose price can't b
 ASKS = 3                                # so often it reads on an open card what a slot's units do. In a small window the letters are too
 #                                         small for that, and reading them takes a moment that every upgrade would wait for
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
+BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit, and how far to the right of the middle one and below it
+#                                         the unit's spot is. So a card tells how large it is there, and whose it is
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
 SOLD_S = 1.0                            # how long the card of a sold unit may take to close
@@ -362,6 +366,8 @@ class Match:
     asked: int = 0             # how often it has clicked YES there,
     held: str = ""             # and what kept it from doing so
     waited: Counter = field(default_factory=Counter)       # for how many seconds nothing could be done here, and why
+    fits: set = field(default_factory=set)                 # the slots of which a card was where it has to be for the unit it clicked,
+    fronts: int = 0            # and how often the card of another one of its units opened instead
     spent: int = 0             # what it has paid,
     bought: tuple = None       # when it saw that change last, and to what,
     idle: float = 0.0          # and how many seconds ago that was
@@ -519,7 +525,8 @@ class Bot:
             sure = m.seen_at or camera.tilt(sum(m.upright.values()))
             lines.append(f"the camera looks down {m.eye.down:.3g} degrees" + ("" if sure else ", but that is a guess"))
         lines.append("cards of units: " + ("none seen" if not self.cards else "at the side of the screen" if self.aside else "above the unit")
-                     + (", one said MAX by mistake" if self.misread else ""))
+                     + (", one said MAX by mistake" if self.misread else "")
+                     + (f", {m.fronts} times the one of a unit in front opened" if m.fronts else ""))
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   for s in m.slots.values()]
         if m.to_sell is not None:
@@ -1696,6 +1703,21 @@ class Bot:
         card = unit_card(img) if img is not None else None
         return replace(card, most=False, price=0) if card is not None and self.misread else card
 
+    def _is_in_front(self, card, u):
+        """Whether that is the card of another one of its units, that stands in front of this one. A card at the side of the screen can't
+        tell. And it only counts between kinds of units of which a card was where it has to be for the unit that was clicked, in this
+        match: how far above a unit its card is can differ from one kind to the next, and with how the camera looks down."""
+        if card is None or card.aside or not card.buttons:
+            return False
+        (h, w), (_, x, _, y, wide, high), m = self.frame.shape[:2], card.buttons, self.match
+        stud = wide / BUTTON_WIDE
+        spot = x + wide / 2 + UNDER[0] * stud, y + high / 2 + UNDER[1] * stud
+        off = lambda o: math.dist((o.fx * w, o.fy * h), spot) / stud
+        if off(u) < 1:
+            m.fits.add(u.slot)
+        return u.slot in m.fits and any(o.side == u.side and o.slot in m.fits and off(o) < min(1, off(u) - 0.8)      # it is 0.5 off
+                                        for o in m.units)                                                            # at most
+
     def _card(self, wanted, seconds=CARD_S):
         """Waits a moment for a unit's card to open (or to close). The card or None, and the last picture. At the side of the screen
         it may slide in, so there it has to be at the same place twice."""
@@ -2090,7 +2112,8 @@ class Bot:
                     m.chat = max(m.chat[0], chat[0]), max(m.chat[1], chat[1])
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for
-                m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at, aims=_aims(body, x, y, w, h),
+                m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at,
+                                    aims=_aims(body, x, y, w, h, float(m.eye.stud(p[1])) * h),
                                     stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape)))))
                 self.stats["placed"] += 1
                 m.spent += cost or slot.price
@@ -2164,7 +2187,10 @@ class Bot:
         letters = owner(img, card) if card is not None else None
         opened = card, img, letters
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
+        front = self._is_in_front(card, u)               # then the levels aren't for that one, and it clicks somewhere else
         more = not (u.most if card is None else card.most and u.most or card.price > money) and not (theirs and money < 2 * u.vain)
+        more = more and not front
+        self.match.fronts += front
         while more:
             hands.key("E")                               # at first also without a card: it may have come up late, or not be readable,
             cost = self._paid(money, 0.6)                # and once when it says MAX: that may be read wrong
@@ -2182,11 +2208,12 @@ class Bot:
         hands.key("Q")
         if card is not None:
             self._card(False)                            # the next step may come right away, and has to see the map without it
-        self._learn(u, *opened, at)
+        if not front:
+            self._learn(u, *opened, at)
         self.next_at = now + 0.4
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return
-        other = theirs or card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0      # its own can't be so dear
+        other = theirs or front or card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0   # its own can't be so dear
         if card is not None and money < 10 * card.price and not other:
             u.needs = card.price if money < card.price else min(10 * card.price, round(money * MORE_MONEY))
             u.most = 0
@@ -2194,7 +2221,7 @@ class Bot:
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
             if u.most == len(AIMS) * (1 if u.aims == AIMS else 2):       # the usual places, too
                 self._levels_went_there(u, h / w)
-        elif not theirs and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
+        elif not (theirs or front) and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
             u.needs = round(money * MORE_MONEY)          # may just be too dear yet
         else:                                            # there is enough or no card, so the click missed or opened another one
             u.aim = (u.aim + 1) % len(AIMS)
@@ -2277,12 +2304,15 @@ def _place(card):
     return card.sell or card.buttons[:4:3]
 
 
-def _aims(body, x, y, w, h):
-    """Where to click a unit that was placed at (x, y), as in AIMS, by where its body was in the picture."""
+def _aims(body, x, y, w, h, stud):
+    """Where to click a unit that was placed at (x, y), as in AIMS, by where its body was in the picture. stud: how many pixels one is
+    there."""
     if not len(body):
         return AIMS
-    rows = [np.quantile(body[:, 0], part) for part in BODY]
-    return tuple((float(np.median(body[abs(body[:, 0] - row) <= h / 180, 1]) - x) / w, float(row - y) / h) for row in rows)
+    row = np.quantile(body[:, 0], HEAD)
+    middle, down = float(np.median(body[abs(body[:, 0] - row) <= h / 180, 1])), float(row - y) / h
+    ends = PLAY_AREA[0] * w, PLAY_AREA[2] * w            # there are buttons further out
+    return tuple(((min(max(middle + more * stud, min(x, ends[0])), max(x, ends[1])) - x) / w, down) for more in (0, -ASIDE_OF, ASIDE_OF))
 
 
 def _in_reach(u):
