@@ -224,6 +224,78 @@ public final class Check {
         until("it plays", () -> asked.contains("play [true]"));
     }
 
+    private static float[] on(String button) {
+        TextView t = button(window().root, button);
+        return new float[] {bar().left + 20, bar().top + t.top + t.high / 2f};
+    }
+
+    private static void plays() {
+        ready();
+        bar("START");
+        until("it plays", () -> !Fingers.stopped && button(window().root, "STOP") != null && see(window().root, "Wave 1 of 15") != null);
+        Phone.sleep(100);
+    }
+
+    /** Up to Android 14 every tap of the app takes away a finger that is on the screen. */
+    static void stopWhileItTaps() {
+        plays();
+        Phone.older = true;
+        Phone.press(on("STOP")[0], on("STOP")[1]);
+        bridge.tap(500, 600, 60);
+        Phone.lift();
+        Phone.sleep(300);
+        must(Fingers.stopped, "STOP was pressed, and it goes on playing");
+    }
+
+    static void movingItWhileItTaps() {
+        plays();
+        Phone.older = true;
+        int top = bar().top;
+        float x = bar().left + 20, y = bar().top + 10;
+        Phone.press(x, y);
+        Phone.slide(x, y + 60);
+        bridge.tap(500, 600, 60);
+        Phone.slide(x, y + 200);
+        Phone.lift();
+        Phone.sleep(200);
+        must(Math.abs(bar().top - top - 200) <= 3, "it was pulled down by 200, but went " + (bar().top - top));
+        must(App.kept().getFloat("bar", 0.1f) > 0.2f, "it stays there: " + App.kept().getFloat("bar", 0.1f));
+        must(bridge.tap(500, 600, 60), "and then it goes on");
+    }
+
+    /** The phone itself can take a finger away as well: that is no press, and it isn't on the bar any more. */
+    static void takenAway() {
+        ready();
+        Phone.press(on("START")[0], on("START")[1]);
+        Phone.cancel();
+        Phone.sleep(300);
+        must(Fingers.stopped && !asked.contains("play [true]"), "nobody has pressed START");
+        bar("START");
+        until("it plays", () -> !Fingers.stopped);
+        Phone.sleep(100);
+        must(bridge.tap(500, 600, 60), "and it can tap");
+    }
+
+    /** The game goes away under the finger, and nobody says when that one leaves the screen. */
+    static void leftWithAFingerOnIt() {
+        plays();
+        Phone.press(on("STOP")[0], on("STOP")[1]);
+        must(!bridge.tap(500, 600, 60), "not while the finger is there");
+        Phone.front(OTHER);
+        until("the bar is gone", () -> button(window().root, "STOP") == null);
+        Phone.front(GAME);
+        until("it is back", () -> button(window().root, "STOP") != null);
+        until("and it taps", () -> bridge.tap(500, 600, 60));
+    }
+
+    /** One thumb walks, the other one presses START. */
+    static void startWhileYouWalk() {
+        ready();
+        Phone.second(on("START")[0], on("START")[1]);
+        Phone.sleep(300);
+        must(!Fingers.stopped && asked.contains("play [true]"), "START was pressed, and nothing came of it: " + Phone.did);
+    }
+
     static void smallScreen() {
         Phone.wide = 1280;
         Phone.high = 720;

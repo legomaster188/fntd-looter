@@ -103,12 +103,28 @@ public final class Phone {
         long t = now();
         new Thread(() -> {
             sleep(5);
-            if (!cancelled) down(a, b, t, true);
+            if (!cancelled) { takeAway(); down(a, b, t, true); }
             sleep(cancelled ? 10 : g.stroke.ms);
             h.post(() -> { if (cancelled) cb.onCancelled(g); else cb.onCompleted(g); });
         }, "gesture").start();
         return true;
     }
+    // ---- a finger that stays down for a while
+    public static volatile boolean older;                                       // Android 12 to 14: a touch of the app takes away the finger that is on the screen
+    private static volatile Window held; private static float[] heldAt;
+    private static Window at(float x, float y) { Window hit = null;
+        for (Window w : windows) if (w.touchable() && w.place().contains((int) x, (int) y) && (hit == null || w.layer > hit.layer)) hit = w; return hit; }
+    private static void send(int action) { Window w = held; float x = heldAt[0], y = heldAt[1]; Rect p = w.place();
+        if (w.root != null) Looper.getMainLooper().run(() -> w.root.dispatch(new MotionEvent(action, x, y, x - p.left, y - p.top, now()))); }
+    public static void press(float x, float y) { held = at(x, y); heldAt = new float[] {x, y}; send(MotionEvent.ACTION_DOWN); }
+    public static void slide(float x, float y) { if (held == null) return; heldAt = new float[] {x, y}; send(MotionEvent.ACTION_MOVE); }
+    public static void lift() { if (held != null) send(MotionEvent.ACTION_UP); held = null; }
+    public static void cancel() { if (held != null) send(MotionEvent.ACTION_CANCEL); held = null; }
+    private static void takeAway() { if (older) cancel(); }
+    /** Another finger, while the first one is on the game. Up to Android 15 it only reaches a window that allows for that. */
+    public static void second(float x, float y) { Window w = at(x, y);
+        if (w.now != null && (w.now.flags & 0x00800000) == 0) { did.add("the second finger gets lost"); return; }
+        held = w; heldAt = new float[] {x, y}; send(MotionEvent.ACTION_DOWN); lift(); }
     /** The player's finger. */
     public static void finger(float x, float y) { down(new float[] {x, y}, new float[] {x, y}, now(), false); }
     public static void drag(float x, float y, float x1, float y1) { down(new float[] {x, y}, new float[] {x1, y1}, now(), false); }
@@ -478,7 +494,7 @@ public final class Toast { public static final int LENGTH_LONG = 1; private Stri
 package android.view;
 public final class WindowManager {
     public static class LayoutParams extends ViewGroup.LayoutParams {
-        public static final int TYPE_ACCESSIBILITY_OVERLAY = 2032, FLAG_NOT_FOCUSABLE = 8, FLAG_NOT_TOUCHABLE = 16, FLAG_NOT_TOUCH_MODAL = 32, FLAG_KEEP_SCREEN_ON = 128, FLAG_LAYOUT_IN_SCREEN = 256,
+        public static final int TYPE_ACCESSIBILITY_OVERLAY = 2032, FLAG_NOT_FOCUSABLE = 8, FLAG_NOT_TOUCHABLE = 16, FLAG_NOT_TOUCH_MODAL = 32, FLAG_KEEP_SCREEN_ON = 128, FLAG_LAYOUT_IN_SCREEN = 256, FLAG_SPLIT_TOUCH = 0x00800000,
             FLAG_LAYOUT_NO_LIMITS = 512, FLAG_WATCH_OUTSIDE_TOUCH = 0x40000, LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS = 3;
         public int x, y, flags, gravity, layoutInDisplayCutoutMode; String title = "";
         public LayoutParams(int w, int h, int type, int flags, int format) { super(w, h); this.flags = flags; }

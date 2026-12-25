@@ -45,7 +45,7 @@ final class Fingers {
     }
 
     private synchronized boolean touch(Path way, int x, int y, int ms) {
-        if (stopped || service.isHeldUp()) return false;
+        if (stopped || service.isHeldUp() || service.bar.held) return false;
         boolean under = service.bar.covers(x, y);
         if (under) {
             service.bar.letThrough(true);

@@ -38,6 +38,7 @@ final class Bar {
     private final TextView press, says;
     private final int slop;
     private volatile Rect covers = new Rect();
+    volatile boolean held;                                      // the player's finger is on it: up to Android 14 a tap would take that away
     private boolean there, playing, awake, dragged, gone;
     private String text = "";
     private float height, touchY, touchAt;                      // height: how far down it is, as a part of the way it can go
@@ -106,6 +107,7 @@ final class Bar {
         Point s = new Point();
         service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(s);
         box.setVisibility(there ? View.VISIBLE : View.GONE);
+        held &= there;                                          // nobody may say when the finger leaves the screen then
         at.width = there ? (int) Math.min(dp(84), WIDE * Math.max(s.x, s.y)) : 1;
         at.height = there ? WindowManager.LayoutParams.WRAP_CONTENT : 1;
         at.x = there ? s.x - at.width : 0;
@@ -113,6 +115,7 @@ final class Bar {
         at.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | (there && awake && Brain.broken == null ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0)
+                | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH            // else it gets no finger while another one is on the game, up to Android 15
                 | (there ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         windows.updateViewLayout(root, at);
         moved();
@@ -149,6 +152,7 @@ final class Bar {
                 service.fingers.touched(e.getEventTime());
                 return false;
             case MotionEvent.ACTION_DOWN:
+                held = true;
                 dragged = false;
                 touchY = e.getRawY();
                 touchAt = height;
@@ -163,8 +167,10 @@ final class Bar {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:                     // Android has taken the finger away
+                held = false;
                 if (dragged) App.kept().edit().putFloat("bar", height).apply();
-                else if (e.getY() >= press.getTop() && e.getY() < press.getBottom()) pressed();
+                else if (e.getActionMasked() == MotionEvent.ACTION_UP && e.getY() >= press.getTop() && e.getY() < press.getBottom()) pressed();
                 return true;
             default:
                 return true;
