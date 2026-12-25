@@ -1,7 +1,8 @@
 // A stand-in for Roblox, built and used by windows_check.py. It goes through the game's screens with pictures made for its
 // window: four clicks pick a night, each at the place that clicks.txt has for it, then the speed button, then a match. There the area
 // round the cursor is tinted like a unit preview (red on the left half, green on the right), two units fit, each has three
-// upgrades, and the next picture shows less money whenever something is bought. After the last upgrade the match is over: a
+// upgrades, and the next picture shows less money whenever something is bought. A unit takes a click anywhere on its body, which
+// is as high as the preview was, and of two the one in front gets it. After the last upgrade the match is over: a
 // pop-up as big as Roblox's own, then YES to play again.
 // Every second match is Endless. It gets to wave 95 once two units stand, and is over when both are sold.
 // Before the third one starts the connection is gone: Roblox's error message, with a button to reconnect.
@@ -197,8 +198,18 @@ class Game : Form
         else if (screen == "end") { if (Near(x, 0.425, 0.05) && Near(y, 0.84, 0.025)) Go("choose"); }
         else if (holding) Place();
         else if (screen == "late" && chosen != null && OnSell()) Sell();
-        else chosen = units.Find(u => Near(u.At.X, mouse.X, 20 * scale) && Near(u.At.Y, mouse.Y, 20 * scale));
+        else chosen = Under(mouse);
         Invalidate();
+    }
+
+    Unit Under(Point p)                             // its feet are where it was placed, and its head is where the preview ended
+    {
+        Unit front = null;
+        foreach (Unit u in units)
+            if (Near(u.At.X, p.X, 22 * scale) && p.Y >= u.At.Y - 80 * scale && p.Y <= u.At.Y + 20 * scale
+                    && (front == null || u.At.Y > front.At.Y))
+                front = u;
+        return front;
     }
 
     void Place()
