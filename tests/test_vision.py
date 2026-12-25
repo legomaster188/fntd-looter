@@ -832,6 +832,144 @@ def test_does_not_guess_how_far_it_looks_down(what):
     assert camera.tilt(camera.upright(img)) is None
 
 
+# ---------------------------------------------------------------- what an open card says the unit does
+
+OPEN = {name: cv2.imread(str(ROOT / "tests" / "open_cards" / f"{name}.png")) for name in ("booster", "hits")}
+
+
+def _opened(card, size, near, behind=None):
+    """That card above a unit in a window of this size. near: how much larger it is than in the picture, by how near the camera is."""
+    img = np.full((*size[::-1], 3), 70, np.uint8) if behind is None else cv2.resize(behind, size, interpolation=cv2.INTER_AREA)
+    card = cv2.resize(card, None, fx=near, fy=near, interpolation=cv2.INTER_AREA if near < 1 else cv2.INTER_CUBIC)
+    y, x = round(0.3 * size[1]), round(0.3 * size[0])
+    img[y:y + card.shape[0], x:x + card.shape[1]] = card
+    return img
+
+
+def _only_boosts(img):
+    return vision.only_boosts(img, unit_card(img))
+
+
+@pytest.mark.parametrize("size, near", [((801, 599), 0.75), ((801, 599), 1), ((958, 599), 1.2), ((1280, 720), 1), ((1366, 705), 1.4),
+                                        ((1920, 1009), 0.85), ((1920, 1009), 2)], ids=str)
+@pytest.mark.parametrize("name", OPEN)
+def test_reads_on_an_open_card_whether_a_unit_only_makes_others_stronger(name, size, near):
+    for behind in None, cv2.imread(str(FRAMES[3])):
+        assert _only_boosts(_opened(OPEN[name], size, near, behind)) is (name == "booster")
+
+
+@pytest.mark.parametrize("name", OPEN)
+def test_reads_that_on_a_card_at_the_side_of_the_screen(name):
+    """The same lines, as wide as they can be there."""
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    card, (x, y), _ = shapes.side_card(1280, 720)
+    high, wide = card.shape[:2]
+    for n, top in enumerate((28, 40, 52, 63)):
+        line = OPEN[name][top:top + 11, 20:192]
+        line = cv2.resize(line, None, fx=0.76 * wide / 172, fy=0.76 * wide / 172, interpolation=cv2.INTER_CUBIC)
+        down, right = round((0.29 + 0.1 * n) * high), round(0.12 * wide)
+        card[down:down + line.shape[0], right:right + line.shape[1]] = line
+    img[y:y + card.shape[0], x:x + card.shape[1]] = card
+    assert unit_card(img).aside and _only_boosts(img) is (name == "booster")
+
+
+@pytest.mark.parametrize("name", OPEN)
+def test_cannot_tell_what_a_unit_does_when_its_card_is_not_all_there(name):
+    """Its lines can come up late, something can be in front of them, and next to an edge some of it is outside."""
+    black, w = OPEN[name].copy(), OPEN[name].shape[1]
+    black[24:75, 16:204] = 8
+    assert _only_boosts(_opened(black, (1280, 720), 1)) is None
+    for top in 28, 40, 52, 63:                           # without one of its lines it is no normal one
+        less = OPEN[name].copy()
+        less[top:top + 11, 16:204] = 8
+        assert _only_boosts(_opened(less, (1280, 720), 1)) in ((None, True) if name == "booster" else (None,)), top
+    words = OPEN[name].copy()
+    words[24:75, 60:120] = 20, 20, 230
+    assert _only_boosts(_opened(words, (1280, 720), 1)) is None
+    assert _only_boosts(_opened(OPEN[name], (1280, 720), 0.45)) is None
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    img[:109 - 40, 300:300 + w] = OPEN[name][40:]
+    assert unit_card(img) and _only_boosts(img) is None
+
+
+@pytest.mark.parametrize("wide", [1, 3, 8, 30, 170])
+def test_specks_and_bars_on_a_card_say_nothing(wide):
+    card = OPEN["booster"].copy()
+    card[24:75, 16:204] = 8
+    for top in 29, 41, 53, 65:
+        card[top:top + 5, 24:24 + wide] = 230
+    assert _only_boosts(_opened(card, (1280, 720), 1)) is None
+
+
+@pytest.mark.parametrize("word", ["BURST", "BONUS", "BLAST", "TOTAL", "BOOST"])
+def test_another_word_than_boost_is_not_taken_for_it(word):
+    """Nearly all of the line is the same then."""
+    card = OPEN["hits"].copy()
+    line = cv2.resize(vision._words(f"DAMAGE {word}:", 1.17, 1), None, fx=1.17 / 4, fy=1 / 4, interpolation=cv2.INTER_AREA)
+    card[26:39, 16:204] = 8
+    card[29:29 + line.shape[0], 24:24 + line.shape[1], 2] = 8 + 200 * line
+    assert _only_boosts(_opened(card, (1280, 720), 1)) is (True if word == "BOOST" else None)
+
+
+def test_never_takes_the_unit_of_a_saved_picture_for_one_that_only_boosts():
+    """Those cards are too small to be read, or only the bottom of them is there."""
+    for path in *FRAMES, *sorted((ROOT / "tests" / "unit_cards").glob("*.png")):
+        img = cv2.imread(str(path))
+        if path not in FRAMES:
+            img = np.pad(img, ((200, 200), (300, 300), (0, 0)), constant_values=70)
+        for size in 1, 2:
+            big = cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_CUBIC)
+            assert unit_card(big) is None or not _only_boosts(big), path.stem
+
+
+# ---------------------------------------------------------------- pictures of units it has learned about
+
+def _hotbar():
+    return cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+
+
+def test_remembers_the_picture_of_a_unit_that_only_makes_others_stronger(tmp_path):
+    folder, img = tmp_path / "boosters", _hotbar()
+    first = PriceReader(folder)
+    before = first.boosters(img)
+    slot = next(key for key, it in before.items() if it is False)
+    assert not folder.exists() and first.learn(img, slot) and first.boosters(img) == {**before, slot: True}
+    assert first.learn(img, slot) and len(list(folder.iterdir())) == 1                  # it knows that one by now
+    assert PriceReader(folder).boosters(img) == {**before, slot: True}                  # and so it does the next time
+    assert PriceReader().boosters(img) == before
+    first.forget(img, slot)
+    assert first.boosters(img) == before == PriceReader(folder).boosters(img) and not list(folder.iterdir())
+
+
+def test_a_unit_it_knew_anyway_is_neither_saved_nor_forgotten(tmp_path):
+    img, reader = _hotbar(), PriceReader(tmp_path / "boosters")
+    slot = next(key for key, it in reader.boosters(img).items() if it)
+    assert reader.learn(img, slot) and not (tmp_path / "boosters").exists()
+    reader.forget(img, slot)
+    assert reader.boosters(img)[slot]
+
+
+def test_does_not_remember_what_is_in_front_of_all_the_cards(tmp_path):
+    img, reader = _hotbar(), PriceReader(tmp_path / "boosters")
+    low, row = reader.cards(img)
+    top = len(img) - len(low)
+    for n, (x, y, w, h) in enumerate(row.values()):
+        img[top + y - round(0.7 * w):top + y - 2, x:x + w] = np.linspace(0, 200, w)[None, :, None] if n < 2 else 2
+    slots = list(row)
+    assert not reader.learn(img, slots[0]) and not reader.learn(img, slots[3]) and not reader.learn(img, "9")
+    assert not (tmp_path / "boosters").exists() and len(reader.known) == len(PriceReader().known)
+
+
+def test_only_so_many_pictures_are_kept_and_broken_ones_do_no_harm(tmp_path):
+    for i in range(20):
+        cv2.imwrite(str(tmp_path / f"{i:02}.png"), np.random.default_rng(i).integers(0, 255, (24, 36, 3), np.uint8))
+    assert len(PriceReader(tmp_path).learned) == vision.KEPT == 12
+    (tmp_path / "00.png").write_bytes(b""), (tmp_path / "01.png").write_bytes(b"no picture")
+    cv2.imwrite(str(tmp_path / "02.png"), np.zeros((9, 9, 3), np.uint8))
+    img, reader = _hotbar(), PriceReader(tmp_path)
+    assert len(reader.learned) == 9 and reader.learn(img, "1") and len(list(tmp_path.iterdir())) == 20 and reader.boosters(img)["1"]
+
+
 # ---------------------------------------------------------------- the path on the maps of Christmas
 MIDDLE = {"red": (0.72, 0.37), "orange": (0.80, 0.42), "blue": (0.81, 0.52), "pale": (0.35, 0.43), "glow": (0.23, 0.46), "presents": None,
           "door": None}

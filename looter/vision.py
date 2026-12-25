@@ -7,6 +7,7 @@ a text or an icon keeps its proportions and gets as big as one side allows: at 8
 import functools
 import json
 import re
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -199,15 +200,24 @@ DOLLAR = (16, 124, 208, 124, 22, 252, 16, 0)
 SLOT = 1.475                # from one unit's price box to the next one, in widths of it
 CARD, BLANK, SAME = (36, 24), 10, 0.55       # (w, h) the picture on a card is compared at, how bright one that hasn't come up yet
 #                                              is at most, and from where on two of them show the same unit: it's 0.76 and more, else up to 0.26
+KEPT = 12                   # so many pictures of units that it has learned about are kept at most
 
 
 class PriceReader:
     """Reads the price at the bottom of every unit card. In a small window its letters are only 5 pixels wide, so it compares
     them with the dots they are made of, and not with pictures of them. And it knows some units by the picture above that."""
 
-    def __init__(self):
+    def __init__(self, folder=None):
         self.letters = {}                   # how blurred -> what $ and the digits look like then, a dot being 2 pixels wide
         self.known = [self._plain(load(p).astype(np.float32)) for p in sorted((ASSETS / "boosters").glob("*.png"))]
+        self.folder, self.learned = folder, []                 # where it keeps the pictures it learns, and those: (as in known, its file)
+        for path in sorted(folder.glob("*.png"))[:KEPT] if folder else ():
+            try:
+                picture = load(path)
+            except (OSError, cv2.error):
+                continue
+            if picture is not None and picture.shape == (*CARD[::-1], 3) and self._boosts(picture.astype(np.float32)) is False:
+                self._add(self._plain(picture.astype(np.float32)), path)
 
     def read(self, img):
         """{"1": 600, "2": 1000, ...}, one for every unit in the hotbar, with None where the number can't be read. A slot
@@ -244,6 +254,48 @@ class PriceReader:
         if picture.max(axis=2).mean() < BLANK:
             return None
         return any(float((self._plain(picture) * it).sum()) > SAME for it in self.known)
+
+    def _add(self, plain, path):
+        self.known.append(plain)
+        self.learned.append((plain, path))
+
+    def learn(self, img, slot):
+        """The unit in that slot only makes others stronger, so its picture is one to know from now on, also after a restart. Whether it
+        could be seen. When the others look the same, something is in front of all of them."""
+        low, row = self.cards(img)
+        pictures = {key: self.picture(low, box) for key, box in row.items() if box}
+        picture = pictures.pop(slot, None)
+        known = None if picture is None else self._boosts(picture)
+        if known is not False:
+            return bool(known)
+        plain, path = self._plain(picture), None
+        if any(float((self._plain(other) * plain).sum()) > SAME for other in pictures.values()):
+            return False
+        try:
+            if self.folder and len(list(self.folder.glob("*.png"))) < KEPT:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                data = cv2.imencode(".png", picture.round().astype(np.uint8))[1].tobytes()
+                path = self.folder / f"{zlib.crc32(data):08x}.png"
+                path.write_bytes(data)
+        except OSError:                                  # a full disk, say: then it knows that one until it is closed
+            pass
+        self._add(plain, path)
+        return True
+
+    def forget(self, img, slot):
+        """The unit in that slot is none of those after all, so a picture it has learned of it was wrong."""
+        low, row = self.cards(img)
+        if not row.get(slot):
+            return
+        plain = self._plain(self.picture(low, row[slot]))
+        for one in [one for one in self.learned if float((one[0] * plain).sum()) > SAME]:
+            self.learned = [other for other in self.learned if other is not one]
+            self.known = [other for other in self.known if other is not one[0]]
+            try:
+                if one[1]:
+                    one[1].unlink(missing_ok=True)
+            except OSError:
+                pass
 
     @staticmethod
     def _boxes(mask):
@@ -1054,6 +1106,102 @@ def name_in(letters):
         second, best = np.sort(letters, axis=1)[:, -2:].T
         if best.min() >= CLEAR and (best - second).min() >= 0.04:
             return "".join(LETTERS[i] for i in letters.argmax(axis=1))
+
+
+# ---------------------------------------------------------------- what an open card says the unit does
+
+# The letters of the lines on a card, 5 rows of dots each. They aren't those of the names above it: these are lower, and not all as wide
+SMALL = {c: np.array([[dot == "1" for dot in row] for row in rows.split()], np.float32) for c, rows in {
+    "A": "0110 1001 1111 1001 1001", "B": "1110 1001 1110 1001 1110", "C": "0110 1001 1000 1001 0110", "D": "1110 1001 1001 1001 1110",
+    "E": "111 100 111 100 111", "G": "0111 1000 1011 1001 0110", "L": "100 100 100 100 111", "M": "10001 11011 10101 10001 10001",
+    "N": "10001 11001 10101 10011 10001", "O": "0110 1001 1001 1001 0110", "P": "1110 1001 1110 1000 1000", "R": "1110 1001 1110 1001 1001",
+    "S": "0111 1000 0110 0001 1110", "T": "111 010 010 010 010", "U": "1001 1001 1001 1001 0110", "W": "10101 10101 10101 10101 01010",
+    "Y": "10001 01010 00100 00100 00100", ":": "0 1 0 1 0", " ": "000 000 000 000 000"}.items()}
+STATS = "DAMAGE", "RANGE", "COOLDOWN"   # what a card tells of every unit, and what can be boosted. TYPE is the line below those
+FINE = 4                                # a dot is compared at so many pixels
+READS, MAYBE = 0.8, 0.75                # a line begins with some words if it looks that much like them. Below the second it surely doesn't:
+#                                         the right ones reach 0.85 and more, others up to 0.7
+ALIKE = 0.09                            # another letter may look so much more like one of BOOST: it's 0.04 at most, and 0.14 if it is one
+THIN, LIT = 0.75, 80                    # a line can't be read when its dots are lower than so many pixels. And a letter is that bright
+
+
+@functools.lru_cache(500)
+def _words(text, wide, high):
+    """What that looks like on a card where a dot is so many pixels wide and high."""
+    dots = np.pad(np.hstack([np.pad(SMALL[c], ((0, 0), (0, 1))) for c in text])[:, :-1], 1)
+    return cv2.GaussianBlur(np.kron(dots, np.ones((FINE, FINE), np.float32)), (0, 0), sigmaX=0.65 * FINE / wide, sigmaY=0.65 * FINE / high)
+
+
+def _begins(line, high, text):
+    """How much a line on a card, 0 to 255, looks like it begins with that. Its letters are about `high` pixels high. The first letters
+    tell how wide its dots are, and only when those fit it looks at all of it: the longer that is, the more exact it has to be."""
+    return _fits(line, high, text)[0]
+
+
+def _fits(line, high, text):
+    """The same, with (the width and the height of a dot, and where those words are on it)."""
+    head, best = text.split()[0], (0.0, 0.0)
+    for words, sizes in (head, high / 5 * np.linspace(0.95, 1.45, 17)), (text, None):
+        if sizes is None:
+            if words == head or best[0] < MAYBE:
+                break
+            sizes, best = best[1] * np.linspace(0.95, 1.05, 11), (0.0, 0.0)
+        room = sum(SMALL[c].shape[1] + 1 for c in words) + 2
+        for wide in np.round(sizes, 2).tolist():
+            for tall in (round(wide * f, 2) for f in (0.77, 0.86, 0.95)):
+                like = _words(words, wide, tall)
+                big = cv2.resize(line[:, :round(room * wide) + 6], None, fx=FINE / wide, fy=FINE / tall, interpolation=cv2.INTER_LINEAR)
+                if big.shape[0] >= like.shape[0] and big.shape[1] >= like.shape[1]:
+                    _, much, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(big, like, cv2.TM_CCOEFF_NORMED))
+                    if big[y:y + like.shape[0], x:x + like.shape[1]].max() > LIT:                # what is empty looks like everything
+                        best = max(best, (much, wide, tall, (x, y)))
+    return best
+
+
+def _says_boost(line, high, stat):
+    """How much it looks like a line that begins with DAMAGE BOOST, say. Another word like BURST or BONUS looks nearly the same as a
+    whole. So with any of its letters changed into another one it has to look less like it."""
+    text = f"{stat} BOOST"
+    like, *fit = _fits(line, high, text)
+    if like < READS:
+        return like
+    wide, tall, (x, y) = fit
+    big = cv2.resize(line, None, fx=FINE / wide, fy=FINE / tall, interpolation=cv2.INTER_LINEAR)
+    for i in range(len(stat) + 1, len(text)):
+        left = FINE * sum(SMALL[c].shape[1] + 1 for c in text[:i])
+        right = left + FINE * (SMALL[text[i]].shape[1] + 2)
+        part = big[max(0, y - 1):y + 7 * FINE + 1, max(0, x + left - 3):x + right + 3]              # it can be a bit beside its place
+        same = {c: cv2.matchTemplate(part, _words(text[:i] + c + text[i + 1:], wide, tall)[:, left:right], cv2.TM_CCOEFF_NORMED).max()
+                for c in SMALL if c.isalpha() and SMALL[c].shape == SMALL[text[i]].shape}
+        if max(same.values()) > same[text[i]] + ALIKE:
+            return MAYBE
+    return like
+
+
+def only_boosts(img, card):
+    """Whether the unit with that open card makes others stronger: True, False, or None if it can't tell. For one that does there is a
+    line like "DAMAGE BOOST: +12%". For any other one there are DAMAGE, RANGE, COOLDOWN and TYPE, and it takes all four to be sure: some
+    of them can come up late, or have something in front of them."""
+    if not card.buttons or card.buttons[0] < 0:
+        return None
+    upgrade, _, sell, y, w, h = card.buttons
+    top, right = round(y - 3.05 * h), round(sell + 0.8 * w)
+    text = img[max(0, top):round(y - 0.42 * h), round(upgrade + 0.2 * w):right].max(axis=2).astype(np.float32)
+    if top < 0 or min(text.shape) < 5:
+        return None
+    rows = np.flatnonzero(np.diff(np.pad(text.max(axis=1) > LIT, 1).astype(np.int8))).reshape(-1, 2).tolist()
+    lines = []
+    for a, b in rows[rows[0][0] == 0:] if rows else ():          # without the end of the name above them
+        left = max(0, int(np.flatnonzero(text[a:b].max(axis=0) > LIT)[0]) - 3)
+        lines.append((np.pad(text[max(0, a - 3):b + 3, left:], ((3, 3), (3, 0))), b - a))
+    readable = [line for line in lines if line[1] >= 5 * THIN]
+    boost = max((_says_boost(*line, stat) for line in readable for stat in STATS), default=0.0)
+    if boost >= READS:
+        return True
+    if boost >= MAYBE or len(readable) != len(lines) or len(lines) != 4 or right > img.shape[1]:
+        return None
+    plain = all(_begins(*line, f"{word}:") >= READS for line, word in zip(lines, (*STATS, "TYPE")))
+    return False if plain and _begins(*lines[3], "TYPE: SUPPORT") < MAYBE else None
 
 
 # ---------------------------------------------------------------- the enemy path, learned from motion

@@ -32,13 +32,13 @@ from dataclasses import dataclass, field, replace
 import cv2
 import numpy as np
 
-from . import camera, endless, maps, system
+from . import camera, config, endless, maps, system
 from .config import night_of
 from .inputs import YOURS
 from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, two_games
 from .plans import MAPS
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
-                     is_name, is_there, name_in, no_more, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
+                     is_name, is_there, name_in, no_more, only_boosts, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
 BUTTON = 0.7                            # the round one for the speed is to the left of that, and further down than this
@@ -248,6 +248,8 @@ class Slot:
     key: str
     price: int = 0             # read off its card, or learned from the money drop when it was placed
     booster: bool = None       # whether it hits nobody, and only makes those around it stronger. None while that isn't known
+    says: bool = None          # the same, as an open card of one of its units says it,
+    kept: bool = False         # and whether its picture is known by now
     floor: int = 0             # money it was too little at
     tried_at: float = -100.0
     refused: int = 0           # times in a row it wasn't placed although it wasn't red there
@@ -402,7 +404,7 @@ class Bot:
         self.name, self.own = f"Account {number}", {}      # its real name once that is known, and what you chose for it
         self.mine, self.paid = None, Counter()     # what stands on the cards of its own units, once that is proven, and where it has paid
         self.T = Templates()
-        self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader()
+        self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader(config.FILE.parent / "boosters")
         self.tints = self.cards = False            # a green preview, or a unit's card, was seen here before: so they can be
         self.aside = False                         # and the cards are at the side of the screen, where they may slide in
         self.misread = False                       # one of them said MAX, and there was another level all the same
@@ -1530,6 +1532,7 @@ class Bot:
                 hands.key("Q")
             else:
                 self._sell_it(hands, card, img, mine or None, at)
+                self._learn(u, card, img, letters, at)
                 if doubt and m.sold == sold:
                     m.doubted.add(name)
         if not m.to_sell:
@@ -1757,11 +1760,33 @@ class Bot:
             if s.key in cards and s.booster is None:
                 s.booster = boosters.get(s.key)
                 if s.booster:
-                    self.log(self.name, f"slot {s.key} only makes others stronger, so it goes between them")
+                    self._tell_booster(s)
         if set(cards) - m.cards:
             m.cards |= set(cards)
             self.log(self.name, "the units cost " + ", ".join(f"${p:,}" if p else "?" for p in cards.values()))
         m.looks += bool(cards)
+
+    def _tell_booster(self, s):
+        self.log(self.name, f"slot {s.key} only makes others stronger, so it goes between them")
+
+    def _learn(self, u, card, img, letters, at):
+        """What a unit does stands on its open card, and that counts more than the picture of its slot. But only when it is surely its own,
+        and none from another slot stands there that could have opened instead."""
+        if card is None or not u.slot or self._whose(letters) is not True or any(o.slot != u.slot for o in self._there(at)):
+            return
+        s = self._slot(u.slot)
+        if s.says is False or s.kept:
+            return
+        if s.says is None:
+            s.says = only_boosts(img, card)
+            if s.says and not s.booster:
+                self._tell_booster(s)
+            elif s.says is False and s.booster:
+                self.log(self.name, f"slot {s.key} doesn't only make others stronger, says its card")
+                self.prices.forget(self.frame, s.key)
+            s.booster = s.booster if s.says is None else s.says
+        if s.says:
+            s.kept = self.prices.learn(self.frame, s.key)
 
     def _pick_slot(self, money, now, side=None):
         """One whose price isn't known yet and might be covered (to learn it), else the dearest the money covers. But first come
@@ -2078,6 +2103,7 @@ class Bot:
         fresh = self.money.read(img) if img is not None else None
         money, cost, ups = money if fresh is None else fresh, 0, 0
         letters = owner(img, card) if card is not None else None
+        opened = card, img, letters
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
         more = not (u.most if card is None else card.most and u.most or card.price > money) and not (theirs and money < 2 * u.vain)
         while more:
@@ -2097,6 +2123,7 @@ class Bot:
         hands.key("Q")
         if card is not None:
             self._card(False)                            # the next step may come right away, and has to see the map without it
+        self._learn(u, *opened, at)
         self.next_at = now + 0.4
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return

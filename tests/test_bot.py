@@ -636,6 +636,69 @@ def test_a_unit_beside_one_of_another_player_is_upgraded_as_well(monkeypatch, na
     assert bot._whose(B.owner(world.frame(), B.unit_card(world.frame()))) is False
 
 
+class Told(Placed):
+    """The hotbar is there, and the open card says what the unit does, and whose it is."""
+    CARDS = {name: cv2.imread(str(ROOT / "tests" / "open_cards" / f"{name}.png")) for name in ("booster", "hits")}
+    does, whose = "booster", "TestFox_12"
+
+    def on_key(self, k):
+        if k != "E" or self.whose == "TestFox_12":
+            super().on_key(k)
+
+    def frame(self):
+        img = self.base.copy()
+        img[468:] = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))[468:]
+        if self.open is not None:
+            card = self.CARDS[self.does]
+            img[300:300 + card.shape[0], 500:500 + card.shape[1]] = card
+            shapes.owner(img, self.whose, 607, 284, 8.25)
+        return img
+
+
+def _told_by_its_card(monkeypatch, folder, does, slot, whose="TestFox_12", beside=None):
+    """Two units from that slot are upgraded, and their cards say what they do: (the bot, its picture of the hotbar, what it said)."""
+    monkeypatch.setattr(B.config, "FILE", folder / "settings.json")
+    monkeypatch.setattr(Told, "does", does), monkeypatch.setattr(Told, "whose", whose)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=0, world=Told)
+    said, bot.name, bot.log = [], "TestFox_12", lambda who, text: said.append(text)
+    for unit in bot.match.units:
+        unit.slot = slot
+    if beside:
+        bot.match.units += [replace(unit, slot=beside, level=4, sure=True) for unit in bot.match.units]
+    bot._slot(slot).booster = bot.prices.boosters(world.frame())[slot]
+    for i in range(10):
+        bot.frame = world.frame()
+        turn(bot, hands, 2.0 * i)
+    return bot, world.frame(), said
+
+
+def test_a_unit_whose_card_says_that_it_only_makes_others_stronger_is_one_from_then_on(monkeypatch, tmp_path):
+    """The picture on its hotbar card is a new one. After that it is known, also the next time the app is started."""
+    bot, img, said = _told_by_its_card(monkeypatch, tmp_path, "booster", "1")
+    assert bot._slot("1").booster and len([line for line in said if "slot 1 only makes others stronger" in line]) == 1
+    assert bot.prices.boosters(img)["1"] and len(list((tmp_path / "boosters").iterdir())) == 1
+    after = B.Bot(FakeWin(), {"slots": ["1"]}, lambda *a: said.append(a[1]))
+    after.match, after.frame = B.Match(started=0.0), img
+    after._read_prices(100.0)
+    assert after._slot("1").booster and "slot 1 only makes others stronger" in " ".join(said[-2:])
+
+
+def test_a_unit_whose_card_says_that_it_hits_is_no_longer_taken_for_one_that_does_not(monkeypatch, tmp_path):
+    """Its picture had been learned by mistake."""
+    img = Told(0, []).frame()
+    assert B.PriceReader(tmp_path / "boosters").learn(img, "1")
+    bot, img, said = _told_by_its_card(monkeypatch, tmp_path, "hits", "1")
+    assert bot._slot("1").booster is False and bot.prices.boosters(img)["1"] is False and not list((tmp_path / "boosters").iterdir())
+    assert len([line for line in said if "slot 1 doesn't only make others stronger" in line]) == 1
+
+
+@pytest.mark.parametrize("whose, beside", [("SomebodyElse", None), ("TestFox_12", "3")], ids=["of another player", "from another slot"])
+def test_a_card_that_may_be_the_one_of_another_unit_says_nothing_about_a_slot(monkeypatch, tmp_path, whose, beside):
+    bot, img, said = _told_by_its_card(monkeypatch, tmp_path, "booster", "1", whose, beside)
+    assert bot._slot("1").booster is False and not (tmp_path / "boosters").exists() and not any("stronger" in line for line in said)
+    assert bot.cards                                     # it did see them
+
+
 @pytest.mark.parametrize("always", [False, True], ids=["until it learns that name", "whatever it learns"])
 def test_a_name_that_is_read_wrong_does_not_stop_the_upgrades(monkeypatch, always):
     """All of its own cards seem to belong to somebody else. In one version a price was taken for MAX on every card, and a match was
