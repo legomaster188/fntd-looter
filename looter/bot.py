@@ -120,6 +120,7 @@ FULL = 2                                # times in a row nothing comes of a clic
 #                                         its limit. Most of the time the game says so right away
 NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
 BLIND_S = 20.0                          # money that can't be read for this long is a problem
+UNSEEN_S = 20.0                         # and so is a window without a picture
 STILL_S = 300.0                         # and so is a wave that takes this long: none does
 CASH_S = 15.0                           # so often it takes down the money, for a report
 LOST_S = 20.0                           # and this much time in which nothing could be done is worth a word in the log
@@ -430,6 +431,7 @@ class Bot:
         self.match = self.last = None              # the match being played, and the one before
         self.counter, self.same = None, 0          # what the wave counter said, and for how many looks
         self.took = deque(maxlen=40)               # how many seconds the last looks took
+        self.dark = None                           # since when the window has given no picture
         self.uncounted = True                      # this match isn't in the stats yet
         self.christmas = False                     # the night that was voted for is one of the event
         self.endless, self.endless_game = False, None        # the last match was Endless, unless it was in the lobby since; and
@@ -489,6 +491,8 @@ class Bot:
     def state(self):
         """What this window is doing, in a few words."""
         m = self.match
+        if self._unseen():
+            return "Can't see it"
         if self.screen == "question" or self.closes >= CLOSES:
             return "Roblox asks something"
         if self.screen == "match" and m is not None:
@@ -587,12 +591,26 @@ class Bot:
                     "choose": "picking the night doesn't work" if self._both() else None}.get(self.screen)
 
     # ------------------------------------------------------------ looking (no input)
+    def _unseen(self):
+        """Whether the window has had no picture for a while, although it is open. Then it plays blind: it can't press Play Again
+        either, and the game sends the account to the lobby."""
+        return self.dark is not None and time.monotonic() - self.dark > UNSEEN_S
+
     def observe(self):
         img = self.frame = system.grab(self.win)
         if img is None:
             if self.win.minimized():
+                self.dark = None
                 self._now_on("hidden", {})
+                return
+            self.dark = time.monotonic() if self.dark is None else self.dark
+            if self._unseen():
+                self.say_once("unseen", "can't see this window" + (
+                    '. With "Stop white flashes" on, no other window may lie over it' if self.cfg.get("from_screen") else
+                    ": it gives no picture"))
             return
+        self.dark = None
+        self.said.discard("unseen")
         self.looks += 1
         screen, hits = classify(img, self.T, self.games)
         wave = self.waves.read(img) if screen == "match" else None
@@ -832,7 +850,7 @@ class Bot:
                 now = time.monotonic()
                 m.left = [t for t in m.left if now - t < GONE_S]
                 seen = m.left.pop(0) if m.left else None
-                if m.units:
+                if m.units and left:                   # with nothing left the night is over, and no look at the other sides helps
                     m.losses += 1 if seen is None else SAW
                 m.hurt.append((now - m.started, left))
             m.health = left
@@ -1228,7 +1246,7 @@ class Bot:
         if m.known and m.came is not None and now - m.came > KNOWN_S:
             known, m.known, m.all_round = {round((a - m.facing) / camera.SIDE) % camera.SIDES for a in m.known}, [], False
             return [s for s in others if s in known]
-        lost = m.losses >= LOSSES
+        lost = m.losses >= LOSSES and not m.map        # on a map it knows, it knows where they walk: there more units help
         if now < m.look_at or not lost and (m.side.full < NO_PLACE or not m.hurt):
             return None                                # while nobody gets through, more units would only stand around
         if not lost and self._pick_upgrade(money, now + SOON_S):
@@ -1777,15 +1795,16 @@ class Bot:
         return known if self.match.looks < (PICTURES if known else LOOKS) else may
 
     def _comes(self, slot, tries):
-        """Whether more of them are likely to go down here. Not after one was held over every spot in vain or wasn't placed: the game
-        doesn't always say that a unit is at its limit, and then nothing may wait for it."""
+        """Whether more of them are likely to go down here. Not after one was held over every good spot in vain or wasn't placed: the
+        game doesn't always say that a unit is at its limit, and then nothing may wait for it. Ten red spots aren't all of them."""
         down = sum(u.slot == slot.key for u in self.match.units)
-        return not slot.refused and not tries[slot.key].vain and down < self.limits.get((slot.key, slot.price), math.inf)
+        return not slot.refused and not tries[slot.key].refused and down < self.limits.get((slot.key, slot.price), math.inf)
 
     def _boosted(self, u):
         """Whether one that makes others stronger stands close enough to it."""
-        at = lambda it: it.stands or self.match.eye.ground(it.fx, it.fy, self.frame.shape)
-        return any(self._slot(b.slot).booster and b.side == u.side and math.dist(at(u), at(b)) < BOOST[1] for b in self.match.units)
+        seen = lambda it: self.match.eye.ground(it.fx, it.fy, self.frame.shape)
+        far = lambda b: math.dist(u.stands, b.stands) if u.stands and b.stands else math.dist(seen(u), seen(b))     # on the map, or
+        return any(self._slot(b.slot).booster and b.side == u.side and far(b) < BOOST[1] for b in self.match.units)   # in the picture
 
     def _pays(self, slot):
         """Whether one more unit that only makes others stronger is worth its price by now."""
@@ -1803,7 +1822,7 @@ class Bot:
         """The matches of your other accounts that are this one as well. Nothing on the screen says so, but Roblox's log does: their
         windows are on the same server. Two that begin the same night at the same second, each for itself, are not. On a map it
         doesn't know there are none: nobody could tell where their units are."""
-        m, found = self.match, [o.match for o in self.others() if self.server and o.server == self.server]
+        m, found = self.match, [o.match for o in self.others() if self.server and o.server == self.server and o.screen == "match"]
         return [o for o in found if o and m.map and m.map is not endless and o.map is m.map]
 
     def _theirs(self):

@@ -810,6 +810,36 @@ def test_a_booster_comes_early_only_for_idle_money_and_to_somebody(units, money,
     assert ("2" in [s.key for s in bot._left(0)]) == comes
 
 
+def test_one_hold_over_red_spots_does_not_let_a_booster_go_first():
+    """With one kind of unit that hits and a booster, the booster went down alone: the other one had found no place at its first try."""
+    bot = _in_a_match({"1": (600, False), "2": (1000, True)}, 1000)
+    tries = bot.match.sides[0].tries["1"]
+    tries.vain = 1                                      # ten spots were red, and good ones are left
+    assert [s.key for s in bot._left(0)] == ["1"] and bot._pick_slot(1000, 100.0).key == "1"
+    tries.refused = 1                                   # all of the good ones were: now nothing waits for it
+    assert "2" in [s.key for s in bot._left(0)]
+
+
+def test_a_unit_from_before_the_map_was_given_up_still_has_its_booster():
+    """Where the older ones stand is known on the map, and for the newer ones only in the picture. Those two don't compare."""
+    bot = _in_a_match({"1": (600, False), "2": (1000, True)}, 500, [("1", 0.5, 0.6, 0, 1), ("2", 0.52, 0.6, 0, 1)])
+    hits, booster = bot.match.units
+    hits.stands = 40.0, -35.0                           # placed while it knew the map
+    assert bot._boosted(hits)
+    booster.stands = 40.0, 20.0                         # both are known on the map: that counts
+    assert not bot._boosted(hits)
+
+
+def test_an_empty_health_bar_is_no_reason_to_look_round(monkeypatch):
+    """Then the night is over. And should something else ever be taken for an empty bar, the camera stays where it is."""
+    bot = _in_a_match({"1": (600, False)}, 500, TWO)
+    for left in (1.0, 1.0, 0.6, 0.6, 0.0, 0.0):
+        monkeypatch.setattr(B, "health", lambda img, left=left: left)
+        bot._see_health(bot.frame)
+    m = bot.match
+    assert m.losses == 1 and m.health == 0.0 and [left for _, left in m.hurt] == [0.6, 0.0], (m.losses, m.hurt)
+
+
 def test_a_booster_whose_price_cannot_be_read_waits_as_well():
     """It is known by its picture. Without a price it was worth it at once."""
     slots = {"1": (600, False), "2": (0, True)}

@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from looter import bot as B, camera, endless, maps  # noqa: E402
 from looter.plans import MAPS  # noqa: E402
 from practice import Endless, Practice  # noqa: E402
-from test_sides import go_on, play, turned  # noqa: E402
+from test_sides import TWO, _in_a_match, go_on, play, turned  # noqa: E402
 
 RED = dict(drawn=(24, 16, 52), on=(46, 34, 28))
 
@@ -210,7 +210,7 @@ class Party(Boosted):
         assert len(places) == 5 and all(math.dist(p, end) < B.BOOST[1] for p in places)
         self.places, self.since = places, since
         self.match = B.Match(0.0, map=one, slots={"1": B.Slot("1", 600, booster=False)})
-        self.others, self.server = (self,), "one"       # for the bot this is the other account's as well
+        self.others, self.server, self.screen = (self,), "one", "match"       # for the bot this is the other account's as well
         self.advance(0)
 
     def advance(self, seconds):
@@ -261,6 +261,9 @@ def test_the_units_of_an_account_in_another_match_do_not_count(monkeypatch):
     assert bot._allies() == []
     bot.match.map = match.map = MAPS[0]
     assert bot._allies() == [match]
+    world.screen = "error"                              # it has lost the connection, and still knows what it had placed
+    assert bot._allies() == []
+    world.screen = "match"
     world.match = None
     assert bot._allies() == []
 
@@ -306,6 +309,15 @@ def test_goes_by_the_enemies_if_they_walk_somewhere_else(monkeypatch):
     world.paths = [np.array([(-30.0, 40.0), (-18.0, 12.0), (25.0, 12.0), (60.0, 14.0)])]
     play(monkeypatch, world, 60)
     assert any("somewhere else" in text for _, text in world.said) and world.bot.match.view is None, world.said
+
+
+def test_does_not_look_away_when_the_base_loses_health_on_a_map_it_knows():
+    """It knows where they walk there, also while it can't make out where the camera stands. More units help against them, and turning
+    the camera takes the time for those. A tester asked why it looks away when it is losing."""
+    bot = _in_a_match({"1": (600, False)}, 100, TWO, losses=B.LOSSES, hurt=[(50.0, 0.6)])
+    assert bot._to_look_at(100, 100.0)                  # on any other map that is how it finds out where they come from
+    bot.match.map, bot.match.round = MAPS[0], None
+    assert bot._to_look_at(100, 100.0) is None
 
 
 def test_an_unknown_map_costs_little(monkeypatch):

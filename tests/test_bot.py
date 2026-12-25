@@ -853,6 +853,39 @@ def test_presses_q_every_ten_minutes_so_roblox_stays_connected(sim):
     assert set(hands.events) == {("key", "Q")}
 
 
+def test_says_when_a_window_gives_no_picture(sim, monkeypatch):
+    """With "Stop white flashes" on the picture comes from the screen, and a window that lies under another program's has none.
+    A tester's second account never pressed Play Again like that, and nothing told them why."""
+    bot, world, hands = sim
+    said, clock, there = [], [500.0], [True]
+    bot.log = lambda name, text: said.append(text)
+    bot.cfg["from_screen"] = True
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame() if there[0] else None)
+    bot.win = FakeWin()
+    bot.observe()
+    was, there[0] = bot.state(), False
+    for clock[0] in (505.0, 515.0):                     # a moment without one is nothing
+        bot.observe()
+    assert not said and bot.state() == was
+    clock[0] = 500.0 + B.UNSEEN_S + 6
+    bot.observe()
+    bot.observe()
+    assert len(said) == 1 and "can't see this window" in said[0] and "Stop white flashes" in said[0], said
+    assert bot.state() == "Can't see it"                # the app marks a line that begins like this
+    there[0] = True
+    bot.observe()
+    assert bot.state() == was and len(said) == 1
+    there[0] = False
+    bot.observe()
+    clock[0] += B.UNSEEN_S + 1
+    bot.observe()
+    assert len(said) == 2                               # the next time it says so again
+    bot.win.hidden = True                               # a minimized one has its own words
+    bot.observe()
+    assert bot.state() == "Minimized"
+
+
 def test_opens_a_minimized_window_again(sim, monkeypatch):
     """A minimized window has no picture: nothing may be done from the last one it had."""
     bot, world, hands = sim
@@ -1517,13 +1550,14 @@ def test_a_match_that_stands_still_is_a_problem(thinks, monkeypatch):
 
 
 def test_notices_a_base_that_goes_from_full_to_nothing(thinks, monkeypatch):
-    """That is one loss, however much it was, and only when two looks agree."""
+    """It is noticed once, however much it was, and only when two looks agree. With nothing left the night is over, so that is no
+    reason to look at the other sides any more."""
     m, left = thinks.match, iter([1.0, 1.0, 0.0, None, 0.0, 0.0, 0.0])
     m.units = [B.Unit(.4, .5, "1")]
     monkeypatch.setattr(B, "health", lambda img: next(left))
-    for after, losses in enumerate([0, 0, 0, 0, 0, 1, 1]):
+    for after, seen in enumerate([0, 0, 0, 0, 0, 1, 1]):
         thinks._see_health(thinks.frame)
-        assert m.losses == len(m.hurt) == losses, after
+        assert len(m.hurt) == seen and not m.losses, after
     assert m.hurt[0][1] == 0.0 and "0% health" in thinks._went(m)
 
 

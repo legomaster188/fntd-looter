@@ -350,6 +350,7 @@ class Desk:
         monkeypatch.setattr(windows, "_flashed", [])
         monkeypatch.setattr(windows, "_copy", self.copy)
         monkeypatch.setattr(windows, "_on_top", lambda hwnd, x, y: self.above.get(x >= 700))
+        monkeypatch.setattr(windows, "_shows", lambda hwnd, x, y: True)
         monkeypatch.setattr(windows, "_of_this_app", lambda hwnd: (700, 0, 960, 1040) if hwnd == APP else None)
         monkeypatch.setattr(windows.time, "monotonic", lambda: self.now)
         monkeypatch.setattr(windows.Window, "alive", lambda w: True)
@@ -458,6 +459,28 @@ def test_a_window_nobody_sees_can_be_asked(monkeypatch, screen):
     desk = Desk(monkeypatch)
     desk.above = {False: ANOTHER, True: ANOTHER}
     assert desk.look(20) and desk.asked == 20
+
+
+def test_the_window_beside_it_is_not_on_top_of_it(monkeypatch, screen):
+    """Around its frame a window has some pixels that take its clicks and show nothing. So of two games side by side, the one that
+    was clicked last lies a little over the other one. That one was asked for its picture then, which is what flashes, and with a
+    game that answers white it wasn't seen for minutes: a tester's second account missed Play Again like that."""
+    desk = Desk(monkeypatch)
+    desk.above = {True: ANOTHER}
+    monkeypatch.setattr(windows, "_shows", lambda hwnd, x, y: False)
+    assert desk.look(50) and desk.asked == 0
+
+
+def test_knows_where_a_window_shows_nothing(monkeypatch):
+    def frame(hwnd, what, rect, size):
+        if hwnd == 9 or what != 9:
+            return -2147024890                          # Windows doesn't say
+        rect._obj.left, rect._obj.top, rect._obj.right, rect._obj.bottom = 100, 50, 300, 250
+        return 0
+    monkeypatch.setattr(windows, "dwm", SimpleNamespace(DwmGetWindowAttribute=frame))
+    assert windows._shows(7, 100, 50) and windows._shows(7, 299, 249)
+    assert not windows._shows(7, 96, 100) and not windows._shows(7, 300, 100) and not windows._shows(7, 200, 252)
+    assert windows._shows(9, 0, 0)                      # then it counts as one that can be seen
 
 
 def test_a_window_that_can_be_seen_in_parts_is_rarely_asked(monkeypatch, screen):

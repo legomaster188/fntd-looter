@@ -18,6 +18,7 @@ import numpy as np
 
 u32 = ctypes.windll.user32
 g32 = ctypes.windll.gdi32
+dwm = ctypes.windll.dwmapi
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kbase = ctypes.WinDLL("kernelbase")
 nt = ctypes.WinDLL("ntdll")
@@ -183,7 +184,7 @@ def grab(win: Window):
 
 def _on_the_screen(hwnd, x, y, w, h):
     """What this app's own windows cover is black in it: before Start they are in front of the game."""
-    over = [_on_top(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16)]
+    over = [_in_front(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16)]
     ours = [_of_this_app(one) for one in set(over) if one]
     if None in over and all(ours):
         img = _copy(w, h, at=(x, y))
@@ -330,6 +331,21 @@ def _on_top(hwnd, x, y):
     u32.GetWindowThreadProcessId(hwnd, ctypes.byref(ours))
     u32.GetWindowThreadProcessId(there, ctypes.byref(theirs))
     return None if theirs.value == ours.value else u32.GetAncestor(there, 2) if theirs.value else 0
+
+
+def _in_front(hwnd, x, y):
+    """As _on_top, but only where that window hides this one. Around its frame Windows gives a window some pixels that take its
+    clicks and show nothing: of two that stand side by side, the one clicked last lies that much over the other."""
+    over = _on_top(hwnd, x, y)
+    return over if not over or _shows(over, x, y) else None
+
+
+def _shows(hwnd, x, y) -> bool:
+    """Whether that window can be seen there: inside the frame that it shows. If Windows doesn't say, it can."""
+    r = wt.RECT()
+    if dwm.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)):
+        return True
+    return r.left <= x < r.right and r.top <= y < r.bottom
 
 
 def _of_this_app(hwnd):
