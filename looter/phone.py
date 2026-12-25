@@ -131,12 +131,12 @@ class Mail(Reports):
                                     and android.others_on(one[1]) is not None), (0, None, screen))
             parts["about"] += f", the picture is {time.monotonic() - at:.0f} s old and shows: {screen}" if img is not None else ""
         parts["picture"] = _for_others(img, layout.now.names + (() if screen in NAMELESS else layout.now.votes), android.others_on(img))
-        played, sides = before if isinstance(before, tuple) else (before, [])
+        played, sides, row = before if isinstance(before, tuple) else (before, [], None)
         others = android.others_on(played)
         parts["before"] = before = _for_others(played, layout.now.names, others)
-        if sides and before is not None and android.changed_at + android.SLIDES_S < since:     # when those were taken isn't known, so they only
-            small = sides[0].shape[1] / played.shape[1]                                        # count if nothing has come up in all of that match
-            parts["before"] = before, [_for_others(one, layout.now.names, others, small) for one in sides]
+        if before is not None and android.changed_at + android.SLIDES_S < since:     # when those were taken isn't known, so they only count if
+            parts["before"] = (before, [_for_others(one, layout.now.names, others, one.shape[1] / played.shape[1]) for one in sides],
+                               None if others else row)      # nothing has come up in all of that match. And where the row was isn't known either
         if not super()._send(parts):
             log("", f"couldn't send the report: {self.why}")
             return False

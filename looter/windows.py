@@ -151,6 +151,7 @@ class Own:
 _own, _screen = {}, False                            # window -> Own, and whether pictures come from the screen
 _asked, _flashed = {}, []                            # window -> when it was asked for its picture, and when one was white instead
 _waiting = {}                                        # window that hangs -> the thread that still waits for its picture
+_apart = set()                                       # windows of this app that stay open while it plays
 
 
 def from_screen(on):
@@ -160,6 +161,14 @@ def from_screen(on):
     if not on and _screen:
         _flashed.clear()
     _screen = on
+
+
+def apart(frame):
+    """A window of this app that may lie on a game for hours, like the one that shows what it sees. What the app's own windows cover
+    is black in a picture from the screen. That is right before Start, when the app itself is in front, but behind this one the game
+    would never be seen. So with it on top the game is asked for its picture, as under the window of another program. frame: what Tk
+    calls that window, a number in hex."""
+    _apart.add(int(frame, 16))
 
 
 def flashes() -> bool:
@@ -184,9 +193,10 @@ def grab(win: Window):
 
 
 def _on_the_screen(hwnd, x, y, w, h):
-    """What this app's own windows cover is black in it: before Start they are in front of the game."""
+    """What this app's own windows cover is black in it: before Start they are in front of the game. But not one that stays open
+    while it plays, see apart."""
     over = [_in_front(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16)]
-    ours = [_of_this_app(one) for one in set(over) if one]
+    ours = [one not in _apart and _of_this_app(one) for one in set(over) if one]
     if None in over and all(ours):
         img = _copy(w, h, at=(x, y))
         for left, top, right, bottom in ours if img is not None else ():

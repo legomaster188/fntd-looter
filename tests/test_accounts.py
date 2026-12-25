@@ -1213,6 +1213,15 @@ def test_says_so_when_nothing_can_be_sold(desk, kind):
         assert "sold 0 units in this run, 5 of those it has placed are left" in text and " 0 didn't react" not in text
 
 
+def test_says_now_and_then_how_far_it_is_with_selling(desk):
+    """In the reports of runs that didn't end there was nothing between the first line about it and the end of the log."""
+    games, runner, bots = _crowd(desk, KEY=False, CLICK=False)
+    _go_on(desk, runner, 130)                            # after 30 seconds, and then after twice as long every time
+    said = [text for who, text in runner.said if who == NAMES[0] and "still selling" in text]
+    assert 2 <= len(said) <= 3 and all("0 sold, 5 of those it has placed are left, " in text for text in said)
+    assert any("name" in text or "no card" in text for text in said)
+
+
 def test_a_folder_that_opens_in_the_middle_of_a_step_gets_nothing(desk):
     """Or you switch to another program with the keyboard. The rest of the step would go there, as if you had done it."""
     game, opened = desk.open(1, Game("night", NIGHT, seconds=45)), []
@@ -1472,6 +1481,78 @@ def test_a_visit_ends_when_you_stop_it(desk, monkeypatch):
 
 
 # ---------------------------------------------------------------- a game that doesn't do what it should
+
+class Counts(Game):
+    """Notes in every match how often it has to say that there can't be any more of a unit."""
+    PAYS, matches = 1000, ()
+
+    def new_match(self):
+        super().new_match()
+        self.vain = []
+        self.matches = (*self.matches, self.vain)
+
+    def on_map(self, x, y):
+        if self.holding and self.fits(x, y) and self.full(self.holding):
+            self.vain.append(self.holding)
+        super().on_map(x, y)
+
+
+def test_does_not_try_a_limit_anew_in_every_match(desk):
+    """It did, and that takes some seconds for every slot. Now and then it does: the limit may be another one by then."""
+    game = desk.open(1, Counts("night", NIGHT, seconds=10))
+    runner = _runner(vote_steps=_steps(), upgrade=False)
+    runner.refresh(), runner.toggle()
+    _until(desk, runner, lambda: game.runs > B.KNOWN + B.TRUSTED + 1, seconds=900)
+    tried = [len(vain) for vain in game.matches[:-1]]
+    assert len(tried) == B.KNOWN + B.TRUSTED + 1 and all(tried[:B.KNOWN]) and all(tried[-1:]) and not any(tried[B.KNOWN:-1])
+    game.CAP = 5                                         # it notices that, too, but not before it tries again
+    _until(desk, runner, lambda: len(game.units) == 10, seconds=900)
+
+
+@pytest.mark.parametrize("change", ["nothing", "the price", "the night", "the players", "only once so far", "one more fits"])
+def test_forgets_a_limit_when_the_game_is_another(change):
+    b = B.Bot(Win(1), {**config.DEFAULTS}, lambda *a: None)
+
+    def match(units, price=600, night=1):
+        b.plays = 1, night
+        m = b.match = B.Match(0.0)
+        m.wave, m.total = 3, 15
+        slot = m.slots["1"] = B.Slot("1", price=price)
+        m.units = [B.Unit(.1 * i, .5, "1") for i in range(units)]
+        return slot
+    match(3)
+    b._know_limit(b.match.slots["1"])
+    if change != "only once so far":
+        match(3)
+        b._know_limit(b.match.slots["1"])
+    few = match(2)
+    b._at_known_limit(few)
+    assert not few.capped
+    if change == "one more fits":
+        match(4)                                         # one more could be placed after all
+        b._know_limit(b.match.slots["1"])
+    if change == "the players":
+        b.server = "a1b2"
+        other = B.Bot(Win(2), b.cfg, b.log)
+        other.server = "a1b2"
+        b.others = lambda: [other]
+    slot = match(3, 650 if change == "the price" else 600, 2 if change == "the night" else 1)
+    b._at_known_limit(slot)
+    assert slot.capped is (change == "nothing")
+
+
+def test_learns_no_limit_in_a_match_of_which_it_has_forgotten_units():
+    """After it has begun anew with a match, it counts too few of its units there."""
+    b = B.Bot(Win(1), {**config.DEFAULTS}, lambda *a: None)
+    for partly in (True, True, False):
+        b.plays = 1, 1
+        m = b.match = B.Match(0.0, partly=partly)
+        m.wave, m.total = 3, 15
+        slot = m.slots["1"] = B.Slot("1", price=600)
+        m.units = [B.Unit(.1, .5, "1")]
+        b._know_limit(slot)
+    assert [known[:2] for known in b.known.values()] == [[1, 1]]
+
 
 class Stubborn(Game):
     """For a while it shows that a unit could stand there, but doesn't put it down."""
@@ -1964,6 +2045,17 @@ def test_then_the_one_you_picked_last_is_played(desk):
     assert sum("so it plays the one you picked last" in text for _, text in runner.said) == 1
 
 
+def test_plays_the_night_you_picked_last_when_it_can_not_tell_the_difficulty(desk):
+    """A filter on the colours of the screen gives the difficulty a colour that none of them has. By then it has clicked the game, and
+    so it stopped there and waited for you, though it had the clicks from before to go by."""
+    tinted = Picked(tint=lambda colour: (colour[2] // 2, colour[1] // 2, colour[0]))
+    game, runner, wrong = _watched(desk, tinted, night=HARD, vote_steps=OLD)
+    game.go("choose")
+    _play(desk, runner, 120)
+    assert game.plays and game.plays[0] == OLDER, (game.plays, [text for _, text in runner.said])
+    assert sum("can't read which difficulty is chosen, so it plays the one you picked last" in text for _, text in runner.said) == 1
+
+
 def test_says_when_another_night_gets_played(desk):
     game, runner, wrong = _watched(desk, Picked(), night=HARD)
     game.others = {"game": 1, "night": 2, "level": "Easy"}
@@ -2199,6 +2291,47 @@ def test_a_double_click_of_yours_does_not_undo_what_it_picks(desk, clicks):
     game.go("choose")
     _play(desk, runner, 25)
     assert game.plays[:1] == [OLDER]
+
+
+@pytest.mark.parametrize("slow", [1.2, 2.0])
+def test_a_double_click_of_yours_on_a_page_that_answers_late(desk, slow):
+    """When the game isn't green yet, the second click of the two would pick it again, and that takes it back."""
+    clicks = TWICE[0] + [(926, 511, 0.6), (927, 289, 2.2), (926, 511, 0.7), (926, 511, 0.7)] + TWICE[0] + TWICE[1]
+    game, runner, wrong = _watched(desk, Picked(slow=slow), vote_steps=[[x / 1280, y / 720, pause] for x, y, pause in clicks])
+    game.go("choose")
+    _play(desk, runner, 25)
+    assert game.plays[:1] == [OLDER] and len([at for at in _clicks(game) if at[1] == 277]) == 1
+
+
+SPANISH = dict(words=night_page.SPANISH, locked=(2, 3, 4, 5, 6))
+
+
+def test_the_clicks_for_nights_count_on_a_page_in_spanish(desk):
+    """That night is locked. Then it goes by the clicks for the nights, not by those for Endless."""
+    game, runner, wrong = _watched(desk, Picked(size=(1280, 720), **SPANISH), night={"game": 1, "night": 3, "level": "Easy"},
+                                   endless_steps=_steps([(640, 650)]))
+    game.go("choose")
+    _until(desk, runner, lambda: runner.bots[1].nights_here)
+    assert runner.bots[1]._kept_as() == ("vote_steps", "steps_before")
+    _play(desk, runner, 60)
+    assert game.plays == [] and "Night 3 can't be picked" in runner.bots[1].story()[0]
+
+
+def test_tells_you_to_switch_to_english(desk):
+    """A page in another language that it can't read."""
+    game, runner, wrong = _watched(desk, Picked(size=(1280, 720), words=night_page.SPANISH, dim=True), night={"game": 1, "night": 1, "level": "Easy"})
+    game.go("choose")
+    _play(desk, runner, 60)
+    assert len([text for _, text in runner.said if "set its language to English" in text]) == 1
+
+
+def test_says_when_it_goes_back_to_your_clicks(desk):
+    """Somebody else's night was played twice in a row. It did that without a word, so nobody knew why the chosen difficulty was gone."""
+    game, runner, wrong = _watched(desk, Picked(), night=HARD, vote_steps=OLD)
+    game.others = {"game": 1, "night": 1, "level": "Easy"}
+    _play(desk, runner, 10)
+    _until(desk, runner, lambda: len(game.plays) == 3, 300)
+    assert [text for _, text in runner.said if "from now on it plays the one you picked last" in text]
 
 
 def test_does_not_say_a_night_is_picked_when_none_is(desk):
@@ -2843,17 +2976,96 @@ def test_the_window_can_ask_at_any_moment(desk):
 @pytest.mark.parametrize("number, says, reported", [
     (264, "this account was opened somewhere else", False), (273, "this account was opened somewhere else", False),
     (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True),
-    (769, "couldn't move this account to its next server (error 769). That's no ban", True)])
+    (770, "couldn't move this account to its next server (error 770). That's no ban", True)])
 def test_does_not_fight_its_way_back_in(desk, number, says, reported):
     """You play this account on your phone, or the game doesn't want it any more."""
     game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
     _play(desk, runner, 2)
-    only_ok = dict(words="(Error Code: #)", base=267) if number == 769 else {}
-    game.image = shapes.error(_shot("match_night_15x"), number, **only_ok)
+    game.image = _only_ok(number) if number == 770 else shapes.error(_shot("match_night_15x"), number)
     _play(desk, runner, 60)
     assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
     assert [text for _, text in runner.said if says in text] == [runner.said[-1][1]]
     assert [what for what, *_ in wrong] == ([f"lost the connection, error {number}"] if reported else [])
+
+
+def _only_ok(number, behind="match_teleport_hud"):
+    return shapes.error(_shot(behind), number, words="(Error Code: #)", base=267)
+
+
+def test_an_ok_is_only_at_the_bottom_of_its_box():
+    """There is no button above the text of an error. Something white and as wide up there is not one to click."""
+    img = _only_ok(769).copy()
+    kind, ok, number = B.roblox_box(img)
+    assert (kind, number) == ("error", 769) and B.is_ok(ok)
+    bar = img[ok.y:ok.y + ok.h, ok.x:ok.x + ok.w].copy()
+    img[ok.y - 2:ok.y + ok.h + 2, ok.x - 2:ok.x + ok.w + 2] = (61, 59, 58)
+    img[ok.y - 140:ok.y - 140 + ok.h, ok.x:ok.x + ok.w] = bar
+    assert B.roblox_box(img) == ("error", None, 769)
+
+
+PRESSED = "so it pressed OK and looks whether the game is still there"
+NO_BAN = "Roblox couldn't move this account to its next server (error 769). That's no ban, just join again"
+
+
+@pytest.mark.parametrize("then, says, state", [
+    ("end_lost_1", "the game is still there, so it goes on", "Match over"),
+    ("lobby_1", "the game is still there, so it goes on", "In the lobby"),
+    ("loading_waiting", "the game didn't come back after OK. Join it again in this window", "Loading"),
+    (267, "the game has thrown this account out (error 267)", "Disconnected"), (769, NO_BAN, "Disconnected")],
+    ids=["the end screen", "the lobby", "nothing", "thrown out", "the same again"])
+def test_presses_ok_once_when_the_next_server_did_not_answer(desk, then, says, state):
+    """An account never played again after that. What OK leads to is up to the game, so it takes whatever comes, and
+    never presses it again and again."""
+    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    game.image = _only_ok(769)
+    note = game.on_click
+
+    def click(x, y):
+        note(x, y)
+        if abs(x - 640) < 170 and abs(y - 447) < 16:
+            game.image = _only_ok(then) if isinstance(then, int) else _shot(then)
+    game.on_click = click
+    _play(desk, runner, 3)
+    assert _clicks(game) == []                           # the game may throw it out by itself
+    _play(desk, runner, 90)
+    oks = [at for at in _clicks(game) if abs(at[1] - 447) < 16]
+    told = [text for _, text in runner.said]
+    assert len(oks) == 1 and sum(PRESSED in text for text in told) == 1 and sum(says in text for text in told) == 1
+    assert runner.bots[1].state() == state and not any("failed" in text for text in told)
+
+
+def test_does_not_press_ok_when_the_game_throws_it_out_meanwhile(desk):
+    """That came right after it for everybody so far. Then the button is the one of another message."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    game.image = _only_ok(769)
+    focus = desk.focus
+
+    def late(hwnd):
+        game.image = _only_ok(267)
+        return focus(hwnd)
+    desk.focus = late
+    _play(desk, runner, 60)
+    assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
+    assert "error 267" in runner.said[-1][1] and [what for what, *_ in wrong] == [f"lost the connection, error {n}" for n in (769, 267)]
+
+
+def test_may_press_ok_again_after_another_match_but_not_soon(desk):
+    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
+    failed, match, over = _only_ok(769), _shot("match_night_15x"), _shot("lobby_1")
+    note = game.on_click
+    game.on_click = lambda x, y: (note(x, y), setattr(game, "image", over if game.image is failed else game.image))
+    for wait, clicks in (5, 1), (60, 1), (B.LATER_S, 2):
+        game.image = match
+        _play(desk, runner, wait)
+        game.image = over
+        _play(desk, runner, 2)
+        game.image = match
+        _play(desk, runner, 3)
+        game.image = failed
+        _play(desk, runner, 10)
+        assert len(_clicks(game)) == clicks
 
 
 def test_goes_on_after_a_failed_move_when_there_is_a_button_for_it(desk):
@@ -2937,6 +3149,37 @@ def test_the_lobby_is_no_problem_when_you_went_there(desk):
     assert wrong == []
 
 
+@pytest.mark.parametrize("before, after", [(["lobby_1"], ["loading_waiting", "lobby_1"]), (["loading_waiting"], ["lobby_1"])],
+                         ids=["the lobby looks like nothing for a moment", "on the way there"])
+def test_no_report_when_you_stopped_it_and_left(desk, before, after):
+    """It was sent as soon as you pressed Start again in the lobby."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    _play(desk, runner, 10)
+    runner.toggle()
+    for shot in before:
+        game.image = _shot(shot)
+        _play(desk, runner, 5)
+    runner.toggle()
+    for shot in after:
+        game.image = _shot(shot)
+        _play(desk, runner, 5)
+    assert wrong == [] and runner.bots[1].state() == "In the lobby"
+    for shot in "match_night_15x", "lobby_1":            # after the next match it is a problem again
+        game.image = _shot(shot)
+        _play(desk, runner, 5)
+    assert wrong == [("back in the lobby after a match", "Account 1", "")]
+
+
+def test_a_break_in_the_middle_of_a_match_hides_nothing(desk):
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    _play(desk, runner, 10)
+    runner.toggle(), _play(desk, runner, 5), runner.toggle()
+    _play(desk, runner, 5)
+    game.image = _shot("lobby_1")
+    _play(desk, runner, 5)
+    assert wrong == [("back in the lobby after a match", "Account 1", "")]
+
+
 @pytest.mark.parametrize("shot, what", [("loading_waiting", "stuck on a screen it doesn't know"),
                                         ("choose_1", "picking the night doesn't work")])
 def test_a_screen_that_stays_is_a_problem(desk, shot, what):
@@ -2945,6 +3188,7 @@ def test_a_screen_that_stays_is_a_problem(desk, shot, what):
     assert wrong == []
     _play(desk, runner, 60)
     assert wrong == [(what, "Account 1", "")]
+    assert sum("nothing it knows in this window" in text for _, text in runner.said) == (shot == "loading_waiting")
 
 
 def test_an_end_screen_it_cannot_read_is_a_problem(desk, monkeypatch):
@@ -2972,6 +3216,90 @@ def test_a_mistake_in_one_account_does_not_stop_the_others(desk, monkeypatch, pa
     assert sum(u[3] for u in games[1].units) > 12
     assert set(wrong) == {("Account 1", True)}
     assert [who for who, text in runner.said if "ZeroDivisionError" in text] == ["Account 1"]          # said once, not every time
+
+
+def test_goes_on_when_it_stumbles_over_its_notes(desk, monkeypatch):
+    """It did nothing any more for the rest of the match, and the window still said that it plays."""
+    real = B.Bot._next_in_match
+
+    def stumbles(self, now):
+        return real(self, now) if self.match is not first else 1 // 0
+    (game,), runner = _rich(desk, windows=1, CAP=9)
+    _go_on(desk, runner, 5)
+    first = runner.bots[1].match
+    monkeypatch.setattr(B.Bot, "_next_in_match", stumbles)
+    _go_on(desk, runner, 60)
+    assert len(game.units) > 5 and sum("begins anew" in text for _, text in runner.said) == 1
+
+
+def test_only_begins_anew_for_a_mistake_that_comes_again_and_again(desk):
+    """That has its price: it doesn't know its units any more. So not for a mistake now and then, for one while it is stopped, or for
+    one that has nothing to do with the match."""
+    _, runner = _rich(desk, windows=1, CAP=9)
+    _go_on(desk, runner, 5)
+    b, oops = runner.bots[1], ValueError("oops")
+    match = b.match
+    for _ in range(3 * R.MISTAKES):
+        runner.failed("name", oops, b)
+    for _ in range(3 * R.MISTAKES):
+        desk.clock.sleep(R.SAME_S + 1)
+        runner.failed("look", oops, b)
+    runner.toggle()
+    for _ in range(3 * R.MISTAKES):
+        runner.failed("look", oops, b)
+    assert match is not None and b.match is match and not [text for _, text in runner.said if "begins anew" in text]
+    runner.toggle()
+    for _ in range(R.MISTAKES):
+        runner.failed("look", oops, b)
+    assert b.match is None and b.forgot and sum("begins anew" in text for _, text in runner.said) == 1
+
+
+def test_does_not_begin_anew_all_the_time(desk, monkeypatch):
+    monkeypatch.setattr(B.Bot, "_next_in_match", lambda self, now: 1 // 0)
+    _, runner = _rich(desk, windows=1)
+    _go_on(desk, runner, 200)
+    assert sum("begins anew" in text for _, text in runner.said) == 1
+
+
+def test_a_report_that_cannot_be_written_does_not_stop_the_others(desk, monkeypatch):
+    """It asks the window what it knows about its match, and that can be the very thing that is wrong."""
+    monkeypatch.setattr(B.Bot, "wants_hands", lambda self, now, real=B.Bot.wants_hands: 1 // (self.win.hwnd - 1) and real(self, now))
+    games, runner = _rich(desk, windows=2, CAP=9)
+
+    def wrong(what, bot=None, more=""):
+        raise KeyError("side 3")
+    runner.wrong = wrong
+    _go_on(desk, runner, 50)
+    assert sum(u[3] for u in games[1].units) > 12
+    assert sum("KeyError" in text for _, text in runner.said) == 1
+
+
+def test_an_account_keeps_its_settings_when_they_cannot_be_saved(desk, monkeypatch):
+    """With a full disk it had its name, but went by the settings of the others and wasn't switched on."""
+    def full(cfg):
+        raise OSError(28, "No space left on device")
+    own = {"plays": True, "own": True, "slots": ["6"]}
+    desk.open(1, Idle("match_night_15x")), desk.open(2, Idle("match_night_15x"))
+    runner = _runner(accounts={"Kiki_77": own})
+    runner.refresh()
+    runner.own(1, True)                                  # something to save as soon as the name is known
+    monkeypatch.setattr(config, "save", full)
+    desk.sign_in(1, "Kiki_77")
+    runner.names.forget(1)
+    runner.bots[1].own["speed"] = False
+    runner.refresh()
+    assert runner.bots[1].name == "Kiki_77" and 1 in runner.chosen and runner.bots[1].cfg["slots"] == ["6"]
+    assert ("", "couldn't save the settings: No space left on device") in runner.said
+
+
+def test_an_account_whose_name_cannot_be_read_does_not_stop_the_others(desk, monkeypatch):
+    log_of = desk.log_of
+    monkeypatch.setattr(desk, "log_of", lambda win: 1 // (win.hwnd - 1) and log_of(win))
+    desk.sign_in(2, "Kiki_77", "a1b2")
+    desk.open(1, Idle("match_night_15x")), desk.open(2, Idle("match_night_15x"))
+    runner = _runner()
+    runner.refresh()
+    assert runner.bots[2].name == "Kiki_77"
 
 
 def test_an_end_screen_that_does_not_react_and_then_has_no_picture(desk):

@@ -16,6 +16,9 @@ from .picker import name_of
 from .touch import TouchHands
 
 BEGIN_S = 5.0                          # so long after Start it doesn't rest on a slow computer
+MISTAKES, ANEW_S = 20, 300.0           # after so many mistakes without a step that worked it forgets the match, but not again so soon
+STUMBLES, SAME_S = ("look", "plan", "step"), 30.0      # in these it can be over what it has noted about a match. And mistakes that
+#                                        are further apart than this are not one that comes again and again
 ROUND_S = 4.0                          # later its looks begin so far apart at most, or as long as they take. Play Again is only
                                        # there for ten seconds
 OVER_S = 15.0                          # so long an end screen goes before everything else. One that is still there then can wait
@@ -86,13 +89,18 @@ class Runner(threading.Thread):
                     b.hurry = lambda b=b: self._others_need(b)
                     b.others = lambda b=b: [o for o in list(self.bots.values()) if o is not b]
                     b.copied = {}                      # what its own settings began with
+                    b.mistakes, b.mistake_at, b.anew_at = 0, 0.0, -ANEW_S        # in a row, when the last one was, and when it last
+                    #                                    forgot a match because of them
                     if len(wins) == 1 or self.cfg.get("all_windows"):
                         self.chosen.add(hwnd)
             for hwnd, b in self.bots.items():
-                self._sign_in(b)
+                try:
+                    self._sign_in(b)
+                except Exception as ex:                # its log can't be read, say. The others go on
+                    self.failed("name", ex, b)
                 if self.running and hwnd in self.chosen and b.name in self.cfg["accounts"] and "plays" not in b.own:
                     b.own.setdefault("plays", True)    # it was the only one. The next time it may not be
-                    config.save(self.cfg)
+                    self._save()
         self.found_at = time.monotonic()
 
     def _sign_in(self, b):
@@ -110,7 +118,7 @@ class Runner(threading.Thread):
             done = {**new.get("picked", {}), **done}
         b.own.update(done)
         if done:
-            config.save(self.cfg)
+            self._save()
         self._settle(b)
         plays = b.own.get("plays")
         if plays:
@@ -132,7 +140,7 @@ class Runner(threading.Thread):
             b.own.update(copy.deepcopy(new)), b.copied.update(new)
         b.own["own"] = on
         self._settle(b)
-        config.save(self.cfg)
+        self._save()
 
     def _free_the_lock(self):
         """Roblox allows one window. Asked every few seconds, because every newly opened Roblox can take it again."""
@@ -147,7 +155,7 @@ class Runner(threading.Thread):
         (self.chosen.add if on else self.chosen.discard)(hwnd)
         if hwnd in self.bots:
             self.bots[hwnd].own["plays"] = on
-            config.save(self.cfg)
+            self._save()
 
     def play_all(self, on):
         """Every window plays, also the ones opened later. Switched off, those that play now go on."""
@@ -157,7 +165,7 @@ class Runner(threading.Thread):
                 self.chosen |= set(self.bots)
                 for b in self.bots.values():
                     b.own["plays"] = True
-        config.save(self.cfg)
+        self._save()
 
     def toggle(self):
         """Start or stop. It starts right away, whatever you have done with the mouse before."""
@@ -189,6 +197,13 @@ class Runner(threading.Thread):
                 time.sleep(1)
             self._rest()
 
+    def _save(self):
+        """Keeps the settings. A full disk, or a virus scanner that holds the file, must not stop what it was doing."""
+        try:
+            config.save(self.cfg)
+        except Exception as ex:
+            self.log("", f"couldn't save the settings: {getattr(ex, 'strerror', None) or ex}")
+
     def _rest(self):
         """The break until the next turn. Start ends it."""
         began, pause = time.monotonic(), self.pause()
@@ -216,7 +231,7 @@ class Runner(threading.Thread):
         playing = [b for b in bots if b.win.hwnd in self.chosen]
         if system.flashes() and not self.cfg.get("from_screen"):
             self.cfg["from_screen"] = True
-            config.save(self.cfg)
+            self._save()
             self.log("", FLASHES)
         system.from_screen(self.cfg.get("from_screen", False))
         if self.awake != (self.running and bool(playing)):
@@ -258,6 +273,7 @@ class Runner(threading.Thread):
         began = time.monotonic() - waited()
         try:
             b.observe()
+            b.seen.look(b)
             if b.win.hwnd in self.chosen:
                 self._remember(b)
             self._check(b)
@@ -287,6 +303,7 @@ class Runner(threading.Thread):
         self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
         try:
             b.act(self.hands, now)
+            b.mistakes = 0
             return True
         except HandsOff as why:                        # it goes on from there later
             if why.args:                               # something is in the way, and maybe only here: then the others go on
@@ -332,17 +349,41 @@ class Runner(threading.Thread):
     # ---- what goes wrong
     def _check(self, b):
         """A window can be in trouble for a while, so that counts when it begins. What you do yourself doesn't."""
+        if not self.running or b.win.hwnd not in self.chosen:
+            b.left = b.screen not in ("match", "end")
+        elif b.screen == "match":
+            b.left = False
         before, b.trouble = b.trouble, b.problem()
         if b.trouble and b.trouble != before and self.running and b.win.hwnd in self.chosen:
             self.wrong(b.trouble, b)
 
     def failed(self, what, ex, b=None):
         """A mistake in the app itself. It may come back many times a second, so it is only said once a minute."""
+        if b is not None and what in STUMBLES:
+            self._begin_anew(b)
         now, line = time.monotonic(), (b.name if b else "", f"{what} failed: {type(ex).__name__}: {ex}")
-        if now - self.failures.get(line, -60) >= 60:
+        first = now - self.failures.get(line, -60) >= 60
+        if first:
             self.failures[line] = now
             self.log(*line)
-        self.wrong(f"{what} failed: {type(ex).__name__}", b, "".join(traceback.format_exception(ex)))
+        try:
+            self.wrong(f"{what} failed: {type(ex).__name__}", b, "".join(traceback.format_exception(ex)))
+        except Exception as more:                      # the report asks the window what it knows, and that can be what fails
+            if first:
+                self.log(b.name if b else "", f"no report about that: {type(more).__name__}: {more}")
+
+    def _begin_anew(self, b):
+        """Something it has noted about a match can be what it stumbles over at every look. It would do nothing until that one is over,
+        and a run of Endless can take hours. Without its notes it goes on like after a Start in the middle of a match. That has its
+        price: it doesn't know its units any more, and at the end of Endless it can't sell them all. So only an account that plays
+        does this, and only for mistakes that come one right after the other."""
+        now = time.monotonic()
+        if not (self.running and b.win.hwnd in self.chosen):
+            return
+        b.mistakes, b.mistake_at = (b.mistakes if now - b.mistake_at <= SAME_S else 0) + 1, now
+        if b.mistakes >= MISTAKES and b.match is not None and now - b.anew_at >= ANEW_S:
+            b.last, b.match, b.mistakes, b.anew_at, b.forgot = b.match, None, 0, now, True
+            self.log(b.name, "it makes the same mistake again and again in this match, so it begins anew with it")
 
     # ---- the night you pick
     def _watch(self):
@@ -381,7 +422,7 @@ class Runner(threading.Thread):
             self._settle(b)
             self.log(b.name, f"after Play Again it picks {name_of(b.wanted())}" if b.picks_itself() else
                      "remembered the night you picked: after Play Again it picks the same")
-            config.save(self.cfg)
+            self._save()
 
     # ---- F6 / F7: marking
     def _fg_bot(self):
@@ -409,7 +450,7 @@ class Runner(threading.Thread):
         entry = self._map_entry(b, create=True)
         entry["spots"].append(at)
         self.log(b.name, f"marked spot {len(entry['spots'])} for this map")
-        config.save(self.cfg)
+        self._save()
 
     def clear(self):
         b = self._fg_bot()
@@ -432,7 +473,7 @@ class Runner(threading.Thread):
             self.log(b.name if b else "", "F7 forgot nothing here: in a match it forgets the spots you marked, and while you "
                      "pick a night, the last one you picked")
             return
-        config.save(self.cfg)
+        self._save()
 
     def _map_entry(self, b, create):
         best, entry = MAP_MATCH, None

@@ -131,16 +131,30 @@ class MoneyReader:
                     best = ln[i:]
         return mask, best, (x0, y0)
 
+    below = False               # whether the last picture showed less than nothing: then there is a minus in front of the $
+
     def read(self, img):
         """The money on screen, or None when it can't be read. Every letter of the font is equally wide, so a digit that
-        got lost leaves a hole. That is None as well: a part of the number must not pass for all of it."""
+        got lost leaves a hole. That is None as well: a part of the number must not pass for all of it. And so is money below zero."""
+        self.below = False
         for behind in (False, True):                 # with something green behind it: a fir tree, or a wall of light
             for exact in (True, False):              # a screen with other colours can make it another green
                 mask, line, (x0, _) = self.find_line(img, exact=exact, behind=behind)
                 number = self.number(mask, line, middle=img.shape[1] / 2 - x0 if behind else None) if line else None
                 if number is not None:
-                    return number
+                    self.below = self._minus(img[:mask.shape[0]], line[0], x0)
+                    return None if self.below else number
         return None
+
+    @staticmethod
+    def _minus(img, dollar, x0):
+        """Whether there is a minus right in front of the $. The bar over an enemy is green as well, but its end is longer or shorter, or
+        higher up."""
+        x, y, w, h = dollar
+        left = max(0, x0 + x - round(1.2 * w))
+        n, _, stats, _ = cv2.connectedComponentsWithStats(green_text(img[y:y + h, left:x0 + x]), connectivity=8)
+        return any(0.45 * w < wide < 0.75 * w and 0.1 * h < high < 0.35 * h and 0.4 * h < top + high / 2 < 0.7 * h
+                   and x0 + x - left - at - wide < 0.35 * w and at > 0 for at, top, wide, high, _ in stats[1:].tolist())
 
     def number(self, mask, line, comma=True, middle=None):
         """The number on a line that starts with $, with a comma in front of every three digits or without any. middle: where
@@ -651,7 +665,7 @@ BOXES = [((61, 59, 58), (400,), ()),                     # lost connections, and
 
 def roblox_box(img):
     """A box of Roblox's own in front of the game, or None. ("popup", its X, None), or ("error", its white button, the
-    error's number) when the connection is gone, with None for the button where there is only an OK. ("question", None, None)
+    error's number) when the connection is gone. Where there is only an OK, that is as wide as the box, see is_ok. ("question", None, None)
     is any other: its white button could buy something. These boxes are in the middle, and have the same size in every
     window. Only where Windows shows all things bigger, they are bigger, too."""
     h, w = img.shape[:2]
@@ -700,11 +714,17 @@ def _error(box, x, y):
         return "question", None, None
     white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
     for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
-        if 120 < wide < 240 and 28 < high < 46:
-            if layout.now.touch and number == LOW_MEMORY:
+        only = 330 < wide < 390 and by > len(box) / 2    # an OK is the last thing in its box: nothing above the text is one
+        if (120 < wide < 240 or only) and 28 < high < 46:
+            if layout.now.touch and number == LOW_MEMORY and not only:
                 bx = 400 - bx - wide                         # the white one leaves the game, the one beside it goes on
             return "error", Hit(*(int(v) for v in (x + bx * size, y + by * size, wide * size, high * size)), 1.0, size), number
     return "error", None, number
+
+
+def is_ok(button):
+    """Whether the white button on an error is the only one there. It says OK then, and leads nowhere."""
+    return button.w > 240 * button.scale
 
 
 CROSS = np.abs(np.subtract.outer(np.arange(15), np.arange(15))) < 2
@@ -971,6 +991,7 @@ class Card:
     price: int                 # the next one costs at least that much, going by how many digits it has. 0 if that can't be told
     aside: bool = False        # it is at the side of the screen, not above the unit: a setting of the game
     buttons: tuple = field(default=(), compare=False)      # where the three begin on the left, and their top, width and height
+    digits: int = field(default=0, compare=False)          # how many digits it read there, also when no price has so many
 
     @property
     def upgrade(self):
@@ -980,6 +1001,7 @@ class Card:
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
 FRAMED = 0.6                            # and so much of all of it has to be there
+LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is lower than that much of a button is no line of text
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
 
 
@@ -1036,7 +1058,8 @@ def unit_card(img):
     says = _says_on_phone if layout.now.touch else _says_aside if aside else _says
     most, digits = says(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside, buttons)
+    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if 0 < digits <= LONGEST else 0, aside,
+                buttons, digits)
 
 
 def _lit(button):
@@ -1058,23 +1081,48 @@ def _says(button):
 def _says_aside(button):
     """The same on a card at the side of the screen. There everything is as large as it can be, and $ may have a line of its own. The
     digits are always as wide as high, with one part in eight left free, so a line tells how many it has. Not with $ in it: that is
-    higher. But then there is a space, which MAX doesn't have."""
-    lit = _lit(button)
+    higher. But then there is a space behind it. Without a $, and in the middle of the button, it is MAX, in any language."""
+    lit, high = _lit(button), len(button)
+    edge, cut = max(2, round(min(button.shape[:2]) / 25)), []
     for _ in range(2):                                 # without its frame, first above and below, then on both sides
         line, end = lit.mean(axis=1) > FRAMED, len(lit) // 4
-        lit = lit[line[:end].cumsum().argmax() + 2:len(lit) - line[:-end - 1:-1].cumsum().argmax() - 2].T
-    rows = np.flatnonzero(lit.any(axis=1))
-    if not len(rows):
+        cut.append(line[:end].cumsum().argmax() + edge)
+        lit = lit[cut[-1]:len(lit) - line[:-end - 1:-1].cumsum().argmax() - edge].T
+    lines = _text_lines(lit, max(4, SPECK * high))
+    if not lines:
         return False, 0
-    lines = np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)
     line = lines[-1]
-    at = np.flatnonzero(lit[line[0]:line[-1] + 1].any(axis=0))
-    words = np.split(at, np.flatnonzero(np.diff(at) > 0.7 * len(line)) + 1) if len(lines) == 1 else [at]
-    wide = words[-1][-1] - words[-1][0] + 1
-    if len(words) > 1:                                 # the first digit is 13.7 eighths of one behind the $, or 14.7 if it is a 1
-        return False, max(1, round((wide * 14.2 / (words[-1][0] - words[0][0]) + 1) / 8))
-    letters = round((wide * 7 / len(line) + 1) / 8)
-    return len(lines) == 1 and letters < 5, letters if len(lines) > 1 else 0
+    tall, middle = np.ptp(line) + 1, cut[0] + (line[0] + line[-1]) / 2
+    text = lit[line[0]:line[-1] + 1]
+    at = np.flatnonzero(text.any(axis=0))
+    words = np.split(at, np.flatnonzero(np.diff(at) > 0.7 * tall) + 1) if len(lines) == 1 else [at]
+    if len(words) > 1 and np.ptp(words[0]) + 1 <= 1.3 * tall:                  # the first digit is 13.7 eighths of one behind the $,
+        wide = words[-1][-1] - words[1][0] + 1                                 # or 14.7 if it is a 1
+        digits = max(1, round((wide * 14.2 / (words[1][0] - words[0][0]) + 1) / 8))
+    else:
+        digits = round(((at[-1] - at[0] + 1) * 7 / tall + 1) / 8)
+        if len(lines) == 1 and abs(middle - high / 2) < SPECK * high:           # the digits below a $ are further down than that
+            return digits < 5 or not _begins_higher(text, at), 0
+    return False, digits
+
+
+def _text_lines(lit, thin):
+    """The rows of each line of a text. A piece lower than `thin` belongs to the line it is next to, like an accent does. Anywhere else
+    it is a bit of the frame."""
+    rows, lines = np.flatnonzero(lit.any(axis=1)), []
+    for part in np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1) if len(rows) else ():
+        if lines and part[0] - lines[-1][-1] <= thin and min(np.ptp(part), np.ptp(lines[-1])) + 1 < thin:
+            lines[-1] = np.append(lines[-1], part)
+        else:
+            lines.append(part)
+    return [line for line in lines if np.ptp(line) + 1 >= thin]
+
+
+def _begins_higher(text, at):
+    """Whether the first letter of a line is higher than its last one, as a $ is."""
+    letters = np.split(at, np.flatnonzero(np.diff(at) > 1) + 1)
+    first, last = (np.ptp(np.flatnonzero(text[:, letter].any(axis=1))) for letter in (letters[0], letters[-1]))
+    return first > 1.15 * last
 
 
 # ---------------------------------------------------------------- whose unit it is

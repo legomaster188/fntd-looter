@@ -375,6 +375,21 @@ def test_looks_for_no_other_map_if_it_knows_the_night(monkeypatch):
     assert calls and not any(calls[2:]) and world.units, (calls, world.said)
 
 
+@pytest.mark.parametrize("said", [True, False], ids=["the votes said which night", "nobody did"])
+def test_knows_the_map_when_something_covers_the_waves(monkeypatch, said):
+    """In a narrow window Roblox's list of players lies over the counter. A tester played whole nights like that, and none of the maps
+    was ever recognised. Without the page with the votes it could be Endless as well, so there it goes by what it sees."""
+    one = next(one for one in MAPS if one.name == "Christmas 1-1")
+    world = Night(one, money=600)
+    play(monkeypatch, world, 0.1)
+    bot = world.bot
+    bot.match, bot.counter, bot.waves.read = None, None, lambda img: None
+    bot.christmas, bot.plays = True, (1, 1) if said else None
+    go_on(world, 12)
+    assert bot.match.wave is None and world.units, world.said
+    assert (bot.match.map is one) == said, world.said
+
+
 def test_the_report_says_so(monkeypatch):
     world = play(monkeypatch, Night(MAPS[0], money=600), 8)
     text = world.bot.story()[0]

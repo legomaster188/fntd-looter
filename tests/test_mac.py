@@ -12,8 +12,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from fakemac import FakeMac, Win  # noqa: E402
-from looter import bot as B, inputs  # noqa: E402
-from looter.vision import MoneyReader  # noqa: E402
+from looter import bot as B, inputs, picker  # noqa: E402
+from looter.vision import MoneyReader, Templates  # noqa: E402
+from night_page import Night  # noqa: E402
 from test_bot import World  # noqa: E402
 
 BAR = 28
@@ -58,6 +59,23 @@ def test_finds_only_the_game_window(mac, monkeypatch):
 def test_the_game_starts_under_the_title_bar(mac, monkeypatch):
     win, = mac.load(monkeypatch).roblox_windows()
     assert win.client_rect() == (100, 80 + BAR, FRAME.shape[1], FRAME.shape[0])
+
+
+@pytest.mark.parametrize("level", ["Easy", "Medium", "Hard", "Impossible"])
+def test_a_screen_with_more_colours_shows_it_the_same_page(mac, monkeypatch, level):
+    """The own screen of a MacBook shows more colours than the standard ones, and Apple hands a picture out in the numbers of
+    the screen unless it is asked for the standard ones. For a tester the green of what is picked was 117 251 76 then, the red
+    of Hard was read as Impossible, and after every match it said that Easy can't be picked."""
+    page = Night((1280, 720))
+    page.game, page.night, page.level = 2, 3, level
+    mac.wide = True
+    mac.window(10).frame, mac.window(10).picture = (100, 80, 1280, 720 + BAR), window_picture(page.image(), 2)
+    system = mac.load(monkeypatch)
+    win, = system.roblox_windows()
+    img = system.grab(win)
+    seen = picker.read(img, Templates().find(img, "choose_game"))
+    assert (seen.level, [box.colour for box in seen.nights], bool(seen.vote)) == (
+        level, ["white", "white", "green", "white", "white", "white"], True)
 
 
 def test_full_screen_has_no_title_bar(mac, monkeypatch):

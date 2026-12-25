@@ -138,7 +138,13 @@ def swap(new, here):
     old, there = here.with_suffix(OLD), here.with_suffix(NEW)
     old.unlink(missing_ok=True)
     try:
-        shutil.copyfile(new, there)
+        with open(new, "rb") as source, open(there, "wb") as copy:
+            shutil.copyfileobj(source, copy)
+            copy.flush()
+            try:                                        # really on the disk, and not only on its way: a PC that goes off right after
+                os.fsync(copy.fileno())                 # this would have nothing in the exe any more
+            except OSError:
+                pass                                    # where a disk can't do that, it is as it was before
         here.rename(old)
         there.rename(here)
     except OSError:

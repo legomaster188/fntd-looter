@@ -11,7 +11,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import bot, picker  # noqa: E402
 from looter.vision import Templates  # noqa: E402
-from night_page import Endless, Night, endless_votes, votes  # noqa: E402
+from night_page import SPANISH, WHITE, Endless, Night, endless_votes, votes, write  # noqa: E402
 
 T = Templates()
 SIZES = [(1280, 720), (1920, 1009), (816, 638), (3440, 1377)]
@@ -297,6 +297,45 @@ def test_a_page_for_nights_after_all():
         assert did == [("game", 1)] and p.failed == picker.NIGHTS_HERE and not page.voted
 
 
+@pytest.mark.parametrize("size, locked, level", [((1280, 720), (), "Nightmare"), ((958, 599), (2, 3, 4, 5, 6), "Nightmare"), ((801, 599), (), "Nightmare"),
+                                                 ((828, 1000), (5, 6), "Nightmare"), ((1920, 1009), (2, 3, 4, 5, 6), "Hard"),
+                                                 ((3440, 1377), (), "Nightmare")], ids=lambda s: str(s))
+def test_the_page_for_nights_in_another_language(size, locked, level):
+    """Its title is another one, so it goes by the rest. Nightmare is black, and in a small window no night can be read alone."""
+    page = Night(size, words=SPANISH, locked=locked)
+    p, did = pick(page, titled=False, game=1, night=1, level=level)
+    assert page.voted == dict(game=1, night=1, level=level), (did, p.failed)
+    assert len(did) == 3 + PRESSES[level] and p.page.nights
+
+
+@pytest.mark.parametrize("size", ENDLESS_SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_nightmare_is_chosen_already_in_another_language(size):
+    page = Night(size, words=SPANISH, locked=(2, 3, 4, 5))
+    page.game, page.level = 1, "Nightmare"
+    p, did = pick(page, titled=False, game=1, night=1, level="Nightmare")
+    assert page.voted == dict(game=1, night=1, level="Nightmare") and did == [("night", 1), "vote"], (did, p.failed)
+
+
+@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_a_difficulty_in_other_colours_is_not_taken_for_nightmare(size):
+    """A filter for the colours of the screen can do that. It was taken for Nightmare then, and Easy got played."""
+    for level in ("Nightmare", "Easy"):
+        page = Night(size, tint=lambda colour: (colour[2] // 2, colour[1] // 2, colour[0]))
+        p, did = pick(page, level=level)
+        assert not page.voted and p.failed == "can't read which difficulty is chosen." and did == [("game", 1)], (level, did)
+
+
+def test_the_word_nightmare_has_no_colour():
+    """On a real page. Its outline is white."""
+    page = cv2.imread(str(ROOT / "tests" / "nights" / "christmas.png"))
+    img = np.zeros((672, 1280, 3), np.uint8)
+    img[140:510, 480:1040] = page
+    for wide in (801, 958, 1280, 1920):
+        small = cv2.resize(img, (wide, 672 * wide // 1280), interpolation=cv2.INTER_AREA if wide <= 1280 else cv2.INTER_CUBIC)
+        page = picker.read(small, T.find(small, "choose_game"))
+        assert page.nights and page.level is None and not page.coloured
+
+
 def test_the_mouse_is_in_front_of_a_number():
     """It is left where it clicked, and the game draws it."""
     page = Endless(closed=(2,))
@@ -385,6 +424,51 @@ def test_reads_a_number_that_cuts_its_box_in_two(width):
         page = cv2.resize(page, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
         assert picker.chosen(page) == {"game": {800: 1, 801: 2}.get(game, game), "night": night, "level": "Hard"}, (game, night)
         assert picker.is_christmas(page) == (game > 10)
+
+
+@pytest.mark.parametrize("shade", [100, 135, 180])
+def test_the_card_around_it_is_not_the_box_of_the_game(shade):
+    """Its outline is grey, now a little darker and now a little brighter than what counts. Then the 1 of Night 1 was the game, and
+    the seconds until it starts were the night: 30."""
+    page = votes(800, 1, "Nightmare")
+    page[200:315] = page[545:] = 0
+    cv2.rectangle(page, (505, 205), (775, 545), (shade,) * 3, 2)
+    write(page, "Automatically starting in 30", 640, 600, 12, WHITE)
+    assert picker.chosen(page) == {"game": 1, "night": 1, "level": None}
+
+
+@pytest.mark.parametrize("page", ["votes", "lobby", "drawn"])
+def test_a_page_that_ends_at_the_bottom_of_a_box(page):
+    """While its window changes its size, the picture can end right below any box. There is no night below it then, and the look at that
+    page ended with an error."""
+    img = np.zeros((1000, 958, 3), np.uint8)
+    cv2.rectangle(img, (450, 930), (508, 999), WHITE, 2)
+    whole = {"votes": votes(1, 1, "Easy"), "lobby": cv2.imread(str(ROOT / "tests" / "screens" / "lobby_1.jpg")), "drawn": img}[page]
+    for high in range(whole.shape[0] // 2, whole.shape[0] + 1) if page != "drawn" else [1000]:
+        part = whole[:high]
+        assert picker.chosen(part) in (None, {"game": 1, "night": 1, "level": "Easy"}, {"game": 1, "night": 1, "level": None}), high
+    assert bot.classify(img, T)[0] == "loading"
+
+
+@pytest.mark.parametrize("page", [Night, Endless])
+def test_a_page_that_is_cut_off_anywhere(page):
+    """It can't be read yet then, and that is all."""
+    page = page((958, 599))
+    page.game = page.night = 1
+    img = page.image()
+    title = T.find(img, "choose_game")
+    for high in range(100, 599, 23):
+        for part in (img[:high], img[599 - high:]):
+            bot.classify(part, T), picker.read(part), picker.read(part, T.find(part, "choose_game"))
+            if title and title.y + title.h <= high:
+                picker.read(img[:high], title)
+    for wide in range(100, 958, 41):
+        for part in (img[:, :wide], img[:, 958 - wide:]):
+            bot.classify(part, T), picker.read(part), picker.read(part, T.find(part, "choose_game"))
+
+
+def test_no_game_has_a_night_30():
+    assert picker.chosen(votes(1, 30, "Easy")) is None and picker.is_votes(votes(1, 30, "Easy"))
 
 
 def test_reads_the_night_in_other_languages():

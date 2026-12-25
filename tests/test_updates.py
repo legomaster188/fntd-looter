@@ -2,6 +2,7 @@
 import hashlib
 import http.server
 import json
+import os
 import socket
 import ssl
 import sys
@@ -300,6 +301,29 @@ def test_takes_the_old_ones_place(tmp_path):
     old = U.swap(new, here)
     assert here.read_bytes() == b"new" and old.read_bytes() == b"old"
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([here.name, old.name, new.name])
+
+
+def test_the_new_one_is_on_the_disk_before_the_old_one_goes(monkeypatch, tmp_path):
+    """A PC can lose its power any moment, and Windows writes a copy to the disk seconds later."""
+    here, new, real, was = tmp_path / "FNTD-Looter-2.exe", tmp_path / "new.exe", os.fsync, []
+    here.write_bytes(b"old"), new.write_bytes(b"new")
+    monkeypatch.setattr(U.os, "fsync", lambda file: was.append((here.read_bytes(), here.with_suffix(U.NEW).read_bytes())) or real(file))
+    U.swap(new, here)
+    assert was == [(b"old", b"new")] and here.read_bytes() == b"new"
+
+
+def test_a_disk_that_can_not_do_that_gets_the_update_all_the_same(monkeypatch, tmp_path):
+    """Some network drives refuse it. And the copy is flushed through the file it was written with: opened once more for that, a virus
+    scanner that holds it could keep the update out for good."""
+    here, new, real, opened = tmp_path / "FNTD-Looter-2.exe", tmp_path / "new.exe", open, []
+
+    def refuses(file):
+        raise OSError("not here")
+    monkeypatch.setattr("builtins.open", lambda file, *how, **more: opened.append(os.path.basename(str(file))) or real(file, *how, **more))
+    monkeypatch.setattr(U.os, "fsync", refuses)
+    here.write_bytes(b"old"), new.write_bytes(b"new")
+    U.swap(new, here)
+    assert here.read_bytes() == b"new" and opened.count(here.with_suffix(U.NEW).name) == 1
 
 
 def test_the_old_one_is_back_when_that_fails(tmp_path):

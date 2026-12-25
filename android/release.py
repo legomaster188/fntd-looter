@@ -33,7 +33,7 @@ EXE, BAT = (".exe", ".bat") if os.name == "nt" else ("", "")
 SIGNED = "c632a8a3b31d5e97dd26339c05136d336a72c10a609e88c437bf64f00704dc44"     # the SHA-256 of the key's certificate. That is no secret
 MAY = {"FOREGROUND_SERVICE", "FOREGROUND_SERVICE_SPECIAL_USE", "INTERNET", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
        "REQUEST_INSTALL_PACKAGES"}
-NOT_IN_IT = {"windows", "mac", "ui", "updates"}                         # what only a PC needs
+NOT_IN_IT = {"windows", "mac", "ui", "updates", "watch"}                # what only a PC needs
 
 
 def run(*command, **more):

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import shapes  # noqa: E402
-from looter import bot as B, camera, inputs  # noqa: E402
+from looter import bot as B, camera, inputs, vision  # noqa: E402
 from looter.vision import Card, Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
@@ -556,13 +556,180 @@ def test_the_next_step_does_not_see_the_card_of_the_unit_before(monkeypatch):
 
 
 def test_waits_for_the_money_an_upgrade_costs_at_least(monkeypatch):
-    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=100, world=Carded, costs=(12000, 14000, 16000), money=5000,
-                                     paid=3500)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=100, world=Carded, costs=(12000, 14000, 16000), money=8000,
+                                     paid=5000)
     assert _e(hands) == 0 and hands.focused == 1 and bot.match.units[0].needs == 10000
     world.money = 13000
     for i in range(20):
         turn(bot, hands, 300.0 + 2 * i)
     assert world.levels == [2] and _e(hands) == 1
+
+
+class SaysTooMuch(AtTheSide):
+    """The card says $ 10000 whatever the next level costs: read wrong, or the one of a dearer unit."""
+
+    def frame(self):
+        img = self.base.copy()
+        if self.open is not None:
+            card, (x, y), _ = self.CARDS["max" if self.levels[self.open] == 4 else "10000"]
+            img[y:y + card.shape[0], x:x + card.shape[1]] = card
+        return img
+
+
+def test_a_price_that_the_unit_cannot_have_does_not_stop_its_upgrades(monkeypatch):
+    """For two testers no unit went up in whole matches. A card that says more than there is kept E from being pressed, and no
+    upgrade costs that many times what the unit cost."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=SaysTooMuch, money=6000)
+    assert world.levels == [4] and bot.misread
+
+
+def test_a_price_that_the_unit_cannot_have_is_not_waited_for(monkeypatch):
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=10, world=SaysTooMuch, money=1000)
+    assert world.levels == [1] and _e(hands) == 1 and bot.match.units[0].needs == round(1000 * B.MORE_MONEY)
+    world.money = 6000
+    for i in range(60):
+        turn(bot, hands, 300.0 + 2 * i)
+    assert world.levels == [4]
+
+
+def test_buys_an_upgrade_as_soon_as_it_can_be_paid_when_its_price_is_read_far_too_high(monkeypatch):
+    """Read off the button it may be a number that no upgrade costs, and 1400 are enough for this one."""
+    real = B.unit_card
+    monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), price=0 if real(img).most else 10 ** 100))
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=10, world=SaysTooMuch, costs=(1400, 2000, 3000), money=1400)
+    assert world.levels == [2] and bot.match.units[0].needs < 10 ** 5
+
+
+def test_the_log_says_it_when_no_unit_gets_better_with_enough_money(monkeypatch):
+    """With 5 of 12 testers whole matches went by like that without a word."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(100, 100)], plays=0)                # no click opens this one
+    lines, bot.log = [], lambda name, text: lines.append(text)
+    for i in range(300):
+        turn(bot, hands, 2.0 * i)
+    said = [line for line in lines if line.startswith("no unit got better in this match")]
+    assert len(said) == 1 and said[0].endswith(f"saw: {B.NO_UPGRADES} x no card, E took nothing")
+
+
+@pytest.mark.parametrize("digits", [6, 104])
+@pytest.mark.parametrize("paid", [0, 300])
+def test_a_price_read_with_far_too_many_digits_holds_no_upgrade_up(monkeypatch, digits, paid):
+    """Since the price on a card at the side is read, five testers got no upgrade in whole matches: E waited for that much money."""
+    real = vision._says_aside
+    monkeypatch.setattr(vision, "_says_aside", lambda button: (True, 0) if real(button)[0] else (False, digits))
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=20, world=AtTheSide, costs=(600, 900, 1300), money=20000,
+                                     paid=paid)
+    assert world.levels == [4, 4]
+    lines = bot.story()[0].split("\n")
+    if paid:
+        assert any(line.startswith("prices that can't be right: ") and f" x {digits} digits" in line for line in lines)
+        png = next(line for line in lines if line.startswith("the button of the last one")).split(": ")[1]
+        picture = cv2.imdecode(np.frombuffer(bytes.fromhex(png), np.uint8), 1)
+        assert picture.shape == bot.match.odd_button.shape and (picture == bot.match.odd_button).all()
+
+
+def test_a_report_shows_no_button_when_no_price_was_odd(monkeypatch):
+    _, bot, _ = _upgrade_run(monkeypatch, [(768, 288)], plays=4)
+    assert not [line for line in bot.story()[0].split("\n") if "button" in line]
+
+
+@pytest.mark.parametrize("world", [Carded, AtTheSide], ids=["above the unit", "at the side"])
+def test_goes_on_when_the_money_can_not_be_read_right_after_an_upgrade(monkeypatch, world):
+    """In the picture right after it something may lie on the money, and the card still tells the next price."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=0, world=world)
+    real, blind = bot._went_up, []
+
+    def went_up(u, cost):
+        blind.append(True)
+        try:
+            return real(u, cost)
+        finally:
+            blind.clear()
+    bot._went_up, bot.money.read = went_up, lambda img: None if blind else world.money
+    for i in range(20):
+        bot.frame = world.frame()
+        turn(bot, hands, float(i * 2))
+    assert world.levels == [4]
+
+
+def test_a_unit_whose_price_is_not_known_is_upgraded_as_well(monkeypatch):
+    """Then nothing tells that the price on its card can't be right."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=20, world=SaysTooMuch, money=6000, paid=0)
+    assert world.levels == [4]
+
+
+class DeafToE(Carded):
+    """E buys nothing here, as for a player who has that on another key. A click on the green button of the card does."""
+    deaf, clicked = True, 0
+
+    def on_key(self, k):
+        if k != "E" or not self.deaf:
+            super().on_key(k)
+
+    def on_click(self):
+        card = B.unit_card(self.frame()) if self.open is not None else None
+        x, _, _, y, w, h = card.buttons if card is not None else (0, 0, 0, 0, 0, 0)
+        if not (0 <= self.cursor[0] - x < w and 0 <= self.cursor[1] - y < h):
+            return super().on_click()
+        self.clicked += 1
+        Placed.on_key(self, "E")
+
+
+class DeafAtTheSide(DeafToE, AtTheSide):
+    pass
+
+
+@pytest.mark.parametrize("world", [DeafToE, DeafAtTheSide], ids=["above the unit", "at the side"])
+def test_clicks_the_button_on_the_card_when_e_buys_nothing(monkeypatch, world):
+    """E comes first every time: that one is known to work in the game, and a click on the button is not."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=world)
+    assert world.levels == [4] and world.clicked == 3 and _e(hands) == 3
+
+
+@pytest.mark.parametrize("price", [0, 10 ** 6], ids=["no price", "a price that no upgrade has"])
+def test_clicks_the_button_also_when_the_price_on_the_card_is_not_read(monkeypatch, price):
+    """The money is enough for any next level of that unit, so there is no need to know what it says."""
+    real = B.unit_card
+    monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), price=0 if real(img).most else price))
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=DeafAtTheSide)
+    assert world.levels == [4] and world.clicked == 3
+
+
+def test_gives_up_the_button_after_a_few_clicks_in_vain(monkeypatch):
+    """Each one takes a second in which nothing else is done."""
+    monkeypatch.setattr(DeafAtTheSide, "on_click", lambda self: setattr(self, "open", 0) if self.cursor[0] < 900 else None)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=300, world=DeafAtTheSide)
+    assert world.levels == [1] and bot.match.pushed == B.PUSHES
+
+
+def test_never_clicks_a_button_beside_the_window(monkeypatch):
+    """The card of a unit at the edge is partly out of the picture, and there is another window."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=0)
+    monkeypatch.setattr(bot, "_is_open", lambda card: True)
+    bot.frame = world.frame()
+    for buttons in ((-60, 5, 70, 300, 50, 20), (20, 90, 160, -30, 50, 20), (20, 90, 160, 705, 50, 40)):
+        assert not bot._buy(hands, Card((200, 300), False, 100, buttons=buttons), True)
+    assert not hands.events
+
+
+@pytest.mark.parametrize("money, went", [(50000, [4]), (1500, [1])], ids=["enough", "short"])
+def test_leaves_the_button_alone_where_e_works_or_the_money_is_short(monkeypatch, money, went):
+    monkeypatch.setattr(DeafToE, "deaf", False)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=20, world=DeafToE, costs=(1800, 2400, 3000), money=money,
+                                     paid=1000)
+    assert world.levels == went and world.clicked == 0
+
+
+def test_a_report_says_what_the_tries_to_upgrade_in_vain_saw(monkeypatch):
+    _, bot, hands = _upgrade_run(monkeypatch, [(100, 100)], plays=14)                    # no click opens this one
+    line = next(line for line in bot.story()[0].split("\n") if line.startswith("upgrades in vain: "))
+    assert line == f"upgrades in vain: {_e(hands)} x no card, E took nothing" and _e(hands) >= len(B.AIMS)
+
+
+def test_a_report_says_what_a_card_said_that_kept_it_from_an_upgrade(monkeypatch):
+    _, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=10, world=SaysTooMuch, money=1000)
+    assert "upgrades in vain: 1 x a card that said $10,000 or more, E took nothing" in bot.story()[0].split("\n")
+    row = bot.match.row                              # its three buttons, as they were, for the report
+    assert row is not None and row.shape[1] > 250 and unit_card(np.pad(row, ((200, 200), (200, 200), (0, 0)))) is not None
 
 
 def test_a_unit_behind_another_one_is_upgraded_as_well(monkeypatch):
@@ -1159,6 +1326,24 @@ def test_no_match_starts_on_the_screens_between_two(watch, clock, name, before):
     assert clock(bot, name, 0.5, 28) is None
 
 
+@pytest.mark.parametrize("before, ended", [("match_night_15x", False), ("match_night_15x", True), (None, False)],
+                         ids=["the end was not seen", "after the end", "first"])
+def test_the_black_page_between_two_servers_is_nothing_else(watch, clock, before, ended):
+    """It has the speed button of the match before. That made it an end screen it doesn't know, and when it stayed, a match."""
+    bot = watch()
+    bot.touched = B.time.monotonic()                    # it was made before this clock: else a computer that was just switched on
+    if before:                                          # would have it press a key to stay connected, ten minutes too soon
+        clock(bot, before, 0.5, 8)
+    if ended:
+        clock(bot, "end_lost_1", 0.5, 4)
+    match = bot.match
+    said = len(watch.said)
+    assert clock(bot, "match_teleport_hud", 0.5, 80) is match and bot.screen == "loading" and watch.said[said:] == []
+    assert bot.problem() is None and not turn(bot, FakeHands(World(0)), B.time.monotonic())
+    clock(bot, "match_teleport_hud", 10, 16)             # and when it never goes away, it says so
+    assert bot.problem() == "stuck on a screen it doesn't know" and bot.state() == "Stuck? Have a look"
+
+
 def test_the_time_only_counts_from_when_there_are_money_and_cards(watch, clock):
     """The speed button is there before them, on a black picture. A match without a wave is one with enemies, so it wouldn't
     have looked for the path before they come."""
@@ -1282,6 +1467,89 @@ def test_a_unit_that_has_turned_round_leans_the_other_way(sim):
     bot.match.units = [unit]
     sells = [round(right, 2) for _, u, (right, _), _ in bot._sell_points() if u is unit]
     assert sells[:6] == beside and len(sells) == 12                  # it sells like that, too, and then tries its left and right half
+
+
+def test_a_unit_that_does_not_open_is_clicked_on_its_body_before_a_pause(sim):
+    """Beside it are only places where others stand in front of it, and here nobody does."""
+    bot, world, hands = sim
+    world.on_click = lambda: None                        # no card opens
+    h, w = bot.frame.shape[:2]
+    unit = B.Unit(0.5, 0.5, "1", last_cost=100, aims=((0, -.2), (-.04, -.2), (.04, -.2)), body=((0, -.2), (.005, -.1), (.01, -.02)))
+    bot.match.units = [unit]
+    for now in 0.0, 0.5, 1.0:
+        bot._upgrade(hands, unit, 1000, now)
+    clicks = [(round(at[0] / w - 0.5, 3), round(at[1] / h - 0.5, 2)) for what, at in hands.events if what == "click"]
+    assert [y for _, y in clicks] == [-.2, -.1, -.02] and max(abs(x) for x, _ in clicks) <= 0.01 and unit.again_at > 10
+    line = next(line for line in bot.story()[0].split("\n") if line.startswith("slot 1, level 1"))
+    assert line.count("no card") == 3 and "clicks: +0.0 " in line                          # a report says what each of them did
+
+
+class Neighbours(Carded):
+    """Two units 77 pixels beside each other and 31 above. A click opens one up to 22 pixels beside its place, the lower one first."""
+
+    def on_click(self):
+        x, y = self.cursor
+        on = [i for i, (left, top) in enumerate(self.bodies) if abs(x - left) <= 22 and -80 <= y - top <= 20]
+        self.open = max(on, key=lambda i: self.bodies[i][1], default=None)
+        self.opened = getattr(self, "opened", []) + [self.open]
+
+
+@pytest.mark.parametrize("lean", [-28, 0, 28])
+@pytest.mark.parametrize("aside", [False, True], ids=["", "after another one had opened"])
+def test_two_units_side_by_side_get_their_own_levels(monkeypatch, lean, aside):
+    """3 studs to the left of one of them is the body of the other one. That one went up two levels, and the first one was believed to be
+    at its highest. lean: how far beside its place most of its body was seen."""
+    size, bodies = (1024, 768), [(512, 309), (589, 278)]              # as in a full screen of that size
+    world, bot, hands = _upgrade_run(monkeypatch, bodies, plays=0, world=Neighbours, places=[(x / 1024, y / 768) for x, y in bodies])
+    world.base = np.full((768, 1024, 3), 70, np.uint8)
+    for u, (x, y) in zip(bot.match.units, bodies):
+        body = np.argwhere(np.ones((60, 30))) + (y - 70, x + lean - 15)
+        stud = float(bot.match.eye.stud(y / 768)) * 768
+        u.aims, u.body, u.aim = B._aims(body, x, y, *size, stud), B._on_body(body, x, y, *size, stud), int(aside)
+    levels = []
+    for i in range(12):
+        bot.frame = world.frame()
+        turn(bot, hands, 2.0 * i)
+        levels.append(([u.level for u in bot.match.units], list(world.levels)))
+    assert levels[-1] == ([4, 4], [4, 4]) and all(thinks == real for thinks, real in levels)
+
+
+def test_a_place_beside_a_unit_is_left_out_when_another_one_is_nearer(sim):
+    bot, _, _ = sim
+    stud = float(bot.match.eye.stud(.5)) * 720 / 1280
+    aims, body = ((0, -.05), (-3 * stud, -.05), (3 * stud, -.05)), ((0, -.05), (.002, -.03), (0, -.01))
+    u = B.Unit(.5, .5, "1", aims=aims, body=body)
+    bot.match.units = [u, B.Unit(.5 - 4 * stud, .5, "1")]
+    asked = []
+    for u.aim in range(3):
+        asked.append(bot._own_place(u, 0))
+    assert asked == [pytest.approx(aims[0]), pytest.approx(body[1]), pytest.approx(aims[2])]              # not to the left
+    bot.match.units[1].side = 1                          # that one isn't in the picture
+    u.aim = 1
+    assert bot._own_place(u, 0) == pytest.approx(aims[1])
+
+
+def test_a_unit_behind_another_one_is_clicked_beside_its_head(sim):
+    unit = B.Unit(0.5, 0.5, "1", aims=((0, -.2), (-.04, -.2), (.04, -.2)), body=((0, -.2), (0, -.1), (0, -.02)))
+    assert [unit.aimed(i, 0, 0.02)[0] for i in range(3)] == pytest.approx([0, -.04, .04])
+    unit.blind = True                                    # and on its body when the last click opened nothing
+    assert [unit.aimed(i, 0, 0.02)[1] for i in range(3)] == pytest.approx([-.2, -.1, -.02])
+
+
+@pytest.mark.parametrize("w, h", [(800, 600), (1280, 720), (1920, 1061), (3440, 1440)], ids=str)
+@pytest.mark.parametrize("right", [-1.7, 0, 1.7])
+@pytest.mark.parametrize("top", [4.0, 7.5, 12.0])
+def test_no_place_to_click_a_unit_is_further_away_than_a_click_reaches(w, h, right, top):
+    """In two filmed nights units stood up to 1.7 studs beside the mouse, and 3 more were out of reach. The heads of those far away were
+    7 studs above it, and with a camera that is a bit lower or further away than it thinks, that is too high as well."""
+    stud, x, y = h / 40, w // 2, h // 2
+    rows, columns = np.arange(round(y - top * stud), round(y - stud)), np.arange(round(x + (right - 1) * stud), round(x + (right + 1) * stud))
+    body = np.stack(np.meshgrid(rows, columns, indexing="ij"), axis=-1).reshape(-1, 2)
+    aims, on_it = B._aims(body, x, y, w, h, stud), B._on_body(body, x, y, w, h, stud)
+    beside, (below, above) = B.OPENS
+    for off, down in aims + on_it:
+        assert abs(off) * w / stud <= 0.8 * beside and below <= -down * h / stud <= 0.81 * above
+    assert aims[0] == on_it[0] and aims[1][0] < aims[0][0] < aims[2][0] and [d for _, d in on_it] == sorted(d for _, d in on_it)
 
 
 def test_a_unit_that_is_not_where_it_was_seen_is_clicked_where_units_usually_are(sim):
@@ -1457,6 +1725,20 @@ def test_sells_every_unit_at_wave_150(monkeypatch, once, world):
     assert world.units == [] and bot.stats["sold"] == 4 and bot.match.units == []
     assert not [e for e in hands.events if e[0] == "key" and e[1] not in "QX"]     # nothing placed or upgraded
     assert any("150" in line for line in said) and any("sold 4 units in this run, 0 of" in line for line in said)
+
+
+@pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
+def test_sells_them_also_after_a_price_that_could_not_be_right(monkeypatch, once, world):
+    """The button of such a card is kept for a report. It was kept where selling notes whether a click on Sell came first, and
+    after that nothing was sold in that match."""
+    world = world(UNITS)
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    bot._note_odd(Card(None, False, 0, buttons=(300, 360, 420, 200, 50, 20), digits=7), world.frame())
+    turns = 0
+    while not _told(said):
+        assert turn(bot, hands, float(turns)) and turns < 40
+        turns += 1
+    assert world.units == [] and bot.stats["sold"] == 4 and bot.match.odd_button.shape[:2] == (20, 50)
 
 
 @pytest.mark.parametrize("reacts", [("X",), ("Sell",), ()], ids=["only X", "only the button", "nothing"])
@@ -1694,6 +1976,22 @@ def test_nothing_else_can_press_x():
     assert list(uses("hands.sell", "self.hands.sell", "system.sell")) == [("bot", "_closes")] + 2 * [("inputs", "sell")]
     for name, by in ("_closes", "_sell_it"), ("_sell_it", "_sell"), ("_sell", "_next_in_match"):
         assert list(uses("self." + name)) == [("bot", by)]
+
+
+def _noted_twice(source):
+    """The names that a class in this code gives to two of the things it notes."""
+    for part in ast.walk(ast.parse(source)):
+        if isinstance(part, ast.ClassDef):
+            names = [line.target.id for line in part.body if isinstance(line, ast.AnnAssign) and isinstance(line.target, ast.Name)]
+            yield from ((part.name, name) for name in sorted(set(names)) if names.count(name) > 1)
+
+
+def test_no_note_has_two_meanings():
+    """With the same name twice Python keeps one of them, without a word. The picture of a card's button once landed where selling
+    notes whether a click on Sell comes first, and nothing got sold in that match after it."""
+    assert list(_noted_twice("class Match:\n    button: object = None\n    sold: int = 0\n    button: bool = False\n")) == [("Match", "button")]
+    for path in sorted((ROOT / "looter").glob("*.py")):
+        assert not list(_noted_twice(path.read_text(encoding="utf-8"))), path.name
 
 
 @pytest.mark.parametrize("wave, total, end", [(149, None, 150), (150, None, 0), (150, 150, 150), (None, None, 150)],
@@ -2031,6 +2329,34 @@ def test_thinking_takes_less_time_than_looking(thinks, units):
     for _ in range(8):
         thinks.does(150)
     assert (time.process_time() - began) / 8 < 0.03
+
+
+def test_money_below_zero_is_no_money_it_cannot_read(thinks, monkeypatch):
+    """Turning the camera to get something else behind it would be in vain."""
+    m, thinks.counter = thinks.match, (3, 15)
+    monkeypatch.setattr(thinks.money, "read", lambda img: None)
+    thinks.money.below = False
+    thinks._next_in_match(100.0)
+    assert m.blind == 100.0
+    thinks.money.below = True
+    assert thinks._next_in_match(110.0) is None and m.blind is None and thinks._went(m).endswith("$0 left")
+
+
+@pytest.mark.parametrize("wave, prices, boosts, start, says", [
+    (0, (700, 900), (), 300, "costs $700, and it starts with $300"), (1, (700, 100), "2", 300, "costs $700, and it starts with $300"),
+    (0, (700, 300), (), 300, None), (0, (700, 0), (), 300, None), (7, (700, 900), (), 300, None)],
+    ids=["too dear", "only a booster isn't", "one fits", "a price it can't read", "Start in the middle of a night"])
+def test_says_when_the_night_starts_with_too_little_money(thinks, wave, prices, boosts, start, says):
+    """Enemies walked by and nothing happened, without a word about why."""
+    said, m = [], thinks.match
+    thinks.log, thinks.cfg["slots"] = lambda who, text: said.append(text), ["1", "2"]
+    m.wave, m.cards = wave, {"1", "2"}
+    for key, price in zip("12", prices):
+        m.slots[key] = B.Slot(key, price=price, booster=key in boosts)
+    for now in range(5):
+        thinks.does(start + 20 * now, now=float(now))
+    told = [text for text in said if "cheapest" in text]
+    assert len(told) == bool(says) and (not says or says in told[0])
 
 
 def test_marked_spots_come_in_the_order_you_marked_them(thinks):

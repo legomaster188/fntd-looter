@@ -655,3 +655,20 @@ def test_only_one_copy_of_the_app_runs():
     assert subprocess.run([sys.executable, "-c", ask], input="", text=True, capture_output=True).stdout.strip() == "True"
     first.communicate("")
     assert subprocess.run([sys.executable, "-c", ask], input="", text=True, capture_output=True).stdout.strip() == "False"
+
+
+def test_a_window_of_the_app_that_stays_open_does_not_leave_the_game_black(monkeypatch):
+    """The one that shows what it sees can lie on a game for hours. Under it the game is asked for its picture, as under another
+    program's window, and no more often than there: with "Stop white flashes" on, that is what flashes."""
+    game, ours = 5, 0x77
+    monkeypatch.setattr(windows, "_in_front", lambda hwnd, x, y: ours if x < 160 and y < 120 else None)
+    monkeypatch.setattr(windows, "_of_this_app", lambda hwnd: (0, 0, 160, 120))
+    monkeypatch.setattr(windows, "_copy", lambda w, h, *more, **how: np.full((h, w, 3), 200, np.uint8))
+    monkeypatch.setattr(windows, "_ask", lambda hwnd, w, h: np.full((h, w, 3), 100, np.uint8))
+    monkeypatch.setattr(windows, "_apart", set())
+    monkeypatch.setattr(windows, "_asked", {})
+    img = windows._on_the_screen(game, 0, 0, 640, 480)
+    assert img[60, 80].tolist() == [0, 0, 0] and img[300, 400].tolist() == [200, 200, 200]          # the app itself, before Start
+    windows.apart(hex(ours))
+    assert windows._on_the_screen(game, 0, 0, 640, 480)[60, 80].tolist() == [100, 100, 100]
+    assert windows._on_the_screen(game, 0, 0, 640, 480) is None

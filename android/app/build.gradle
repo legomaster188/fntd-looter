@@ -58,7 +58,7 @@ android {
 def python = tasks.register("pythonOfThePc", Sync) {
     from("../..") {
         include "looter/*.py", "assets/**"
-        exclude "looter/windows.py", "looter/mac.py", "looter/ui.py", "looter/updates.py", "assets/icon.*"
+        exclude "looter/windows.py", "looter/mac.py", "looter/ui.py", "looter/updates.py", "looter/watch.py", "assets/icon.*"
     }
     into layout.buildDirectory.dir("python-of-the-pc")
 }
