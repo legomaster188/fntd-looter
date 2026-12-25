@@ -4,6 +4,8 @@ The bot only tells what it has worked out anyway. Something is made of that when
 at all while it isn't open. A mistake in here never gets to the bot. The drawing knows nothing of any window: a snapshot goes in, and a
 picture comes out."""
 import functools
+import os
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -13,12 +15,17 @@ import numpy as np
 
 from . import endless
 
-# Blue, green and red of each kind of mark
-PATH, SPOT, POOR, PICKED = (36, 178, 255), (240, 240, 240), (140, 140, 140), (90, 220, 110)
-RED, UNIT, CLICK, BOX = (67, 61, 225), (255, 180, 110), (235, 120, 235), (200, 220, 60)
-LEGEND = (("Path", PATH), ("Places for a unit", SPOT), ("Its choice", PICKED), ("No room there", RED), ("Its units", UNIT),
-          ("Last click", CLICK), ("What it recognised", BOX))
-DARK, TEXT = (32, 29, 27), (238, 237, 236)
+# Blue, green and red of each kind of mark. The place it takes is a place like the others, only larger and with a ring
+PATH, SPOT, POOR, PICKED = (100, 226, 64), (51, 201, 255), (158, 153, 150), (51, 201, 255)
+RED, UNIT, CLICK, BOX = (67, 61, 220), (230, 119, 22), (235, 120, 235), (255, 255, 255)
+LEGEND = (("Path", "path"), ("Good places", "spot"), ("Its choice", "picked"), ("No room", "red"), ("Its units", "unit"),
+          ("Last click", "click"), ("Recognised", "box"))             # what each mark means, and which one it is
+OF = {"path": PATH, "spot": SPOT, "picked": PICKED, "red": RED, "unit": UNIT, "click": CLICK, "box": BOX}
+DARK, GROUND, EDGE = (32, 29, 27), (39, 35, 32), (22, 20, 18)        # the window, a place without a picture, the edge of a mark
+TEXT, DIM, WHITE = (238, 237, 236), (166, 161, 155), (255, 255, 255)
+PARTS, SHIFT = 16, 4                    # a mark is drawn to a 16th of a pixel, so that a small one isn't a little off
+SIGN = 20                               # how wide the place of a mark is in the list of what they mean
+FACES = {}                              # the fonts it has asked for
 OLD_S = 5.0                             # so long the places it has weighed stay, if it doesn't weigh any again
 CLICK_S = 10.0                          # and so long the last click does
 MOST = 120                              # so many of those places are drawn, the best ones: all of them hide the floor
@@ -268,7 +275,7 @@ def _pieces(m, shape):
 # ---------------------------------------------------------------- drawing
 
 def size_of(img):
-    """How large the marks are in a picture of that size: 1 in the window."""
+    """How large the marks are in a picture of that size: 1 in one that is 640 wide."""
     h, w = img.shape[:2]
     return max(0.75, min(w / 640, h / 360))
 
@@ -281,26 +288,149 @@ def _at(places, img, parts=1):
     return np.round(places).astype(int).tolist()
 
 
-def _write(img, text, x, y, colour, s):
-    """Text that begins at x and stands on y."""
-    cv2.putText(img, text, (x, y), FONT, 0.4 * s, colour, max(1, round(0.7 * s)), cv2.LINE_AA)
+def _along(line, img, gap):
+    """The path as dots: places that many pixels apart along a row of them, in parts of a pixel. Only those in the picture."""
+    h, w = img.shape[:2]
+    line = np.asarray(line, float).reshape(-1, 2)
+    line = line[(np.abs(line) < 20).all(axis=1)] * (w, h)
+    if len(line) < 2:
+        return []
+    far = np.append(0, np.cumsum(np.hypot(*np.diff(line, axis=0).T)))
+    at = np.arange(gap / 2, far[-1], gap) if far[-1] > gap else far[-1:] / 2
+    x, y = np.interp(at, far, line[:, 0]), np.interp(at, far, line[:, 1])
+    inside = (x > -gap) & (x < w + gap) & (y > -gap) & (y < h + gap)
+    return np.round(np.stack([x[inside], y[inside]], axis=1) * PARTS).astype(int).tolist()
 
 
-def _label(img, text, places, colour, s, taken):
-    """The same on a dark ground, so that it can be read on anything: at the first of these places that is in the picture and free, or
-    the first one if none is. taken: where the labels until now are."""
-    (h, w), wide, up, down, gap = img.shape[:2], _wide(text, s), round(11 * s), round(4 * s), round(2 * s)
-    boxes = [(x - gap, y - up, x + wide + gap, y + down) for x, y in places]
-    free = [one for one in boxes if one[0] >= 0 and one[1] >= 0 and one[2] <= w and one[3] <= h and
+def _face(bold):
+    """The font of the app, for OpenCV. None where it can't draw with one, as before its version 5: then the letters are thin lines."""
+    if bold not in FACES:
+        FACES[bold] = None
+        names = ["sans"]                               # the one that OpenCV has in itself
+        if sys.platform == "win32":
+            names.insert(0, os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "seguisb.ttf" if bold else "segoeui.ttf"))
+        for name in names:
+            try:
+                face = cv2.FontFace()
+                if face.set(name):
+                    FACES[bold] = face
+                    break
+            except Exception:
+                pass
+    return FACES[bold]
+
+
+def _thin(s, bold):
+    """How large and how thick the letters of thin lines are for a line of text 1 high."""
+    return s / 30, max(1, round((1.1 if bold else 0.7) * s))
+
+
+def _write(img, text, x, y, colour, s, bold=False, size=12):
+    """Text that begins at x and stands on y. size: how high a line of it is where the marks are 1 large."""
+    face = _face(bold)
+    if face is not None:
+        try:
+            cv2.putText(img, text, (x, y), colour, face, max(5, round(size * s)), 600 if bold else 400)
+            return
+        except Exception:                              # from now on without it
+            FACES[bold] = None
+    large, thick = _thin(size * s, bold)
+    cv2.putText(img, text, (x, y), FONT, large, colour, thick, cv2.LINE_AA)
+
+
+def _wide(text, s, bold=False, size=12):
+    face = _face(bold)
+    if face is not None:
+        try:
+            return cv2.getTextSize((0, 0), text, (0, 0), face, max(5, round(size * s)), 600 if bold else 400)[2]
+        except Exception:
+            FACES[bold] = None
+    return cv2.getTextSize(text, FONT, *_thin(size * s, bold))[0][0]
+
+
+def _disc(img, at, r, colour, s, rim=True):
+    """A dot with a dark edge, so that it is seen on any ground. at: in parts of a pixel. r: where the marks are 1 large."""
+    if rim:
+        cv2.circle(img, at, round((r * s + max(1.0, 0.8 * s)) * PARTS), EDGE, -1, cv2.LINE_AA, SHIFT)
+    cv2.circle(img, at, round(r * s * PARTS), colour, -1, cv2.LINE_AA, SHIFT)
+
+
+def _strokes(img, s, colour, thick, rings=(), lines=()):
+    """Circles and straight lines with that dark edge. All edges first, so that none lies on the line of another."""
+    thick = max(1, round(thick * s))
+    for how, wide in ((EDGE, thick + 2 * max(1, round(0.7 * s))), (colour, thick)):
+        for at, r in rings:
+            cv2.circle(img, at, r, how, wide, cv2.LINE_AA, SHIFT)
+        for a, b in lines:
+            cv2.line(img, a, b, how, wide, cv2.LINE_AA, SHIFT)
+
+
+def _choice(img, at, s, r=4.2):
+    """The place it takes: a larger dot with a ring round it."""
+    _strokes(img, s, PICKED, 1.5, rings=[(at, round(1.95 * r * s * PARTS))])
+    _disc(img, at, r, PICKED, s)
+
+
+def _cross(img, at, s, r=4.0):
+    """No room there."""
+    (x, y), r = at, round(r * s * PARTS)
+    _strokes(img, s, RED, 2.0, lines=[((x - r, y - r), (x + r, y + r)), ((x - r, y + r), (x + r, y - r))])
+
+
+def _aim(img, at, s, r=5.4):
+    """The last click."""
+    (x, y), near, far = at, round(r * s * PARTS), round(1.75 * r * s * PARTS)
+    _strokes(img, s, CLICK, 1.5, rings=[(at, near)],
+             lines=[((x + a * near, y + b * near), (x + a * far, y + b * far)) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))])
+    _disc(img, at, 0.24 * r, CLICK, s, rim=False)
+
+
+def _unit(img, x, y, slot, level, s, r=7.4):
+    """One of its units, with its middle on that pixel: the number of its slot, and under it a dot for each level it has."""
+    at, white = (x * PARTS, y * PARTS), r + 1.4
+    _disc(img, at, white, WHITE, s)
+    _disc(img, at, r, UNIT, s, rim=False)
+    size = 1.5 * r
+    wide = _wide(slot, s, True, size)
+    if wide > 1.5 * r * s:                             # a slot with two digits
+        size *= 1.5 * r * s / wide
+        wide = _wide(slot, s, True, size)
+    _write(img, slot, round(x - wide / 2), round(y + 0.36 * size * s), WHITE, s, True, size)
+    dots = min(int(level or 0), 6)
+    if dots:
+        step, low = 3.8 * s * PARTS, at[1] + round((white + 3.8) * s * PARTS)
+        row = [(round(at[0] + (i - (dots - 1) / 2) * step), low) for i in range(dots)]
+        cv2.line(img, row[0], row[-1], EDGE, max(3, round(5.2 * s)), cv2.LINE_AA, SHIFT)
+        for dot in row:
+            _disc(img, dot, 1.3, WHITE, s, rim=False)
+
+
+def _box(img, corners, text, s, taken):
+    """Something it has recognised: a line round it, and what it is."""
+    if len(corners) < 2:
+        return
+    (x0, y0), (x1, y1) = corners
+    thin = max(1, round(1.3 * s))
+    cv2.rectangle(img, (x0, y0), (x1, y1), EDGE, thin + 2)
+    cv2.rectangle(img, (x0, y0), (x1, y1), BOX, thin)
+    if text:
+        _tag(img, text, x0 - (thin + 1) // 2, y0 - (thin + 1) // 2, y1 + thin // 2 + 1, s, taken)
+
+
+def _tag(img, text, x, above, below, s, taken):
+    """A name on a white ground: over that line or under the other one, where it is in the picture and free, else over it. It
+    begins at x, or as far left of it as it takes to stay in the picture. taken: where the names until now are."""
+    (h, w), size, pad, high = img.shape[:2], 11, round(5 * s), round(16 * s)
+    wide = _wide(text, s, True, size) + 2 * pad
+    x = max(0, min(x, w - wide))
+    boxes = [(x, y, x + wide, y + high) for y in (above - high, below)]
+    free = [one for one in boxes if one[1] >= 0 and one[3] <= h and
             not any(one[0] < x1 and x0 < one[2] and one[1] < y1 and y0 < one[3] for x0, y0, x1, y1 in taken)]
     x0, y0, x1, y1 = (free or boxes)[0]
     taken.append((x0, y0, x1, y1))
-    cv2.rectangle(img, (x0, y0), (x1, y1), DARK, -1)
-    _write(img, text, x0 + gap, y1 - down, colour, s)
-
-
-def _wide(text, s):
-    return cv2.getTextSize(text, FONT, 0.4 * s, max(1, round(0.7 * s)))[0][0]
+    cv2.rectangle(img, (x0 - 1, y0 - 1), (x1, y1), EDGE, 1)
+    cv2.rectangle(img, (x0, y0), (x1 - 1, y1 - 1), BOX, -1)
+    _write(img, text, x0 + pad, y0 + round(high / 2 + 0.36 * size * s), DARK, s, True, size)
 
 
 def draw(snap, room=None):
@@ -315,62 +445,70 @@ def draw(snap, room=None):
     else:
         out = snap.img.copy()
     s = size_of(out)
-    thin, dot = max(1, round(s)), max(1, round(1.4 * s))
-    disc = lambda places, colour, r: [cv2.circle(out, at, r, colour, -1, cv2.LINE_AA) for at in _at(places, out)]
-    ring = lambda place, colour, r: [cv2.circle(out, at, r, how, thick, cv2.LINE_AA) for at in _at(place, out)
-                                     for how, thick in ((DARK, thin + 2), (colour, thin))]
     for line in snap.lines:
-        cv2.polylines(out, [np.array(_at(line, out, 16), np.int32).reshape(-1, 1, 2)], False, PATH, thin, cv2.LINE_AA, 4)
-    disc(snap.pieces, PATH, dot + thin)
-    disc(snap.spots[snap.good:MOST], POOR, dot)
-    disc(snap.spots[:min(snap.good, MOST)], SPOT, dot)
+        for at in _along(line, out, 9 * s):
+            _disc(out, at, 2.3, PATH, s)
+    for at in _at(snap.pieces, out, PARTS):
+        _disc(out, at, 2.3, PATH, s)
+    for at in _at(snap.spots[snap.good:MOST], out, PARTS):
+        _disc(out, at, 1.6, POOR, s)
+    for at in _at(snap.spots[:min(snap.good, MOST)], out, PARTS):
+        _disc(out, at, 2.3, SPOT, s)
     taken = []
-    for x, y, w, h, text in snap.boxes:
-        _box(out, _at(((x, y), (x + w, y + h)), out), text, s, thin, taken)
+    for x, y, wide, high, text in snap.boxes:
+        _box(out, _at(((x, y), (x + wide, y + high)), out), text, s, taken)
     for x, y, colour in snap.tried:
         if colour == "red":
-            for a, b in _at((x, y), out):
-                r = round(3 * s)
-                cv2.line(out, (a - r, b - r), (a + r, b + r), RED, 2 * thin, cv2.LINE_AA)
-                cv2.line(out, (a - r, b + r), (a + r, b - r), RED, 2 * thin, cv2.LINE_AA)
+            for at in _at((x, y), out, PARTS):
+                _cross(out, at, s)
     if snap.picked:
-        ring(snap.picked, PICKED, round(7 * s))
-        disc(snap.picked, PICKED, dot)
+        for at in _at(snap.picked, out, PARTS):
+            _choice(out, at, s)
     for x, y, slot, level in snap.units:
-        text = slot + (f", level {level}" if level else "")
-        aside, wide, under = round(9 * s), _wide(text, s), round(4 * s)
         for a, b in _at((x, y), out):
-            _label(out, text, ((a + aside, b + under), (a - aside - wide, b + under), (a - wide // 2, b + round(19 * s)),
-                               (a - wide // 2, b - round(12 * s))), UNIT, s, taken)
-    for x, y, *_ in snap.units:                        # above the labels of others
-        ring((x, y), UNIT, round(4 * s))
-        disc((x, y), UNIT, dot)
+            _unit(out, a, b, str(slot), level, s)
     if snap.click:
-        for a, b in _at(snap.click, out):
-            r = round(6 * s)
-            for thick, colour in ((thin + 2, DARK), (thin, CLICK)):
-                cv2.line(out, (a - r, b), (a + r, b), colour, thick, cv2.LINE_AA)
-                cv2.line(out, (a, b - r), (a, b + r), colour, thick, cv2.LINE_AA)
+        for at in _at(snap.click, out, PARTS):
+            _aim(out, at, s)
     return out
 
 
-def _box(img, corners, text, s, thin, taken):
-    if len(corners) < 2:
-        return
-    (x0, y0), (x1, y1) = corners
-    cv2.rectangle(img, (x0, y0), (x1, y1), BOX, thin)
-    gap = round(4 * s)
-    x = max(gap, min(x0 + round(2 * s), img.shape[1] - gap - _wide(text, s)))
-    _label(img, text, ((x, y0 - gap - thin), (x, y1 + round(11 * s) + thin)), BOX, s, taken)
-
-
 def _nothing(room):
-    h, w = EMPTY
-    if room and room[0] / w < 1:
-        w, h = room[0], round(h * room[0] / w)
-    out = np.full((h, w, 3), DARK, np.uint8)
+    """What is there without a picture: as large as the room, or as a small picture of the game."""
+    w, h = room or EMPTY[::-1]
+    out = np.full((max(1, h), max(1, w), 3), GROUND, np.uint8)
     text, s = "No picture", size_of(out)
-    _write(out, text, (w - _wide(text, s)) // 2, h // 2, TEXT, s)
+    _write(out, text, (w - _wide(text, s, size=13)) // 2, h // 2 + round(4 * s), DIM, s, size=13)
+    return out
+
+
+def _sign(img, kind, x, y, s):
+    """The mark of that kind as it is in the list of what they mean: smaller, with its middle there."""
+    at = round(x * PARTS), round(y * PARTS)
+    if kind == "path":
+        for step in (-1, 0, 1):
+            _disc(img, (at[0] + round(step * 6 * s * PARTS), at[1]), 2.0, PATH, s)
+    elif kind == "spot":
+        _disc(img, at, 2.6, SPOT, s)
+    elif kind == "picked":
+        _choice(img, at, s, 3.0)
+    elif kind == "red":
+        _cross(img, at, s, 3.4)
+    elif kind == "unit":
+        _unit(img, round(x), round(y), "1", None, s, 5.4)
+    elif kind == "click":
+        _aim(img, at, s, 3.6)
+    elif kind == "box":
+        half, thin = (round(7 * s), round(5 * s)), max(1, round(1.3 * s))
+        corners = (round(x) - half[0], round(y) - half[1]), (round(x) + half[0], round(y) + half[1])
+        cv2.rectangle(img, *corners, EDGE, thin + 2)
+        cv2.rectangle(img, *corners, BOX, thin)
+
+
+def sign(kind, s, ground=DARK):
+    """That mark alone, as a small picture on that ground: for the window, next to what it means."""
+    out = np.full((round(16 * s), round(SIGN * s), 3), ground, np.uint8)
+    _sign(out, kind, out.shape[1] / 2, out.shape[0] / 2, s)
     return out
 
 
@@ -378,25 +516,25 @@ def with_words(snap):
     """The picture for a file: as large as in the game, and below it the caption and what the marks mean."""
     out = draw(snap)
     s = size_of(out)
-    w, edge, line = out.shape[1], round(10 * s), round(17 * s)
+    w, edge, line = out.shape[1], round(12 * s), round(19 * s)
     rows, row = [], ""
     for word in snap.caption.split():
-        if row and _wide(f"{row} {word}", s) > w - 2 * edge:
+        if row and _wide(f"{row} {word}", s, size=13) > w - 2 * edge:
             rows, row = [*rows, row], word
         else:
             row = f"{row} {word}".strip()
     rows, places, x, y = [*rows, row], [], edge, 0
-    for text, colour in LEGEND:
-        wide = round(9 * s) + _wide(text, s)
+    for text, kind in LEGEND:
+        wide = round((SIGN + 5) * s) + _wide(text, s)
         if x > edge and x + wide > w - edge:
             x, y = edge, y + line
-        places.append((text, colour, x, y))
-        x += wide + round(14 * s)
-    top = edge + line * len(rows) + round(4 * s)
+        places.append((text, kind, x, y))
+        x += wide + round(16 * s)
+    top = edge + line * len(rows) + round(6 * s)
     below = np.full((top + y + line + edge // 2, w, 3), DARK, np.uint8)
     for i, row in enumerate(rows):
-        _write(below, row, edge, edge + line * i + round(9 * s), TEXT, s)
-    for text, colour, x, y in places:
-        cv2.circle(below, (x + round(2 * s), top + y + round(6 * s)), max(2, round(2.5 * s)), colour, -1, cv2.LINE_AA)
-        _write(below, text, x + round(9 * s), top + y + round(9 * s), TEXT, s)
+        _write(below, row, edge, edge + line * i + round(11 * s), TEXT, s, size=13)
+    for text, kind, x, y in places:
+        _sign(below, kind, x + SIGN * s / 2, top + y + 8 * s, s)
+        _write(below, text, x + round((SIGN + 5) * s), top + y + round(12 * s), DIM, s)
     return np.vstack([out, below])

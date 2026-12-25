@@ -35,7 +35,8 @@ def test_shows_what_the_app_saw_last(eyes):
     w = eyes.see()
     bot = eyes.window.runner.bots[7]
     assert w.snap.img is bot.frame and "Not playing" in w.line["text"] and bot.state() in w.line["text"]
-    assert not w.names and shown(w) == (watch.px(640), watch.px(360))
+    assert not w.names and shown(w) == w.room == watch.room_on(w.winfo_screenwidth(), w.winfo_screenheight())
+    assert len(w.signs) == len(seen.LEGEND)
     before = w.picture
     w.look()
     assert w.picture is before                                       # there is nothing new to draw
@@ -87,7 +88,24 @@ def test_many_accounts_go_on_in_the_next_row(eyes):
     w = eyes.see()
     w.update_idletasks()
     assert len(w.names) == 17 and len(w.rows) > 1
-    assert max(row.winfo_reqwidth() for row in w.rows) <= watch.px(watch.ROOM[0])
+    assert max(row.winfo_reqwidth() for row in w.rows) <= w.room[0]
+
+
+def test_the_picture_is_as_large_as_the_screen_has_room_for(monkeypatch):
+    monkeypatch.setattr(watch.ui, "S", 1.0)
+    assert [watch.room_on(*screen) for screen in ((3440, 1440), (1920, 1080), (1366, 768), (1280, 720), (800, 600))] == [
+        (960, 540), (960, 540), (683, 384), (640, 360), (640, 360)]
+    monkeypatch.setattr(watch.ui, "S", 1.5)                          # a screen where everything is half as large again
+    assert watch.room_on(1920, 1080) == (960, 540) and watch.room_on(3840, 2160) == (1440, 810)
+
+
+def test_a_window_of_the_game_that_is_higher_than_wide_fits_too(eyes, monkeypatch):
+    w = eyes.see()
+    tall = seen.Snapshot(img=np.zeros((1000, 958, 3), np.uint8))
+    w._show(tall)
+    assert shown(w)[1] == w.room[1] and shown(w)[0] < w.room[0]
+    w.update_idletasks()
+    assert (w.frame.winfo_reqwidth(), w.frame.winfo_reqheight()) == w.room       # the window stays as it is
 
 
 def test_no_window_open(eyes):
