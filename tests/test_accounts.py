@@ -1174,11 +1174,12 @@ def test_four_accounts_in_one_run_sell_their_own_units_and_only_those(desk):
     ids=["at the side", "names unknown", "X does nothing", "only X", "others' cards stay", "above", "above, others' cards stay",
          "above, X does nothing", "above and near", "above and near, names unknown"])
 def test_units_that_hide_each_other_are_sold_by_their_owners(desk, kind, more):
-    """And what it says it has sold is really gone: here a click in the middle of a unit mostly opens the one in front of it."""
+    """And what it says it has sold is really gone: here a click in the middle of a unit mostly opens the one in front of it. The run
+    ends 20 seconds after the last unit is gone, which can be before the last account has been at every place once."""
     games, runner, bots = _crowd(desk, kind, **more)
     _go_on(desk, runner, 150, until=lambda: len(_told(runner)) == 4)
     assert [game.sold for game in games] == [5] * 4 and games[0].field == []
-    assert [bot.stats["sold"] for bot in bots] == [5] * 4 and [bot.match.units for bot in bots] == [[]] * 4
+    assert [bot.stats["sold"] for bot in bots] == [5] * 4 and [(bot.match or bot.last).units for bot in bots] == [[]] * 4
 
 
 @pytest.mark.parametrize("kind", [Shared, Above], ids=["at the side", "above and near"])
