@@ -11,6 +11,9 @@ import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.graphics.Region;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -48,7 +51,8 @@ public class LooterService extends AccessibilityService {
     static long first = 20_000;                                 // and the first time only so long: behind another app Roblox loses a match soon
     static long hour = 3_600_000;                               // so often it writes down how the phone is, while it plays
     // An alert, an alarm, a call, the time that parents allow: it never covers those
-    private static final String FOR_YOU = "(?i).*(cellbroadcast|cmas|clock|alarm|incall|dialer|telecom|familylink|wellbeing|forest).*";
+    private static final String FOR_YOU = "(?i).*(cellbroadcast|cmas|clock|alarm|sleep|incall|dialer|telecom|truecaller"
+            + "|family|kids|parental|supervis|wellbeing|forest).*";
     private static final int BACKS = 10;                        // so often it opens the game again then. The box of an app that has crashed goes away after five minutes
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -155,16 +159,28 @@ public class LooterService extends AccessibilityService {
 
     /** What has the screen instead of the game. */
     private String instead() {
-        forYou = false;
         for (AccessibilityWindowInfo w : getWindows()) {
             if (!w.isFocused()) continue;
             AccessibilityNodeInfo root = w.getRoot();
-            forYou = root != null && String.valueOf(root.getPackageName()).matches(FOR_YOU);
+            if (root != null) forYou = isForYou(String.valueOf(root.getPackageName()));
             Rect at = new Rect();
             w.getBoundsInScreen(at);
             return what(w, at);
         }
         return "no window that Android tells of";
+    }
+
+    static boolean isForYou(String app) {
+        return app.matches(FOR_YOU);
+    }
+
+    /** Whether an alarm or a call rings now. Many apps for that have other names. */
+    private boolean rings() {
+        for (AudioPlaybackConfiguration one : getSystemService(AudioManager.class).getActivePlaybackConfigurations()) {
+            int what = one.getAudioAttributes().getUsage();
+            if (what == AudioAttributes.USAGE_ALARM || what == AudioAttributes.USAGE_NOTIFICATION_RINGTONE) return true;
+        }
+        return false;
     }
 
     /** What is in a window has to be asked for, so that is only done once for each of the game's. Other apps can keep it to themselves whose a window is, when
@@ -198,22 +214,24 @@ public class LooterService extends AccessibilityService {
             main.removeCallbacks(this);
             soon = false;
             work.execute(() -> {
+                long at = SystemClock.uptimeMillis();           // what has just opened can need seconds until it says whose window it is
                 Screen now = look();
-                String instead = there && !now.there() ? instead() : "";
-                main.post(() -> found(now, instead));
+                if (now.there()) forYou = false;
+                String instead = !now.there() && (there || Brain.playing) ? instead() : "";                     // again and again: a call can come later
+                main.post(() -> found(now, instead, at));
             });
             main.postDelayed(this, LOOK_MS);
         }
     };
 
-    private void found(Screen s, String instead) {
+    private void found(Screen s, String instead, long at) {
         if (on != this) return;
         boolean now = s.there();
         if (now != there) {
-            cameAt = SystemClock.uptimeMillis();
+            cameAt = now ? SystemClock.uptimeMillis() : at;
             there = now;
-            String at = s.at.toShortString();                   // Roblox's own pages can have another place than the game
-            if (now && (told.add(at.hashCode()) || Brain.playing)) Notes.add("Roblox is in front, " + at);
+            String place = s.at.toShortString();                // Roblox's own pages can have another place than the game
+            if (now && (told.add(place.hashCode()) || Brain.playing)) Notes.add("Roblox is in front, " + place);
             if (!now && Brain.playing) Notes.add((byItself() ? "something else has come to the front by itself: " : "something else is in front: ") + instead
                     + (getSystemService(PowerManager.class).isInteractive() ? "" : ", the screen is off"));
         }
@@ -270,7 +288,7 @@ public class LooterService extends AccessibilityService {
                 Notes.add("the phone held this app up for " + gone / 1000 + " seconds");
                 if (Brain.playing) Brain.ask(null, "wrong", "the phone held the app up");
             }
-            if (Brain.playing && byItself() && !forYou && backs < BACKS && now - cameAt > first + back * backs) openAgain();
+            if (Brain.playing && byItself() && !forYou && backs < BACKS && now - cameAt > first + back * backs && !rings()) openAgain();
             if (there && now - cameAt > back) backs = 0;
             if (!Brain.playing) noted = now;
             else if (now - noted > hour) {

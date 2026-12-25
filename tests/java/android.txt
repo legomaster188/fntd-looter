@@ -23,6 +23,8 @@ public final class Phone {
     public static volatile Set<String> apps = Set.of("com.roblox.client");
     public static AccessibilityService service;
     public static boolean battery, saves, mayInstall = true, frontRefused, locked, dark;
+    public static final List<Integer> sounds = new CopyOnWriteArrayList<>();    // what kinds of sound can be heard now
+    public static volatile long busy;                                           // until then other apps don't say whose a window is
     public static volatile String enabled;                                      // what is switched on under Accessibility, as the settings have it
 
     /** Something on the screen. */
@@ -565,7 +567,7 @@ public final class AccessibilityWindowInfo {
     public static final int TYPE_APPLICATION = 1, TYPE_INPUT_METHOD = 2, TYPE_SYSTEM = 3, TYPE_ACCESSIBILITY_OVERLAY = 4; public static final java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
     final sim.Phone.Window w; final boolean f; public AccessibilityWindowInfo(sim.Phone.Window w) { this.w = w; f = w.focused; }
     public int getType() { return w.type; } public int getId() { return w.id; } public int getLayer() { return w.layer; } public boolean isFocused() { return w.type == 1 && f; } public boolean isActive() { return isFocused(); } public CharSequence getTitle() { return w.title; }
-    public AccessibilityNodeInfo getRoot() { asked.incrementAndGet(); sim.Phone.sleep(5); return w.secret ? null : new AccessibilityNodeInfo(w.app); }
+    public AccessibilityNodeInfo getRoot() { asked.incrementAndGet(); sim.Phone.sleep(Math.max(5, sim.Phone.busy - sim.Phone.now())); return w.secret ? null : new AccessibilityNodeInfo(w.app); }
     public void getBoundsInScreen(android.graphics.Rect r) { android.graphics.Rect p = w.place(); r.left = p.left; r.top = p.top; r.right = p.right; r.bottom = p.bottom; }
     public void getRegionInScreen(android.graphics.Region r) { if (w.touches == null) getBoundsInScreen(r.r); else r.r.union(w.touches); }
 }
@@ -646,6 +648,18 @@ public final class ApplicationExitInfo { public static final int REASON_LOW_MEMO
     public ApplicationExitInfo(int why, long at, String more) { this(why, at, more, null); } public long getPss() { return 0; }
     public ApplicationExitInfo(int why, long at, String more, byte[] trace) { this.why = why; this.at = at; this.more = more; this.trace = trace; }
     public java.io.InputStream getTraceInputStream() { return trace == null ? null : new java.io.ByteArrayInputStream(trace); } public int getReason() { return why; } public long getTimestamp() { return at; } public String getDescription() { return more; } }
+
+//// android/media/AudioAttributes.java
+package android.media;
+public final class AudioAttributes { public static final int USAGE_ALARM = 4, USAGE_NOTIFICATION_RINGTONE = 6; final int usage; AudioAttributes(int usage) { this.usage = usage; } public int getUsage() { return usage; } }
+
+//// android/media/AudioPlaybackConfiguration.java
+package android.media;
+public final class AudioPlaybackConfiguration { final int usage; AudioPlaybackConfiguration(int usage) { this.usage = usage; } public AudioAttributes getAudioAttributes() { return new AudioAttributes(usage); } }
+
+//// android/media/AudioManager.java
+package android.media;
+public class AudioManager { public java.util.List<AudioPlaybackConfiguration> getActivePlaybackConfigurations() { return sim.Phone.sounds.stream().map(AudioPlaybackConfiguration::new).toList(); } }
 
 //// android/app/KeyguardManager.java
 package android.app;

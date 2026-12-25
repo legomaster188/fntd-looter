@@ -535,6 +535,88 @@ public final class Check {
         until("it goes on", bridge::front);
     }
 
+    /** It plays, and nobody has touched the phone for a while. */
+    private static void leftAlone() {
+        LooterService.opens = 3000;
+        LooterService.back = 1000;
+        LooterService.first = 2000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+    }
+
+    /** What listens after "Hey Google" comes first, for example. */
+    static void aCallAfterSomethingElse() {
+        leftAlone();
+        Phone.front("com.google.android.googlequicksearchbox");
+        Phone.sleep(1000);
+        Phone.front("com.google.android.dialer");
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty(), "it opens the game over a call, " + Phone.opened.size() + " times");
+    }
+
+    /** You have pressed the power button, and the phone has no lock screen. */
+    static void aCallWhileTheScreenIsOff() {
+        leftAlone();
+        Phone.dark = true;
+        until("it knows", () -> log().contains("the screen is off"));
+        Phone.sleep(500);
+        Phone.dark = false;
+        Phone.front("com.samsung.android.incallui");
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty(), "it opens the game over a call, " + Phone.opened.size() + " times");
+    }
+
+    /** The game was closed meanwhile, or another page comes after a call. */
+    static void afterTheAlarm() {
+        leftAlone();
+        Phone.front("com.google.android.deskclock");
+        Phone.sleep(4000);
+        must(Phone.opened.isEmpty(), "it opens the game over an alarm");
+        Phone.front("com.sec.android.app.launcher");
+        until("it opens the game again", () -> !Phone.opened.isEmpty());
+    }
+
+    /** Its name says nothing, but Android tells every app what kind of sound can be heard now. */
+    static void anAlarmOfAnotherApp() {
+        leftAlone();
+        Phone.sounds.add(1);                                                    // the game's music
+        Phone.sounds.add(4);
+        Phone.front("com.example.wakes");
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty(), "it opens the game over an alarm, " + Phone.opened.size() + " times");
+        Phone.sounds.remove((Integer) 4);
+        until("it opens the game again", () -> !Phone.opened.isEmpty());
+    }
+
+    static void othersThatAreForYou() {
+        for (String app : List.of("droom.sleepIfUCan", "com.urbandroid.sleep", "com.truecaller", "com.google.android.gms.supervision", "com.microsoft.familysafety",
+                "com.kaspersky.safekids", "com.google.android.apps.kids.familylinkhelper", "com.samsung.android.incallui", "com.android.BBKClock"))
+            must(LooterService.isForYou(app), "it opens the game over " + app);
+        for (String app : List.of("com.sec.android.app.launcher", "com.google.android.youtube", "com.discord", "com.whatsapp", "com.android.vending", "android",
+                "com.google.android.googlequicksearchbox", "com.samsung.android.game.gametools", "com.google.android.permissioncontroller"))
+            must(!LooterService.isForYou(app), "it never comes back from " + app);
+    }
+
+    /** It has its window at once, but on a slow phone it needs some time until it says whose that is. */
+    static void youOpenItAndItIsBusy() {
+        LooterService.opens = 3000;
+        LooterService.back = 2000;
+        LooterService.first = 2000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.finger(1100, 1075);
+        Phone.sleep(1500);
+        Phone.busy = Phone.now() + 3000;
+        Phone.front(OTHER);
+        Phone.sleep(9000);
+        must(Phone.opened.isEmpty(), "you have opened that yourself and only read it, and it takes you back to the game");
+    }
+
     static void youHaveOpenedIt() {
         LooterService.opens = 3000;
         LooterService.back = 2000;
