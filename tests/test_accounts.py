@@ -1482,6 +1482,65 @@ def test_a_visit_ends_when_you_stop_it(desk, monkeypatch):
 
 # ---------------------------------------------------------------- a game that doesn't do what it should
 
+class Counts(Game):
+    """Notes in every match how often it has to say that there can't be any more of a unit."""
+    PAYS, matches = 1000, ()
+
+    def new_match(self):
+        super().new_match()
+        self.vain = []
+        self.matches = (*self.matches, self.vain)
+
+    def on_map(self, x, y):
+        if self.holding and self.fits(x, y) and self.full(self.holding):
+            self.vain.append(self.holding)
+        super().on_map(x, y)
+
+
+def test_does_not_try_a_limit_anew_in_every_match(desk):
+    """It did, and that takes some seconds for every slot. Now and then it does: the limit may be another one by then."""
+    game = desk.open(1, Counts("night", NIGHT, seconds=10))
+    runner = _runner(vote_steps=_steps(), upgrade=False)
+    runner.refresh(), runner.toggle()
+    _until(desk, runner, lambda: game.runs > B.KNOWN + B.TRUSTED + 1, seconds=900)
+    tried = [len(vain) for vain in game.matches[:-1]]
+    assert len(tried) == B.KNOWN + B.TRUSTED + 1 and all(tried[:B.KNOWN]) and all(tried[-1:]) and not any(tried[B.KNOWN:-1])
+    game.CAP = 5                                         # it notices that, too, but not before it tries again
+    _until(desk, runner, lambda: len(game.units) == 10, seconds=900)
+
+
+@pytest.mark.parametrize("change", ["nothing", "the price", "the night", "the players", "only once so far", "one more fits"])
+def test_forgets_a_limit_when_the_game_is_another(change):
+    b = B.Bot(Win(1), {**config.DEFAULTS}, lambda *a: None)
+
+    def match(units, price=600, night=1):
+        b.plays = 1, night
+        m = b.match = B.Match(0.0)
+        m.wave, m.total = 3, 15
+        slot = m.slots["1"] = B.Slot("1", price=price)
+        m.units = [B.Unit(.1 * i, .5, "1") for i in range(units)]
+        return slot
+    match(3)
+    b._know_limit(b.match.slots["1"])
+    if change != "only once so far":
+        match(3)
+        b._know_limit(b.match.slots["1"])
+    few = match(2)
+    b._at_known_limit(few)
+    assert not few.capped
+    if change == "one more fits":
+        match(4)                                         # one more could be placed after all
+        b._know_limit(b.match.slots["1"])
+    if change == "the players":
+        b.server = "a1b2"
+        other = B.Bot(Win(2), b.cfg, b.log)
+        other.server = "a1b2"
+        b.others = lambda: [other]
+    slot = match(3, 650 if change == "the price" else 600, 2 if change == "the night" else 1)
+    b._at_known_limit(slot)
+    assert slot.capped is (change == "nothing")
+
+
 class Stubborn(Game):
     """For a while it shows that a unit could stand there, but doesn't put it down."""
     vain = 0

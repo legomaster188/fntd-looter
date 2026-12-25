@@ -123,6 +123,8 @@ BLIND_TRIES = 3                         # clicks on spots whose preview tint cou
 HURRY_S = 2.0                           # how often it looks at the other windows while it searches a spot
 FULL = 2                                # times in a row nothing comes of a click on a green spot, before the unit counts as being at
 #                                         its limit. Most of the time the game says so right away
+KNOWN, TRUSTED = 2, 5                   # so many matches in a row the game has to say the same limit before it goes by that without a vain try,
+#                                         and after so many more it tries again
 NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
 BLIND_S = 20.0                          # money that can't be read for this long is a problem
 UNSEEN_S = 20.0                         # and so is a window without a picture
@@ -450,6 +452,8 @@ class Bot:
         self.misread = False                       # one of them said MAX, and there was another level all the same
         self.told = {}                             # what the open cards said that a slot's units do: (its picture, that, how often read)
         self.limits = {}                           # how many units of a slot, at that price, the game has let it place
+        self.known = {}                            # and for the same night and loadout: [that number, how many matches in a row the game
+        #                                            itself has said so, and how many have gone by it since]
         self.cut_short = False                     # the last step didn't get to its end
         self.screen, self.since, self.frame, self.hits = "none", time.monotonic(), None, {}
         self.match = self.last = None              # the match being played, and the one before
@@ -2331,6 +2335,7 @@ class Bot:
                 self.log(self.name, f"placed a unit from slot {slot.key} for ${slot.price:,}, {len(m.units)} down now"
                          + (f". It is close to {self._near(self._floor(*p))} of the others" if slot.booster else ""))
                 self.next_at = now + 0.4
+                self._at_known_limit(slot)
                 return
             if full or green and (chat or not self._by_the_chat(p)):
                 break
@@ -2360,6 +2365,26 @@ class Bot:
         if full or green and slot.price and money >= slot.price and slot.refused >= FULL and any(u.slot == slot.key for u in m.units):
             slot.capped, self.limits[slot.key, slot.price] = True, sum(u.slot == slot.key for u in m.units)
             self.log(self.name, f"slot {slot.key} is at its limit for this match")
+            if full:                                     # else it may have been something else
+                self._know_limit(slot)
+
+    def _same_game(self, slot):
+        """What the limit of a slot can depend on: the night, the loadout, and how many of your accounts play it together."""
+        m, together = self.match, sum(bool(self.server) and o.server == self.server for o in self.others())
+        return slot.key, m.endless, m.total, self.plays, str(m.night), together, tuple(sorted((s.key, s.price) for s in m.slots.values()))
+
+    def _know_limit(self, slot):
+        """The game has just said that there can't be more of them."""
+        many, known = sum(u.slot == slot.key for u in self.match.units), self.known.get(self._same_game(slot))
+        self.known[self._same_game(slot)] = [many, known[1] + 1 if known and known[0] == many else 1, 0]
+
+    def _at_known_limit(self, slot):
+        """Leaves a slot alone once it has as many units as the game let it have in the last matches: that saves a vain try."""
+        known = self.known.get(self._same_game(slot))
+        if known and known[1] >= KNOWN and known[2] < TRUSTED and sum(u.slot == slot.key for u in self.match.units) == known[0]:
+            known[2] += 1
+            slot.capped = True
+            self.log(self.name, f"slot {slot.key} is at its limit, as in the matches before")
 
     def _placed(self, money, before, held, body):
         """What came of the click with a unit in hand: (what it cost, whether it is down, whether the game says that it can't be
