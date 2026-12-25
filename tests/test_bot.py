@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import shapes  # noqa: E402
-from looter import bot as B, camera, inputs  # noqa: E402
+from looter import bot as B, camera, inputs, vision  # noqa: E402
 from looter.vision import Card, Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
@@ -608,6 +608,29 @@ def test_the_log_says_it_when_no_unit_gets_better_with_enough_money(monkeypatch)
         turn(bot, hands, 2.0 * i)
     said = [line for line in lines if line.startswith("no unit got better in this match")]
     assert len(said) == 1 and said[0].endswith(f"saw: {B.NO_UPGRADES} x no card, E took nothing")
+
+
+@pytest.mark.parametrize("digits", [6, 104])
+@pytest.mark.parametrize("paid", [0, 300])
+def test_a_price_read_with_far_too_many_digits_holds_no_upgrade_up(monkeypatch, digits, paid):
+    """Since the price on a card at the side is read, five testers got no upgrade in whole matches: E waited for that much money."""
+    real = vision._says_aside
+    monkeypatch.setattr(vision, "_says_aside", lambda button: (True, 0) if real(button)[0] else (False, digits))
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=20, world=AtTheSide, costs=(600, 900, 1300), money=20000,
+                                     paid=paid)
+    assert world.levels == [4, 4]
+    lines = bot.story()[0].split("\n")
+    if paid:
+        assert any(line.startswith("prices that can't be right: ") and f" x {digits} digits" in line for line in lines)
+        png = next(line for line in lines if line.startswith("the button of the last one")).split(": ")[1]
+        picture = cv2.imdecode(np.frombuffer(bytes.fromhex(png), np.uint8), 1)
+        assert picture.shape == bot.match.button.shape and (picture == bot.match.button).all()
+
+
+def test_a_unit_whose_price_is_not_known_is_upgraded_as_well(monkeypatch):
+    """Then nothing tells that the price on its card can't be right."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=20, world=SaysTooMuch, money=6000, paid=0)
+    assert world.levels == [4]
 
 
 class DeafToE(Carded):

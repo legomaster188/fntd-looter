@@ -972,6 +972,7 @@ class Card:
     price: int                 # the next one costs at least that much, going by how many digits it has. 0 if that can't be told
     aside: bool = False        # it is at the side of the screen, not above the unit: a setting of the game
     buttons: tuple = field(default=(), compare=False)      # where the three begin on the left, and their top, width and height
+    digits: int = field(default=0, compare=False)          # how many digits it read there, also when no price has so many
 
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
@@ -1032,7 +1033,8 @@ def unit_card(img):
     aside, buttons = w < SQUARE * h, (upgrade, x, sell, y, w, h)
     most, digits = (_says_aside if aside else _says)(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if digits > 0 else 0, aside, buttons)
+    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if 0 < digits <= LONGEST else 0, aside,
+                buttons, digits)
 
 
 def _lit(button):
@@ -1054,8 +1056,7 @@ def _says(button):
 def _says_aside(button):
     """The same on a card at the side of the screen. There everything is as large as it can be, and $ may have a line of its own. The
     digits are always as wide as high, with one part in eight left free, so a line tells how many it has. Not with $ in it: that is
-    higher. But then there is a space behind it. Without a $, and in the middle of the button, it is MAX, in any language. With more
-    than LONGEST of them it was read wrong, so then it says nothing."""
+    higher. But then there is a space behind it. Without a $, and in the middle of the button, it is MAX, in any language."""
     lit, high = _lit(button), len(button)
     edge, cut = max(2, round(min(button.shape[:2]) / 25)), []
     for _ in range(2):                                 # without its frame, first above and below, then on both sides
@@ -1077,7 +1078,7 @@ def _says_aside(button):
         digits = round(((at[-1] - at[0] + 1) * 7 / tall + 1) / 8)
         if len(lines) == 1 and abs(middle - high / 2) < SPECK * high:           # the digits below a $ are further down than that
             return digits < 5 or not _begins_higher(text, at), 0
-    return False, digits if digits <= LONGEST else 0
+    return False, digits
 
 
 def _text_lines(lit, thin):

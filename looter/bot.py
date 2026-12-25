@@ -136,6 +136,7 @@ ASIDE_AGAIN_S = 1.0                     # and that long after a turn that didn't
 MAX_LEVEL = 4                           # every unit in the game has three upgrades
 PUSHES = 3                              # clicks in vain on the green button of a card after E bought nothing, in one match
 NO_UPGRADES = 6                         # tries in vain, with enough money and before the first upgrade, until the log says what they saw
+MOST_PNG = 20_000                       # bytes of the picture of a button in a report
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
 AIMS = tuple((0, -up / REF_H) for up in (0, 28, 48))       # where to click a unit whose body it hasn't seen: its spot, then higher
 #                                         up. How far away from the spot that is, as fractions of the picture
@@ -403,6 +404,8 @@ class Match:
     pushed: int = 0            # how often a click on the button of a card bought nothing either,
     ups: int = 0               # how many upgrades it has bought, and how often there was enough for one, but it got none
     failed: int = 0
+    odd: Counter = field(default_factory=Counter)          # how many digits the prices had that can't be right, and the green button
+    button: object = None      # of the last such card
     row: object = None         # the buttons of the last card that kept it from an upgrade, as they were in the window
     spent: int = 0             # what it has paid,
     bought: tuple = None       # when it saw that change last, and to what,
@@ -579,6 +582,11 @@ class Bot:
                      + (f", {m.fronts} times the one of a unit in front opened" if m.fronts else ""))
         if m.vain:
             lines.append("upgrades in vain: " + ", ".join(f"{n} x {what}" for what, n in m.vain.most_common()))
+        if m.odd:
+            lines.append("prices that can't be right: " + ", ".join(f"{n} x {digits} digits" for digits, n in m.odd.most_common()))
+        if m.button is not None:                         # as it was, dot by dot: what is wrong with it can't be seen in a JPEG
+            png = cv2.imencode(".png", m.button)[1].tobytes()
+            lines.append(f"the button of the last one, a PNG in hex: {png.hex()}" if len(png) < MOST_PNG else "its button is too large to send")
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   for s in m.slots.values()]
         if m.wave is not None:
@@ -2453,10 +2461,12 @@ class Bot:
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
         front = self._is_in_front(card, u)               # then the levels aren't for that one, and it clicks somewhere else
         dear, most = card is not None and not card.most and card.price > money, round(u.last_cost * NEXT_PRICE)
-        odd = dear and card.price > most > 0             # more than this unit can cost: read wrong, or another one's
+        odd = dear and card.price > most                 # more than this unit can cost: read wrong, or another one's
         more = not (u.most if card is None else card.most and u.most or dear and not odd) and not (theirs and money < 2 * u.vain)
         more = more and not front
         self.match.fronts += front
+        if card is not None and not card.most and not front and (odd or not card.price):
+            self._note_odd(card, img)
         pressed = clicked = False
         while more:
             self._buy(hands, card)                       # at first also without a card: it may have come up late, or not be readable,
@@ -2521,6 +2531,18 @@ class Bot:
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
+
+    def _note_odd(self, card, img):
+        """A price that it can't read, or that this unit can't have. It holds nothing up, but a report has to tell why."""
+        m = self.match
+        m.odd[card.digits] += 1
+        if card.buttons and img is not None:
+            x, _, _, y, w, h = map(round, card.buttons)
+            part = img[max(0, y):y + h, max(0, x):x + w]
+            m.button = part.copy() if part.size else m.button
+        if card.aside and not self.misread:
+            self.say_once("odd price", f"the price on a unit's card can't be right, it seems to have {card.digits} digits. "
+                                       "It tries the upgrade all the same")
 
     def _note(self, u, aimed, ups, theirs, front, card):
         """What a click on a unit did, and how many studs beside its spot and above it that was."""
