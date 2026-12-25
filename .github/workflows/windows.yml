@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   tests:                                                # all of them, in three parts side by side. On a Mac they run in mac.yml
+    if: github.ref_name != 'android'                    # that release is only for phones
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +26,7 @@ jobs:
       - run: python -m pytest -q -n 4 ${{ matrix.part }}
 
   files:                                                # what people get, on PCs that never had any of this
+    if: github.ref_name != 'android'
     strategy:
       fail-fast: false
       matrix:

@@ -153,7 +153,8 @@ start reports them, if that is allowed.
 - Android only takes an update that is signed with the same key. The key stays on the owner's PC and out of the repo. If it is lost, nobody can
   update any more, so the owner needs a copy of it in a safe place.
 - What nobody can promise: where Play Protect or Samsung's Auto Blocker stopped the first install, an update may be stopped as well. The app then
-  says what to do.
+  says what to do. Play Protect stopping the first install is the normal case: in most countries it does that with every app from a browser, a
+  messenger or a file manager that can be switched on under Accessibility, and that window has no button to go on.
 - For the first install, testers get the steps together with the link. Whether the public page should tell players how to pause Play Protect is the owner's
   decision, once it gets that far.
 
@@ -209,4 +210,7 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
   the floor and the enemies behind the bar, it still waits twelve seconds for one.
 - **Newest phones.** Some work with larger memory pages (16 KB), and this OpenCV may not load there. The app has to say so instead of crashing.
 - **Roblox** can tell that taps come from an app. It took all of them in the test. Whether it minds in the long run is unknown.
-- **From 2027** Google wants the makers of all Android apps registered (25 dollars and an ID), or every player has to allow the app in an extra step.
+- **From January 2027** Google's check of the makers spreads to all countries and to apps from the web, over some months. After that a phone neither
+  installs nor updates an app whose maker isn't registered, also if it has the app already. There are three ways: the free account for few phones
+  (at most 50, each one entered, no ID), the full one (25 dollars and an ID), or every player allows "Apps from unverified developers" in the
+  developer options, with a restart and a day of waiting. The owner decides that before the first release.

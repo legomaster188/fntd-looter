@@ -6,7 +6,7 @@ GitHub. python android/release.py --publish puts them there, and from then on ev
 The version stands in app/build.gradle. What is different on every PC stands in local.properties, which isn't in the repo:
 
   sdk.dir                     Google's tools for Android
-  python                      a Python 3.10
+  python                      a Python 3.10 with pytest, numpy 1.26 and an OpenCV 4.5. The tests run with it, because the app has these, too
   sign.store, sign.password   the key (alias "looter"), and the file with its password. Phones only take updates that are signed with the same one
   JAVA_HOME and others        in capitals: what Gradle finds in its environment"""
 import hashlib
@@ -51,7 +51,7 @@ def must(what, right):
 
 
 def test():
-    said = run(sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *sorted((ROOT / "tests").glob("test_phone_*.py")), "../tests/test_reports.py")
+    said = run(OWN["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", *sorted((ROOT / "tests").glob("test_phone_*.py")), "../tests/test_reports.py")
     result = re.findall(r"^.*\d+ passed.*$", said, re.M)[-1]              # some of pytest's plugins say something after it
     must("tests: " + result, "skipped" not in result)
 
@@ -77,9 +77,16 @@ def look():
     must("asks for nothing more than it needs", {p.split(".")[-1] for p in re.findall(r"^uses-permission: name='(\S+)'", said, re.M)} == MAY)
     must("nobody can look into it with a debugger", "application-debuggable" not in said)
 
-    parts = zipfile.ZipFile(io.BytesIO(zipfile.ZipFile(APK).read("assets/chaquopy/app.imy")))
-    modules = {Path(n).stem for n in parts.namelist() if n.startswith("looter/") and n.endswith((".py", ".pyc"))}
+    said = run(TOOLS / f"aapt2{EXE}", "dump", "xmltree", APK, "--file", "AndroidManifest.xml")
+    must("its libraries load where memory pages are larger, too", "pageSizeCompat(0x010106ab)=32" in said)
+
+    open_ = lambda name: zipfile.ZipFile(io.BytesIO(zipfile.ZipFile(APK).read(f"assets/chaquopy/{name}.imy")))
+    parts, libraries = open_("app"), open_("requirements-common")
+    modules = {Path(n).stem for n in parts.namelist() if n.startswith("looter/") and n.endswith(".pyc")}       # a .py is one that Python 3.10 can't read
     must("all of the macro is in it", modules == {p.stem for p in (ROOT / "looter").glob("*.py")} - NOT_IN_IT)
+    asked = {n for m in modules for n in re.findall(r"\bcv2\.([A-Za-z_]\w*)", (ROOT / "looter" / f"{m}.py").read_text(encoding="utf-8"))}
+    opencv = libraries.read("cv2/cv2.so")
+    must("the app's OpenCV has all that it asks for", not [n for n in asked if b"\0" + n.encode() + b"\0" not in opencv])
     pictures = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "assets").rglob("*") if p.is_file() and p.stem != "icon"}
     must("and all that it reads with", pictures == {n: parts.read(n) for n in parts.namelist() if n.startswith("assets/") and not n.endswith("/")})
     names = [n.encode() for n in {Path.home().name, os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")} if len(n) > 3]
@@ -104,10 +111,10 @@ def publish():
     must("it is the one that was checked", hashlib.sha256(APK.read_bytes()).hexdigest() == about["sha256"] and look() == (about["code"], about["name"]))
     must("everybody can see its code", run("git", "branch", "-r", "--contains", about["commit"]).strip())
     must("it is newer than the one that is there", about["code"] > published())
-    if subprocess.run(["gh", "release", "view", RELEASE, "--repo", REPO], capture_output=True).returncode:
-        for_players = (HERE / "README.md").read_text(encoding="utf-8").split("\n## For whoever builds it")[0]
-        run("gh", "release", "create", RELEASE, "--repo", REPO, "--target", about["commit"], "--title", "FNTD Looter 2 for Android (test)", "--notes-file",
-            "-", "--prerelease", "--latest=false", input=for_players)   # the version for PCs takes its updates from the latest one
+    new = subprocess.run(["gh", "release", "view", RELEASE, "--repo", REPO], capture_output=True).returncode
+    for_players = (HERE / "README.md").read_text(encoding="utf-8").split("\n## For whoever builds it")[0]
+    run("gh", "release", "create" if new else "edit", RELEASE, "--repo", REPO, *(["--target", about["commit"]] if new else []), "--title",
+        "FNTD Looter 2 for Android (test)", "--notes-file", "-", "--prerelease", "--latest=false", input=for_players)   # PCs take their updates from the latest one
     for file in APK, ABOUT:                                             # in this order: nobody hears of an update that isn't there yet
         run("gh", "release", "upload", RELEASE, file, "--clobber", "--repo", REPO)
     must("it is there", published() == about["code"])

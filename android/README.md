@@ -3,18 +3,27 @@
 Plays nights of Five Nights TD Legacy by itself, on the phone. It is the macro for PCs with eyes and hands for a phone: it takes pictures of the game,
 reads them and taps. This is a **test version**: it has played whole nights only on a pretend phone so far.
 
-You need Android 12 or newer. Hold the phone sideways, whatever its size. Tablets may work, but nobody has tried.
+You need Android 12 or newer. Hold the phone sideways, whatever its size. Tablets may work, but nobody has tried. Some cheap phones have a 32-bit Android, the Galaxy A13
+for example. There the phone says that the app isn't compatible or wasn't installed.
 
 ## Set it up
 
 1. If you have the old "Looter phone test", delete it.
-2. Download **FNTD-Looter-2.apk** on the phone and open it. The phone asks whether your browser may install apps: allow that.
-3. Open **FNTD Looter 2** and go down its page: switch it on under Accessibility, let it run without battery limits, and say yes or no to problem reports. If the
-   phone says "Restricted setting", the page tells you what to do.
+2. Download **FNTD-Looter-2.apk** on the phone and open it. The phone asks whether the app that you open it with, your browser for example, may install apps: allow that.
+3. Open **FNTD Looter 2** and go down its page: switch it on under Accessibility, let it run without battery limits, and say yes or no to problem reports. On
+   Android 13 and newer it is grey under Accessibility at first, and the page tells you how to allow it.
 4. Choose the night.
 
 Your phone warns you because an app that can see the screen and tap could also do harm. This one does both only while Roblox is in front, and taps only from START to
 STOP. All of its code is here.
+
+### If the phone doesn't install it
+
+- **"App blocked to protect your device"** is Google's Play Protect. In most countries it stops every app from outside the Play Store that can be switched on under
+  Accessibility, whatever that app does, and there is no button to go on. Ask where you got the link what you can do then.
+- **"Unknown app blocked"** on a Samsung is its **Auto Blocker**, which is on from the start on newer phones. Switch it off in the settings, under **Security and
+  privacy**, open the APK again, and switch it back on.
+- **Advanced Protection** (Android 16 and newer) doesn't allow such apps at all. With **Family Link** a parent has to allow "Apps from unknown sources".
 
 ## Play
 
@@ -34,7 +43,8 @@ units it has placed alone, and goes on with new ones.
 
 ## Updates and reports
 
-The app looks for a newer version every hour and says so on its page and on the bar. One tap downloads it, and your phone asks once more.
+The app looks for a newer version every hour and says so on its page and on the bar. One tap downloads it, and your phone asks once more. Use that button, also if you
+have a link: after an update from a link Android 14 has it switched off under Accessibility.
 
 If you said yes to reports, it sends one when something goes wrong, and one after your first night with each version: the log, your settings, the kind of phone and
 pictures of the game. The chat, the list of players and the names over units can't be read on them, and other apps on top of the game are black. A name above a

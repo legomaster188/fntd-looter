@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- For updates, and for reports if you say yes to them. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- So that the phone doesn't stop it in the middle of a night. -->
@@ -13,12 +14,15 @@
         <package android:name="com.roblox.client.vnggames" />
     </queries>
 
+    <!-- pageSizeCompat: numpy and OpenCV are made for memory pages of 4 KB. Phones with larger ones load them all the same with it, from Android 16 on. -->
     <application
         android:name=".App"
         android:allowBackup="false"
         android:icon="@drawable/icon"
         android:label="@string/app"
-        android:theme="@style/Dark">
+        android:pageSizeCompat="enabled"
+        android:theme="@style/Dark"
+        tools:targetApi="36">
 
         <activity
             android:name=".MainActivity"
