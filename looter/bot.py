@@ -205,13 +205,13 @@ STUCK_S = 180.0
 LATER_S = 300.0                         # before it tries again what didn't work: picking the chosen night, reconnecting, closing a pop-up
 RECONNECTS = 3                          # times it presses Reconnect in a row, before it only does so every LATER_S
 RECONNECT_S = 20.0                      # between them
-FADES_S = 2.0                           # and so long after it the message can still be on its way out, already without its button
+FADES_S = 2.0                           # so long the message can be on its way in or, after that click, out: without its button
 CLOSES = 4                              # clicks on the X of a pop-up in a row
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
 LEFT = "votes", "match", "lobby", "end", "error"        # on these, the page for picking a night is gone
 FRONT_S = 60.0                          # and so is a window that can't be brought to the front for so long
 SHUT = 523, 524                         # error numbers: Roblox doesn't let the account onto that server, most often after Reconnect,
-ELSEWHERE, OUT = (264, 273), (267, 268)  # you opened it on another device, the game threw it out,
+ELSEWHERE, OUT = (264, 273, 276), (267, 268)             # you opened it on another device, the game threw it out,
 MOVING = range(769, 774)                # and it couldn't get from one of the game's servers to the next one
 FAILED, OK_S = 769, 4.0                 # Roblox only says OK about this one, and the game may still be there behind it. So long it leaves
 #                                         the game time to throw the account out by itself, before that click and after it
@@ -1132,7 +1132,7 @@ class Bot:
             return self._close_popup if now >= self.close_at else None
         if s == "error":
             why, waited = self._stays_out(), now - self.reconnect_at
-            if waited < FADES_S:
+            if waited < FADES_S or why and now - self.since < FADES_S:
                 return None
             if why:
                 self.say_once(f"error {self.hits.get('number')}", why)         # the next one can come right after it

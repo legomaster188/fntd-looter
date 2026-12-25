@@ -3050,6 +3050,7 @@ def test_the_window_can_ask_at_any_moment(desk):
 
 @pytest.mark.parametrize("number, says, reported", [
     (264, "this account was opened somewhere else", False), (273, "this account was opened somewhere else", False),
+    (276, "this account was opened somewhere else", False),
     (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True),
     (524, "Roblox doesn't let this account back onto that server (error 524). That's no ban", True),
     (770, "couldn't move this account to its next server (error 770). That's no ban", True)])
@@ -3085,6 +3086,24 @@ def test_a_message_on_its_way_out_says_nothing(desk):
     game.image = _shot("lobby_1")
     _play(desk, runner, 3)
     assert not [text for _, text in runner.said if "no ban" in text], runner.said
+
+
+def test_a_message_on_its_way_in_is_not_a_kick(desk):
+    """Its button is the last thing to come up. Two testers were told that the game had thrown them out, and then it pressed Reconnect."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    full = shapes.error(_shot("match_night_15x"), 1025)
+    _, button, number = B.roblox_box(full)
+    assert number == 1025
+    game.image = full.copy()
+    game.image[button.y - 2:button.y + button.h + 2, button.x - 2:button.x + button.w + 2] = (61, 59, 58)
+    assert B.roblox_box(game.image) == ("error", None, 1025)
+    _play(desk, runner, 1)
+    game.image = full
+    _until(desk, runner, lambda: _clicks(game))
+    assert "lost the connection (error 1025), pressed Reconnect" in runner.said[-1][1], runner.said
+    assert not [text for _, text in runner.said if "thrown this account out" in text], runner.said
+    assert [what for what, *_ in wrong] == ["lost the connection, error 1025"]
 
 
 def _only_ok(number, behind="match_teleport_hud"):

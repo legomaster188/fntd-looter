@@ -240,7 +240,9 @@ def error(img, number=278, size=1.0, words=None, base=529):
         _last_line(box, words.replace("#", str(number)), 20 * (base == 267))
     if box is None:                                                 # another number, written over a real one
         box, digits = cv2.imread(str(BOXES / "error_529.png")), cv2.imread(str(BOXES.parent.parent / "assets" / "error_digits.png"))
-        box[136:149, 229:254] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
+        plain, bracket, more = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0), box[132:154, 254:262].copy(), len(str(number)) - 3
+        box[136:149, 229:254] = box[132:154, 254:262] = plain
+        box[132:154, 254 + 8 * more:262 + 8 * more] = bracket
         for k, d in enumerate(map(int, str(number))):
             place = box[136:149, 229 + round(8.26 * k):239 + round(8.26 * k)]
             place[:] = np.maximum(place, digits[:13, 10 * d:10 * d + 10])
