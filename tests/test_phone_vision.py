@@ -62,6 +62,14 @@ def test_health_with_a_high_number_on_it():
         assert V.health(img) == pytest.approx(much, abs=0.01)
 
 
+@pytest.mark.parametrize("x", [500, 524, 551, 602])
+def test_the_base_with_something_over_the_end_of_its_bar(x):
+    """A video in a small window, for example. Every look at the match ended in a mistake then."""
+    img = cv2.resize(phone.shot("full"), (1560, 720), interpolation=cv2.INTER_AREA)
+    img[130:215, 200:x] = 22
+    assert V.health(img) in (None, pytest.approx(1, abs=0.01))
+
+
 def emptied(img):
     """That picture with nothing left in the base's bar: the black stays, and the number on it."""
     h, w = img.shape[:2]

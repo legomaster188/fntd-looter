@@ -34,7 +34,7 @@ import numpy as np
 
 from . import camera, config, endless, layout, maps, system
 from .config import night_of
-from .inputs import YOURS, Unseen
+from .inputs import YOURS, HandsOff, Unseen
 from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import MAPS
 from .seen import Seen
@@ -971,6 +971,8 @@ class Bot:
         if screen != self.screen:
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
+            if layout.now.touch and screen == "end":
+                self.next_at = 0.0                     # what it waited for is behind that now, and Play Again is only there for ten seconds
             self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick", "stuck", "strange")}
             self.asks = 0
 
@@ -1537,7 +1539,7 @@ class Bot:
             hands.units = [(u.fx * w, u.fy * h) for u in self.match.units if u.side == self.match.at]
             hands.eye = self.match.read_eye()
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
-        time.sleep(0.2)
+        time.sleep(0.5 if layout.now.touch else 0.2)   # a slow phone shows the end of a swipe later
         img = system.grab(self.win)
         if layout.now.touch and img is not None and unit_card(img):            # there was one that it doesn't know of
             hands.key("Q")
@@ -2275,13 +2277,20 @@ class Bot:
         stud = wide / BUTTON_WIDE
         return math.dist((u.fx * w, u.fy * h), (x + wide / 2 + UNDER[0] * stud, y + high / 2 + UNDER[1] * stud)) / stud
 
+    def _shot(self):
+        """A new picture in the middle of a step. On a phone the step ends with the night: Play Again is only there for ten seconds."""
+        img = system.grab(self.win)
+        if layout.now.touch and img is not None and yes_button(img):
+            raise HandsOff
+        return img
+
     def _card(self, wanted, seconds=CARD_S):
         """Waits a moment for a unit's card to open (or to close). The card or None, and the last picture. At the side of the screen
         it may slide in, so there it has to be at the same place twice."""
         looks, more, before = layout.now.looks_in(seconds), SLIDES, None
         while looks:
             time.sleep(0.1)
-            img = system.grab(self.win)
+            img = self._shot()
             card = self._read_card(img)
             if (card is not None) == wanted:
                 still = wanted and before is not None and before.sell == card.sell
@@ -3064,7 +3073,7 @@ class Bot:
         most = 0
         for _ in range(layout.now.looks_in(seconds)):
             time.sleep(0.1)
-            img = system.grab(self.win)
+            img = self._shot()
             money = self.money.read(img) if img is not None else None
             if img is not None and look and not most and look(img):
                 break

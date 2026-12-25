@@ -595,3 +595,100 @@ def test_does_not_open_and_close_the_chat_for_ever(holds):
     for x in range(700, 760, 10):
         hands.click(x, 400)
     assert len(asked) == 3
+
+
+# ---- a slow phone
+def step_in(world, monkeypatch, do):
+    """Its next step in the match is that, once."""
+    begun = []
+
+    def step(hands, now):
+        begun.append(now)
+        return do(hands, now)
+    monkeypatch.setattr(world.bot, "_next_in_match", lambda now: None if begun else step)
+    monkeypatch.setattr(world.bot, "next_at", 0.0)
+
+
+@pytest.mark.parametrize("comes", ["Upgrade", "Confirm"])
+def test_the_night_ends_in_the_middle_of_a_step(app, monkeypatch, comes):
+    """Right after a tap on that. Play Again is only there for ten seconds, and on a slow phone every picture takes one of them."""
+    piece, calm = {"Upgrade": "card_800", "Confirm": "confirm"}[comes], phone.shot("calm")
+    x0, y0, x1, y1 = phone.PIECES[piece][1]
+    calm[y0:y1, x0:x1] = phone._piece(piece, 1)
+    world = phone.play(app, monkeypatch, phone.Shown("calm"), 4, speed=False, slots=[])
+    world.all, world.bridge.slow = [phone.shot("calm"), calm, phone.shot("end_lost")], 1.0
+
+    def places(hands, now):                              # what _place does once the preview is green
+        hands.key("2")
+        assert hands.click()
+        world.bot._placed(240, phone.shot("calm"), calm, (), 200)
+        hands.key("Q")
+    unit = app.bot.Unit(0.6, 0.55, "2", last_cost=50)
+    step_in(world, monkeypatch, places if comes == "Confirm" else lambda hands, now: world.bot._upgrade(hands, unit, 240, now))
+    phone.play(app, monkeypatch, world, 25, lambda: len(taps_of(world.bridge)) > 2)
+    (fell, what), (yes, _) = list(world.runner.hands.diary)[-2:]
+    assert what.startswith(comes) and near(taps_of(world.bridge)[-1:], (672, 614)) and yes - fell < 5, (round(yes - fell, 1), world.runner.hands.diary)
+
+
+def test_no_wait_goes_on_into_the_end_screen(app, monkeypatch):
+    """The night ends while a unit is in hand, and Confirm still shows behind Play Again."""
+    world = phone.play(app, monkeypatch, phone.Shown("calm"), 2, speed=False, slots=[])
+    img, (x0, y0, x1, y1) = phone.shot("end_lost"), phone.PIECES["confirm"][1]
+    img[y0:y1, x0:x1] = phone._piece("confirm", 1)
+
+    def places(hands, now):                              # what _place does then
+        world.all = [img]
+        assert world.bot._is_over(app.android.grab())
+        hands.key("Q")
+    step_in(world, monkeypatch, places)
+    phone.play(app, monkeypatch, world, 2.5)
+    assert near(taps_of(world.bridge)[:1], (672, 614)), (world.bridge.done, world.said)
+
+
+class Behind(phone.PhoneMap):
+    """A slow phone shows the last part of a swipe a third of a second later."""
+    rest = 1e9, 0.0
+
+    def on_swipe(self, *where):
+        before = self.yaw
+        super().on_swipe(*where)
+        self.rest, self.yaw = (self.now + 0.3, self.yaw), before + 0.6 * (self.yaw - before)
+
+    def _step(self, dt):
+        super()._step(dt)
+        if self.now >= self.rest[0]:
+            self.yaw, self.rest = self.rest[1], (1e9, 0.0)
+
+
+def test_measures_the_first_turn_on_a_slow_phone(app, holds):
+    world = Behind([WAY])
+    world.advance(9)
+    hands, bridge = holds(world, turn=None)
+    hands.key("RIGHT", app.camera.hold(72))
+    world.advance(1)
+    assert hands.cfg["turn"] == pytest.approx(1, rel=0.04) and world.yaw == pytest.approx(72, abs=3), (hands.cfg["turn"], world.yaw)
+
+
+def test_puts_a_unit_back_only_once(app, holds):
+    """After your finger it does so before the step, and then looks whether one is left in hand from the step before. The game shows a moment
+    later what a tap did."""
+    class Late(phone.PhoneMap):
+        due = 1e9, ()
+
+        def on_tap(self, x, y):
+            self.due = self.now + 0.25, (x, y)
+
+        def _step(self, dt):
+            super()._step(dt)
+            if self.now >= self.due[0]:
+                self.due, where = (1e9, ()), self.due[1]
+                super().on_tap(*where)
+    world = Late([WAY], money=3000, income=0)
+    hands, bridge = holds(world, ready=False)
+    bot = app.bot.Bot(app.android.GAME, {**app.config.DEFAULTS}, lambda *_: None)
+    world.holding, hands.slot, hands.holds, bot.cut_short, bot.todo = "2", "2", True, True, lambda hands, now: None
+    world.advance(5)
+    app.android.grab()
+    bot.act(hands, world.now)
+    world.advance(1)
+    assert world.holding is None and near(taps(bridge), SLOTS["2"]), (world.holding, hands.diary)

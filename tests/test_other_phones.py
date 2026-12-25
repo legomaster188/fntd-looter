@@ -1,4 +1,5 @@
 """The page with the nights on phones whose letters are smaller than those of the A55, and the one of Endless."""
+import itertools
 import sys
 from pathlib import Path
 
@@ -134,3 +135,25 @@ def test_money_in_smaller_letters(size):
             img[159:255, 585:975] = cv2.resize(big, (390, 96), interpolation=cv2.INTER_AREA)
             read.append(V.MoneyReader().read(img))
     assert read.count(144) >= 8 and set(read) <= {144, None}, read
+
+
+@pytest.mark.parametrize("longer", [1.0, 1.15, 1.22, 1.34])
+def test_a_card_on_a_long_screen_is_at_the_side_as_well(longer):
+    """On the outer screen of a folding phone its buttons are more than twice as wide as high. It counted as one above a unit there, so nobody's name was
+    read on it."""
+    for name in "card_800", "card_1200":
+        img = cv2.imread(str(ROOT / "tests" / "phone" / f"{name}.jpg"))
+        card = V.unit_card(cv2.resize(img, (round(img.shape[1] * longer), img.shape[0]), interpolation=cv2.INTER_LINEAR))
+        assert card and card.aside and card.price in (100, 1000), (name, longer, card)
+
+
+def test_sees_the_open_chat_on_a_tablet_with_few_pixels():
+    """The lines on the button beside it are thinner than two pixels there."""
+    top, point = full()[0][:180, :900], 2.8125
+    cv2.rectangle(top, (round(160.5 * point), round(25.5 * point)), (round(179.5 * point), round(40 * point)), (247, 247, 247), -1)      # filled: it is open
+    for dx, dy in itertools.product((0, 0.25, 0.5, 0.75), repeat=2):
+        big = cv2.warpAffine(top, np.float32([[1 / point, 0, dx], [0, 1 / point, dy]]), (320, 63), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        small = cv2.resize(big, None, fx=0.9, fy=0.9, interpolation=cv2.INTER_AREA)
+        img = np.zeros((720, 1152, 3), np.uint8)
+        img[:small.shape[0], :small.shape[1]] = small
+        assert V.open_chat(img, 0.9), (dx, dy)

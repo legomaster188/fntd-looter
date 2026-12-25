@@ -1055,7 +1055,7 @@ def unit_card(img):
     if max(found, default=(0,))[0] < FRAMED:
         return None
     _, upgrade, sell, y, w, h, x = max(found)
-    aside, buttons = w < SQUARE * h, (upgrade, x, sell, y, w, h)
+    aside, buttons = layout.now.touch or w < SQUARE * h, (upgrade, x, sell, y, w, h)       # by touch it always is. On a long screen they are wider
     says = _says_on_phone if layout.now.touch else _says_aside if aside else _says
     most, digits = says(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
@@ -1316,11 +1316,11 @@ def card_close(img, card):
 def open_chat(img, point):
     """The chat's button at the top left while the chat is open, or None. It is filled with white then, else there is only its outline. 44 points
     further left is the one for the menu, with three lines. point: so many pixels one point of the screen has. Roblox's own buttons go by those."""
-    light = (img[:round(64 * point), :round(0.4 * img.shape[1])].min(axis=2) > 150).astype(np.uint8)
+    light = (img[:round(64 * point), :round(0.4 * img.shape[1])].min(axis=2) > 100).astype(np.uint8)            # behind them it is 34 at most
     parts = [(x + w / 2, y + h / 2, Hit(x, y, w, h, much / (w * h))) for x, y, w, h, much in
              cv2.connectedComponentsWithStats(light, connectivity=8)[2][1:].tolist() if abs(w / point - 20.6) < 3]
     return next((it for x, y, it in parts if abs(it.h / point - 18.8) < 3 and it.score > 0.5 and
-                 any(line.h < 3 * point and max(abs(left + 44 * point - x), abs(high - y)) < 3 * point for left, high, line in parts)), None)
+                 any(line.h < 3 * point and abs(left + 44 * point - x) < 3 * point and abs(high - y) < 8 * point for left, high, line in parts)), None)
 
 
 def phone_box(img):
@@ -1472,8 +1472,8 @@ def health(img):
         if (0.022 * h < bh < 0.06 * h and area > 0.5 * bw * bh and narrow < full / w < wide
                 and (img[y:y + bh, x - 4:x - 1].max(axis=2) < 70).mean() > 0.7):
             if layout.now.touch:                       # the number on it can be as high as the bar, and cut it in two
-                bw = max(a + c for a, b, c, d, _ in stats[1:].tolist() if a + left >= x and a + c + left <= w - x + 2
-                         and abs(b + top - y) < 0.3 * bh and d > 0.6 * bh) + left - x
+                bw = max((a + c for a, b, c, d, _ in stats[1:].tolist() if a + left >= x and a + c + left <= w - x + 2
+                          and abs(b + top - y) < 0.3 * bh and d > 0.6 * bh), default=x + bw - left) + left - x          # its end can be covered
             return min(1.0, bw / (full - bh / 5))
     return 0.0 if _empty(img) else None
 

@@ -11,6 +11,7 @@ from .vision import PriceReader, card_close, confirm_button, open_chat, unit_car
 
 OLD_S = 10.0                            # it taps nothing by a picture older than this: the phone can hold the whole app up for a while
 SETTLES_S = 0.2                         # so soon the game shows what came of a touch
+STILL_S = 1.0                           # and so soon surely, also on a slow phone that is still loading the map: for what is measured once and kept
 TRY, KNOWN, SURE = 12.0, (0.4, 2.5), camera.ENOUGH          # so many degrees it turns to find out how far that goes, how many times as
 #                                         far as it should that may be, and how many things have to say so, because it is kept
 WRONG = 0.05                            # what it has kept is wrong if the map says that a turn went that much further, or less far
@@ -58,6 +59,7 @@ class TouchHands(Hands):
         if self.unsure and not self.over:
             self._put_away()
             self.unsure = False
+            time.sleep(0.5)                              # what comes next looks once more, and has to see what came of that also on a slow phone
         return True
 
     # ---- taps
@@ -207,7 +209,7 @@ class TouchHands(Hands):
         """The first turn on this phone: a part of it, and how far that went. Kept once it could be measured."""
         before = android.fresh()
         self._swipe(angle)
-        time.sleep(SETTLES_S)
+        time.sleep(STILL_S)
         after = android.grab()
         if before is None or after is None:
             return angle
