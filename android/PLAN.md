@@ -3,8 +3,8 @@
 Written 2026-12-24, after the first test on a real phone. The owner said yes the same day, with one change: it is built without the emulated phone.
 How it gets built is in [BUILD-PLAN.md](BUILD-PLAN.md).
 
-**Where it stands:** the first version is built, steps 1 to 5 below. On the PC the whole app has played nights on a pretend phone, from the page with the nights to Play
-Again, but nobody has opened it on a real phone yet. Step 6 is next.
+**Where it stands:** version 0.2 is built, steps 1 to 5 below, with the macro of 2.0.9. On the PC the whole app has played nights on a pretend phone, from the page with the
+nights to Play Again, but nobody has opened it on a real phone yet. Step 6 is next.
 
 ## In short
 
@@ -20,6 +20,7 @@ Everything marked **(my call)** is a choice made here that nobody has agreed to 
 It does:
 - pick the night you chose, vote for it, and press Play Again after each night
 - place units, upgrade them, turn the camera to where the enemies come from, switch on 1.5x speed
+- know the maps of ten nights, the same ones as the PC: there it sees where the camera stands, and so where the whole path is, before anybody walks on it
 - on normal nights and on the Christmas nights
 
 It doesn't, for now **(my call)**:
@@ -82,6 +83,15 @@ repo because they show a player's name and chat.
 | Health bar, the boxes of the night picker, the page with the votes | there are pictures, but the code doesn't read them yet |
 | End of a won night, lost connection, Roblox's pop-ups, a window for buying something | no pictures yet |
 
+Since 0.1 it reads the health bar, the boxes and the votes as well. What 2.0.9 has brought was tried on the same pictures:
+
+| What it reads | Result |
+|---|---|
+| How far down the camera looks | read in 125 of 146, and the same from one picture to the next. From 12 to 44 degrees, because a finger that turns the camera tilts it, too |
+| Which map it is, and where the camera stands on it | right in both matches that begin on one of the ten maps. None found by mistake in the pictures where the player has walked away |
+| Where the path is, by its floor | on the path in all 8 that were looked at |
+| Whose unit it is, above the card | the same name in 13 of 14, unsure in one |
+
 - One look at a match (screen, wave, money, prices, card, enemies) takes about 70 ms on the owner's PC at 1560 x 720. A phone may need
   several times as long. That isn't measured yet.
 
@@ -97,6 +107,7 @@ repo because they show a player's name and chat.
 | Q closes a card | tap on the X at its corner, only while a card is open |
 | Q as a sign of life after 10 minutes | a tiny swipe |
 | Arrow keys turn the camera | swipe over a free part of the screen. In its first match it makes a small swipe, measures how far that turned the camera with the PC's own code (`camera.Change`), and keeps the result for this phone |
+| On a map it knows, it turns the camera so that the best places are in the picture | it takes the direction in which the buttons hide the fewest of them |
 | Another window is in front | Roblox isn't in front, so it waits |
 
 It only presses Confirm on a spot where the unit is green.
@@ -177,8 +188,7 @@ About half a GB in all, which is an estimate. It goes next to the Android tools 
 1. The smallest app that has Python and the older OpenCV in it and reads one picture. That is the biggest unknown, so it comes first.
 2. The reading learns the phone's layout. Only on the PC.
 3. The app: pictures, taps, the bar, the settings.
-4. Touch controls in the shared code. Version 2.0.9 of the PC macro is being made right now and changes the same files, so this step comes after that is
-   merged. All tests of the PC version still pass.
+4. Touch controls in the shared code. All tests of the PC version still pass. (0.1 was built with the macro of 2.0.8, because 2.0.9 wasn't ready. 0.2 has that.)
 5. Reports, then updates.
 6. The first version goes to testers. It writes down how long a look takes on their phone. If that is too slow, it reads what rarely changes, like prices,
    less often. What their reports show gets fixed.
@@ -189,6 +199,8 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
 ## Still open
 
 - **The end of a won night on a phone.** It should look like the lost one. The first reports show it.
+- **A finger that tilts the camera in the middle of a match.** On a map it knows, it finds its way again when the camera was turned, but not when it was tilted a lot as well.
+  Then it goes on without the map. Trying other tilts, too, found it again in 148 of 150 drawn cases, so that can be added.
 - **Newest phones.** Some work with larger memory pages (16 KB), and this OpenCV may not load there. The app has to say so instead of crashing.
 - **Roblox** can tell that taps come from an app. It took all of them in the test. Whether it minds in the long run is unknown.
 - **From 2027** Google wants the makers of all Android apps registered (25 dollars and an ID), or every player has to allow the app in an extra step.

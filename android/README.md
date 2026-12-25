@@ -25,6 +25,9 @@ STOP. All of its code is here.
 
 It plays the nights and the Christmas nights. It can't play Endless yet, and it doesn't close pop-ups or reconnect: then it waits for you.
 
+It knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3, 1-5 and 2-3. There its first units are down next to the path before the
+first enemy comes. For that you have to stay where the night begins, so don't walk around on the map.
+
 ## Updates and reports
 
 The app looks for a newer version every hour and says so on its page and on the bar. One tap downloads it, and your phone asks once more.

@@ -44,6 +44,17 @@ The tasks below say what was planned. This is different now:
 - On a phone a turn of the camera is measured without MAGSAC, because in OpenCV 4.5.1 that can crash when two pictures don't show the same place. It begins with RANSAC and with the
   ways around the player that fit best, and makes the best of those exact itself. The first turn is only 12 degrees, so that phones on which a swipe goes further can measure it, too.
 
+Version 0.2 has the macro of 2.0.9. This is different there on a phone:
+
+- OpenCV 4.5.1 can't find straight edges: `createLineSegmentDetector` only says that it was taken out. `camera._edges` does that on a phone. On 199 pictures it read the same
+  tilt as OpenCV's to within a degree wherever both did.
+- The tilt can be anything from 10.5 to 44.5 degrees (`camera.TILTED`), because a finger that turns the camera tilts it, too. A PC only believes what the game picks.
+- `layout.now` also has `front`, what is in front of the map, and `hides`, what is in front of the line over a card that says whose unit it is.
+- A map has to fit better before it counts (`maps.SURER`), because the player may have walked away already.
+- On a map it knows, the camera turns to where the buttons hide the fewest good places (`bot._clearest`). The PC's way put them behind the phone's top bar on some maps.
+- When a finger has turned the camera, it doesn't watch the enemies until it knows where the camera stands now, and it forgets where it saw them before.
+- It sells nothing, because it doesn't play Endless. `TouchHands.sell` only says no.
+
 ## Review Focus
 
 1. Another window comes to the front in the middle of a step (a call, the notification shade, the keyboard, Roblox closed): not one more tap, and it goes
