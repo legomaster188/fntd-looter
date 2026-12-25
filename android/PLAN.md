@@ -202,7 +202,8 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
 - **A finger that moves the camera in the middle of a match.** A finger never swipes level, so it tilts the camera as well. Since 0.3 it looks for the tilt, too: in whole
   matches on the ten maps it knows, with seven such moves each, it found its units again in 63 of 70 (0.2: 9 of 70, and in 35 it believed a wrong view). What is left:
   Game 2, Night 4, where many views fit about as well (3 of 7), and a tilt of ten degrees with a wide turn. On a map without a plan it turns back as far as it can measure
-  that, and the floor tells where the units are then. Where it can't tell, it says so and leaves those units alone. Walking away is still not found again.
+  that, and the floor tells where the units are then. On the tester's real pictures the floor had too little to go by in 11 of 13 pairs, so on a real phone a tilt there
+  will mostly end with it saying that it can't tell, and leaving those units alone. Walking away is still not found again.
 - **Nights without a plan.** The bar at the top hides the path where it is far away. Since 0.3 it counts what moves on a carpet as enemies, and turns the camera when no
   place reaches the path. On the ten layouts played without their plans the first unit was down 12.2 s after the start (0.2: 13.4 s, a PC: 10.0 s). With nothing drawn on
   the floor and the enemies behind the bar, it still waits twelve seconds for one.
