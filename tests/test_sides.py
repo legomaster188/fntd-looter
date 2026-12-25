@@ -29,6 +29,7 @@ def play(monkeypatch, world, seconds, until=lambda: False, **settings):
     bot = B.Bot(FakeWin(), {"slots": ["1", "2"], "maps": [], **settings}, lambda who, text: said.append((round(world.now, 1), text)))
     bot.money.read, bot.waves.read = lambda img: world.purse(), lambda img: (world.wave, world.waves)
     bot.prices.read = lambda img: dict(world.PRICES)
+    bot.prices.boosters = lambda img: {slot: slot in world.BOOSTERS for slot in world.PRICES}
     world.bot, world.hands = bot, FakeHands(world)
     return go_on(world, seconds - world.now, until)
 
@@ -706,3 +707,63 @@ def test_does_not_wait_for_a_unit_that_finds_no_place(monkeypatch):
     world = Picky([NIGHT_1], money=600, income=60)
     play(monkeypatch, world, 170, until=lambda: [u["level"] for u in world.units] == [4] * 4)
     assert [u["level"] for u in world.units] == [4] * 4, ([u["level"] for u in world.units], round(world.money), world.said)
+
+
+class Boosted(Practice):
+    """The unit for $1,000 hits nobody. It makes those around it stronger."""
+    PRICES, BOOSTERS = {"1": 200, "2": 800, "3": 1000}, ("3",)
+
+
+ALL = dict(slots=["1", "2", "3"])
+
+
+@pytest.mark.parametrize("path", [NIGHT_1, FRONT], ids=["night 1", "front"])
+def test_a_booster_goes_between_the_others(monkeypatch, path):
+    """It went down first, as the dearest one there was money for, and then to the end of the path, where only one or two others were."""
+    world = play(monkeypatch, Boosted([path], money=1000, income=60, caps=(4, 4, 2)), 100, **ALL)
+    order = [u["slot"] for u in world.units]
+    assert order.count("3") == 2 and "3" not in order[:3], (order, world.said)
+    assert world.between() > 0.7, ([(u["slot"], round(u["x"]), round(u["z"])) for u in world.units], world.said)
+
+
+def test_a_booster_goes_where_most_of_the_others_are(monkeypatch):
+    world = play(monkeypatch, Boosted([FRONT, BACK], money=1000, income=70, caps=(4, 6, 1)), 130, **ALL)
+    m = world.bot.match
+    sides = Counter(u.side for u in m.units if u.slot != "3")
+    mine = [u for u in m.units if u.slot == "3"]
+    assert len(sides) > 1 and len(mine) == 1 and world.between() >= 0.5, (sides, mine, world.said)
+
+
+def test_a_booster_does_not_wait_for_units_that_cannot_come(monkeypatch):
+    """There is only one other unit, and that is down."""
+    world = play(monkeypatch, Boosted([NIGHT_1], money=3000, caps=(1, 0, 2)), 60, slots=["1", "3"])
+    assert [u["slot"] for u in world.units] == ["1", "3", "3"] and world.between() == 1, world.said
+
+
+def test_a_booster_alone_goes_to_the_path_as_well(monkeypatch):
+    """You can choose only that one. Then there is nobody to stand next to."""
+    world = play(monkeypatch, Boosted([NIGHT_1], money=3000, caps=(0, 0, 2)), 60, slots=["3"])
+    assert [u["slot"] for u in world.units] == ["3", "3"], world.said
+
+
+def test_a_booster_waits_until_it_is_worth_it(monkeypatch):
+    """It adds a few percent to what the others do. Early on another unit or level does more for the same money."""
+    world = Boosted([NIGHT_1], money=1000, income=100, caps=(9, 9, 2))
+    play(monkeypatch, world, 200, until=lambda: any(u["slot"] == "3" for u in world.units), **ALL)
+    m, others = world.bot.match, [u for u in world.units if u["slot"] != "3"]
+    assert 3 <= len(others) < len(world.units) and m.spent + world.money >= 9000, (m.spent, world.said)
+
+
+def test_a_booster_gets_its_levels_after_cheaper_ones(monkeypatch):
+    """The first one of a unit for $800 is $300 here as well. That does more for it."""
+    world = play(monkeypatch, Boosted([NIGHT_1], money=9000, income=40, caps=(1, 3, 1)), 70, **ALL)
+    level = {slot: [u["level"] for u in world.units if u["slot"] == slot] for slot in "123"}
+    assert level["3"] and min(level["1"] + level["2"]) >= max(level["3"]), (level, world.said)
+
+
+def test_a_second_booster_goes_to_those_without_one(monkeypatch):
+    """Both went to the side with the most units, and those on the other one had none."""
+    world = play(monkeypatch, Boosted([FRONT, BACK], money=1000, income=150, caps=(4, 6, 2)), 160, **ALL)
+    m = world.bot.match
+    where = {u.side for u in m.units if u.slot == "3"}
+    assert len({u.side for u in m.units if u.slot != "3"}) > 1 and len(where) == 2, (where, [(u.slot, u.side) for u in m.units], world.said)

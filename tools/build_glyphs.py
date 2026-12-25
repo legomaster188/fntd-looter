@@ -1,7 +1,7 @@
 """Builds the two fonts the macro reads. assets/glyphs.json comes from labelled money crops
 (tests/money/<value>_<anything>.png, cut from 1280x720 frames), half of them; run tests to check the rest.
 assets/wave.png has the letters of the wave counter side by side, cut from the saved frames (tests/frames/waves.json
-says what stands there).
+says what stands there). assets/boosters has what is on the cards of the units that only make others stronger.
 
   python tools/build_glyphs.py [--all]
 """
@@ -16,9 +16,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from looter.vision import ASSETS, WaveReader, _glyph_boxes, _lines, _norm, green_text  # noqa: E402
+from looter.vision import ASSETS, PriceReader, WaveReader, _glyph_boxes, _lines, _norm, green_text  # noqa: E402
 
 TOP, HIGH, WIDE = 75, 27, 24            # where the letters of the wave counter are in a 1280x720 frame, with their edge
+BOOSTERS = {"endo": ("match_night_15x.jpg", "2")}        # the picture to cut its card from, and in which slot it is there
 
 
 def cut(path):
@@ -53,7 +54,15 @@ def letters(answers):
     return np.hstack(out).astype(np.uint8)
 
 
+def card(screen, slot):
+    low, row = PriceReader().cards(cv2.imread(str(ROOT / "tests" / "screens" / screen)))
+    return PriceReader.picture(low, row[slot]).round().astype(np.uint8)
+
+
 def main():
+    (ASSETS / "boosters").mkdir(exist_ok=True)
+    for name, (screen, slot) in BOOSTERS.items():
+        (ASSETS / "boosters" / f"{name}.png").write_bytes(cv2.imencode(".png", card(screen, slot))[1])
     crops = sorted((ROOT / "tests" / "money").glob("*.png"))
     use = crops if "--all" in sys.argv else crops[::2]
     money = {p.name: cut(p) for p in use}

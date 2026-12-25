@@ -197,22 +197,53 @@ DIGITS = {0: (56, 76, 198, 198, 198, 100, 56, 0), 1: (24, 56, 24, 24, 24, 24, 12
           8: (120, 196, 228, 120, 158, 134, 124, 0), 9: (124, 198, 198, 126, 6, 12, 120, 0)}
 DOLLAR = (16, 124, 208, 124, 22, 252, 16, 0)
 SLOT = 1.475                # from one unit's price box to the next one, in widths of it
+CARD, BLANK, SAME = (36, 24), 10, 0.55       # (w, h) the picture on a card is compared at, how bright one that hasn't come up yet
+#                                              is at most, and from where on two of them show the same unit: it's 0.76 and more, else up to 0.26
 
 
 class PriceReader:
     """Reads the price at the bottom of every unit card. In a small window its letters are only 5 pixels wide, so it compares
-    them with the dots they are made of, and not with pictures of them."""
+    them with the dots they are made of, and not with pictures of them. And it knows some units by the picture above that."""
 
     def __init__(self):
         self.letters = {}                   # how blurred -> what $ and the digits look like then, a dot being 2 pixels wide
+        self.known = [self._plain(load(p).astype(np.float32)) for p in sorted((ASSETS / "boosters").glob("*.png"))]
 
     def read(self, img):
         """{"1": 600, "2": 1000, ...}, one for every unit in the hotbar, with None where the number can't be read. A slot
         without a unit is left out. Empty when the hotbar isn't there."""
-        low = img[int(0.65 * img.shape[0]):]
-        row = self._row(self._boxes(green_text(low)), low, ui_scale(img))
+        low, row = self.cards(img)
         cost = {slot: box and self._price(low[box[1]:box[1] + box[3], box[0]:box[0] + box[2]]) for slot, box in row.items()}
         return cost if any(cost.values()) else {}
+
+    def boosters(self, img):
+        """{"1": False, "2": True, ...}: whether the unit on that card hits nobody, and only makes those around it stronger. None
+        as long as its picture isn't there: that comes up some seconds after the price."""
+        low, row = self.cards(img)
+        return {slot: box and self._boosts(self.picture(low, box)) for slot, box in row.items()}
+
+    def cards(self, img):
+        """The part of the picture with the hotbar, and where the price box of every unit is in it."""
+        low = img[int(0.65 * img.shape[0]):]
+        return low, self._row(self._boxes(green_text(low)), low, ui_scale(img))
+
+    @staticmethod
+    def picture(low, box):
+        """What is on the card above its price box."""
+        x, y, w, _ = box
+        return cv2.resize(low[max(0, y - round(0.68 * w)):y - round(0.04 * w), x + round(0.02 * w):x + round(0.98 * w)], CARD,
+                          interpolation=cv2.INTER_AREA).astype(np.float32)
+
+    @staticmethod
+    def _plain(picture):
+        """The same, however bright it is and however strong its colours are."""
+        out = picture - picture.mean(axis=(0, 1))
+        return out / max(1e-6, float(np.linalg.norm(out)))
+
+    def _boosts(self, picture):
+        if picture.max(axis=2).mean() < BLANK:
+            return None
+        return any(float((self._plain(picture) * it).sum()) > SAME for it in self.known)
 
     @staticmethod
     def _boxes(mask):

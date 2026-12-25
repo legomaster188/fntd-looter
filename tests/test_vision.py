@@ -158,6 +158,27 @@ def test_no_prices_where_no_units_are(path):
     assert prices.read(cv2.imread(str(path))) == {}
 
 
+@pytest.mark.parametrize("size", [None, (801, 451), (958, 539), (1366, 768), (1920, 1080), (2560, 1440)], ids=str)
+def test_tells_by_the_picture_on_its_card_who_only_makes_others_stronger(size):
+    """On all of these the one for $1,000 is an Endo, some with sparks on them, and under different words."""
+    for name, right in PRICES.items():
+        if name == "2dd06fa":
+            continue
+        img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))
+        if size:
+            img = cv2.resize(img, size, interpolation=cv2.INTER_AREA if size[0] < 1280 else cv2.INTER_CUBIC)
+        assert prices.boosters(img) == {str(slot): price == 1000 for slot, price in enumerate(right, 1)}, name
+
+
+def test_does_not_know_that_before_the_picture_is_there():
+    """The cards come up with their prices, and the pictures some seconds later."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+    for slot in 2, 4:
+        x = round(640 + 91.4 * (slot - 3))
+        img[634:674, x - 36:x + 36] = 2
+    assert prices.boosters(img) == {"1": False, "2": None, "3": False, "4": None, "5": False}
+
+
 def _money_in(path, size, blur):
     """That money on the HUD of a window of this size, squashed and blurred the way a picture can get."""
     top = np.zeros((300, 1280, 3), np.uint8)

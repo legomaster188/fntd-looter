@@ -28,6 +28,7 @@ def _noise(rng, high, wide):
 class Practice:
     WALL = 75.0                                         # how far away the wall is
     PRICES, UPGRADES = {"1": 200, "2": 800}, (300, 500, 700)
+    BOOSTERS, BOOST = (), 15.0                          # slots whose unit does nothing but make those so close to it stronger
     last_ones = None                                    # the background is the same for all of them
     doors = 18
 
@@ -49,7 +50,7 @@ class Practice:
         self.down, self.back = math.radians(down), back                     # how far the camera looks down, and is behind you
         self.paths, self.money, self.income = [np.array(p, float) for p in paths], money, income
         self.slip = iter(slip) if isinstance(slip, (list, tuple)) else iter(lambda: slip, None)       # how wrong each turn is
-        self.turns, self.strong, self.cap = turns, strong, dict(zip("12", caps))
+        self.turns, self.strong, self.cap = turns, strong, dict(zip("123", caps))
         self.now, self.yaw, self.wave, self.waves, self.lives = 0.0, 0.0, 0, 15, 100.0
         self.enemies, self.units, self.born = [], [], 0.0
         self.been, self.holding, self.selected, self.held, self.lost_at = [(0.0, (0, 0))], None, None, 0.0, []
@@ -101,7 +102,7 @@ class Practice:
         for path, far, hit in self.enemies:
             far += 6 * dt
             x, z = self.along(path, far)
-            near = self.strong and sum(math.hypot(x - u["x"], z - u["z"]) < self.reach for u in self.units)
+            near = self.strong and sum(self.power(u) for u in self.units if math.hypot(x - u["x"], z - u["z"]) < self.reach)
             hit += dt * (near if self.tough else min(near, 1))
             if far >= self.length(path):
                 self.lives = max(0.0, self.lives - 1.5)
@@ -109,6 +110,16 @@ class Practice:
             elif hit < (self.tough or 0.8):
                 walking.append([path, far, hit])
         self.enemies = walking
+
+    def boosted(self, u):
+        return any(math.hypot(u["x"] - b["x"], u["z"] - b["z"]) < self.BOOST for b in self.units if b["slot"] in self.BOOSTERS)
+
+    def power(self, u):
+        return 0 if u["slot"] in self.BOOSTERS else 1.24 if self.boosted(u) else 1
+
+    def between(self):
+        """Which share of the units that hit somebody are close enough to one that makes them stronger."""
+        return np.mean([self.boosted(u) for u in self.units if u["slot"] not in self.BOOSTERS] or [0])
 
     @staticmethod
     def length(path):

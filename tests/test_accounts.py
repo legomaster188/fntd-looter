@@ -2772,12 +2772,14 @@ def test_the_window_can_ask_at_any_moment(desk):
 
 @pytest.mark.parametrize("number, says, reported", [
     (264, "this account was opened somewhere else", False), (273, "this account was opened somewhere else", False),
-    (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True)])
+    (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True),
+    (769, "couldn't move this account to its next server (error 769). That's no ban", True)])
 def test_does_not_fight_its_way_back_in(desk, number, says, reported):
     """You play this account on your phone, or the game doesn't want it any more."""
     game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
     _play(desk, runner, 2)
-    game.image = shapes.error(_shot("match_night_15x"), number)
+    only_ok = dict(words="(Error Code: #)", base=267) if number == 769 else {}
+    game.image = shapes.error(_shot("match_night_15x"), number, **only_ok)
     _play(desk, runner, 60)
     assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
     assert [text for _, text in runner.said if says in text] == [runner.said[-1][1]]

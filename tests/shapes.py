@@ -202,7 +202,7 @@ def window(w, h, text, behind, scale=1.0, hidden=None):
     return out
 
 
-def _last_line(box, text):
+def _last_line(box, text, down=0):
     """Writes the last line on one of Roblox's boxes, in the middle, with its own brackets, colons and digits. Of the letters it
     only counts that there are some, so the ones that OpenCV doesn't have are a few strokes."""
     real, digits = (cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
@@ -210,7 +210,8 @@ def _last_line(box, text):
     signs = {"(": (142, 148, 5.0), ")": (253, 259, 5.0), ":": (221, 226, 4.1), "：": (221, 226, 14), " ": (60, 63, 3.3)}
     wide = [8.26 if c.isdigit() else signs[c][2] if c in signs else cv2.getTextSize(c, 0, 0.42, 1)[0][0] if c.isascii() else 14
             for c in text]
-    box[134:154, 25:375] = plain = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)
+    box = box[down:]
+    box[134:154, 25:375] = plain = np.median(box[60 - down:76 - down, 30:370].reshape(-1, 3), axis=0)
     for i, c in enumerate(text):
         x = 200 - sum(wide) / 2 + sum(wide[:i])
         left, quarter = int(x), int(x % 1 * 4)
@@ -228,15 +229,15 @@ def _last_line(box, text):
         box[134:154] = np.maximum(box[134:154], line[..., None])
 
 
-def error(img, number=278, size=1.0, words=None):
+def error(img, number=278, size=1.0, words=None, base=529):
     """Roblox's own box when something went wrong: 400 x 250 pixels in the middle of a window of any size, over a darker
     game. Three of them are real: 278 and 529 have a white button to go on with, 267 has only an OK. words: its last line in
-    another language, with a # for the number."""
+    another language, with a # for the number, on the box with that other one."""
     known = BOXES / f"error_{number}.png"
     box = cv2.imread(str(known)) if known.exists() and not words else None
     if words:
-        box = cv2.imread(str(BOXES / "error_529.png"))
-        _last_line(box, words.replace("#", str(number)))
+        box = cv2.imread(str(BOXES / f"error_{base}.png"))
+        _last_line(box, words.replace("#", str(number)), 20 * (base == 267))
     if box is None:                                                 # another number, written over a real one
         box, digits = cv2.imread(str(BOXES / "error_529.png")), cv2.imread(str(BOXES.parent.parent / "assets" / "error_digits.png"))
         box[136:149, 229:254] = np.median(box[60:90, 30:370].reshape(-1, 3), axis=0)

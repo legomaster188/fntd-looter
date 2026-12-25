@@ -180,6 +180,19 @@ def test_all_units_reach_the_path(monkeypatch, one, beside):
     assert world.lives > 90 and have.min() > 0.5 * have.max(), (world.lives, have, world.said)
 
 
+class Boosted(Night):
+    """The unit for $1,000 hits nobody. It makes those around it stronger."""
+    PRICES, BOOSTERS = {"1": 200, "2": 800, "3": 1000}, ("3",)
+
+
+@EACH
+def test_a_booster_goes_between_the_others(monkeypatch, one):
+    world = play(monkeypatch, Boosted(one, money=1000, income=60, caps=(4, 4, 2)), 110, slots=["1", "2", "3"])
+    order = [u["slot"] for u in world.units]
+    assert order.count("3") == 2 and "3" not in order[:3], (order, world.said)
+    assert world.between() > 0.6, ([(u["slot"], round(u["x"]), round(u["z"])) for u in world.units], world.said)
+
+
 @EACH
 def test_goes_on_when_you_turn_the_camera(monkeypatch, one):
     """It knows where its units are all the same."""
