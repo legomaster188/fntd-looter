@@ -196,3 +196,63 @@ def test_plays_on_when_the_map_is_not_to_be_seen(monkeypatch):
     """You have turned the camera to the other side."""
     world = play(monkeypatch, Endless(150, money=600, income=40), 60, **SLOTS)
     assert len(world.units) >= 3, world.said
+
+
+# ---- a unit that only makes others stronger
+class Boosted(Endless):
+    """The one for $1,000 hits nobody. It makes those around it stronger."""
+    PRICES, BOOSTERS = {"1": 200, "2": 800, "3": 1000}, ("3",)
+
+
+THREE = {"endless_slots": ["1", "2", "3"]}
+
+
+def slots(world):
+    return [u["slot"] for u in world.units]
+
+
+@pytest.mark.parametrize("yaw, income, caps", [(-42, 150, (8, 4, 2)), (-63, 400, (8, 8, 2))], ids=["in the middle", "at the edge"])
+def test_a_booster_goes_to_the_units_near_the_exit(monkeypatch, yaw, income, caps):
+    """The last ones stand further back, where only some of the enemies come by. When its first place was hidden it went to those."""
+    world = Boosted(yaw, money=600, income=income, caps=caps)
+    play(monkeypatch, world, 110, until=lambda: slots(world).count("3") == 2, **THREE)
+    mine = [u for u in world.units if u["slot"] == "3"]
+    near = [u for u in world.units if u["slot"] != "3" and world.to_the_exit(u)[1] < 50]
+    assert len(mine) == 2 and all(world.to_the_exit(u)[1] < 50 for u in mine), ([world.to_the_exit(u) for u in mine], world.said)
+    assert np.mean([world.boosted(u) for u in near]) > 0.7 and world.between() >= 0.5, (world.between(), world.said)
+
+
+def test_a_booster_comes_after_the_units_there_is_money_for(monkeypatch):
+    """Endless brings so much money that it is worth it from the start. But then there is nobody to stand next to."""
+    world = Boosted(-42, money=40000, caps=(5, 3, 2))
+    play(monkeypatch, world, 60, until=lambda: slots(world).count("3") == 2, **THREE)
+    assert slots(world) == ["2"] * 3 + ["1"] * 5 + ["3"] * 2 and world.between() > 0.5, (slots(world), world.said)
+
+
+def test_a_booster_never_comes_first(monkeypatch):
+    """There is enough for it, but not yet for one that hits somebody, and a lot was spent before."""
+    world = Boosted(-42, money=1100, income=60, caps=(0, 4, 2))
+    world.PRICES = {"1": 200, "2": 1500, "3": 1000}
+    play(monkeypatch, world, 0, **THREE)
+    go_on(world, 2, until=lambda: world.bot.match)
+    world.bot.match.spent = 50000
+    go_on(world, 20, until=lambda: world.units)
+    assert slots(world) == ["2"], (slots(world), world.said)
+
+
+def test_a_booster_is_sold_with_the_others_and_does_not_come_back(monkeypatch):
+    world = Boosted(-63, money=5000, income=300, caps=(4, 2, 1), size=HIS)
+    world.waves = None
+    play(monkeypatch, world, 45, until=lambda: "3" in slots(world), endless_end=0, **THREE)
+    assert "3" in slots(world), world.said
+    world.bot.cfg["endless_end"] = 1
+    go_on(world, 60, until=lambda: not world.units)
+    assert not world.units and world.money > 1000, (slots(world), world.said[-5:])
+    go_on(world, 15)
+    assert not world.units, (slots(world), world.said[-5:])
+
+
+def test_a_booster_alone_goes_near_the_exit_as_well(monkeypatch):
+    """You can choose only that one. Then it doesn't wait for others."""
+    world = play(monkeypatch, Boosted(-42, money=3000, caps=(0, 0, 2)), 12, endless_slots=["3"])
+    assert slots(world) == ["3", "3"] and max(ends(world)) < 10, (slots(world), ends(world), world.said)

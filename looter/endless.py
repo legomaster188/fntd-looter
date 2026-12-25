@@ -179,3 +179,9 @@ def places():
     far = np.hypot(x[:, None] - a, z[:, None] - b)
     worth = (np.clip((FAR - far) / (FAR - NEAR), 0, 1) * many).sum(axis=1)
     return x, z, worth / worth.max()
+
+
+def reached(units):
+    """How much of the enemies' ways each of these units reaches: what the nearest of the places is worth."""
+    x, z, worth = places()
+    return worth[np.hypot(units[:, :1] - x, units[:, 1:] - z).argmin(axis=1)]

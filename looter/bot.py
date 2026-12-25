@@ -1732,7 +1732,7 @@ class Bot:
         others = [s for s in left if not s.booster and self._comes(s, tries)]
         down = Counter(u.side for u in [u for u in hitters if not self._boosted(u)] or hitters)
         here = side is None or down[side] >= max(down.values(), default=0)
-        return [s for s in left if not s.booster or here and (self._pays(s) if others else not self._ahead())]
+        return [s for s in left if not s.booster or here and (hitters and self._pays(s) if others else not self._ahead())]
 
     def _comes(self, slot, tries):
         """Whether more of them are likely to go down here. Not after one was held over every spot in vain or wasn't placed: the game
@@ -1795,7 +1795,8 @@ class Bot:
 
     def _pick_slot(self, money, now, side=None):
         """One whose price isn't known yet and might be covered (to learn it), else the dearest the money covers. But first come
-        those that were tried in vain less often. For this side, or another one."""
+        those that were tried in vain less often. In Endless there is soon money for everything, so there one that only makes others
+        stronger comes after those it has money for: then it also knows where most of them are. For this side, or another one."""
         side = self.match.at if side is None else side
         slots, tries = [], self.match.sides[side].tries
         for s in self._left(side):
@@ -1805,7 +1806,8 @@ class Bot:
                     slots.append(s)
             elif rested or money > s.floor * MORE_MONEY and now >= s.tried_at + SLOT_COOL_S:
                 slots.append(s)
-        return min(slots, key=lambda s: (tries[s.key].vain + s.refused, s.price > 0, -s.price), default=None)
+        last = lambda s: self.match.endless and bool(s.booster)
+        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, s.price > 0, -s.price), default=None)
 
     def _spare(self, money, now, good={}):
         """How much of the money is for upgrades: what is left after the next unit, if there is a good place for one, and at first
@@ -1907,6 +1909,8 @@ class Bot:
         reach = lambda a, b: np.clip((BOOST[1] - np.linalg.norm(a[:, None] - b[None], axis=2)) / (BOOST[1] - BOOST[0]), 0, 1)
         there, here = np.array([at for _, at, _ in others], float), self._floor(*np.array(list(worth), float).T)
         much = np.array([math.sqrt(max(1, slot.price)) * (1 + u.level) for u, _, slot in others])      # what they are good for
+        if self.match.view and self.match.map is endless:
+            much *= endless.reached(there)
         have = [at for _, at, slot in units if slot.booster]
         if have:
             much *= 1 - TWICE * reach(there, np.array(have, float)).max(axis=1)
