@@ -152,6 +152,15 @@ def test_the_first_unit_is_down_early_and_next_to_the_path(monkeypatch, one, siz
     assert len(turned(world)) <= 1 and any("knows this map" in text for _, text in world.said), world.said
 
 
+@pytest.mark.parametrize("name, size, beside", [("Game 2, Night 1", (958, 1009), -6), ("Christmas 1-3", (1280, 720), 120)],
+                         ids=["half a screen", "you look the other way at START"])
+def test_turns_to_the_path_of_a_map_that_it_knows(monkeypatch, name, size, beside):
+    """In half a screen there are too few good places where the game makes you look, and you can have turned the camera before START."""
+    one = next(one for one in MAPS if one.name == name)
+    world = play(monkeypatch, Night(one, beside, money=600, size=size), 10)
+    assert world.units and len(turned(world)) == 1, world.said
+
+
 def reached(one, units):
     """How much of each way these units at (x, z) reach together."""
     x, z, _ = one.places()

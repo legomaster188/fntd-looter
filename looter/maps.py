@@ -277,7 +277,7 @@ class Stands(View):
         return np.stack([x - np.sin(turns) * behind, z + np.cos(turns) * behind, turns, downs,
                          self.high + back * (np.sin(downs) - np.sin(self.down))], axis=-1)
 
-    def to(self, other):
+    def turn_to(self, other):
         """So many degrees it has to turn to the right to look where the other view does."""
         return float(np.degrees(other.turn - self.turn) + 180) % 360 - 180
 

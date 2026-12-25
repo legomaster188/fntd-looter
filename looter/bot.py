@@ -1112,7 +1112,7 @@ class Bot:
             m.fingered, m.around = False, 0
             if before and view is not before and m.units:
                 m.home = self._gets_at_most(view, m.home or before)
-        if m.home and abs(view.to(m.home)) < LITTLE:
+        if m.home and abs(view.turn_to(m.home)) < LITTLE:
             view, m.home = m.map.again(self.frame, m.home, view), None
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
@@ -1133,7 +1133,7 @@ class Bot:
         """Where the camera has to look now that your finger has turned it: as near to where it did before as it goes, but so that it gets at the
         most of its units. After it was tilted as well some of them can be behind the game's buttons there."""
         def many(angle):
-            there = view.after(view.to(home) + angle)
+            there = view.after(view.turn_to(home) + angle)
             places = [there.on_screen(*u.stands, self.frame.shape)[:2] for u in self.match.units if u.stands]
             return sum(_in_reach(replace(self.match.units[0], fx=x, fy=y)) for x, y in places)
         return home.after(max(sorted(range(-90, 91, 15), key=abs), key=many))
@@ -1722,7 +1722,7 @@ class Bot:
         """To where the camera looked before your finger turned it: its units are there."""
         m = self.match
         self.say_once("dragged", "you have turned the camera, so it turned it back to its units")
-        self._turn_by(hands, m.view.to(m.home))
+        self._turn_by(hands, m.view.turn_to(m.home))
         m.around += 1
         if m.around > 2:                               # it doesn't get there
             m.home = None
