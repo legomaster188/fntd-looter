@@ -125,6 +125,16 @@ def test_the_log_is_about_no_account(app):
     assert not any("ccount" in line for line in notes(bridge)), notes(bridge)
 
 
+def test_nobody_else_places_units_for_it(app):
+    """A PC knows your other accounts in the same match: its boosters wait for the units of those, and go to them. A phone has only one, and no
+    log that tells which server that is on."""
+    begin(app, thread=False)
+    app.phone.runner.refresh()
+    bot, = app.phone.runner.bots.values()
+    bot.match = app.bot.Match(time.monotonic(), map=app.plans.MAPS[0])
+    assert bot.others() == [] and bot.server == "" and not bot._allies() and not bot._theirs() and not bot._ahead()
+
+
 def test_the_bar_says_when_it_waits_for_you(app):
     bridge = begin(app)
     app.phone.play(True)

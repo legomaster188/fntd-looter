@@ -453,6 +453,61 @@ def test_an_unknown_map_costs_little(app, monkeypatch):
     assert world.units and 1 <= len(set(calls)) <= 8 and world.bot.match.view is None, (len(set(calls)), world.said)
 
 
+class Boosted(test_phone_practice.Boosted, PhoneNight):
+    """With a unit there that hits nobody and only makes those around it stronger."""
+
+
+@pytest.mark.parametrize("name, boosters", [("Game 1, Night 1", "5"), ("Game 2, Night 1", "5"), ("Christmas 1-1", "35"), ("Game 1, Night 1", "235")])
+def test_boosters_come_last_and_go_between_the_others(app, monkeypatch, name, boosters):
+    """Every other unit is worth more for the same money. If there is no other, they go to the path."""
+    world = Boosted(known(app, name), money=1500, income=90, caps={**test_phone_practice.TWO, "2": 3})
+    world.BOOSTERS = tuple(boosters)
+    play(app, monkeypatch, world, 60, lambda: len(world.units) == 7, christmas=name.startswith("Christmas"), slots=["2", "3", "5"])
+    order = [u["slot"] in boosters for u in world.units]
+    assert len(order) == 7 and order == sorted(order) and not world.wrong, (world.units, world.wrong, world.said)
+    assert all(order) or world.near()[0] >= 2 and world.between() > 0.7, (world.near(), world.units, world.said)      # the second is for the rest
+
+
+class Hangs(Boosted):
+    """While hangs() is true the game takes no unit from its card."""
+    lost = 0
+
+    def _take(self, slot, x, y):
+        if self.hangs():
+            self.lost += 1
+        else:
+            super()._take(slot, x, y)
+
+
+@pytest.mark.parametrize("down", [0, 1], ids=["the first one", "the second one"])
+def test_a_booster_does_not_go_next_because_a_tap_got_lost(app, monkeypatch, down):
+    """There is only one kind of other units, and nothing came of one tap on its card. That doesn't have to be its limit."""
+    world = Hangs(known(app, "Game 1, Night 1"), money=2000, income=60, caps={**test_phone_practice.TWO, "2": 3})
+    world.hangs = lambda: len(world.units) == down and not world.lost
+    play(app, monkeypatch, world, 40, lambda: len(world.units) == 3, slots=["2", "5"])
+    assert not world.wrong and world.lost == 1 and [u["slot"] for u in world.units] == ["2", "2", "2"], (world.units, world.wrong, world.said)
+
+
+def test_the_dearest_unit_still_comes_next_after_a_tap_got_lost(app, monkeypatch):
+    """The money for it went to upgrades then, and it came when all of those were bought."""
+    world = Hangs(known(app, "Game 1, Night 1"), money=1500, income=220, caps={**test_phone_practice.SIX, "1": 1})
+    world.hangs = lambda: len(world.units) == 6 and world.money >= 5000 and not world.lost
+    play(app, monkeypatch, world, 60, lambda: len(world.units) == 7, slots=["1", "2", "3"])
+    assert not world.wrong and world.lost == 1 and [u["slot"] for u in world.units][6:] == ["1"], (world.units, world.wrong, world.said)
+
+
+@pytest.mark.parametrize("covered", [False, True], ids=["the game hangs", "something lies on the cards"])
+def test_does_not_give_up_a_map_because_no_unit_can_be_taken(app, monkeypatch, covered):
+    """It said that nothing fits there, and turned the camera away from the path. But it had no unit in hand yet."""
+    world = Hangs(known(app, "Game 1, Night 1"), money=1300, income=60)
+    world.hangs = lambda: not covered and world.now < 14
+    def until():
+        world.bridge.above = [(640, 620, 830, 712)] if covered and world.now < 10 else []
+        return len(world.units) >= 2
+    play(app, monkeypatch, world, 40, until, slots=["2", "3"])
+    assert not world.wrong and not world.swiped and world.bot.match.view and len(world.units) >= 2, (world.swiped, world.units, world.said)
+
+
 def test_the_report_says_what_it_knows(app, monkeypatch):
     """A tester's phone is far away. So the report tells whether it knew the map, how the camera stands and where each unit is, but no names."""
     class Named(test_phone_practice.Shared, PhoneNight):

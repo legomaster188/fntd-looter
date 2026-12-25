@@ -60,6 +60,13 @@ def test_finds_the_other_side_by_swiping(app, monkeypatch):
     assert min(abs(world.yaw - angle) for angle in first) <= 1 and world.bot.stats["upgrades"] > 6, (world.yaw, first, world.said)
 
 
+def test_looks_somewhere_else_when_all_it_sees_is_red(app, monkeypatch):
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = PhoneMap([FRONT], money=1300, income=0, blocked=[(0, 0, 300)])
+    play(app, monkeypatch, world, 90, lambda: world.swiped, slots=["2", "3"])
+    assert fine(world) and world.swiped and [text for _, text in world.said if text.startswith("found no place")], (world.swiped, world.said)
+
+
 @pytest.mark.parametrize("far", [1.3, 0.75, -1.0], ids=["further", "less far", "the other way"])
 def test_a_phone_on_which_a_swipe_turns_it_otherwise(app, monkeypatch, far):
     """Nobody has measured that on another one than the Galaxy A55."""
@@ -437,6 +444,94 @@ def test_you_play_a_little_yourself(app, monkeypatch):
     assert len(world.bridge.done) <= taps + 1, world.bridge.done[taps:]               # one may have been on its way already
     play(app, monkeypatch, world, 40)
     assert fine(world) and world.units and world.now - touched > 40, world.said
+
+
+# ---- a unit that hits nobody and only makes those around it stronger
+BOOSTS = cv2.imread(str(ROOT / "tests" / "open_cards" / "booster.png"))
+
+
+class Boosted(PhoneMap):
+    """There is the picture of one on the card of slot 5. The same one is on the cards of all these slots."""
+    BOOSTERS = ("5",)
+
+    def frame(self):
+        img, (x, y, w, h) = super().frame(), self.box("bar")
+        card = lambda slot: img[y:y + round(0.7 * h), x + round((19 + 84.5 * (int(slot) - 1)) * w / 461):][:, :round(84.5 * w / 461)]
+        for slot in self.BOOSTERS:
+            card(slot)[:] = card("5").copy()
+        if self.selected and self.selected["slot"] in self.BOOSTERS:
+            self._boosts(img, *self.box(self._card()))
+        return img
+
+    def _boosts(self, img, x, y, w, h):
+        """What stands on the open card of one, from a PC's picture. There is none from a phone yet, but the letters are the same there."""
+        img[y + round(0.28 * h):y + round(0.7 * h), x + round(0.11 * w):x + round(0.89 * w)] = 0
+        for top, down in zip((28, 40, 52, 63), (0.34, 0.45, 0.55, 0.645)):
+            line = cv2.resize(BOOSTS[top:top + 11, 20:192], None, fx=0.0041 * w, fy=0.0041 * w, interpolation=cv2.INTER_CUBIC)
+            y0, x0 = y + round(down * h) - line.shape[0] // 2, x + round(0.13 * w)
+            img[y0:y0 + line.shape[0], x0:x0 + line.shape[1]] = line
+
+    def near(self):
+        """How many of the others each of them is close enough to."""
+        far = lambda a, b: math.dist((a["x"], a["z"]), (b["x"], b["z"]))
+        others = [u for u in self.units if u["slot"] not in self.BOOSTERS]
+        return [sum(far(b, u) < self.BOOST for u in others) for b in self.units if b["slot"] in self.BOOSTERS]
+
+
+SIX = {**TWO, "2": 3, "3": 3}
+
+
+@pytest.mark.parametrize("more, christmas", [({}, False), (dict(drawn=RED), True)], ids=["nothing drawn", "a red path"])
+def test_a_booster_comes_last_and_goes_between_the_others(app, monkeypatch, more, christmas):
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = Boosted([NIGHT_1], money=1500, income=90, caps=SIX, **more)
+    play(app, monkeypatch, world, 80, lambda: len(world.units) == 8, christmas=christmas, slots=["2", "3", "5"])
+    assert fine(world) and [u["slot"] for u in world.units][-2:] == ["5", "5"] and len(world.units) == 8, (world.units, world.wrong, world.said)
+    assert world.near()[0] >= 2 and world.between() > 0.7, (world.near(), world.units, world.said)             # the second one is for the rest
+
+
+def test_a_booster_without_a_good_place_does_not_hold_up_the_others(app, monkeypatch):
+    """Everything beside the first unit is known to be red. That ended in an error at every look for as long as the bar at the top may still hide
+    some of the path, on a map that it doesn't know."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = Boosted([NIGHT_1], money=1700, income=0, drawn=RED, caps={**TWO, "2": 1})
+    play(app, monkeypatch, world, 30, lambda: world.units, christmas=True, slots=["2", "5"])
+    bot = world.bot
+    bot.limits["2", 600] = 1                             # it knows from the match before that no more of those can stand there
+    bot.match.side.bad.update(bot._spots((), bot._slot("5"))[0])
+    play(app, monkeypatch, world, 6, lambda: levels(world) == [2])
+    assert fine(world) and levels(world) == [2], (world.units, world.said)
+
+
+@pytest.mark.parametrize("finger", [False, True], ids=["something else was open", "you played yourself"])
+def test_a_booster_does_not_come_first_because_you_were_away(app, monkeypatch, finger):
+    """Nothing was bought for so long, but not because there was nothing else to buy."""
+    world = Boosted([NIGHT_1], money=1100, income=45, drawn=RED)
+    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 3, slots=["2", "3", "5"])
+    play(app, monkeypatch, world, 3)
+    def until():
+        world.bridge.there, world.bridge.yours = finger, world.now if finger else world.bridge.yours
+    play(app, monkeypatch, world, 45, until)
+    many, world.bridge.there = len(world.units), True
+    play(app, monkeypatch, world, 30, lambda: len(world.units) >= many + 2)
+    assert fine(world) and len(world.units) >= 5 and "5" not in [u["slot"] for u in world.units], (world.units, world.said)
+
+
+def test_an_upgrade_does_not_go_to_the_booster_in_front(app, monkeypatch):
+    """On a phone the card of a unit is at the side of the screen. Only what it says tells that it isn't the one of the unit it has tapped."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    monkeypatch.setattr(app.bot, "MISSED_COOL_S", 1.0)   # it needs some tries to find the part of the unit that can be seen
+    world = Boosted([NIGHT_1], money=600, income=0, drawn=RED)
+    play(app, monkeypatch, world, 30, lambda: world.units, christmas=True, slots=["2", "5"])
+    bot, (one,) = world.bot, world.bot.match.units
+    world.units, bot.match.units, world.money = [], [], 3700
+    for slot, x, z, needs in ("2", 0.0, 20.0, 0), ("5", 0.7, 17.5, 9999):        # only a strip of the first one can be seen beside the booster
+        right, down, _ = world.to_screen(x, 0.0, z)
+        world.units.append({"x": x, "z": z, "slot": slot, "level": 1})
+        bot.match.units.append(dataclasses.replace(one, slot=slot, fx=right / world.w, fy=down / world.h, needs=needs))
+        bot._slot(slot).capped = True                    # and nothing but the levels of that one is left to buy
+    play(app, monkeypatch, world, 60, lambda: world.money < 800)
+    assert fine(world) and [unit["level"] for unit in world.units] == [4, 1], (world.units, world.said)
 
 
 # ---- from one night to the next

@@ -1290,7 +1290,8 @@ class Bot:
             may = m.blind and self.counter and not m.stuck and abs(m.aside) < ASIDES * ASIDE
             return self._aside if may and now >= max(m.blind + ASIDE_S, m.aside_at) else None
         m.aside = 0.0
-        if not m.bought or m.bought[1] != m.spent:
+        away = layout.now.touch and m.got and now - m.got[-1][0] > INCOME_S           # you had something else open, or played yourself. So
+        if not m.bought or m.bought[1] != m.spent or away:                            # that wasn't because there was nothing to buy
             m.bought = now, m.spent
         m.idle = now - m.bought[0]
         m.got.append((now, money + m.spent))
@@ -1303,8 +1304,9 @@ class Bot:
                 return angle and (lambda hands, now: self._turn(hands, angle, now))
         self._read_prices(now)
         self._tell_too_dear()
-        if not m.units and not (m.view and m.map is endless) and sum(s.refused + m.side.tries[k].vain for k, s in m.slots.items()
-                                                                     if 0 < s.price <= money) >= NO_PLACE:
+        # by touch it can happen that no unit gets into its hand for a while. Only what was red tells something about the place then
+        if not m.units and not (m.view and m.map is endless) and sum(s.refused * (not layout.now.touch) + m.side.tries[k].vain
+                                                                     for k, s in m.slots.items() if 0 < s.price <= money) >= NO_PLACE:
             if m.view:
                 self._not_this_map("nothing fits where this map has room, so it must be another one")
             if m.turns < TURNS:
@@ -2296,9 +2298,10 @@ class Bot:
 
     def _comes(self, slot, tries):
         """Whether more of them are likely to go down here. Not after one was held over every good spot in vain or wasn't placed: the
-        game doesn't always say that a unit is at its limit, and then nothing may wait for it. Ten red spots aren't all of them."""
-        down = sum(u.slot == slot.key for u in self.match.units)
-        return not slot.refused and not tries[slot.key].refused and down < self.limits.get((slot.key, slot.price), math.inf)
+        game doesn't always say that a unit is at its limit, and then nothing may wait for it. Ten red spots aren't all of them. By touch
+        a tap can get lost, or something lies on the card. So once tells nothing there, nor does more while none is down that hits somebody."""
+        down, lost = sum(u.slot == slot.key for u in self.match.units), layout.now.touch and (slot.refused < FULL or not self._hitters())
+        return (lost or not slot.refused) and not tries[slot.key].refused and down < self.limits.get((slot.key, slot.price), math.inf)
 
     def _boosted(self, u):
         """Whether one that makes others stronger stands close enough to it."""
@@ -2371,9 +2374,10 @@ class Bot:
     def _tell_booster(self, s):
         self.log(self.name, f"slot {s.key} only makes others stronger, so it goes between them")
 
-    def _is_surely_of(self, card, u, at):
+    def _is_surely_of(self, card, u, at, boosters=False):
         """Whether the card that a click there has opened is surely the one of a unit from this slot. Above a unit its place has to be
-        the right one, too: somebody can have placed more units by hand."""
+        the right one, too: somebody can have placed more units by hand. boosters: whether it is surely none of those that make others
+        stronger."""
         (h, w), m, (beside, (least, most)) = self.frame.shape[:2], self.match, OPENS
 
         def opens(o):
@@ -2381,7 +2385,7 @@ class Bot:
             return abs(o.fx * w - at[0]) < beside * stud and least < (o.fy * h - at[1]) / stud < most
         if not card.aside and not (card.buttons and self._off(card, u) < 1):
             return False
-        return not any(o.side == m.at and o.slot != u.slot and opens(o) for o in m.units)
+        return not any(o.side == m.at and o.slot != u.slot and opens(o) and (self._slot(o.slot).booster or not boosters) for o in m.units)
 
     def _learn(self, u, card, img, letters, at):
         """What a unit does stands on its open card, and that counts more than the picture of its slot. But only when it is surely its own:
@@ -2447,8 +2451,8 @@ class Bot:
         that they take turns: then it is the time that is short, and an upgrade is up to three levels at once. good: how many good
         places a slot has, if that is known."""
         m, tries, down = self.match, self.match.side.tries, Counter(u.slot for u in self.match.units)
-        left = [s for s in self._left(m.at) if s.price and not s.refused and not tries[s.key].vain
-                and down[s.key] < self.limits.get((s.key, s.price), math.inf)]
+        left = [s for s in self._left(m.at) if s.price and s.refused < (FULL if layout.now.touch else 1) and not tries[s.key].vain
+                and down[s.key] < self.limits.get((s.key, s.price), math.inf)]         # by touch a tap can get lost: once tells nothing
         if not left:
             return money
         slot = min(left, key=lambda s: (s.price > money, abs(s.price - money)))         # the dearest it can pay for, or the cheapest
@@ -2515,7 +2519,7 @@ class Bot:
         places.sort(key=lambda p: (seen(p), poor(p), close[p], -worth[p][0], poor(p) and worth[p][2], -worth[p][1],
                                    abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
         good = sum(not seen(p) and not poor(p) for p in places)
-        if not good and self._hides_some(time.monotonic()) and side.middle and not side.drawn <= path:
+        if not good and not between and self._hides_some(time.monotonic()) and side.middle and not side.drawn <= path:
             return self._spots(marked, slot, path | side.drawn)          # it doesn't see how the two belong together
         return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
 
@@ -2805,6 +2809,8 @@ class Bot:
         opens = card is not None
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
         front = self._is_in_front(card, u)               # then the levels aren't for that one, and it clicks somewhere else
+        if layout.now.touch and card is not None and not self._slot(u.slot).booster:       # there its place doesn't tell. But what it says
+            front = not self._is_surely_of(card, u, at, True) and bool(only_boosts(img, card))       # does, if it only makes others stronger
         dear, most = card is not None and not card.most and card.price > money, round(u.last_cost * NEXT_PRICE)
         odd = dear and card.price > most                 # more than this unit can cost: read wrong, or another one's
         more = not (u.most if card is None else card.most and u.most or dear and not odd) and not (theirs and money < 2 * u.vain)
