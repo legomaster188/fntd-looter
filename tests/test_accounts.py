@@ -1432,18 +1432,21 @@ def test_a_visit_ends_when_you_stop_it(desk, monkeypatch):
 
 class Stubborn(Game):
     """For a while it shows that a unit could stand there, but doesn't put it down."""
+    vain = 0
 
     def on_map(self, x, y):
         if not self.holding or self.clock.now - self.since > 35:
             super().on_map(x, y)
+        else:
+            self.vain += 1
 
 
 def test_a_unit_that_never_stood_anywhere_is_not_at_its_limit(desk):
     game = desk.open(1, Stubborn("night", NIGHT, seconds=400))
     runner = _runner()
     runner.refresh(), runner.toggle()
-    _play(desk, runner, 34)
-    assert game.units == [] and [text for _, text in runner.said if "limit" in text] == []
+    _play(desk, runner, 30)                              # one try can take some seconds, and it has to be over before the 35
+    assert game.vain >= 3 and game.units == [] and [text for _, text in runner.said if "limit" in text] == []
     _play(desk, runner, 90)
     assert len(game.units) >= 5
 
