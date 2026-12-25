@@ -1,0 +1,196 @@
+# FNTD Looter 2 for Android: how it gets built
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** An APK that plays the Nights and the Christmas nights of Five Nights TD Legacy by itself on a phone, with the PC macro's own code.
+
+**Architecture:** The package `looter/` runs inside the app through Chaquopy. `looter/android.py` is its third platform file, `looter/touch.py` its hands,
+`looter/layout.py` says where the game has its things on a phone. A thin Java part takes the pictures, taps, shows the bar and the page, updates.
+
+**Tech Stack:** Java 17 language level on JDK 21, plain Android views, Gradle 8.14.3, Android build plugin 8.13.2, Chaquopy 17.2.0, Python 3.10,
+numpy 1.26.2, opencv-python-headless 4.5.1.48, pytest.
+
+**Spec:** [android/PLAN.md](PLAN.md)
+
+## Global Constraints
+
+- The emulated phone is not used at all ("Build without emulator"). The first tester's phone is the first real run, so nothing may fail without a trace:
+  every part writes what goes wrong into the log, and the log can be sent and shared even if Python never started.
+- The tests of the PC version pass without being changed. On a PC nothing behaves differently.
+- Android 12 (API 31) and newer, target 36, `arm64-v8a` only, landscape, one Roblox window. Packages `com.roblox.client` and `com.roblox.client.vnggames`.
+- Never buys, never taps blind, never taps in another app, never sends a picture of anything but the game. No Endless, no several accounts, no marked spots.
+- With one of Roblox's boxes in front it taps nothing, says so in the bar and reports it.
+- Pictures are read 720 high. At most 3 a second.
+- The player touches the game: waits 5 s, on an end screen 1 s. STOP always works.
+- Night until one is chosen: Game 1, Night 1, Easy. Slots 1 to 6, of which 1 to 5 are on. Upgrades on, 1.5x speed on.
+- Texts are English. No names of players and no chat in the public repo.
+- Reports go to `https://fntd-looter-reports.legomaster188.workers.dev/`, nothing before the player said yes.
+- Updates come from the release with the tag `android`, never from "latest". The signing key stays out of the repo.
+- Downloads only what the spec lists. Work runs at low priority. Commits stay on `wip/android`, nothing is pushed.
+
+## What turned out differently
+
+The tasks below say what was planned. This is different now:
+
+- Gradle is 8.14.9.
+- What depends on the platform stands in `layout.now`: `touch`, `look_s`, `looks`, `rest`, `looks_in(seconds)` instead of `system.TOUCH`, `LOOK_S` and `LOOKS`, and `names` and `votes`
+  instead of `private`.
+- The bridge also has `covered(x, y)`, `over()` and `log()`. A picture says how old it is (`age`, in ms) and where other apps are on top of the game (`over`), instead of `taken`.
+- `looter/phone.py` has `play(on)` instead of `toggle()`, and `wrong(what)` instead of `ended` and `stood_still`.
+- The bar doesn't move away when the macro has to tap below it. It lets that tap through. While something else is in front only a dot of it is left.
+- When the app crashes while Python is loading, it leaves Python out the next time, so that the page opens and a report can go out.
+- The Java part is checked by `tests/test_phone_java.py`, with the stand-ins in `tests/java/android.txt`. It needs a JDK 17 or newer, and the app has to be built once.
+- Other shapes of screens are tested with the drawn phone of `tests/phone.py`, not by cutting pictures.
+- On a phone a turn of the camera is measured without MAGSAC, because in OpenCV 4.5.1 that can crash when two pictures don't show the same place. It begins with RANSAC and with the
+  ways around the player that fit best, and makes the best of those exact itself. The first turn is only 12 degrees, so that phones on which a swipe goes further can measure it, too.
+
+## Review Focus
+
+1. Another window comes to the front in the middle of a step (a call, the notification shade, the keyboard, Roblox closed): not one more tap, and it goes
+   on when the game is back. (Task 3)
+2. The app stood still between a picture and the tap (36 s in the test): the tap isn't done on what the old picture showed. (Task 3)
+3. A phone of another shape, size or density: 16:9 to 21:9, 1080 or 1440 high, other pixels per point. Buttons are found and swipes turn as far. (Tasks 2 and 4)
+4. The player touches the screen while the app is tapping: Android cancels that tap. It counts as the player's, and no unit stays in hand. (Tasks 3 and 5)
+5. Python or OpenCV doesn't start on a phone: the page and the bar say so, and a report goes out all the same. (Task 5 and 6)
+
+## Files
+
+| File | What it is for |
+|---|---|
+| `looter/layout.py` (new) | Where the game has its things, as parts of the picture: `PC`, `PHONE`, and `now`, the one in use |
+| `looter/android.py` (new) | The same functions as `windows.py`, over the `Bridge` object of the app |
+| `looter/touch.py` (new) | `TouchHands`: the methods of `inputs.Hands`, done with taps and swipes |
+| `looter/phone.py` (new) | What the app calls: begin, toggle, settings, report. Has the loop for one phone |
+| `looter/vision.py`, `picker.py`, `camera.py`, `bot.py`, `config.py`, `system.py`, `reports.py` | Learn the phone, see the tasks |
+| `android/settings.gradle`, `build.gradle`, `gradle.properties`, `gradlew*`, `gradle/wrapper/` | The Gradle project |
+| `android/app/build.gradle`, `src/main/AndroidManifest.xml`, `res/` | The app |
+| `android/app/src/main/java/fntd/looter/` | `App`, `LooterService`, `Eyes`, `Fingers`, `Bar`, `Brain`, `Bridge`, `Notes`, `Sender`, `Updater`, `MainActivity` |
+| `android/release.py` | Builds, signs and checks the APK, writes `version.json` |
+| `tests/phone.py`, `tests/test_phone_*.py`, `tests/phone/` | A simulated phone, the tests, and pictures without names |
+| `android/README.md` | How to build it, and the steps for a tester |
+
+## Tasks
+
+### Task 1: An APK with Python, numpy and OpenCV in it
+
+**Files:** the Gradle project, `android/app` with an empty activity, `.gitignore`.
+
+**Produces:** `./gradlew :app:assembleRelease` puts `looter/*.py` and `assets/` into the APK, so that `looter.vision.ASSETS` is right there. `buildPython` and the SDK
+path come from `android/local.properties`, which isn't in the repo.
+
+- [x] Python 3.10 for the PC (`uv python install 3.10`) and an environment of its own with numpy 1.26.2 and an OpenCV as old as the phone's (4.5.x)
+- [x] Run the PC tests in it: `python -m pytest -q`. Expected: the same passes as with Python 3.13. What fails because of an older OpenCV gets fixed in `looter/`, without
+  changing what newer ones do
+- [x] Gradle project with a wrapper pinned by its checksum. A `Sync` task copies `looter/*.py` and `assets/` (without the icons) into `build/python`, which is the source folder for Chaquopy
+- [x] Build it. Expected in the APK: `libpython3.10.so`, the wheels of cv2 and numpy for arm64, `looter`, `assets/glyphs.json`. Under 45 MB
+- [x] Check in the wheel itself that `cv2` has every function that `looter/` calls (names in the binary), above all `SIFT_create`, `findEssentialMat` with `USAC_MAGSAC`, `imencode`
+- [x] Commit
+
+### Task 2: The reading learns the phone's layout
+
+**Files:** `looter/layout.py`, `vision.py`, `picker.py`, `camera.py`, `bot.py` (play area and chat), `tests/phone/*.png`, `tests/test_phone_vision.py`.
+
+**Produces:**
+- `layout.Layout` (frozen dataclass) with `wave`, `slash`, `health`, `base`, `still` (what never moves when the camera turns), `noise` (what moves but is no enemy), `play`, `hud` (no
+  unit goes there), `chat`, `players`, `private`. `layout.PC` has today's numbers. `layout.now` is the one in use
+- `vision.confirm_button(img) -> Hit | None`, `vision.card_close(img, card) -> Hit | None`, `Card.upgrade: tuple | None` (not part of `==`), `PriceReader.places(img) -> {"1": (x, y), ...}`
+- `vision.phone_box(img) -> bool`: something large and plain in one of the colours of `BOXES` is in the middle
+
+- [x] Cut the test pictures out of the A55's: a whole picture of each kind, 720 high, name and chat painted over. Look at every one before it is added
+- [x] Tests on them, all with `layout.now = PHONE`: `test_reads_wave_money_health`, `test_night_page` (games, five nights, difficulty, arrows, vote), `test_votes_page` (Night 1, Christmas or not),
+  `test_card` (price has 4 digits for $1200 and 3 for $800, Sell, upgrade button, X), `test_confirm_only_with_a_unit_in_hand`, `test_slots`, `test_end_screen_lost`, `test_enemies`,
+  `test_no_box_of_robloxs_in_any_picture`, `test_a_box_of_robloxs` (drawn at the phone's scale in each colour)
+- [x] Each also at 16:9, 20:9 and 21:9, made by cutting or widening the middle, where that is possible
+- [x] Run: fails. Implement. Run: passes, and all PC tests as well
+- [x] Run it over all 155 pictures (not in the repo): wave and money 139 of 139, health in all of them with the bar in sight, no wrong screen
+- [x] Commit
+
+### Task 3: Touch instead of mouse and keys
+
+**Files:** `looter/android.py`, `touch.py`, `system.py`, `bot.py`, `config.py`, `inputs.py`, `tests/phone.py`, `tests/test_phone_touch.py`.
+
+**Consumes:** what Task 2 produces.
+
+**Produces:**
+- The bridge, as `android.py` uses it. `Bridge.java` has the same methods (Task 5), a test compares the two:
+  `picture() -> object with pixels (byte[], RGBA), wide, high, row, left, top, taken` or `None`, `front() -> bool`, `touched() -> int` (ms since the player's last touch),
+  `tap(x, y, ms) -> bool`, `swipe(x0, y0, x1, y1, ms) -> bool` (both wait for the end, `False` if it was cancelled), `density() -> float`, `show(text, playing)`, `awake(on)`, `note(text)`
+- `system.TOUCH` (False on a PC), `system.LOOK_S` (0.1 / 0.35) and `system.LOOKS` (1 / 3): how far apart pictures are, and the least of them to wait for something
+- `TouchHands(go)` with `begin, waits, yours, user_active, focus, covered, move, click, key, has_clicked, pause_s, PAUSE_S, SHORT_S, why, window, clicking`. `key("1".."6")` taps the slot and
+  remembers that a unit is in hand; `move` taps the floor only then; `click()` taps Confirm; `key("Q")` taps the slot again only while Confirm is there, and X only while a card is open;
+  `key("E")` taps the price; `key("LEFT"/"RIGHT", hold)` swipes `(hold - camera.LATE_S) * camera.DEGREES_S` degrees
+- `android.fresh(seconds)`: the last picture if it was taken after the last touch and isn't older than that
+
+- [x] Tests with a scripted bridge: `test_a_unit_goes_down_by_slot_floor_confirm` (order and places of the taps), `test_never_confirms_what_isnt_green`, `test_puts_a_unit_back_only_while_confirm_is_there`,
+  `test_closes_only_an_open_card`, `test_upgrade_taps_the_price`, `test_swipe_length_goes_by_density`, `test_measures_the_first_turn` (a phone that turns 1.3 times as far ends up right, and the number
+  is in the settings), `test_swipe_begins_beside_units`, `test_no_tap_when_another_window_is_in_front`, `test_no_tap_on_an_old_picture`, `test_cancelled_tap_is_the_players`, `test_waits_5_s_and_1_s`,
+  `test_nothing_blind` (strange end screen, YES only by its text, box of Roblox's, lost connection: no tap at all), `test_picture_is_the_games_window` (cut out, 720 high, positions go back to the screen)
+- [x] Run: fails. Implement. Run: passes, and all PC tests as well
+- [x] Commit
+
+### Task 4: Whole matches by touch
+
+**Files:** `tests/phone.py`, `tests/test_phone_practice.py`.
+
+**Consumes:** `Practice` from `tests/practice.py`, the bridge of Task 3.
+
+**Produces:** `PhoneMap(Practice)`: the practice map with a phone's screen over it (bar with the units, Confirm, card with its buttons, X, speed button, waves, money and health where a phone has them), which
+only knows touches, gives 3 pictures a second and has a clock of its own.
+
+- [x] `test_a_night_by_touch`: units and upgrades go down, nothing gets through any more, no tap outside of the game's buttons and the floor
+- [x] `test_enemies_from_two_sides`: finds the other side by swiping and comes back to within 2 degrees
+- [x] `test_christmas`: turns to the drawn path before the first unit
+- [x] `test_other_phones`: 1280x720, 1600x720 and 1680x720, density 2.0 to 3.5
+- [x] `test_a_slow_phone`: a look takes 1 s, and still 6 units are down before wave 4
+- [x] `test_from_the_night_page_to_play_again`: picks, votes, plays, presses YES, on real page pictures
+- [x] What these show gets fixed in the shared code or in `touch.py`. Commit
+
+### Task 5: The app
+
+**Files:** all of `android/app/src/main` but `Updater` and `Sender`, `looter/phone.py`, `tests/test_phone_app.py`.
+
+**Consumes:** the bridge of Task 3.
+
+**Produces:** `phone.begin(bridge, about)`, `toggle() -> bool`, `running() -> bool`, `state() -> str` (JSON: running, text, wins, losses, night), `settings() -> str` (JSON), `change(name, value)` (JSON value),
+`report(what) -> bool`, `ended(text)`, `stood_still(seconds)`.
+
+- [x] `phone.py` with its tests: settings stay after a restart, a wrong value changes nothing, `begin` twice is once, no pictures while it doesn't play, only the night's settings that a phone has
+- [x] `App`: catches every mistake into a file. `Notes`: the log, one file of at most 1 MB, and sharing it as text
+- [x] `LooterService`: which window is in front, foreground service with a notification, a clock that notices when the app stood still for more than 3 s, clean end
+- [x] `Eyes`, `Fingers`: from the test app. A touch that isn't its own counts as the player's, a cancelled one of its own as well
+- [x] `Bar`: START / STOP and one line of text, at the right edge, moves up and down between 12 % and 74 % of the height, there as long as Roblox is in front
+- [x] `Brain`: starts Python on a thread of its own. If that fails, the bar and the page say "This phone can't run it yet", with the reason in the log
+- [x] `MainActivity`: the three steps with what is done, the night, the units, wins and losses, the log, report, version
+- [x] `test_bridge_has_what_python_calls` and `test_java_calls_what_phone_has`: compare names and numbers of arguments in both languages
+- [x] The Java part runs on the PC with stand-ins for Android's classes: on, off, bar, tap, cancelled tap, no picture, Python missing
+- [x] Commit
+
+### Task 6: Reports
+
+**Files:** `looter/reports.py`, `phone.py`, `Sender.java`, `tests/test_phone_reports.py`.
+
+**Consumes:** `layout.now.private`. **Produces:** `Sender.send(what, about, log) -> boolean`, for when Python isn't there.
+
+- [x] Tests: nothing goes out before a yes; the name over a card, the votes, the chat and the list of players can't be read in what is sent (checked on the A55's pictures); no picture when Roblox wasn't in
+  front; the last crash and a pause are reported at the next start; the first night of each version is reported once; the phone's model, Android's version and the time a look takes are in it
+- [x] Implement, all PC tests as well, commit
+
+### Task 7: Updates
+
+**Files:** `Updater.java`, `MainActivity`, `android/release.py`, manifest.
+
+**Produces:** `version.json` (`code`, `name`, `sha256`, `size`, `news`) beside `FNTD-Looter-2.apk` in the release `android`.
+
+- [x] Looks when the page opens and every hour, not while it plays. Newer `code`: the page and the bar say so
+- [x] One tap downloads, compares size and checksum, and opens Android's own window. Every way it can go wrong has a sentence for the player: no internet, wrong checksum, not enough room, stopped by Android,
+  other signature
+- [x] On the PC with stand-ins: newer, same, older, broken download, no internet
+- [x] Commit
+
+### Task 8: The APK
+
+- [x] Own signing key and its password, both outside the repo
+- [x] `release.py`: tests, build, `apksigner verify`, `aapt2 dump badging`, Android's own check for mistakes (lint), what is in it, `version.json`
+- [x] A fresh reviewer reads the whole branch. What is real gets fixed
+- [x] `android/README.md` with the steps for a tester, PLAN.md says what is built, commit
+- [ ] Hand the APK over and ask about pushing it
