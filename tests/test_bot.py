@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import shapes  # noqa: E402
 from looter import bot as B, camera, inputs  # noqa: E402
-from looter.vision import Hit, Templates, unit_card  # noqa: E402
+from looter.vision import Card, Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
 FRAMES = sorted((ROOT / "tests" / "frames").glob("match_*.png"))
@@ -649,9 +649,10 @@ class Told(Placed):
         img = self.base.copy()
         img[468:] = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))[468:]
         if self.open is not None:
-            card = self.CARDS[self.does]
-            img[300:300 + card.shape[0], 500:500 + card.shape[1]] = card
-            shapes.owner(img, self.whose, 607, 284, 8.25)
+            card, (x, y) = self.CARDS[self.does], self.bodies[self.open]
+            x, y = x - 91, y - 212                       # right above the unit
+            img[y:y + card.shape[0], x:x + card.shape[1]] = card
+            shapes.owner(img, self.whose, x + 107, y - 16, 8.25)
         return img
 
 
@@ -659,7 +660,7 @@ def _told_by_its_card(monkeypatch, folder, does, slot, whose="TestFox_12", besid
     """Two units from that slot are upgraded, and their cards say what they do: (the bot, its picture of the hotbar, what it said)."""
     monkeypatch.setattr(B.config, "FILE", folder / "settings.json")
     monkeypatch.setattr(Told, "does", does), monkeypatch.setattr(Told, "whose", whose)
-    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=0, world=Told)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 432), (960, 432)], plays=0, world=Told, places=[(0.6, 0.6), (0.75, 0.6)])
     said, bot.name, bot.log = [], "TestFox_12", lambda who, text: said.append(text)
     for unit in bot.match.units:
         unit.slot = slot
@@ -699,6 +700,89 @@ def test_a_card_that_may_be_the_one_of_another_unit_says_nothing_about_a_slot(mo
     assert bot.cards                                     # it did see them
 
 
+def _above(x, y, stud=20.0, **says):
+    """A card as it is above a unit at that place in the picture, in pixels."""
+    wide, high = 2.85 * stud, 0.8 * stud
+    left, top = x + 0.7 * stud - wide / 2, y - 5.4 * stud - high / 2
+    return Card(**{"sell": (round(left + 1.5 * wide), round(top + high / 2)), "most": False, "price": 0, **says},
+                buttons=(left - 1.05 * wide, left, left + 1.05 * wide, top, wide, high))
+
+
+@pytest.fixture
+def learns(monkeypatch, tmp_path):
+    """learns(says, ...) opens the card of a unit from slot 1 in the middle of the picture, in a new match. learns.reads: how often one was
+    read, learns.saved(): the pictures on the disk."""
+    monkeypatch.setattr(B.config, "FILE", tmp_path / "settings.json")
+    bot = B.Bot(FakeWin(), {"slots": ["1"]}, lambda *a: None)
+    bot._whose = lambda *a: True
+
+    def learns(says, others=(), aside=False, off=(0, 0), hotbar=None, times=1):
+        """others: (slot, studs to the right, studs nearer to the camera). off: how far beside the unit the card is, in studs."""
+        monkeypatch.setattr(B, "only_boosts", lambda img, card: learns.reads.append(1) or says)
+        bot.frame = Told(0, []).frame() if hotbar is None else hotbar
+        shape, m = bot.frame.shape, B.Match(started=0.0)
+        (h, w), eye, bot.match = shape[:2], m.eye, m
+        right, ahead = eye.ground(0.5, 0.5, shape)
+        m.units = [B.Unit(0.5, 0.5, "1")] + [B.Unit(*eye.on_screen(right + x, ahead - z, shape), slot) for slot, x, z in others]
+        slot, stud = bot._slot("1"), float(eye.stud(0.5)) * h
+        slot.price, slot.booster = 600, bot.prices.boosters(bot.frame).get("1")
+        card = replace(_above(w / 2 + off[0] * stud, h / 2 + off[1] * stud, stud), aside=aside)
+        for _ in range(times):
+            bot._learn(m.units[0], card, bot.frame, None, (w // 2, h // 2 - round(5 * stud)))
+        return slot.booster
+    learns.bot, learns.reads, learns.saved = bot, [], lambda: sorted((tmp_path / "boosters").glob("*.png"))
+    return learns
+
+
+@pytest.mark.parametrize("aside", [False, True], ids=["above it", "at the side"])
+@pytest.mark.parametrize("beside", [(3, 2), (-3, 2), (3.8, 0), (0, 2)], ids=str)
+def test_a_card_teaches_nothing_when_that_click_may_have_opened_a_unit_from_another_slot(learns, beside, aside):
+    """A click opens the one in front, also up to 4 studs beside it. What it learned from that stayed on the disk."""
+    off = (0, 0) if aside else beside
+    assert learns(True, [("3", *beside)], aside, off) is False and learns.saved() == []
+    assert learns(True, [("3", *beside)], aside) is False and learns.saved() == []          # above the right one it may be both of theirs
+    assert learns.bot.prices.learn(learns.bot.frame, "1")
+    kept = learns.saved()
+    assert learns(False, [("3", *beside)], aside, off) is True and learns.saved() == kept and len(kept) == 1
+    assert learns(False, [("3", 6, 2), ("1", *beside)], aside) is False and learns.saved() == []               # those can't have been it
+
+
+def test_a_card_above_another_place_teaches_nothing(learns):
+    """It can be the one of a unit you have placed yourself, so it knows nothing about it."""
+    assert learns(True, off=(3, 1.5)) is False and learns.saved() == []
+    assert learns(True, off=(0.4, 0.2)) is True and len(learns.saved()) == 1
+    assert learns(False, off=(3, 1.5)) is True and len(learns.saved()) == 1
+
+
+@pytest.mark.parametrize("says", [True, False, None])
+def test_what_a_card_said_is_remembered_for_the_next_matches(learns, says):
+    """Reading one takes up to half a second, and nobody else has the mouse then."""
+    for _ in range(3):
+        assert learns(says, times=5) is bool(says)
+    assert len(learns.reads) == (B.ASKS if says is None else 1)
+    larger = cv2.resize(learns.bot.frame, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
+    before = len(learns.reads)
+    learns(says, hotbar=larger)                          # there it may be readable
+    assert len(learns.reads) == before + 1
+
+
+def test_what_a_card_said_does_not_count_for_another_unit_in_that_slot(learns):
+    """At the same price, so only the picture on its hotbar card tells."""
+    learns(False)
+    other = learns.bot.frame.copy()
+    low, row = learns.bot.prices.cards(other)
+    x, y, w, _ = row["1"]
+    y += other.shape[0] - low.shape[0]
+    other[y - round(0.68 * w):y - round(0.04 * w), x:x + w] = other[y - round(0.68 * w):y - round(0.04 * w), x:x + w][::-1, ::-1].copy()
+    assert learns(True, hotbar=other) is True and len(learns.reads) == 2
+
+
+def test_a_picture_counts_more_than_what_a_card_said_in_a_match_before(learns):
+    learns(False)
+    assert learns.bot.prices.learn(learns.bot.frame, "1")
+    assert learns(None) is True and len(learns.reads) == 2 and len(learns.saved()) == 1    # so it reads it once more
+
+
 def test_a_card_that_cannot_be_read_is_not_read_again_and_again(monkeypatch, tmp_path):
     """In a small window its letters are too small. Reading takes a moment, and that would be spent at every upgrade."""
     reads, opened, learn = [], [], B.Bot._learn
@@ -734,6 +818,67 @@ def test_a_name_that_is_read_wrong_does_not_stop_the_upgrades(monkeypatch, alway
         turn(bot, hands, 2.0 * i)
     assert world.levels == [4, 4, 4] and bot.stats["upgrades"] == 9 and all(u.maxed for u in bot.match.units)
     assert len([line for line in said if "seemed to belong to another player" in line]) == 1
+
+
+class Swapping(Placed):
+    """Both can go up. But after the first level, the card of the other one is open."""
+    price = 1600
+
+    def on_key(self, k):
+        super().on_key(k)
+        if k == "E":
+            self.open = 1
+
+    def card(self):
+        return None if self.open is None else _above(*self.bodies[self.open], most=self.open and not self.price, price=self.price)
+
+
+@pytest.mark.parametrize("price", [1600, 0], ids=["with a price", "MAX"])
+def test_presses_nothing_more_when_the_card_of_another_unit_is_open_after_a_level(monkeypatch, price):
+    monkeypatch.setattr(Swapping, "price", price)
+    places = [(0.6, 0.4), (0.64, 0.45)]
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (819, 324)], plays=0, world=Swapping, places=places)
+    monkeypatch.setattr(B, "unit_card", lambda img: world.card())
+    bot.match.fits.add("1")
+    bot._upgrade(hands, bot.match.units[0], world.money, 0.0)
+    assert world.levels == [2, 1] and _e(hands) == 1 and bot.match.units[0].level == 2
+
+
+class InFront(Swapping):
+    """Only its right half can be clicked, everywhere else that opens the one in front of it."""
+
+    def on_click(self):
+        self.open = 0 if self.cursor[0] > 768 + 6 else 1
+
+    def on_key(self, k):
+        Placed.on_key(self, k)
+
+
+@pytest.mark.parametrize("most", [0, len(B.AIMS)], ids=["", "after cards that said MAX"])
+def test_a_unit_behind_one_of_its_own_is_soon_clicked_at_its_left_and_right(monkeypatch, most):
+    """The pause grew after every few clicks, or it always clicked where units usually are."""
+    aims = tuple((0, -up / 720) for up in (10, 30, 50))
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (768, 330)], plays=0, world=InFront, places=[(0.6, 0.4), (0.6, 330 / 720)], aims=[aims])
+    monkeypatch.setattr(B, "unit_card", lambda img: world.card())
+    unit = bot.match.units[0]
+    unit.most, bot.match.units[1].level = most, 4
+    bot.match.fits.add("1")
+    for i in range(55):
+        turn(bot, hands, 2.0 * i)
+    assert world.levels[0] > 1 and world.levels[1] == 1 and bot.match.fronts, (world.levels, unit)
+
+
+def test_a_unit_that_seems_to_be_at_its_highest_level_is_clicked_where_units_usually_are(monkeypatch):
+    """Before it believes that, also when clicks have missed it before."""
+    aims = tuple((0.03, -up / 720) for up in (10, 30, 50))
+    world, bot, hands = _upgrade_run(monkeypatch, [(100, 100)], plays=0, places=[(0.6, 0.4)], aims=[aims])
+    monkeypatch.setattr(B, "unit_card", lambda img: _above(768, 288, most=True))
+    unit = bot.match.units[0]
+    unit.most, unit.misses = len(B.AIMS) - 1, 10
+    for i in range(4):
+        bot._upgrade(hands, unit, world.money, 2.0 * i)
+    clicks = [at for what, at in hands.events if what == "click"]
+    assert sorted(clicks[1:]) == [(768, 240), (768, 260), (768, 288)] and unit.maxed, clicks
 
 
 class Close(Carded):
@@ -806,7 +951,8 @@ def test_no_click_on_a_unit_hits_the_speed_button(size):
                 right, down = B.Unit(x, y, "1", aims=aims).aimed(i, way, float(eye.stud(y)) * h / w)
                 away = math.dist(((x + right) * w, (y + down) * h), (46 / 1280 * w, 575 / 720 * h))
                 assert away > 34 / 1280 * w, (tilt, x, y, aims, way, i)
-    assert B.Unit(0.3, 0.8, "1").aimed(0, 3, 0.02) == B.Unit(0.07, 0.6, "1").aimed(0, 3, 0.02) == (-0.02 * B.HALF, 0)
+    for x, y in (0.3, 0.8), (0.09, 0.6):
+        assert B.Unit(x, y, "1").aimed(0, 3, 0.02) == pytest.approx((-0.02 * B.HALF, 0))
 
 
 @pytest.mark.parametrize("seen", [True, False], ids=["cards can be seen", "cards can't be seen"])
@@ -1083,6 +1229,43 @@ def test_aims_higher_by_the_height_of_the_window(sim):
     unit = B.Unit(0.5, 0.5, "1", last_cost=600, aim=2)
     bot._upgrade(hands, unit, 1000, 0.0)
     assert hands.events[0] == ("click", (408, int(319 - 48 * 638 / 720)))
+
+
+@pytest.mark.parametrize("size", [(800, 600), (1280, 720), (1920, 1080)], ids=str)
+@pytest.mark.parametrize("x, y", [(0.07, 0.75), (0.93, 0.75), (0.07, 0.2), (0.93, 0.8), (0.045, 0.5), (0.955, 0.5)])
+@pytest.mark.parametrize("placed", ["there", "in the middle"])
+def test_never_clicks_beside_the_map_to_open_a_unit(sim, size, x, y, placed):
+    """Out there are buttons, or another window. A camera that has turned can move a unit to the edge."""
+    bot, (w, h) = sim[0], size
+    bot.frame = np.zeros((h, w, 3), np.uint8)
+    unit = B.Unit(x, y, "1")
+    stud, at = bot._stud(unit) * w, (w / 2 if placed == "in the middle" else x * w)
+    body = np.argwhere(np.ones((round(6 * stud), round(2 * stud)))) + (y * h - 6 * stud, at - stud)
+    unit.aims = B._aims(body, at, y * h, w, h, stud)
+    x0, y0, x1, y1 = B.PLAY_AREA
+    for way in unit.ways:
+        for i in range(len(B.AIMS)):
+            right, down = unit.aimed(i, way, stud / w)
+            assert min(x, x0) - 1e-6 <= x + right <= max(x, x1) + 1e-6 and y0 - 1e-6 <= y + down <= y1 + 1e-6, (way, i, right, down)
+
+
+def test_a_unit_is_clicked_somewhere_else_when_something_small_covers_that_place(sim):
+    """It can lie there for the whole match."""
+    bot, world, hands = sim
+    unit, left = B.Unit(0.5, 0.5, "1", last_cost=100, aims=((0, -.1), (-.04, -.1), (.04, -.1))), [400]
+    covers(hands, lambda x, y: left[0] < x < left[0] + 260 and 200 < y < 500)
+    for now in range(0, 100, 25):
+        bot._upgrade(hands, unit, 1000, float(now))
+    assert ("click", (691, 288)) in hands.events
+    left[0] = 500                                        # all of it, and for hours: then it looks now and then
+    clicks = len(hands.events)
+    for now in range(100, 200000, 25):
+        bot._upgrade(hands, unit, 1000, float(now))
+        assert unit.again_at == now + B.MISSED_COOL_S
+    assert len(hands.events) == clicks
+    left[0] = 2000
+    bot._upgrade(hands, unit, 1000, float(now + 25))
+    assert len(hands.events) > clicks
 
 
 def test_a_unit_that_has_turned_round_leans_the_other_way(sim):
