@@ -515,6 +515,7 @@ class Bot:
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.plays = None                          # (game, night) that gets played, by the page with the votes
         self.before = None                         # the picker that was on this page before it
+        self.came_up = False                       # whether it has brought this page to the front only to see all of it. "due": it will
         self.gave_up, self.again_at = None, 0.0    # the night it couldn't pick, and when it tries that one again
         self.again = None                          # when you pressed Start, so it tries that at once
         self.other_nights = 0                      # how often in a row another night got played than the one it voted for
@@ -745,7 +746,7 @@ class Bot:
             self.gave_up = None                        # you chose another one meanwhile
         failed = self.picker is not None and self.picker.failed
         if self.again or failed and self.picker.want != self.wanted():
-            begun, self.again, self.gave_up = self.again, None, None
+            begun, self.again, self.gave_up, self.came_up = self.again, None, None, False
             self.said.discard("pick")
             if begun and self.clicked_at < begun and self.picks_itself():      # so you are done with your own clicks there
                 self.vote_at = 0.0
@@ -815,6 +816,7 @@ class Bot:
         self.who, vote = None, (self.learned or self._steps())[-1:]
         if self.screen != "votes":
             self.before, self.clicks, self.in_vain, self.vote_at = None, [], 0, 0.0
+        self.came_up = False
         self.row = 0
         if self.untitled and self.screen in ("votes", "match"):
             self.endless = self._on_endless()
@@ -1555,6 +1557,8 @@ class Bot:
     def _pick(self, now):
         """The next click towards the night it wants, or None while there is nothing to click."""
         night = self.wanted()
+        if self.came_up == "due":
+            return self._come_up
         if self.picker is None or self.picker.want != night or self.picker.failed:
             self.picker = Picker(dict(night), self.picker or self.before)
         at = self.picker.next(self.frame, self._title(), now)
@@ -1564,6 +1568,9 @@ class Bot:
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
+        if self.picker.failed == UNREAD and self.cfg.get("from_screen") and not self.came_up:
+            self.came_up, self.picker = "due", None    # the app itself can be in front of the nights, and that is black in such a picture
+            return self._come_up
         if self.picker.failed:
             if "choose_game" not in self.hits and self.picker.failed == UNREAD:
                 self.say_once("english", ENGLISH)
@@ -1577,6 +1584,10 @@ class Bot:
                 self.vote_at = now + LATER_S
                 self.say_once("pick", self.picker.failed + " Pick a night yourself: it remembers that one, difficulty too")
         return self._click_on_page if at else None
+
+    def _come_up(self, hands, now):
+        """act() has just brought the window to the front, and that is all: now it has another look at the page."""
+        self.came_up = True
 
     def _title(self):
         """Where CHOOSE GAME stands on the page for nights. The one on the page of Endless isn't where it is there."""

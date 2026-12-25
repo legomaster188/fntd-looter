@@ -1914,6 +1914,36 @@ def test_plays_the_night_you_chose(desk):
     assert ("Account 1", "playing Game 2, Night 4, Nightmare") in runner.said and runner.bots[1].state() != "Pick a night"
 
 
+class UnderTheApp(Picked):
+    """The app itself lies over the right part of its window, until that one comes to the front. In a picture from the screen it is black."""
+    def fitted(self):
+        img = super().fitted()
+        if self.desk.in_front != self.win.hwnd:
+            img = img.copy()
+            img[:, 880:] = 0
+        return img
+
+
+@pytest.mark.parametrize("from_screen", [True, False])
+def test_the_app_itself_is_in_front_of_the_nights(desk, from_screen):
+    """You have picked the game yourself, and then you press Start in the app. It could never read the nights then: it only brings a window
+    to the front for a click, and it saw nothing to click on. With pictures that don't come from the screen nothing is black, so there it
+    doesn't come to the front for that."""
+    game = UnderTheApp()
+    game.desk = desk
+    game, runner, wrong = _watched(desk, game, night={**HARD, "game": 1}, from_screen=from_screen)
+    runner.toggle()
+    game.go("choose")
+    game.page.game = 1
+    desk.in_front = None
+    runner.toggle()
+    _play(desk, runner, 40)
+    if from_screen:
+        assert game.plays[:1] == [{**HARD, "game": 1}] and wrong == [], [text for _, text in runner.said]
+    else:
+        assert game.plays == [] and desk.in_front is None
+
+
 def test_each_account_has_its_own_night(desk):
     games = desk.open(1, Picked()), desk.open(2, Picked())
     runner = _runner(all_windows=True, night=HARD)
