@@ -3,8 +3,8 @@
 Written 2026-12-24, after the first test on a real phone. The owner said yes the same day, with one change: it is built without the emulated phone.
 How it gets built is in [BUILD-PLAN.md](BUILD-PLAN.md).
 
-**Where it stands:** version 0.3 is built, steps 1 to 5 below, with the macro of 2.0.9. The code has that of 2.1 since, for the next version. On the PC the whole app has
-played nights on a pretend phone, from the page with the nights to Play Again, but nobody has opened it on a real phone yet. Step 6 is next.
+**Where it stands:** version 0.3, with the macro of 2.0.9, is out as a test version since 25 December 2026. Version 0.4 comes next, with that of 2.1.1. On the PC the
+whole app has played nights on a pretend phone, from the page with the nights to Play Again. No report from a real phone has come in yet. That is step 6 below.
 
 ## In short
 
@@ -110,7 +110,7 @@ Since 0.1 it reads the health bar, the boxes and the votes as well. What 2.0.9 h
 | Q as a sign of life after 10 minutes | a tiny swipe |
 | Arrow keys turn the camera | swipe over a free part of the screen. The first time it makes a small swipe, measures how far that turned the camera by what both pictures have in common, and keeps the result for this phone. On a map it knows, the map tells the same for every later turn, so a wrong result doesn't stay |
 | On a map it knows, it turns the camera so that the best places are in the picture | it takes the direction in which the buttons hide the fewest of them, and turns once |
-| Another window is in front | Roblox isn't in front, so it waits. Also while Roblox shows its own pages: those are upright, the game never is. If nobody has touched the phone when that came up, it keeps the screen on and opens the game again after a minute, up to ten times, but never over a call, an alarm or an alert |
+| Another window is in front | Roblox isn't in front, so it waits. Also while Roblox shows its own pages: those are upright, the game never is. If nobody has touched the phone when that came up, it keeps the screen on and opens the game again after 20 seconds, later after a minute, up to ten times, but never over a call, an alarm or an alert |
 | Keys go to the game, not to its chat | the chat lies on top of the cards, so it closes that. A keyboard that nobody has used for a minute goes away, too |
 | A window gives no picture: something may lie over it | Android gives none, although the game is in front. The bar says so after 20 seconds, and that gets reported |
 | It goes on looking while it is stopped | it takes no pictures until START. For how long anything has been so counts from there |
@@ -209,7 +209,8 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
   matches on the ten maps it knows, with seven such moves each, it found its units again in 63 of 70 (0.2: 9 of 70, and in 35 it believed a wrong view). What is left:
   Game 2, Night 4, where many views fit about as well (3 of 7), and a tilt of ten degrees with a wide turn. On a map without a plan it turns back as far as it can measure
   that, and the floor tells where the units are then. On the tester's real pictures the floor had too little to go by in 11 of 13 pairs, so on a real phone a tilt there
-  will mostly end with it saying that it can't tell, and leaving those units alone. Walking away is still not found again.
+  will mostly end with it saying that it can't tell, and leaving those units alone. Since 0.4 it also looks all the way round for the path after a finger and turns back
+  to its units, with and without a plan. When you have walked away it goes on without the map and places new units where it sees enemies, until you are back.
 - **Nights without a plan.** The bar at the top hides the path where it is far away. Since 0.3 it counts what moves on a carpet as enemies, and turns the camera when no
   place reaches the path. On the ten layouts played without their plans the first unit was down 12.2 s after the start (0.2: 13.4 s, a PC: 10.0 s). With nothing drawn on
   the floor and the enemies behind the bar, it still waits twelve seconds for one.

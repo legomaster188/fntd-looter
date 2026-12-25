@@ -98,13 +98,22 @@ The code has the macro of 2.1 since, for the version after 0.3. This is differen
 - Roblox's own pages are upright (`android.upright`). They count as if another app was in front, and the bar says "Open the game".
 - It doesn't look while it is stopped or another app is in front. So a page, a wave, or money it couldn't read before that say nothing about now (`phone.play`,
   `Bot.problem`), and when you have left a match meanwhile, it doesn't report that it is back in the lobby (`Player._check`).
-- It presses Reconnect and closes the pop-ups about events as on a PC, but never presses anything in the box about too little memory: there the white button leaves the game.
-  Other servers and watching how you pick a night are only for a PC. Every other box of Roblox's is "Roblox asks something".
+- It presses Reconnect and OK, and closes the pop-ups about events, as on a PC. In the box about too little memory, which only phones have, the white button leaves the
+  game: there it presses the other one, Keep Playing. Watching how you pick a night is only for a PC. Every other box of Roblox's is "Roblox asks something".
 - Your finger can turn the camera anywhere, and 60 degrees are a centimetre. So afterwards it looks all the way round for the path or the floor, and turns back to where
   its units are (`DRAGGED`, `Match.home`, `Map.again`). The same if your finger was there before it found the map, when the votes tell which one it is (`_is_away`).
 - When it sees the path nowhere all the way round, you have walked. It goes on without the map then, until it sees that again (`_walked_away`). Units it can't find any
   more count for nothing, and new ones wait until it sees where the enemies walk: it looks all round for them, twice at most (`_lost_sight`). They went down wherever it
   looked before, up to 128 studs beside the path.
+- A picture takes a phone a third of a second, and on a PC next to nothing. So the last one does for the next step if nothing was touched since (`Bot._now`, `android.now`), and
+  it learns how the game behaves on this phone: whether the money for a unit goes at once, and where a card comes to rest. With plenty of money six units with all of their
+  levels take 44 seconds instead of 65. In a match with a usual income the money is what it waits for, and there it makes no difference that could be measured.
+- Confirm is found by its black inside (`vision.confirm_button`). The green ring around a unit's range can run behind its frame, and then the frame was no button any more.
+- Roblox's thumbstick can lie on Confirm. The first touch on the floor takes it away, so it does that when it can't see Confirm, and from then on at the beginning of each match.
+- The game's chat lies on the X of a unit's card. So it closes the chat before it taps a unit (`vision.open_chat`).
+- One lost tap says nothing about a unit's limit, an open chat or a place, and neither does the time in which it couldn't look.
+- When something else comes to the front and nobody has touched the phone, it opens the game again (`LooterService`). When Android has closed the app in the middle of a night,
+  it goes on by itself, unless that took more than five minutes (`App.LATE_MS`).
 
 ## Review Focus
 
