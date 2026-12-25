@@ -99,6 +99,7 @@ OFF = 2.0                               # degrees it may be off when it comes ba
 BEFORE_S = 1.0                          # on a phone: a picture that is so much older than your touch shows the camera where it stood
 DRAGGED = (0, 40, -80, 120, -160, 200, -240, 280, -320, 160)        # the same after your finger, on a phone: that can turn it anywhere. 60 degrees are a centimetre
 ROUNDS = 2                              # so often it looks all round for enemies if it can't tell where anything is
+WRONG_BY = 15                           # a turn is wrong by so manyth of it at most
 LITTLE = 10.0                           # so many degrees make no difference on a map that it knows. On the others so many things on the floor
 SAME_FLOOR = 60                         # have to say where that is now, if the camera was tilted as well
 ASTRAY = (0, 24, -48, 72, -96, 48)      # and when it can't tell how far it is off, it looks around for the way back. In the end
@@ -410,7 +411,8 @@ class Match:
     map_in: int = 0            # the look it looked for that in,
     fingered: bool = False     # on a phone: your finger was on the game since it last knew that, so the camera may be tilted now,
     around: int = 0            # how often it has turned since then to find out where that is,
-    home: object = None        # and how it stood before, while it looks somewhere else
+    home: object = None        # and how it stood before, while it looks somewhere else.
+    before: object = None      # What could be seen before that, in a small picture
     still: bool = False        # whether the camera stood still there,
     missed: int = 0            # how often in a row it didn't find it,
     within: float = 999.0      # and how far away from there units can be placed
@@ -819,12 +821,12 @@ class Bot:
                     self.match.came, self.match.side.heat = time.monotonic(), PathHeat()
                 self.match.side.heat.add(img)
                 self._see_health(img)
-                if layout.now.touch and self.match.units and not self.match.view and not self.match.side.astray:
+                if layout.now.touch and self._knows_where():
                     self.lately.append((time.monotonic(), self.match.at, img))                         # in case your finger turns the camera
                 if not self.match.units and not self.match.view and self.match.to_sell is None:
                     self._see_floor(img)
                 # on a phone your finger can turn the camera, and it only finds out how that stands now when you are done, or even later
-                lost = layout.now.touch and self.match.view and (self.match.map_in < self.looks - 1 or self.match.missed)
+                lost = layout.now.touch and (self.match.side.astray or self.match.view and (self.match.map_in < self.looks - 1 or self.match.missed))
                 if not lost and (self.match.side.walked is None or self._left()):
                     self._see_enemies(img)
                     if not layout.now.touch:           # there it first makes sure that your finger hasn't moved the camera, in _see_map
@@ -1110,7 +1112,11 @@ class Bot:
         m.map_in = self.looks
         before = m.view
         if before and (m.fingered or m.home) and m.map is not endless:
-            view = m.map.find(self.frame, before, m.still, True)
+            there, beside = self._has_to_look(before)
+            view = before if there is before else m.map.find(self.frame, before, m.still, True, there, beside,
+                                                             camera.tilt(camera.upright(self.frame)))
+            if view is None and m.fingered:            # nothing of the path is in sight there, but it can turn back
+                view = there
         else:
             view = m.map.find(self.frame, before, m.still) if before or m.endless else self._which_map()
         if view is None:
@@ -1124,7 +1130,7 @@ class Bot:
             return m.view is None and not self._is_away()
         turned = layout.now.touch and before is not None or m.fingered                         # by your finger. It can be on the map any time
         if m.fingered:
-            m.fingered, m.around = False, 0
+            m.fingered, m.around, m.before = False, 0, None
             if before and view is not before and m.units:
                 m.home = self._gets_at_most(view, m.home or before)
         if m.home and abs(view.turn_to(m.home)) < LITTLE:
@@ -1144,6 +1150,18 @@ class Bot:
             self._check_map()
         return m.still
 
+    def _has_to_look(self, before):
+        """After your finger has been on the game: (how the camera has to stand now, up to so many degrees beside that). None if nothing says so."""
+        m = self.match
+        if not m.fingered:                             # it has just turned it back
+            return m.home.looking(m.home.turn, before.down), 2 + abs(before.turn_to(m.home)) / WRONG_BY
+        if m.before is None:
+            return None, 0.0
+        change = camera.Change(m.before, camera.small(self.frame), m.read_eye(), True)
+        if change.angle == 0.0:                        # you have only tapped
+            return before, 0.0
+        return (before.after(change.angle), 2 * OFF) if change.angle is not None and change.share >= camera.TURNED else (None, 0.0)
+
     def _gets_at_most(self, view, home):
         """Where the camera has to look now that your finger has turned it: as near to where it did before as it goes, but so that it gets at the
         most of its units. After it was tilted as well some of them can be behind the game's buttons there."""
@@ -1151,7 +1169,7 @@ class Bot:
             there = view.after(view.turn_to(home) + angle)
             places = [there.on_screen(*u.stands, self.frame.shape)[:2] for u in self.match.units if u.stands]
             return sum(_in_reach(replace(self.match.units[0], fx=x, fy=y)) for x, y in places)
-        return home.after(max(sorted(range(-90, 91, 15), key=abs), key=many))
+        return home.after(max(sorted(range(-90, 91, 15), key=abs), key=lambda angle: many(angle) + (not angle)))       # not for only one more
 
     def _see_floor(self, img):
         """How the camera looks down on the floor, and where the path is. When it has just come to a stop, the first looks at that come one
@@ -1498,6 +1516,7 @@ class Bot:
         elif m.looked + m.turns == 1:
             self.log(self.name, why)
         m.sides = {0: Side(walked=True)}               # nothing was tried here yet
+        self.lately.clear()
         for s in m.slots.values():
             s.refused, s.cool_until = 0, 0.0
         self.next_at = done + 0.3
@@ -1659,14 +1678,24 @@ class Bot:
         if m is not None:
             m.joined = True                            # and you may have placed units yourself that it doesn't know
         if m is not None and (m.map or self.plays) and m.view_at < math.inf:       # so a view that doesn't fit any more isn't kept
+            if m.view and not m.fingered:
+                old = [picture for when, _, picture in self.lately if when < since - BEFORE_S]
+                m.before = camera.small(old[-1]) if old else None
+                self.lately.clear()
             m.still, m.fingered, m.missed, m.around, m.view_at = False, True, 0, 0, 0.0
-        if m is None or self.screen not in ("match", "none") or m.view or not m.units or m.side.astray:            # none: you press START just now
+        if m is None or self.screen not in ("match", "none") or m.view or not self._knows_where():                 # none: you press START just now
             return
         old = [(when, picture) for when, at, picture in self.lately if when < since and at == m.at]
         if old:                                        # right after a turn of its own none is that old, and then the oldest has to do
             old = [one for one in old if one[0] < since - BEFORE_S] or old[:1]
             m.side.picture, m.side.astray, m.side.finger = camera.small(old[-1][1]), True, True
+            m.side.trail = {piece: when for piece, when in m.side.trail.items() if when < since}       # the others were seen somewhere else
         self.lately.clear()
+
+    def _knows_where(self):
+        """On a phone: whether it knows how the camera stands, and where its units or the enemies are then."""
+        m = self.match
+        return m.still and not m.fingered and not m.home if m.view else bool(m.units or m.side.trail) and not m.side.astray
 
     def _find_back(self, hands, side, img):
         """It never comes back to exactly the same direction. Gets closer, and finds out where the units are now. After your finger has
@@ -1703,8 +1732,10 @@ class Bot:
         side.astray = side.finger = False
 
     def _same_floor(self, change):
-        """Whether the floor tells where its units are now, and most of them are in the picture."""
-        there = [change.place(u.fx, u.fy) for u in self.match.units if u.side == self.match.at]
+        """Whether the floor tells where its units are now, or where the enemies walk if it has none, and most of that is in the picture."""
+        m = self.match
+        there = [change.place(u.fx, u.fy) for u in m.units if u.side == m.at] if m.units else [
+            change.place(*map(float, m.eye.on_screen(x * CELL, y * CELL, self.frame.shape))) for x, y in m.side.trail]
         return change.floor is not None and len(change.at) >= SAME_FLOOR and 2 * sum(0.05 < x < 0.95 and 0.1 < y < 0.95 for x, y in there) >= len(there)
 
     def _is_away(self):
@@ -1747,7 +1778,8 @@ class Bot:
         """It can't tell where the camera looks now, so it can't find the units it has placed so far. It leaves them alone, and goes on. More
         units only go to where it sees enemies: first it watches this side, then the others."""
         m = self.match
-        self.say_once("turned", "you moved the camera and it can't tell how, so it can't upgrade the units it has placed so far")
+        if m.units:
+            self.say_once("turned", "you moved the camera and it can't tell how, so it can't upgrade the units it has placed so far")
         for u in m.units:
             u.again_at = math.inf
         m.sides, m.round, m.rounds = {s: Side(since=time.monotonic()) for s in m.sides}, None, 0

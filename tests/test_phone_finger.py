@@ -55,6 +55,18 @@ def finger(world, turn, tilt):
     world.yaw, world.down = world.yaw + turn, world.down + math.radians(tilt)
 
 
+def late(app, monkeypatch, name, many):
+    """A match in which it has placed so many units already, at the best places, and nobody stops the enemies: together they hide most of the path."""
+    world = play(app, monkeypatch, PhoneNight(known(app, name), money=0, income=0, strong=False, caps=ONE), 45)
+    bot, (x, z, worth), there = world.bot, world.one.places(), []
+    for i in np.argsort(-worth):
+        if len(there) < many and all(math.hypot(x[i] - a, z[i] - b) >= 4.5 for a, b in there):
+            there.append((float(x[i]), float(z[i])))
+    world.units = [{"x": a, "z": -b, "slot": "2", "level": 2} for a, b in there]
+    bot.match.units = [app.bot.Unit(*map(float, bot.match.view.on_screen(a, b, bot.frame.shape)[:2]), "2", level=2, stands=(a, b)) for a, b in there]
+    return play(app, monkeypatch, world, 3)
+
+
 def no_plan(app, monkeypatch, world):
     """The votes page has named a night that it has no map of, as it does in a real match."""
     play(app, monkeypatch, world, 0.1)
@@ -75,6 +87,20 @@ def test_knows_how_the_camera_stands_after_a_finger_has_tilted_it(app, name, tur
     assert again is not None and again is not view and world.off(again) < 0.03, again and world.off(again)
     assert math.degrees(again.down - view.down) == pytest.approx(tilt, abs=1)
     assert one.find(world.frame(), view, False) is None or tilt < 3           # without a finger it only looks for a turn
+
+
+@pytest.mark.parametrize("name, turn, tilt", [("Game 2, Night 1", 9, 2.6), ("Game 1, Night 3", 63, -4.4), ("Game 2, Night 4", -8, 6.2)])
+def test_only_takes_a_view_that_looks_down_as_steeply_as_the_picture_says(app, name, turn, tilt):
+    """The first of these moves is as small as they get. Among all tilts another view fitted as well as the right one, 15 degrees steeper than that."""
+    one = known(app, name)
+    world = PhoneNight(one, money=0, income=0, strong=False)
+    img = world.frame()
+    view = app.maps.find(img, [one], app.camera.tilt(app.camera.upright(img)), app.maps.SURER)[1]
+    world.advance(40)
+    world.yaw, world.down = world.yaw + turn, world.down + math.radians(tilt)
+    img = world.frame()
+    again = one.find(img, view, False, True, tilt=app.camera.tilt(app.camera.upright(img)))
+    assert again and world.off(again) < 0.03, (again, again and world.off(again))
 
 
 def test_makes_up_no_view_where_nothing_of_the_path_is_to_be_seen(app):
@@ -152,6 +178,29 @@ def test_a_tap_keeps_the_view_while_units_and_enemies_hide_the_path(app, monkeyp
     assert world.bot.match.view is view and not searched and not world.wrong, (searched, world.said)
 
 
+@pytest.mark.parametrize("many", [14, 18])
+def test_a_tap_late_in_a_match_changes_nothing(app, monkeypatch, many):
+    """So little of the path was left to be seen that it didn't know the map again. It looked for it all the way round, and gave up all of its units."""
+    world = late(app, monkeypatch, "Game 1, Night 1", many)
+    view = world.bot.match.view
+    finger(world, 0, 0)
+    play(app, monkeypatch, world, 40)
+    assert world.bot.match.view is view and not world.swiped and all(u.again_at < math.inf for u in world.bot.match.units), (world.swiped, world.said)
+
+
+@pytest.mark.parametrize("name", ["Game 1, Night 1", "Game 2, Night 1"])
+def test_keeps_its_units_after_a_drag_late_in_a_match(app, monkeypatch, name):
+    """With 14 units in front of the path it didn't know the map any more, wherever it looked, and gave up all of them."""
+    world = late(app, monkeypatch, name, 14)
+    finger(world, -46, 3)
+    play(app, monkeypatch, world, 45)
+    units = world.bot.match.units
+    assert len(units) == 14 and all(u.again_at < math.inf for u in units) and not world.wrong, (world.swiped, world.said)
+    off = [math.dist((u.fx * world.w, u.fy * world.h), at[:2]) / world.h for u, at in zip(units, [world.to_screen(u["x"], 0, u["z"]) for u in world.units])
+           if at and 0 < at[0] < world.w and 0 < at[1] < world.h]
+    assert len(off) >= 5 and max(off) < 0.05, (off, world.swiped)
+
+
 @pytest.mark.parametrize("name, turn", [("Game 1, Night 1", 120), ("Game 2, Night 1", -120), ("Game 2, Night 4", 180)])
 def test_looks_for_the_path_if_you_have_looked_away_before_it_knew_the_map(app, monkeypatch, name, turn):
     """The votes have told which night it is, but the first thing in there was your finger. It gave up after a few looks, and waited for the
@@ -218,6 +267,18 @@ def test_finds_its_units_again_after_your_finger_has_moved_the_camera(app, monke
     play(app, monkeypatch, world, 70)
     assert len(there) == 3 and sum(u["level"] for u in there) >= 5 and not world.wrong, (there, world.wrong, world.said)
     assert abs(world.yaw) < 4 and (turn or not world.swiped), (world.yaw, world.swiped)          # a tilt alone is no reason to turn
+
+
+@pytest.mark.parametrize("turn", [150, -120])
+def test_the_first_unit_goes_to_the_path_when_you_have_looked_away_before_that(app, monkeypatch, turn):
+    """There wasn't enough money yet, but it had seen where the enemies walk. It took that for a place in the picture where you looked then, and put
+    the first unit there, 39 studs beside the path."""
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=100, income=0), 24)
+    finger(world, turn, 0)
+    play(app, monkeypatch, world, 16)
+    world.money = 700
+    play(app, monkeypatch, world, 40, lambda: world.units)
+    assert world.units and world.away(world.units[0]) < 10 and not world.wrong, (world.units, world.wrong, world.swiped, world.said)
 
 
 def test_a_touch_that_moves_nothing_changes_nothing(app, monkeypatch):
