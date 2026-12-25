@@ -134,6 +134,8 @@ LOST_S = 20.0                           # and this much time in which nothing co
 ASIDE_S, ASIDE, ASIDES = 3.0, 15.0, 6   # but after this long the camera turns by so many degrees, up to so often
 ASIDE_AGAIN_S = 1.0                     # and that long after a turn that didn't help
 MAX_LEVEL = 4                           # every unit in the game has three upgrades
+PUSHES = 3                              # clicks in vain on the green button of a card after E bought nothing, in one match
+NO_UPGRADES = 6                         # tries in vain, with enough money and before the first upgrade, until the log says what they saw
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
 AIMS = tuple((0, -up / REF_H) for up in (0, 28, 48))       # where to click a unit whose body it hasn't seen: its spot, then higher
 #                                         up. How far away from the spot that is, as fractions of the picture
@@ -392,6 +394,9 @@ class Match:
     fits: set = field(default_factory=set)                 # the slots of which a card was where it has to be for the unit it clicked,
     fronts: int = 0            # and how often the card of another one of its units opened instead
     vain: Counter = field(default_factory=Counter)         # what it saw when it tried to upgrade a unit and nothing came of it
+    pushed: int = 0            # how often a click on the button of a card bought nothing either,
+    ups: int = 0               # how many upgrades it has bought, and how often there was enough for one, but it got none
+    failed: int = 0
     row: object = None         # the buttons of the last card that kept it from an upgrade, as they were in the window
     spent: int = 0             # what it has paid,
     bought: tuple = None       # when it saw that change last, and to what,
@@ -2438,8 +2443,8 @@ class Bot:
         opened = card, img, letters
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
         front = self._is_in_front(card, u)               # then the levels aren't for that one, and it clicks somewhere else
-        dear = card is not None and not card.most and card.price > money
-        odd = dear and money >= u.last_cost * NEXT_PRICE > 0                 # more than this unit can cost: read wrong, or another one's
+        dear, most = card is not None and not card.most and card.price > money, round(u.last_cost * NEXT_PRICE)
+        odd = dear and card.price > most > 0             # more than this unit can cost: read wrong, or another one's
         more = not (u.most if card is None else card.most and u.most or dear and not odd) and not (theirs and money < 2 * u.vain)
         more = more and not front
         self.match.fronts += front
@@ -2463,10 +2468,11 @@ class Bot:
                 u.vain = money
             more = (cost and card is not None and not front and card.price and money is not None
                     and u.next_cost <= self._spare(money, time.monotonic()))
-        if (pressed and not ups and not self.clicks and not (theirs or front) and card is not None and card.price
-                and money >= 10 * card.price):           # there was enough by far, so the key may not be the one for it here
-            clicked = self._buy(hands, card, True)
+        plenty = card is not None and not card.most and (money >= 10 * card.price > 0 or money >= most > 0)
+        if pressed and not ups and plenty and not (self.clicks or theirs or front) and self.match.pushed < PUSHES:
+            clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
+            self.match.pushed += clicked and not cost
             if cost:
                 self.clicks = True
                 self.log(self.name, "E bought no level for a unit, but a click on the button of its card did, so from now on it clicks that")
@@ -2482,11 +2488,12 @@ class Bot:
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return
         if not ups:
-            self._in_vain(opened, theirs, front, pressed, clicked)
-        other = theirs or front or card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0   # its own can't be so dear
+            self._in_vain(opened, theirs, front, pressed, clicked, money >= most > 0)
+        other = theirs or front or card is not None and not card.most and money >= most > 0             # its own can't be so dear
         if card is not None and money < 10 * card.price and not other:
-            most = round(u.last_cost * NEXT_PRICE) or card.price             # a price above that isn't this unit's, so it doesn't wait for it
-            u.needs = min(card.price, most) if money < card.price else min(10 * card.price, round(money * MORE_MONEY))
+            u.needs = min(10 * card.price, round(money * MORE_MONEY))
+            if money < card.price:                       # but it never waits for a price that this unit can't have
+                u.needs = card.price if card.price <= most else min(most or card.price, u.needs)
             u.most = 0
         elif not other and (u.most or card is not None and card.most):       # it, or one that stands in front of it
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
@@ -2510,15 +2517,17 @@ class Bot:
         bought nothing before. Whether it has clicked. Not on a button that isn't there any more or that something lies on."""
         if (click or self.clicks) and card is not None and card.buttons:
             x, _, _, y, w, h = card.buttons
-            if self._is_open(card) and not self._in_the_way(hands, x + w // 2, y + h // 2):
+            high, wide = self.frame.shape[:2]            # a card above a unit at the edge can be partly out of the picture
+            if 0 < x + w // 2 < wide and 0 < y + h // 2 < high and self._is_open(card) and not self._in_the_way(hands, x + w // 2, y + h // 2):
                 self._click(hands, x + w // 2, y + h // 2)
                 return True
         if not click:
             hands.key("E")
         return False
 
-    def _in_vain(self, opened, theirs, front, pressed, clicked):
-        """Notes for a report what it saw when it tried to upgrade a unit and nothing came of it, and keeps the card's buttons."""
+    def _in_vain(self, opened, theirs, front, pressed, clicked, enough):
+        """Notes for a report what it saw when it tried to upgrade a unit and nothing came of it, and keeps the card's buttons. When
+        that goes on and no unit got better in this match, though there is enough money, the log says it, too."""
         card, img, _ = opened
         saw = ("no card" if card is None else "a card that said MAX" if card.most else
                f"a card that said ${card.price:,} or more" if card.price else "a card with a price it can't read")
@@ -2526,8 +2535,14 @@ class Bot:
         self.match.vain[saw + (", E and a click on its button took nothing" if clicked else ", E took nothing" if pressed
                                else ", E not pressed")] += 1
         if card is not None and card.buttons and img is not None:
-            x, _, last, y, w, h = card.buttons
+            x, _, last, y, w, h = map(round, card.buttons)
             self.match.row = img[max(0, y - h // 2):y + h + h // 2, max(0, x - w // 4):last + w + w // 4].copy()
+        m = self.match
+        m.failed += enough and not m.ups
+        if m.failed == NO_UPGRADES and not m.ups:
+            m.failed += 1                                # once in a match
+            self.log(self.name, "no unit got better in this match so far, though there is enough money. The tries to upgrade one saw: "
+                     + ", ".join(f"{n} x {what}" for what, n in m.vain.most_common()))
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.
@@ -2542,10 +2557,16 @@ class Bot:
         """Notes the new level of a unit. What its card says now, and the money that is left."""
         u.last_cost, u.level, u.needs, u.misses, u.vain, u.most = cost, u.level + 1, 0, 0, 0, 0
         self.match.spent += cost
+        self.match.ups += 1
         self.stats["upgrades"] += 1
         self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
         img = system.grab(self.win)
         card, money = self._read_card(img), self.money.read(img) if img is not None else None
+        if card is not None and card.most:               # only if it says so twice: nothing clicks that unit after that
+            again = self._read_card(system.grab(self.win))
+            card = card if again is None else again
+        if card is not None and card.price > cost * NEXT_PRICE:              # no upgrade costs that much, so it was read wrong
+            card = replace(card, price=0)
         if card is not None and (card.most or card.price) and not self._is_in_front(card, u):        # it knows better
             u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
         return card, money
