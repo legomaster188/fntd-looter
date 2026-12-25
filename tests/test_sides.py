@@ -30,6 +30,8 @@ def play(monkeypatch, world, seconds, until=lambda: False, **settings):
     bot.money.read, bot.waves.read = lambda img: world.purse(), lambda img: (world.wave, world.waves)
     bot.prices.read = lambda img: dict(world.PRICES)
     bot.prices.boosters = lambda img: {slot: slot in world.BOOSTERS for slot in world.PRICES}
+    bot.others = lambda: getattr(world, "others", ())
+    bot.server = getattr(world, "server", "")
     world.bot, world.hands = bot, FakeHands(world)
     return go_on(world, seconds - world.now, until)
 

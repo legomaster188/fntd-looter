@@ -92,8 +92,9 @@ from your screen instead (**Stop white flashes** in Settings).
 - Each account can play its own night: click its name, switch on **Own settings** and choose the night there. Slots,
   upgrades, speed and the Endless wave can be its own, too. It remembers them, and whether the account plays.
 - With **Pick it for me** switched off, every account goes on with the night you picked in its own window.
-- The names come from the log file Roblox keeps for each window. They stay on your computer. A window without such a file
-  is called Account 1, 2 and so on.
+- The names come from the log file Roblox keeps for each window, and so does which of the game's servers a window is on:
+  that is how the app knows that two of your accounts play the same match. Both stay on your computer. A window without
+  such a file is called Account 1, 2 and so on.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
   them.
 
