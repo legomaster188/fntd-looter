@@ -2791,8 +2791,8 @@ class Bot:
         h, w = self.frame.shape[:2]
         first = u.ways.index(2) if u.most >= len(AIMS) and 2 in u.ways else 0
         aimed = self._own_place(u, u.ways[(first + u.misses // len(AIMS)) % len(u.ways)])
-        at = aimed and [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
-        if not at or self._in_the_way(hands, *at):
+        at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
+        if self._in_the_way(hands, *at):
             u.again_at = now + MISSED_COOL_S             # the others don't wait for that, and it may lie there for the whole match
             u.aim, u.misses = (u.aim + 1) % len(AIMS), u.misses + 1
             return
@@ -2879,14 +2879,12 @@ class Bot:
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
 
     def _beside_buttons(self, u, right, down):
-        """By touch: where to tap a unit, so far from its spot, or as close to there as it goes further down or nearer to its middle: not where
-        a button is, nor the chat as far as that is known to be open. Its feet come last, because a tap there opens whoever stands in front of
-        it. None if even they are under the chat."""
-        (wide, low), parts = self.match.chat, 24
+        """By touch: where to tap a unit, so far from its spot, or as close to there as it goes further down or nearer to its middle, where no
+        button is. Its feet come last, because a tap there opens whoever stands in front of it."""
+        parts = 24
         for i, j in sorted(itertools.product(range(parts + 1), repeat=2), key=sum):
             more = right * (1 - i / parts), down * (1 - j / parts)
-            x, y = u.fx + more[0], u.fy + more[1]
-            if not layout.inside(x, y, layout.now.hud) and (x > wide or y > low):
+            if not layout.inside(u.fx + more[0], u.fy + more[1], layout.now.hud):
                 return more
 
     def _own_place(self, u, way):
@@ -2895,8 +2893,8 @@ class Bot:
         stud, tries = self._stud(u), [(u, way), (replace(u, blind=True), 0), (replace(u, aims=AIMS, body=()), 0)]
         places = [one.aimed(0, how, stud) for one, how in tries]
         if layout.now.touch:
-            places = [place for place in (self._beside_buttons(u, *place) for place in places) if place] or [None]
-        return next((place for place in places if place and not self._is_nearer(u, place)), places[-1])
+            places = [self._beside_buttons(u, *place) for place in places]
+        return next((place for place in places if not self._is_nearer(u, place)), places[-1])
 
     def _is_nearer(self, u, place):
         """Whether a click there is at the height of another one of its units, and in the picture closer to that one's middle than to its

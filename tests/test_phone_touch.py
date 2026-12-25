@@ -517,6 +517,16 @@ def test_it_waits_until_you_have_answered_roblox(app, holds):
     assert said == ["Roblox asks something, so it waits until you have answered"] and bot.state() == "Roblox asks something"
 
 
+@pytest.mark.parametrize("comes, state, says", [
+    ("thrown out", "Disconnected", "the game has thrown this account out (error 267). It says why, and most often you can just join again"),
+    ("a pop-up", "Roblox asks something", "one of Roblox's pop-ups doesn't close, have a look at it")])
+def test_what_it_leaves_to_you(app, holds, comes, state, says):
+    calm = phone.shot("calm")
+    bot, hands, bridge, said = bot_with(app, holds, shapes.error(calm, 267, phone.POINT) if comes == "thrown out" else phone.event(calm, phone.POINT)[0])
+    looks(bot, hands, bridge, 20)
+    assert says in said and bot.state() == state, (said, bot.state())
+
+
 @pytest.mark.parametrize("comes, why", [("your finger", "you touched the game while Play Again was there"),
                                         ("a message", "something else was in front of Play Again")])
 def test_why_you_are_in_the_lobby_again(app, monkeypatch, comes, why):

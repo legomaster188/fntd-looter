@@ -131,6 +131,24 @@ def test_robloxs_own_page_on_a_tablet_cannot_be_read(app, begin, receiver, close
     assert (sharp(picture(got(receiver)), *where) < 0.1 * sharp(page, *where)) == closed
 
 
+@pytest.mark.parametrize("first", ["the page", "no picture"])
+def test_nor_when_you_went_there_while_it_was_stopped(app, begin, receiver, first):
+    """It doesn't look then, so it hasn't seen that you have left the game."""
+    bridge, page = begin("calm"), write(np.full_like(CALM, (24, 20, 18)), 0.5, 0.26)
+    bridge.point, takes = 0.9, bridge.picture
+    looks(app, 3)
+    bridge.world.all = [page]
+    app.phone.play(True)
+    if first == "no picture":
+        bridge.picture = lambda: None
+        looks(app, 1)
+        bridge.picture = takes
+    looks(app, 3)
+    app.phone.wrong("stuck on a screen it doesn't know")
+    where = 0.5, 0.2, 0.7, 0.3
+    assert sharp(picture(got(receiver)), *where) < 0.1 * sharp(page, *where)
+
+
 def test_the_macro_can_read_the_picture_of_a_report(app, begin, receiver):
     """When the money can't be read on somebody's phone, whoever makes this has nothing else to try it with."""
     bridge, reads = begin("calm"), app.vision.MoneyReader().read

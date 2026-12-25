@@ -338,23 +338,6 @@ def test_no_tap_on_a_unit_hits_a_button(app, monkeypatch, size, point, side):
     assert tapped > 10000
 
 
-def test_no_tap_on_a_unit_goes_into_the_chat(app, monkeypatch):
-    """You have opened that since. A unit below it is tapped further down than at its head, and one that is under it not at all."""
-    B, taps, under = app.bot, [], 0
-    world = play(app, monkeypatch, PhoneMap([FRONT]), 3)
-    monkeypatch.setattr(world.bot, "_click", lambda hands, x, y: taps.append((x, y)))
-    monkeypatch.setattr(world.bot, "_card", lambda wanted: (None, None))
-    monkeypatch.setattr(world.bot, "_in_the_way", lambda hands, x, y: False)
-    world.bot.match.chat = right, low = 0.35, 0.5
-    for x, y in B._free(world.bot.match.eye.on_floor(app.layout.now.play, (720, 1561), B.APART, B.LEAST)):
-        for n in range(15):
-            u, many = B.Unit(x, y, "1", aims=((0, -0.13), (-0.04, -0.13), (0.04, -0.13)), aim=n, misses=n), len(taps)
-            world.bot._upgrade(SimpleNamespace(key=lambda k: None), u, 0, 0.0)
-            assert len(taps) > many or u.again_at > 0 and x < right and y < low, (x, y, n, u)
-            under += len(taps) == many
-    assert not [tap for tap in taps if tap[0] < int(right * 1561) and tap[1] < int(low * 720)] and under > 100, (under, taps)
-
-
 class Crowd(Reaching, PhoneMap):
     """A touch opens a unit as a click does in the real game: the one in front, also up to four studs beside it and seven above its feet."""
 
@@ -385,6 +368,16 @@ def test_a_unit_far_away_gets_its_levels_after_a_turn(app, monkeypatch):
     world.money, world.yaw = 30000, world.yaw - 2
     play(app, monkeypatch, world, 40, lambda: levels(world) == [4])
     assert fine(world) and levels(world) == [4], (world.units, world.bot.match.units, world.wrong, world.said)
+
+
+def test_a_unit_gets_its_levels_where_the_chat_seems_to_be_open(app, monkeypatch):
+    """One tap with a unit in hand that got lost at the left is enough to believe that, for the whole match. Other units stand there already."""
+    world = play(app, monkeypatch, Crowd([FRONT]), 3, slots=[])
+    stand(app, world, (-12, 24), (-17, 22))
+    world.money, world.bot.match.chat = 30000, (0.42, 0.5)
+    assert all(u.fx < 0.42 and u.fy < 0.5 for u in world.bot.match.units)
+    play(app, monkeypatch, world, 40, lambda: levels(world) == [4] * 2)
+    assert fine(world) and levels(world) == [4] * 2, (world.units, world.bot.match.units, world.wrong, world.said)
 
 
 def test_a_unit_that_no_tap_opens_is_left_alone_after_a_while(app, monkeypatch):

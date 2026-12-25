@@ -1,5 +1,6 @@
 """What the app on a phone calls (looter/phone.py), and whether both languages mean the same by it."""
 import inspect
+import itertools
 import json
 import re
 import threading
@@ -170,15 +171,18 @@ def test_the_bar_says_that_it_does_not_play_endless(app, monkeypatch):
 
 def test_robloxs_own_pages_are_not_the_game(app, monkeypatch):
     """They are upright, and its bar is there as well. There is nothing wrong then: you only have to open the game. The same when Roblox
-    has closed that."""
+    has closed that. The log says why it waits, once each time, also when a picture is missing now and then."""
     pages = np.full((1561, 720, 3), 30, np.uint8)
     bridge = started(app, monkeypatch, pages)
+    takes, asked = bridge.picture, itertools.count(1)
+    bridge.picture = lambda: takes() if next(asked) % 5 else None
     assert goes_on(app, bridge, 2) == "Open the game" == goes_on(app, bridge, 60) and not bridge.done
     bridge.world.all = [phone.shot("calm")]
     assert goes_on(app, bridge, 5) == "Wave 1 of 15"
     bridge.world.all, taps = [pages], len(bridge.done)
     assert goes_on(app, bridge, 2) == "Open the game" == goes_on(app, bridge, 60) and len(bridge.done) == taps
-    assert not [line for line in notes(bridge) if "picture" in line] and not bridge.wrong, (notes(bridge), bridge.wrong)
+    said = [line for line in notes(bridge) if "page" in line or "picture" in line]
+    assert said == ["the screen is: one of Roblox's own pages, so it waits until you open the game"] * 2 and not bridge.wrong, (said, bridge.wrong)
 
 
 def test_it_says_when_android_gives_no_pictures(app, monkeypatch):
@@ -198,10 +202,11 @@ UNKNOWN, NO_MONEY = np.full((720, 1561, 3), (180, 140, 90), np.uint8), phone.sho
 NO_MONEY[196:226, 640:920] = 40
 
 
-@pytest.mark.parametrize("before, away, after", [(None, 200, None), (UNKNOWN, 200, UNKNOWN), ("calm", 400, "calm"), (NO_MONEY, 200, "calm")],
+@pytest.mark.parametrize("before, away", [(None, 200), (UNKNOWN, 200), ("calm", 400), (NO_MONEY, 200)],
                          ids=["no picture", "a page it doesn't know", "the same wave", "no money"])
-def test_what_was_before_stop_does_not_count(app, monkeypatch, before, away, after):
-    """It doesn't look until START, so it can't say for how long anything has been so. A PC goes on looking meanwhile."""
+def test_what_was_before_stop_does_not_count(app, monkeypatch, before, away):
+    """It doesn't look until START, so it can't say for how long anything has been so. A PC goes on looking meanwhile. When you have only just come
+    back to the game, there is no picture for a moment after START either."""
     bridge = started(app, monkeypatch, "calm")
     takes = bridge.picture
 
@@ -211,11 +216,13 @@ def test_what_was_before_stop_does_not_count(app, monkeypatch, before, away, aft
         return goes_on(app, bridge, seconds)
 
     shows("calm", 5)
-    shows(before, 3)
+    shows(before, 25)
     app.phone.play(False)
     bridge.world.advance(away)
+    bridge.wrong.clear()
     app.phone.play(True)
-    assert shows(after, 1) not in ("Can't see the game", "Can't see it", "Stuck? Have a look") and not bridge.wrong, bridge.wrong
+    assert shown(bridge)[-1][0] == shows(None, 1) == "Looking" and not bridge.wrong, (shown(bridge)[-1], bridge.wrong)
+    assert not shows(before, 1).startswith(("Can't", "Stuck")) and not bridge.wrong, bridge.wrong
 
 
 def test_a_long_call_in_a_match_is_no_problem(app, monkeypatch):
@@ -237,7 +244,7 @@ def test_the_lobby_after_a_match_you_have_left_yourself(app, monkeypatch, comes)
     bridge = started(app, monkeypatch, "calm")
     goes_on(app, bridge, 5)
     app.phone.play(False)
-    bridge.world.advance(60)
+    bridge.world.advance(8)
     app.phone.play(True)
     lobby = lambda: monkeypatch.setattr(app.bot, "classify", lambda *_: ("lobby", {}))        # there is no picture of it from a phone yet
     if comes == "the lobby":
@@ -278,10 +285,11 @@ def test_a_night_that_can_not_be_picked(app, monkeypatch):
 
 def test_every_text_fits_in_the_bar(app):
     """That is about 13 letters wide and has room for three lines."""
-    states = re.findall(r'"([A-Z][^"]+)"', inspect.getsource(app.bot.Bot.state).split('"""')[2])
-    assert {"Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading"} <= set(states) and set(app.phone.SAYS) <= set(states), states
+    states = re.findall(r'"([A-Z][^"]+)"', "".join(inspect.getsource(it).split('"""')[2] for it in (app.bot.Bot.state, app.phone.trouble)))
+    assert {"Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading", "Can't reconnect"} <= set(states), states
+    assert set(app.phone.SAYS) <= set(states)
     says = [app.phone.SAYS.get(it, it) for it in states if not it.startswith("Endless")]                     # there it says something else
-    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED]:
+    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED, app.phone.ASKS]:
         lines, line = 1, 0
         for word in text.split():
             lines, line = (lines, line + 1 + len(word)) if line and line + 1 + len(word) <= 13 else (lines + bool(line), len(word))

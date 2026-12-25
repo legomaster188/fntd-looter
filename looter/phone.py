@@ -56,7 +56,7 @@ class Player(Runner):
 
     def _look(self, b):
         super()._look(b)
-        self.game = b.screen not in ("hidden", "error") and (self.game or b.screen not in ODD)
+        self.game = b.screen not in ("none", "hidden", "error") and (self.game or b.screen not in ODD)
         if b.frame is not None:
             self.last_at = android.last_at
             if not self.seen or self.last_at - self.seen[-1][0] >= android.SLIDES_S:
@@ -66,9 +66,10 @@ class Player(Runner):
         if still and self.shows(b) != OWN and few.std() > OTHER and (not self.odd or np.abs(few - self.odd[-1][1]).mean() > OTHER):
             self.odd.append((b.frame, few))
         self.few = few
-        if b.screen != self.on and time.monotonic() - b.since > 1:                  # not one that is only there for a moment
-            self.on = b.screen
-            log("", f"the screen is: {b.screen}")
+        on = "one of Roblox's own pages, so it waits until you open the game" if android.upright else b.screen
+        if on != self.on and b.dark is None and time.monotonic() - b.since > 1:     # not one that is only there for a moment
+            self.on = on
+            log("", f"the screen is: {on}")
         if b.screen == "match" and len(self.times) < TIMED:
             self.times.append(b.took[-1])
             if len(self.times) == TIMED:
@@ -265,9 +266,10 @@ def log(who, text):
 def play(on):
     """START or STOP. Whether it plays then."""
     if runner.running != on:
-        if on:
+        if on:                          # it hasn't looked since STOP
             runner.refresh()
-            runner.saw, bot.screen, bot.page, bot.dark = False, "none", None, None       # it hasn't looked since STOP
+            runner.saw = runner.game = False
+            bot.screen, bot.since, bot.page, bot.dark, bot.trouble = "none", time.monotonic(), None, None, None
         runner.toggle()
         wake.set()
         tell()
