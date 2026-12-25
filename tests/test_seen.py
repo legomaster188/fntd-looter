@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from looter import bot as B, camera, endless, maps, plans, seen as S  # noqa: E402
+from looter import bot as B, camera, endless, maps, plans, seen as S, ui  # noqa: E402
 from looter.vision import Card, Hit  # noqa: E402
 from test_bot import FakeHands, FakeWin, World  # noqa: E402
 
@@ -345,6 +345,30 @@ def test_an_empty_one_and_strange_places():
                    boxes=tuple((*p, 0.1, 0.1, "") for p in odd)), (640, 480))
 
 
+def test_the_path_is_dots_that_are_evenly_apart():
+    """However many places the row of the path has: near the camera those are far apart, and far from it they are close."""
+    row = np.linspace(0, 1, 500) ** 2 * 0.8 + 0.1
+    few = S.draw(S.Snapshot(img=grey(), lines=(np.array([(0.1, 0.5), (0.9, 0.5)]),)), (640, 480))
+    many = S.draw(S.Snapshot(img=grey(), lines=(np.stack([row, np.full(500, 0.5)], axis=1),)), (640, 480))
+    assert np.array_equal(few, many)
+    green = (np.abs(few.astype(int) - S.PATH).max(axis=2) < 40).astype(np.uint8)
+    assert 50 < cv2.connectedComponents(green)[0] - 1 < 64 and not green[:, :60].any() and not green[:, 580:].any()
+
+
+def test_a_unit_shows_its_slot_and_a_dot_for_each_level():
+    def one(slot, level):
+        return S.draw(S.Snapshot(img=grey(), units=((0.5, 0.5, slot, level),)), (640, 480)).astype(int)
+    plain, two, five = one("2", None), one("2", 2), one("2", 5)
+    assert there(plain, 0.5, 0.5, S.UNIT) and there(plain, 0.5, 0.5, S.WHITE)
+    number = np.argwhere((plain != one("4", None)).any(axis=2))
+    assert len(number) and (np.abs(number - (180, 320)) < 8).all()                # the number is in the middle of it
+    for few, more in ((plain, two), (two, five)):
+        dots = np.argwhere((few != more).any(axis=2))
+        assert len(dots) and (dots[:, 0] > 180 + 7).all() and (np.abs(dots[:, 1] - 320) < 12).all()        # the dots are below it
+    assert np.ptp(np.argwhere((plain != five).any(axis=2))[:, 1]) > np.ptp(np.argwhere((plain != two).any(axis=2))[:, 1])
+    assert np.array_equal(one("2", 6), one("2", 40))                              # there is an end to them
+
+
 def test_labels_stay_in_the_picture():
     out = S.draw(S.Snapshot(img=grey(), boxes=((0.97, 0.0, 0.03, 0.03, "Closes this pop-up"),)), (640, 480))
     changed = (out != GREY).any(axis=2)
@@ -358,12 +382,13 @@ def test_only_the_best_places_are_drawn():
     assert there(out, *spots[S.MOST - 1], S.SPOT, 2) and not there(out, *spots[S.MOST], S.SPOT, 2)
 
 
-def test_labels_of_units_side_by_side_are_not_on_top_of_each_other(monkeypatch):
-    kept, real = [], S._label
-    monkeypatch.setattr(S, "_label", lambda *a: (real(*a), kept.append(a[-1])))
-    S.draw(S.Snapshot(img=grey(), units=((0.5, 0.5, "1", 2), (0.52, 0.5, "2", 3), (0.99, 0.5, "3", 1))), (640, 480))
+def test_names_of_things_side_by_side_are_not_on_top_of_each_other(monkeypatch):
+    kept, real = [], S._tag
+    monkeypatch.setattr(S, "_tag", lambda *a: (real(*a), kept.append(a[-1])))
+    S.draw(S.Snapshot(img=grey(), boxes=((0.40, 0.5, 0.04, 0.06, "Game 1"), (0.45, 0.5, 0.04, 0.06, "Game 2"),
+                                         (0.97, 0.5, 0.03, 0.06, "Game 3"))), (640, 480))
     boxes = kept[-1]
-    assert len(boxes) == 3 and all(x1 <= 640 for _, _, x1, _ in boxes)
+    assert len(boxes) == 3 and all(0 <= x0 and x1 <= 640 for x0, _, x1, _ in boxes)
     assert not [1 for i, a in enumerate(boxes) for b in boxes[:i] if a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]]
 
 
@@ -373,8 +398,47 @@ def test_the_saved_picture_has_the_words_below_it():
     assert out.shape[1] == 1280 and out.shape[0] > 720 and np.array_equal(out[:720], S.draw(snap))
     words = out[720:]
     assert (words.max(axis=2) > 150).any() and not (words[:, -4:].max(axis=2) > 150).any()       # none runs out of it
-    for _, colour in S.LEGEND:
-        assert (np.abs(words.astype(int) - colour).max(axis=2) < 10).any()
+    for _, kind in S.LEGEND:
+        assert (np.abs(words.astype(int) - S.OF[kind]).max(axis=2) < 10).any()
+
+
+@pytest.mark.parametrize("text, kind", S.LEGEND)
+def test_each_mark_has_a_small_picture_of_itself(text, kind):
+    """For the window, next to what the mark means."""
+    for s in (1.0, 1.5, 2.25):
+        one = S.sign(kind, s, (10, 20, 30))
+        assert one.shape == (round(16 * s), round(S.SIGN * s), 3) and (one[0, 0] == (10, 20, 30)).all()
+        assert (np.abs(one.astype(int) - S.OF[kind]).max(axis=2) < 60).any()
+
+
+def test_without_a_picture_it_is_as_large_as_the_room():
+    assert S.draw(S.Snapshot(), (800, 450)).shape == (450, 800, 3) and S.draw(S.Snapshot()).shape == (*S.EMPTY, 3)
+    assert len(np.unique(S.draw(S.Snapshot(), (800, 450)).reshape(-1, 3), axis=0)) > 1        # and it says so
+
+
+def test_it_writes_without_the_font_of_the_app_too(monkeypatch):
+    """An OpenCV before 5 can't draw with a font: then the letters are thin lines. The same if a font lets it down later."""
+    snap = replace(FULL, img=grey())
+    usual, marks, has_one = S.with_words(snap), S.draw(replace(snap, boxes=(), units=())), S._face(True) is not None
+    for faces in ({True: None, False: None}, {True: object(), False: object()}):
+        monkeypatch.setattr(S, "FACES", faces)
+        thin = S.with_words(snap)
+        assert faces == {True: None, False: None}
+        assert thin.shape[1] == usual.shape[1] and (thin[720:].max(axis=2) > 150).any() and not (thin[720:, -4:].max(axis=2) > 150).any()
+        assert np.array_equal(thin[:720], usual[:720]) != has_one                 # other letters
+        assert np.array_equal(S.draw(replace(snap, boxes=(), units=())), marks)   # and the marks without any are the same
+    monkeypatch.setattr(S, "FACES", {False: object()})                             # one that lets it down while it writes
+    img = grey(100, 40)
+    S._write(img, "abc", 5, 25, S.WHITE, 1.0)
+    assert (img != GREY).any() and S.FACES == {False: None}
+
+
+def test_round_corners_for_the_window():
+    img = grey(64, 36)
+    out = ui.rounded(img, 8, "#102030")
+    assert out is img and (out[0, 0] == (0x30, 0x20, 0x10)).all() and (out[-1, -1] == (0x30, 0x20, 0x10)).all()
+    assert (out[8:-8] == GREY).all() and (out[:, 8:-8] == GREY).all()
+    assert ui.rounded(grey(4, 2), 8, "#102030").shape == (2, 4, 3)                # smaller than its corners
 
 
 def test_drawing_is_quick():

@@ -62,6 +62,17 @@ def photo(img):
     return tk.PhotoImage(data=b"P6 %d %d 255\n" % (w, h) + img[:, :, ::-1].tobytes())
 
 
+def rounded(img, r, ground):
+    """That picture with round corners on `ground`. It is the same one: its corners are changed."""
+    r = min(r, img.shape[0] // 2, img.shape[1] // 2)
+    if r > 0:
+        keep, ground = cover(2 * r, 2 * r, r), bgr(ground)
+        for rows, columns in ((slice(None, r), slice(None, r)), (slice(None, r), slice(-r, None)),
+                              (slice(-r, None), slice(None, r)), (slice(-r, None), slice(-r, None))):
+            img[rows, columns] = img[rows, columns] * keep[rows, columns] + ground * (1 - keep[rows, columns])
+    return img
+
+
 def cover(w, h, r, inset=0.0):
     """How much of each pixel a rectangle with round corners covers, 0 to 1."""
     x, y = np.abs(np.arange(w) + 0.5 - w / 2), np.abs(np.arange(h) + 0.5 - h / 2)[:, None]
