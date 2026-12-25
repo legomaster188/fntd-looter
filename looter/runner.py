@@ -65,6 +65,7 @@ class Runner(threading.Thread):
         self.glances = itertools.count()
         self.looking = self.working = 0.0      # seconds the last turn took for its looks, and for a step
         self.turned = 0.0                      # and when that was
+        self.stopped = 0.0                     # when you have pressed Stop
 
     # ---- windows
     def refresh(self):
@@ -166,6 +167,10 @@ class Runner(threading.Thread):
             self.begun = time.monotonic()
             if not self.chosen and len(bots) == 1 and bots[0].own.get("plays") is not False:
                 self.chosen.add(bots[0].win.hwnd)      # there is no other one that you could mean
+            if layout.now.touch:                       # nobody has looked since then, and you may have turned the camera
+                for b in bots:
+                    b.touched_by_you(self.stopped)
+        self.stopped = time.monotonic()
         self.running = not self.running
         for b in bots:
             b.again = time.monotonic()

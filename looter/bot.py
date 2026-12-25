@@ -132,6 +132,9 @@ NO_PLACE = 3                            # so often in a row nothing found a plac
 BLIND_S = 20.0                          # money that can't be read for this long is a problem
 UNSEEN_S = 20.0                         # and so is a window without a picture
 DARK_S = 60.0                           # after so long without one a phone reports it
+AWAY_S = 20.0                           # on a phone nobody looks while it is stopped. After so long it can be another match,
+SHORT_S = 11.0                          # in which every wave has taken at least so long.
+WAVE_S, LONGER = 16.0, 1.2              # In the same one they take about so long at 1.5x, or a bit longer than the longest one so far
 STILL_S = 300.0                         # and so is a wave that takes this long: none does
 CASH_S = 15.0                           # so often it takes down the money, for a report
 LOST_S = 20.0                           # and this much time in which nothing could be done is worth a word in the log
@@ -404,7 +407,8 @@ class Match:
     looks: int = 0             # and how often it has seen some
     turn: str = "place"
     wave: int = None           # None until it could be read
-    wave_at: float = 0.0       # when that one began
+    wave_at: float = 0.0       # when that one began,
+    longest: float = 0.0       # and how long the longest one has taken so far
     total: int = None          # waves this night has; None on Endless
     joined: bool = False       # it was going on already, so units of yours can stand here that it doesn't know
     to_sell: list = None       # where to click to end an Endless run, once it is time
@@ -635,6 +639,17 @@ class Bot:
         either, and the game sends the account to the lobby."""
         return self.dark is not None and time.monotonic() - self.dark > UNSEEN_S
 
+    looked_at = math.inf                       # when it had a picture last, on a phone
+    unseen = 0.0                               # for so many seconds it had none before that, and since then it doesn't know which match it is
+
+    def _looks_again(self, after):
+        """On a phone it has seen nothing for so many seconds: you had stopped it, or something else was in front. What has lasted until then
+        isn't what lasts now, and it can be another match, see _is_other_match."""
+        now, m = time.monotonic(), self.match
+        self.unseen, self.since = after, now
+        if m is not None:
+            m.blind, m.wave_at = None, m.wave_at and now
+
     def observe(self):
         img = self.frame = system.grab(self.win)
         if img is None:
@@ -651,6 +666,11 @@ class Bot:
         self.dark = None
         self.said.discard("unseen")
         self.looks += 1
+        if layout.now.touch:
+            now = time.monotonic()
+            if now - self.looked_at > AWAY_S:
+                self._looks_again(now - self.looked_at)
+            self.looked_at = now
         screen, hits = classify(img, self.T, self.games)
         wave = self.waves.read(img) if screen == "match" else None
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
@@ -666,7 +686,8 @@ class Bot:
         if screen == "question" and time.monotonic() - self.since > 2:         # sooner it could be an error that is just opening
             self.say_once("question", "Roblox asks something in this window, so it waits until you have answered")
         if screen in ("end", "choose", "votes", "lobby"):
-            self.last, self.match = self.match or self.last, None
+            self.last, self.match = None if self.unseen and screen == "lobby" else self.match or self.last, None      # you have gone there yourself
+            self.unseen = 0.0
         elif screen == "match":
             if wave or self.played is None or self.match is not None and self.match.wave is None:
                 self.played = img                      # not the black ones after it, on which only the speed button is left
@@ -863,12 +884,21 @@ class Bot:
         if late and not sure:
             self._start(img)
         elif sure:
-            if m is None or (m.wave is not None and got[0] < m.wave):
+            if m is None or m.wave is not None and (got[0] < m.wave or self.unseen and self._is_other_match(*got)):
                 self._start(img)
-            self.match.joined |= self.match.wave is None and got[0] > 1
-            if got != (self.match.wave, self.match.total):
-                self.match.wave_at = time.monotonic()
-            self.match.wave, self.match.total = got
+            self.unseen, m = 0.0, self.match
+            m.joined |= m.wave is None and got[0] > 1
+            if got != (m.wave, m.total):
+                if m.wave_at and got[0] - 1 == m.wave:
+                    m.longest = max(m.longest, now - m.wave_at)
+                m.wave_at = time.monotonic()
+            m.wave, m.total = got
+
+    def _is_other_match(self, wave, total):
+        """Whether this is another match than the one it knew before it saw nothing for a while. The waves tell: the same one would have
+        come further by now, and another one could have come so far."""
+        m = self.match
+        return total != m.total or self.unseen > AWAY_S + max(SHORT_S * (wave - 1), LONGER * max(WAVE_S, m.longest) * (wave - m.wave + 1))
 
     def _see_shape(self, img):
         """You can change the size of the window in the middle of a match. As much can be seen from top to bottom as before, but
@@ -1042,6 +1072,9 @@ class Bot:
         side.looks, side.bars = side.looks + 1, bars
 
     def _start(self, img):
+        if self.unseen:                                # it hasn't seen the end of the one before, nor which night was picked after that
+            self.match = self.last = self.plays = None
+            self.christmas, self.unseen = False, 0.0
         last = self.match or self.last
         self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img), night=self.wanted()), True
         if last is not None:
@@ -1101,6 +1134,8 @@ class Bot:
 
     def _next_in_match(self, now):
         m, speed = self.match, self.bare_at is None and self.hits.get("speed")
+        if self.unseen and self.counter:
+            return None                                # in a moment it knows whether that is another match
         if m.endless and layout.now.touch:
             self.say_once("endless", NO_ENDLESS)
             return None
