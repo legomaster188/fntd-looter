@@ -1164,7 +1164,8 @@ def test_no_match_starts_on_the_screens_between_two(watch, clock, name, before):
 def test_the_black_page_between_two_servers_is_nothing_else(watch, clock, before, ended):
     """It has the speed button of the match before. That made it an end screen it doesn't know, and when it stayed, a match."""
     bot = watch()
-    if before:
+    bot.touched = B.time.monotonic()                    # it was made before this clock: else a computer that was just switched on
+    if before:                                          # would have it press a key to stay connected, ten minutes too soon
         clock(bot, before, 0.5, 8)
     if ended:
         clock(bot, "end_lost_1", 0.5, 4)
