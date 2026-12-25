@@ -38,7 +38,11 @@ LETTERS = {"A": (56, 108, 198, 198, 254, 198, 198, 0), "B": (252, 198, 198, 252,
 
 # the letters of the font with bigger dots: 5 rows of them. Its digits are in the picker
 BIG_LETTERS = {"N": ("#..#", "##.#", "#.##", "#..#", "#..#"), "I": ("#", "#", "#", "#", "#"), "G": (".###", "#...", "#.##", "#..#", ".###"),
-               "H": ("#..#", "#..#", "####", "#..#", "#..#"), "T": ("###", ".#.", ".#.", ".#.", ".#."), " ": ("..",) * 5}
+               "H": ("#..#", "#..#", "####", "#..#", "#..#"), "T": ("###", ".#.", ".#.", ".#.", ".#."), " ": ("..",) * 5,
+               "O": (".##.", "#..#", "#..#", "#..#", ".##."), "C": (".###", "#...", "#...", "#...", ".###"), "E": ("####", "#...", "###.", "#...", "####")}
+# what stands on the page for an account that has the game in Spanish. There the nights that are locked are red
+SPANISH = {"CHOOSE GAME": "ELIGE EL JUEGO", "CHOOSE NIGHT": "ELIGE LA NOCHE", "NIGHT": "NOCHE", "Vote": "Votar", "Easy": "Facil", "Medium": "Medio",
+           "Hard": "Duro", "Impossible": "Imposible", "Nightmare": "Pesadilla"}
 
 
 def write(img, text, x, y, px, colour):
@@ -70,8 +74,10 @@ def number(img, text, x, y, high, colour, apart=1):
 class Night:
     """The page, and what clicks on it do."""
 
-    def __init__(self, size=(1280, 720), nights=6, locked=(), closed=(), lag=0.7, deaf=0, slow=0.0, skips=(), dim=False, mute=False):
+    def __init__(self, size=(1280, 720), nights=6, locked=(), closed=(), lag=0.7, deaf=0, slow=0.0, skips=(), dim=False, mute=False, words=None,
+                 tint=None):
         self.size, self.count = size, nights
+        self.words, self.tint = words or {}, tint        # in another language; and what the colours of the difficulty are changed by
         self.locked, self.closed, self.deaf = locked, closed, deaf          # nights, games; and clicks that get lost
         self.lag, self.slow = lag, slow                  # until a click on a night shows, and one on anything else
         self.skips, self.dim, self.mute = skips, dim, mute     # difficulties one can't get to; VOTE never lights, or does nothing
@@ -133,7 +139,10 @@ class Night:
 
     def draw(self):
         img = self.bare()
-        self.title(img, 0, -154)
+        if self.words:
+            self.text(img, self.words["CHOOSE GAME"], 0, -154, 19)
+        else:
+            self.title(img, 0, -154)
         for i in (1, 2):
             colour = GREEN if self.game == i else WHITE
             middle = self.box(img, ("game", i), -78 + 74 * (i - 1), -117, 67, 67, colour)
@@ -142,22 +151,23 @@ class Night:
             else:
                 number(img, i, *middle, 31 * self.s, colour)
         if self.game:
-            self.panel(img, 195, "CHOOSE NIGHT")
+            self.panel(img, 195, self.words.get("CHOOSE NIGHT", "CHOOSE NIGHT"))
             for n in range(1, self.count + 1):
-                colour, y = GREEN if self.night == n else WHITE, -113 + 28.8 * (n - 1)
+                colour, y = GREEN if self.night == n else RED if self.words and n in self.locked else WHITE, -113 + 28.8 * (n - 1)
                 middle = self.box(img, ("night", n), 202, y, 170, 24, colour, thick=1.6)
-                number(img, f"NIGHT {n}", middle[0], middle[1] + 1.4 * self.s, 10.6 * self.s, colour)
-                if n in self.locked:
+                number(img, f"{self.words.get('NIGHT', 'NIGHT')} {n}", middle[0], middle[1] + 1.4 * self.s, 10.6 * self.s, colour)
+                if n in self.locked and not self.words:
                     self.padlock(img, middle, 19)
-            colour = COLOURS[self.level]
-            self.text(img, self.level, 286, 108, min(14.2, 128 / len(self.level)), colour)
+            colour, level = COLOURS[self.level], self.words.get(self.level, self.level)
+            colour = self.tint(colour) if self.tint else colour
+            self.text(img, level, 286, 108, min(14.2, 128 / len(level)), colour)
             for side, name in ((-1, "back"), (1, "next")):
                 x, y = self.at(286.5 + side * 74.5, 108)
                 wide, high = side * 4 * self.s, 6 * self.s
                 cv2.polylines(img, [np.array([(x - wide, y - high), (x + wide, y), (x - wide, y + high)], np.int32)], False, colour,
                               max(1, round(3 * self.s)))
                 self.places[name] = x - 14 * self.s, y - 14 * self.s, x + 14 * self.s, y + 14 * self.s
-            self.button(img, "Vote", 228, 128, 1.0 if self.night and not self.dim else 0.4)
+            self.button(img, self.words.get("Vote", "Vote"), 228, 128, 1.0 if self.night and not self.dim else 0.4)
             if self.night:
                 self.panel(img, -393, "NIGHT INFO")
                 self.text(img, "Boss Mouse", -300, 0, 12, (40, 200, 255))

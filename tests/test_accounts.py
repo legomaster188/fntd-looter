@@ -2201,6 +2201,47 @@ def test_a_double_click_of_yours_does_not_undo_what_it_picks(desk, clicks):
     assert game.plays[:1] == [OLDER]
 
 
+@pytest.mark.parametrize("slow", [1.2, 2.0])
+def test_a_double_click_of_yours_on_a_page_that_answers_late(desk, slow):
+    """When the game isn't green yet, the second click of the two would pick it again, and that takes it back."""
+    clicks = TWICE[0] + [(926, 511, 0.6), (927, 289, 2.2), (926, 511, 0.7), (926, 511, 0.7)] + TWICE[0] + TWICE[1]
+    game, runner, wrong = _watched(desk, Picked(slow=slow), vote_steps=[[x / 1280, y / 720, pause] for x, y, pause in clicks])
+    game.go("choose")
+    _play(desk, runner, 25)
+    assert game.plays[:1] == [OLDER] and len([at for at in _clicks(game) if at[1] == 277]) == 1
+
+
+SPANISH = dict(words=night_page.SPANISH, locked=(2, 3, 4, 5, 6))
+
+
+def test_the_clicks_for_nights_count_on_a_page_in_spanish(desk):
+    """That night is locked. Then it goes by the clicks for the nights, not by those for Endless."""
+    game, runner, wrong = _watched(desk, Picked(size=(1280, 720), **SPANISH), night={"game": 1, "night": 3, "level": "Easy"},
+                                   endless_steps=_steps([(640, 650)]))
+    game.go("choose")
+    _until(desk, runner, lambda: runner.bots[1].nights_here)
+    assert runner.bots[1]._kept_as() == ("vote_steps", "steps_before")
+    _play(desk, runner, 60)
+    assert game.plays == [] and "Night 3 can't be picked" in runner.bots[1].story()[0]
+
+
+def test_tells_you_to_switch_to_english(desk):
+    """A page in another language that it can't read."""
+    game, runner, wrong = _watched(desk, Picked(size=(1280, 720), words=night_page.SPANISH, dim=True), night={"game": 1, "night": 1, "level": "Easy"})
+    game.go("choose")
+    _play(desk, runner, 60)
+    assert len([text for _, text in runner.said if "set its language to English" in text]) == 1
+
+
+def test_says_when_it_goes_back_to_your_clicks(desk):
+    """Somebody else's night was played twice in a row. It did that without a word, so nobody knew why the chosen difficulty was gone."""
+    game, runner, wrong = _watched(desk, Picked(), night=HARD, vote_steps=OLD)
+    game.others = {"game": 1, "night": 1, "level": "Easy"}
+    _play(desk, runner, 10)
+    _until(desk, runner, lambda: len(game.plays) == 3, 300)
+    assert [text for _, text in runner.said if "from now on it plays the one you picked last" in text]
+
+
 def test_does_not_say_a_night_is_picked_when_none_is(desk):
     """That night isn't unlocked on this account, so the click on it does nothing."""
     game, runner, wrong = _watched(desk, Picked(locked=(2,)), vote_steps=OLD)

@@ -21,6 +21,7 @@ NIGHTS = 6                              # the most a game has
 CHRISTMAS = {800: 1, 801: 2}            # what its two games are called on the page with the votes
 WAITS = {"game": 2.5, "level": 2.0, "night": 3.0, "vote": 5.0, "look": 8.0}       # seconds for a click to show, or for a page to come
 NIGHTS_HERE = "This is not the page of Endless."          # why it stops when it only knows the game, and there are nights after all
+UNREAD = "can't read this page."
 TRIES = 3
 CLICKS, LIMIT_S = 15, 90.0              # in all. If it isn't done by then, it is going back and forth
 SETTLE_S = 0.5                          # after a change, before the next click
@@ -41,6 +42,7 @@ ENDLESS = 0                             # what this app calls the game that has 
 GAMES = 0.22, 0.1, 0.9                  # where the boxes of the games can be on a page that is known by nothing else: this far
 #                                         from the left and the right, and between these heights
 TOP = 0.15                              # above this height are the buttons of Roblox and of the game
+COLOURFUL = 80                          # so far apart are the strongest and the weakest part of what has a colour
 THIN = 90                               # what is brighter is an outline: in a small window a thin one isn't white, but grey
 
 
@@ -91,6 +93,7 @@ class Page:
     games: list = field(default_factory=list)
     nights: list = field(default_factory=list)          # from the first one on
     level: str | None = None            # None also for Nightmare, which is black
+    coloured: bool = False              # whether there is a colour in its place that belongs to none of them
     arrows: tuple | None = None         # where to click for the difficulty before and after this one
     vote: tuple | None = None           # where to click, as soon as the button is lit
 
@@ -181,17 +184,26 @@ def _similar(sign, dots):
     return float(np.corrcoef(seen.ravel(), dots.ravel())[0, 1]) - abs(np.log(wide)) / 2
 
 
-def _from_the_first(img, rows):
-    """The rows of all nights from the first one on. Something can be in front of some: another window, or the mouse. Where those
-    are is known by the others, and which ones these are by their numbers. In a small window none of them can be read alone, but
-    they go up by one from row to row, so together they tell it."""
-    step, signs = STEP * rows[0].w, [_last_sign(img, row) for row in rows]
-    at = [round((row.y - rows[0].y) / step) for row in rows]
+def _places(rows):
+    """How many rows below the first of them each is."""
+    return [round((row.y - rows[0].y) / (STEP * rows[0].w)) for row in rows]
+
+
+def _first_night(img, rows):
+    """How many nights come before the first of these rows, by the numbers on them, or None if they don't tell. In a small window
+    none of them can be read alone, but they go up by one from row to row, so together they tell it."""
+    at, signs = _places(rows), [_last_sign(img, row) for row in rows]
     like = sorted(((np.mean([_similar(sign, ON_ROWS[first + k]) for k, sign in zip(at, signs)]), first)
                    for first in range(NIGHTS - at[-1])), reverse=True)
-    if not like:
+    return like[0][1] if like and like[0][0] > ALIKE and (len(like) < 2 or like[0][0] > like[1][0] + AHEAD) else None
+
+
+def _from_the_first(img, rows):
+    """The rows of all nights from the first one on. Something can be in front of some: another window, or the mouse. Where those
+    are is known by the others, and which ones these are by their numbers."""
+    step, at, first = STEP * rows[0].w, _places(rows), _first_night(img, rows) or 0
+    if at[-1] >= NIGHTS:
         return rows
-    first = like[0][1] if like[0][0] > ALIKE and (len(like) < 2 or like[0][0] > like[1][0] + AHEAD) else 0
     there = {first + k: row for k, row in zip(at, rows)}
     x, y, w, h = rows[0].x, rows[0].y - first * step, rows[0].w, rows[0].h
     return [there.get(n) or Box(x, round(y + n * step), w, h, "hidden") for n in range(first + at[-1] + 1)]
@@ -333,6 +345,14 @@ def _level(img, top, left=0, right=None):
     return found
 
 
+def _is_coloured(img, first):
+    """Whether there is a colour where the difficulty stands, below the first night. Nightmare is black in a white outline. With a
+    filter on the screen the others can have colours that it doesn't know, and that must not be taken for Nightmare."""
+    y, high, s = first.y + ARROWS_Y * first.w, 0.045 * first.w, img.shape[1] / 1280
+    part = img[int(y - high):int(y + high) + 1, first.x:first.x + first.w].astype(np.int16)
+    return part.size > 0 and int((np.ptp(part, axis=2) > COLOURFUL).sum()) > 40 * s * s
+
+
 def read(img, title=None, known=()):
     """What is on the page. title: where CHOOSE GAME stands on the page for nights (a Hit). Without it this goes by the boxes
     of the two games, and known is where those were before."""
@@ -362,6 +382,7 @@ def read(img, title=None, known=()):
         page.nights = _from_the_first(img, page.nights)
         first, last = page.nights[0], page.nights[-1]
         page.level, page.arrows = _level(img, last.y + last.h, first.x, first.x + first.w)
+        page.coloured = page.level is None and _is_coloured(img, first)
         page.arrows = page.arrows or tuple((first.x + int(x * first.w), first.y + int(ARROWS_Y * first.w)) for x in ARROWS_X)
         votes = [box.center for box in buttons if box.y > last.y + last.h and first.x < box.center[0] < first.x + first.w]
     page.vote = max(votes, key=lambda at: at[1], default=None)
@@ -386,15 +407,19 @@ def _has_level(page):
 
 
 def _are_nights(img, boxes):
-    """Whether these are the nights, and nothing on the page of Endless: then their numbers go up from 1."""
-    return sum(_number(_glyphs(box.inside(img))) == i for i, box in enumerate(boxes, 1)) >= 2
+    """Whether these are the nights, and nothing on the page of Endless: then their numbers go up from 1. In a small window it takes
+    three of them to tell."""
+    if sum(_number(_glyphs(box.inside(img))) == i for i, box in enumerate(boxes, 1)) >= 2:
+        return True
+    seen = [box for box in boxes if box.colour != "hidden"]
+    return len(seen) > 2 and _first_night(img, seen) == boxes.index(seen[0])
 
 
 def chosen(img):
     """The night that the page with the votes says will be played, as {"game", "night", "level"}, or None when it can't
     (yet) be read. A level of None: Nightmare, or a colour it doesn't know."""
     game, night, level = _card(img) or (None, None, None)
-    return {"game": CHRISTMAS.get(game, game), "night": night, "level": level} if game and night else None
+    return {"game": CHRISTMAS.get(game, game), "night": night, "level": level} if game and night and night <= NIGHTS else None
 
 
 def endless_game(img):
@@ -444,7 +469,7 @@ def _card(img):
         if sign is not None and _looks_like(sign, INFINITY) > 0.7:
             game = ENDLESS
         below = img[box.y + box.h + 3:box.y + int(2.6 * box.h), max(0, box.x - int(1.5 * box.w)):box.x + int(2.5 * box.w)]
-        letters = _glyphs(below)
+        letters = [letter for letter in _glyphs(below) if letter[2].shape[0] < 0.8 * below.shape[0]]     # nor the sides of its card
         if game is None or not letters:
             continue
         tall = max(glyph.shape[0] for _, _, glyph in letters)
@@ -471,10 +496,11 @@ class Picker:
         self.ready = False                               # whether it only waits for the mouse: that doesn't count
         self.clicks = Counter()                          # what it has clicked on
         self.failed = None                               # why it leaves this night to you
+        self.page = Page()                               # what it saw last
 
     def next(self, img, title, now):
         """Where to click now, or None to wait. title: None on a page without the one of the page for nights."""
-        page = read(img, title, self.games)
+        page = self.page = read(img, title, self.games)
         self.games = page.games or self.games
         kind, at, there = self._towards(img, page, now)
         step = kind, self.level, there
@@ -492,7 +518,8 @@ class Picker:
             locked, night = " can't be picked. Is it unlocked on this account?", self.want.get("night")
             self.failed = {"game": f"Game {self.want['game']}{locked}", "level": f"{self.want.get('level')}{locked}",
                            "night": f"Night {night}{locked}", "vote": "VOTE doesn't do anything.",
-                           "missing": f"This game has no Night {night}."}.get(kind, "can't read this page.")
+                           "missing": f"This game has no Night {night}.",
+                           "colour": "can't read which difficulty is chosen."}.get(kind, UNREAD)
             return None
         self.ready = True
         return at
@@ -502,6 +529,15 @@ class Picker:
         kind, self.ready = self.step[0], False
         self.tries, self.clicks[kind] = self.tries + 1, self.clicks[kind] + 1
         self.until = now + WAITS[kind] * self.clicks[kind]
+
+    def story(self):
+        """What it saw on the page last and what it has done there, for a report."""
+        page, colours = self.page, lambda boxes: ", ".join(box.colour for box in boxes) or "none"
+        did = ", ".join(f"{kind} {times}" for kind, times in self.clicks.items()) or "nothing"
+        level = page.level or ("an unknown colour" if page.coloured else f"no colour, so {self.level or 'not known yet'}")
+        return (f"wants {name_of(self.want)}. The page: games {colours(page.games)}; nights {colours(page.nights)}; difficulty {level}; "
+                f"VOTE {'lit' if page.vote else 'not lit'}. It clicked on: {did}. Its next step: {self.step[0]}"
+                + (f". Gave up: {self.failed}" if self.failed else ""))
 
     @property
     def voted(self):
@@ -526,6 +562,8 @@ class Picker:
         self.open_at = now if self.open_at is None else self.open_at
         if page.level:
             self.level = page.level
+        elif page.coloured:
+            return "colour", None, "game"
         elif self.black or now - self.open_at >= ENDLESS_S and _are_nights(img, page.nights):       # nothing else is black
             self.level = "Nightmare"
         if self.level is None:                           # there is no difficulty on Endless, and no nights

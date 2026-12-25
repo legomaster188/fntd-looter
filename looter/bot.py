@@ -35,7 +35,7 @@ import numpy as np
 from . import camera, config, endless, maps, system
 from .config import night_of
 from .inputs import YOURS
-from .picker import NIGHTS_HERE, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
+from .picker import NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import MAPS
 from .vision import SAME as SAME_UNIT
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
@@ -146,6 +146,10 @@ YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks
 SPEED_COOL_S = 5.0                      # after a click on the speed button that did nothing, then twice as long each time
 SPEED_TRIES, SPEED_AGAIN = 6, 2         # so many of them, before it leaves it alone for this match, and in the next one
 NO_SPEED = "1.5x speed isn't unlocked on this account: that takes a won night and joining the game's group on Roblox"
+TWICE_S, TWICE_PAUSE_S = 0.6, 2.5       # a click of yours so soon after the one before it, at the same place, was a double click. Before
+#                                         it does the second one, it waits so long for the first to show, and then that is left out
+ENGLISH = ("it doesn't know the words on this page. If Roblox isn't in English, set its language to English (Roblox settings, "
+           "Language) and join the game again")
 NO_NIGHT = "the clicks you picked your last night with don't pick one here"
 OPEN_COOL_S = 30.0                      # between tries to open a minimized window
 SURE = 3                                # looks in a row that must show the same wave
@@ -526,9 +530,9 @@ class Bot:
 
     def story(self):
         """What it knew about this match, or the one before, for a report. And what the sides it isn't looking at look like."""
-        m = self.match or self.last
+        m, picking = self.match or self.last, self._picking_story()
         if m is None:
-            return "", []
+            return "\n".join(picking), []
         many = Counter(u.side for u in m.units)
         lines = [f"side {s}: {'enemies' if it.walked else 'nobody'}, {len(it.trail)} pieces of their path, {many[s]} units"
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
@@ -557,7 +561,19 @@ class Bot:
         if self.match is None:
             lines.append(f"YES: {m.asked} clicks, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
                          "no end screen seen")
-        return "\n".join(lines), [it.picture for s, it in sorted(m.sides.items()) if it.picture is not None and s != m.at]
+        return "\n".join(picking + lines), [it.picture for s, it in sorted(m.sides.items()) if it.picture is not None and s != m.at]
+
+    def _picking_story(self):
+        """How far it has got with picking a night, for a report."""
+        picker, lines = self.picker or self.before, []
+        if picker is not None:
+            lines.append("picking: " + picker.story())
+        if self.screen == "choose" and self.frame is not None and not self.picks_itself():
+            page = self._picks()
+            lines.append(f"picking: goes by your clicks, {len(self.clicks)} of {len(self._steps())} done, {self.in_vain} times in vain. The "
+                         f"page: games {', '.join(box.colour for box in page.games) or 'none'}; nights "
+                         f"{', '.join(box.colour for box in page.nights) or 'none'}; VOTE {'lit' if page.vote else 'not lit'}")
+        return lines
 
     @staticmethod
     def _how_far(m, u):
@@ -666,6 +682,8 @@ class Bot:
         self._see_endless(img)
         if self.screen == "lobby":
             self.say_once("lobby", self._in_lobby())
+        if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
+            self.say_once("english", ENGLISH)
         if self.screen == "choose" and self._knows_page() and not self._both() and not self.wanted():
             self.say_once("novote", "pick a night yourself: it remembers it, difficulty too, and picks the same next time")
         if screen in LEFT:
@@ -766,6 +784,8 @@ class Bot:
                      f"{name_of(night)} gets played, not {name_of(self.asked)}")
             if self.other_nights > 1 and self.cfg.get("vote_steps"):       # better the clicks that you made
                 self.gave_up, self.again_at = self.asked, math.inf
+                self.log(self.name, f"that happened {self.other_nights} times in a row, so from now on it plays the one you picked last. Press Start "
+                         "again to go back to the night chosen in the app")
         if here:
             self.plays = here["game"], here["night"]
         if night or game or self.screen != "votes":
@@ -1447,10 +1467,14 @@ class Bot:
             self.picker = Picker(dict(night), self.picker or self.before)
         at = self.picker.next(self.frame, self._title(), now)
         self.games = self.picker.games or self.games
+        if self.picker.page.nights and self._on_endless():         # it is the page for nights with a title in another language, so the
+            self.nights_here = True                                # clicks you made for that one count here
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
         if self.picker.failed:
+            if "choose_game" not in self.hits and self.picker.failed == UNREAD:
+                self.say_once("english", ENGLISH)
             if not self.picker.voted:                  # without the ones that did nothing: you go on from there
                 del self.clicks[len(self.clicks) - self.picker.tries:]
             if self._both() and (not self.clicks or self._on_endless()):       # those are for a page on which nothing is picked
@@ -1528,6 +1552,8 @@ class Bot:
         self.clicks.append(step)                       # what you click next is added to them
         self.clicked_at, self.who, self.row = time.monotonic(), "it", self.row + 1
         pause = min(3, max([0.9, *left[0][2:]])) if left else 20
+        if left and left[0][2:] and left[0][2] <= TWICE_S and max(abs(a - b) for a, b in zip(step[:2], left[0])) < 0.02:
+            pause = max(pause, TWICE_PAUSE_S)
         self.vote_at = max(self.vote_at, self.clicked_at + pause)      # later if you have just clicked there
         if not left:
             page = self._picks()
