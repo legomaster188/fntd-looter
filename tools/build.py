@@ -65,9 +65,14 @@ def app(python, out):
         "--distpath", out, "--workpath", BUILD / "work", "--specpath", BUILD, *extra, ROOT / "app.py")
 
 
+def about(version=VERSION):
+    """What Windows shows about the exe. It wants four numbers there, and a version like 2.1 has only two."""
+    numbers = ", ".join((version.split(".") + ["0", "0"])[:3])
+    return ABOUT.format(n=numbers, version=version, name=NAME)
+
+
 def windows(python):
-    numbers = ", ".join(VERSION.split("."))
-    (BUILD / "about.txt").write_text(ABOUT.format(n=numbers, version=VERSION, name=NAME), encoding="utf-8")
+    (BUILD / "about.txt").write_text(about(), encoding="utf-8")
     app(python, BUILD / "folder")
     places = [Path(os.environ["LOCALAPPDATA"]) / "Programs", Path(os.environ["ProgramFiles(x86)"])]
     inno = next(p for p in (place / "Inno Setup 6" / "ISCC.exe" for place in places) if p.exists())
