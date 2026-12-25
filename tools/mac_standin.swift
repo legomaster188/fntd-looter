@@ -1,6 +1,7 @@
 // A stand-in for Roblox, built and used by mac_check.py. It shows saved match pictures, tints the area round the
 // cursor like a unit preview (red on the left half, green on the right), takes two units with three upgrades each,
 // shows the next picture (less money) whenever something is bought, and writes down every key and click it gets.
+// A unit takes a click anywhere on its body, which is as high as the preview was, and of two the one in front gets it.
 //   RobloxPlayer <folder with 0.png, 1.png, ...> <log file> [full]
 import Cocoa
 
@@ -51,7 +52,13 @@ final class Game: NSView {
                 note("placed")
             }
         } else {
-            chosen = units.firstIndex { hypot($0.at.x - mouse.x, $0.at.y - mouse.y) < 20 }
+            chosen = nil                             // its feet are where it was placed, and its head is where the preview ended
+            for (i, unit) in units.enumerated() {
+                let onIt = abs(unit.at.x - mouse.x) <= 16 && mouse.y >= unit.at.y - 60 && mouse.y <= unit.at.y + 15
+                if onIt && (chosen == nil || unit.at.y > units[chosen!].at.y) {
+                    chosen = i
+                }
+            }
         }
         needsDisplay = true
     }
