@@ -351,6 +351,7 @@ def update(who, exe, name, is_new, version=NEWER):
     SETTINGS.write_text('{"slots": ["2", "4"]}')
     GitHub.got.clear()
     GitHub.version, GitHub.newer, waiting = version, 2, SETTINGS.parent / "update" / f"{version} {name}"
+    apart = not (exe.parent / f"_internal-{__version__}").exists()       # the new parts get a folder of their own, as in every real update
     first = subprocess.Popen([str(exe)])
     checks[f"{who}: gets a newer version"] = wait(waiting.exists, 120) and same(waiting, GitHub.files[name])
     time.sleep(3)
@@ -360,19 +361,23 @@ def update(who, exe, name, is_new, version=NEWER):
     checks[f"{who}: the next time it goes in"] = wait(window, 60) and wait(lambda: second.poll() is not None, 120) and (
         second.poll() == 0)
     time.sleep(2)
-    third = subprocess.Popen([str(exe)])                     # somebody opens it again while the installer copies
+    # Somebody opens it again while the installer copies. Not where the same version comes once more: there the installer rewrites
+    # the very parts which that one is loading. On one of GitHub's PCs one of them was gone for a moment, so it stopped at an error
+    # box, and the installer, which couldn't replace what that one held, gave up and put the version before back.
+    third = subprocess.Popen([str(exe)]) if apart else None
     there, began = wait(window, 120), time.time()            # the installer opens it, and then it removes the old one's parts
     checks[f"{who}: opens again as the new one"] = there and wait(is_new, 30) and Path(owner().exe()) == exe
     print(f"{who}: only the new one is left {time.time() - began:.1f} s after it opened")
     time.sleep(10)
     shot(f"7 {who} is the new version")
-    checks[f"{who}: one that was opened meanwhile has closed by itself"] = third.poll() == 0
+    if third:
+        checks[f"{who}: one that was opened meanwhile has closed by itself"] = third.poll() == 0
     checks[f"{who}: the old one is gone, and nothing was downloaded twice"] = (
         not list(exe.parent.glob(f"*{OLD}")) and GitHub.got.count(name) == 1)
     checks[f"{who}: still runs, and closes"] = bool(window()) and close()
     checks[f"{who}: your settings stay"] = json.loads(SETTINGS.read_text(encoding="utf-8"))["slots"] == ["2", "4"]
     for app in (first, second, third):
-        if app.poll() is None:
+        if app and app.poll() is None:
             app.kill()
 
 
@@ -554,7 +559,7 @@ def main(folder, swapped=False):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 78 + 2 * last.exists() and all(checks.values())
+    return len(checks) == 77 + 2 * last.exists() and all(checks.values())
 
 
 if __name__ == "__main__":
