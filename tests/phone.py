@@ -345,7 +345,7 @@ class PhoneMap(Practice):
             return self.wrong.append(("walks", x0, y0))
         if not self.holding:
             before, self.cursor = self.selected, (x0, y0)
-            Practice.on_click(self)                     # one that begins on a unit opens its card
+            self.on_click()                             # one that begins on a unit opens its card
             self.selected = self.selected or before
         angle = (x1 - x0) / self.point * self.far
         self.swiped.append((angle, x0, y0))

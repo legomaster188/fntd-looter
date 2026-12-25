@@ -38,9 +38,9 @@ from .inputs import YOURS, Unseen
 from .picker import NIGHTS_HERE, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import MAPS
 from .vision import SAME as SAME_UNIT
-from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health,
-                     in_hand, is_name, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box, ui_scale, unit_card, yes_button,
-                     yes_place, yes_state)
+from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
+                     enemies, health, in_hand, is_name, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box, ui_scale,
+                     unit_card, yes_button, yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -96,6 +96,9 @@ KNOWN_S = 5.0                           # so long after the first enemies it loo
 STAY_S = 6.0                            # so long it stays on a side before it goes to another one for an upgrade
 OFF = 2.0                               # degrees it may be off when it comes back to a side
 BEFORE_S = 1.0                          # on a phone: a picture that is so much older than your touch shows the camera where it stood
+DRAGGED = (0, 40, -80, 120, -160, 200, -240, 280, -320, 160)        # the same after your finger, on a phone: that can turn it anywhere. 60 degrees are a centimetre
+LITTLE = 10.0                           # so many degrees make no difference on a map that it knows. On the others so many things on the floor
+SAME_FLOOR = 60                         # have to say where that is now, if the camera was tilted as well
 ASTRAY = (0, 24, -48, 72, -96, 48)      # and when it can't tell how far it is off, it looks around for the way back. In the end
 #                                         it is where it was
 SAVE_S, HOPE_S = 120.0, 10.0            # it saves up to so long for the first unit on another side: upgrades elsewhere don't help
@@ -187,6 +190,7 @@ BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit
 #                                         the unit's spot is. So a card tells how large it is there, and whose it is
 OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
+ANSWERS_S = 2.0                         # on a phone: and so much longer a unit may take to stand there and cost money when Confirm is gone
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
 SOLD_S = 1.0                            # how long the card of a sold unit may take to close
 VANISH_S = 0.4                          # it closes at once, also when the game then refuses. A sold unit is gone so much later
@@ -370,6 +374,8 @@ class Match:
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
     fingered: bool = False     # on a phone: your finger was on the game since it last knew that, so the camera may be tilted now,
+    around: int = 0            # how often it has turned since then to find out where that is,
+    home: object = None        # and how it stood before, while it looks somewhere else
     still: bool = False        # whether the camera stood still there,
     missed: int = 0            # how often in a row it didn't find it,
     within: float = 999.0      # and how far away from there units can be placed
@@ -996,10 +1002,16 @@ class Bot:
         if view is None:
             m.still, m.missed = False, m.missed + 1
             m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
-            if before and now - m.seen_at > MAP_S:     # you have turned the camera somewhere else, or walked away
-                m.view = None
+            if before and (m.around > len(DRAGGED) - 2 if m.fingered else now - m.seen_at > MAP_S):
+                m.view = None                          # you have turned the camera somewhere else, or walked away
             return m.view is None
-        m.seen_at, m.missed, m.still, m.fingered = now, 0, view is before, False
+        if m.fingered:
+            m.fingered, m.around = False, 0
+            if before and view is not before and m.units:
+                m.home = m.home or before
+        if m.home and abs(view.to(m.home)) < LITTLE:
+            view, m.home = m.map.again(self.frame, m.home, view), None
+        m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
             m.view = view
             self._set_eye(view.eye(), turned=layout.now.touch and before is not None)          # by your finger. It can be on the map any time
@@ -1150,7 +1162,9 @@ class Bot:
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
         if not self._see_map(now):
-            return None
+            return self._look_around if m.fingered and m.view and m.around < len(DRAGGED) - 1 else None
+        if m.home:
+            return self._turn_back
         if self._time_to_sell(now):
             return self._sell if m.to_sell else None
         money = self.money.read(self.frame)
@@ -1398,7 +1412,7 @@ class Bot:
             hands.key("Q")
             time.sleep(0.2)
             img = system.grab(self.win)
-        if layout.now.touch and img is not None and self.match is not None and self.match.view:
+        if layout.now.touch and img is not None and self.match is not None and self.match.view and not self.match.fingered:
             before = self.match.view
             view = self.match.map.find(img, before.after(angle), False)
             if view and view.fits >= maps.SURER:
@@ -1504,8 +1518,8 @@ class Bot:
 
     def _find_back(self, hands, side, img):
         """It never comes back to exactly the same direction. Gets closer, and finds out where the units are now. After your finger has
-        moved the camera, on a phone, it doesn't look around for the way back: either the picture tells, or it leaves those units alone.
-        And a tilt alone is no turn, although some of the picture moves as if it were one."""
+        moved the camera, on a phone, it looks all the way round: that can turn it anywhere. And a tilt alone is no turn, although some of
+        the picture moves as if it were one."""
         finger, eye = side.finger, self.match.read_eye()
 
         def since(img):
@@ -1513,12 +1527,12 @@ class Bot:
             if finger and change.angle and change.share < camera.TURNED:
                 change.angle = None
             return change
-        for angle in ASTRAY[:1] if finger else ASTRAY:
+        for angle in DRAGGED if finger else ASTRAY:
             img = self._turn_by(hands, angle) if angle else img
             if img is None or self._is_over(img):      # without a picture it goes on here the next time
                 return
             change = since(img)
-            if change.angle is not None:
+            if change.angle is not None or finger and self._same_floor(change):
                 break
         for _ in range(2):
             if change.angle is None or abs(change.angle) < OFF:
@@ -1535,6 +1549,28 @@ class Bot:
             down = camera.tilt(camera.upright(img))    # about the floor is somewhere else now
             self._set_eye(camera.Eye(down, self.match.eye.back) if down else self.match.eye, turned=change.angle is None)
         side.astray = side.finger = False
+
+    def _same_floor(self, change):
+        """Whether the floor tells where its units are now, and most of them are in the picture."""
+        there = [change.place(u.fx, u.fy) for u in self.match.units if u.side == self.match.at]
+        return change.floor is not None and len(change.at) >= SAME_FLOOR and 2 * sum(0.05 < x < 0.95 and 0.1 < y < 0.95 for x, y in there) >= len(there)
+
+    def _look_around(self, hands, now):
+        """Your finger has turned the camera so far that nothing of the path is in sight. Turns it on, so that the next look can find that again."""
+        m = self.match
+        m.around += 1
+        self._turn_by(hands, DRAGGED[m.around])
+        m.view_at = 0.0
+
+    def _turn_back(self, hands, now):
+        """To where the camera looked before your finger turned it: its units are there."""
+        m = self.match
+        self.say_once("dragged", "you have turned the camera, so it turned it back to its units")
+        self._turn_by(hands, m.view.to(m.home))
+        m.around += 1
+        if m.around > 2:                               # it doesn't get there
+            m.home = None
+        m.still, m.view_at = False, 0.0
 
     def _lost_sight(self):
         """It can't tell where the camera looks now, so it can't find the units it has placed here. It leaves them alone, and goes on."""
@@ -2519,14 +2555,18 @@ class Bot:
         """What came of the click with a unit in hand: (what it cost, whether it is down, whether the game says that it can't be
         placed any more). Without its price to be seen it is down if something stands there from now on. `before` is the picture
         without it, and `held` the one with it in hand. A phone takes so long for this that an enemy may have been there before. But as
-        long as it sees the money, that has to go down."""
-        there, full = [], []
+        long as it sees the money, that has to go down. When Confirm is gone the tap was right, and over a slow connection the game answers
+        late."""
+        there, full, went = [], [], [False]
 
         def look(img):
             there.append(is_there(before, img, body) and not (layout.now.touch and self.money.read(img) is not None))
             full.append(no_more(held, img))
+            went.append(layout.now.touch and confirm_button(img) is None)
             return full[-1]
         cost = self._paid(money, 0.8, look)
+        if went[-1] and not cost and not any(full + there):
+            cost = self._paid(money, ANSWERS_S, look)
         full = any(full) and not cost
         return cost, bool(cost) or not full and len(there) >= 3 and all(there[-3:]), full
 
@@ -2543,10 +2583,10 @@ class Bot:
         h, w = self.frame.shape[:2]
         first = u.ways.index(2) if u.most >= len(AIMS) and 2 in u.ways else 0
         aimed = u.aimed(0, u.ways[(first + u.misses // len(AIMS)) % len(u.ways)], self._stud(u))
-        at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
-        if layout.inside(at[0] / w, at[1] / h, layout.now.hud):      # its head is behind a button
-            at = [int(u.fx * w), int(u.fy * h)]
-        if self._in_the_way(hands, *at):
+        if layout.now.touch:
+            aimed = self._beside_buttons(u, *aimed)
+        at = aimed and [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
+        if not at or self._in_the_way(hands, *at):
             u.again_at = now + MISSED_COOL_S             # the others don't wait for that, and it may lie there for the whole match
             u.aim, u.misses = (u.aim + 1) % len(AIMS), u.misses + 1
             return
@@ -2604,6 +2644,17 @@ class Bot:
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
+
+    def _beside_buttons(self, u, right, down):
+        """By touch: where to tap a unit, so far from its spot, or as close to there as it goes further down or nearer to its middle: not where
+        a button is, nor the chat as far as that is known to be open. Its feet come last, because a tap there opens whoever stands in front of
+        it. None if even they are under the chat."""
+        (wide, low), parts = self.match.chat, 24
+        for i, j in sorted(itertools.product(range(parts + 1), repeat=2), key=sum):
+            more = right * (1 - i / parts), down * (1 - j / parts)
+            x, y = u.fx + more[0], u.fy + more[1]
+            if not layout.inside(x, y, layout.now.hud) and (x > wide or y > low):
+                return more
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.

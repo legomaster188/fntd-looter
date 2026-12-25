@@ -87,6 +87,20 @@ def test_upgrades_go_on_after_your_finger_has_moved_the_camera(app, monkeypatch,
     assert not [text for _, text in world.said[said:] if "can't open" in text or "somewhere else" in text], world.said[said:]
 
 
+@pytest.mark.parametrize("name, turn, tilt", [("Game 1, Night 1", 90, 4), ("Game 1, Night 1", 170, 0), ("Game 2, Night 1", -60, 3), ("Christmas 1-1", -120, 5)])
+def test_turns_back_to_its_units_after_a_drag(app, monkeypatch, name, turn, tilt):
+    """A centimetre on the screen turns the camera by about 60 degrees. So after most drags none of its units are in sight, and often nothing of the
+    path, either."""
+    world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=40, caps=THREE), 45)
+    there, world.income, said = list(world.units), 70, len(world.said)
+    before = [u["level"] for u in there]
+    finger(world, turn, tilt)
+    play(app, monkeypatch, world, 60)
+    assert len(there) >= 2 and sum(u["level"] for u in there) >= sum(before) + 3 and not world.wrong, (before, there, world.wrong, world.said)
+    assert world.bot.match.view and world.off(world.bot.match.view) < 0.03, world.said
+    assert not [text for _, text in world.said[said:] if "can't open" in text or "somewhere else" in text], world.said[said:]
+
+
 def test_a_tap_keeps_the_view_while_units_and_enemies_hide_the_path(app, monkeypatch):
     """It has to tell a finger that has moved the camera from one that hasn't: then the old view fits less well, too, but not by as much."""
     one = known(app, "Game 1, Night 2")
@@ -100,7 +114,8 @@ def test_a_tap_keeps_the_view_while_units_and_enemies_hide_the_path(app, monkeyp
 
 
 # ---- on a map it has no plan of
-@pytest.mark.parametrize("turn, tilt", [(25, 0), (25, 3), (-30, 6), (0, 8)], ids=["turned", "turned, hardly tilted", "turned and tilted", "only tilted"])
+@pytest.mark.parametrize("turn, tilt", [(25, 0), (25, 3), (-30, 6), (0, 8), (45, 3), (-60, 5), (150, 4)], ids=[
+    "turned", "turned, hardly tilted", "turned and tilted", "only tilted", "a short drag", "a drag", "to the other side"])
 def test_finds_its_units_again_after_your_finger_has_moved_the_camera(app, monkeypatch, turn, tilt):
     """It turns back as far as it can measure that, and the floor tells where the units are then."""
     world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=40, caps=THREE), 45)

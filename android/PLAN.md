@@ -110,7 +110,8 @@ Since 0.1 it reads the health bar, the boxes and the votes as well. What 2.0.9 h
 | Q as a sign of life after 10 minutes | a tiny swipe |
 | Arrow keys turn the camera | swipe over a free part of the screen. The first time it makes a small swipe, measures how far that turned the camera by what both pictures have in common, and keeps the result for this phone. On a map it knows, the map tells the same for every later turn, so a wrong result doesn't stay |
 | On a map it knows, it turns the camera so that the best places are in the picture | it takes the direction in which the buttons hide the fewest of them, and turns once |
-| Another window is in front | Roblox isn't in front, so it waits. Also while Roblox shows its own pages: those are upright, the game never is |
+| Another window is in front | Roblox isn't in front, so it waits. Also while Roblox shows its own pages: those are upright, the game never is. If nobody has touched the phone when that came up, it keeps the screen on and opens the game again after a minute, up to ten times, but never over a call, an alarm or an alert |
+| Keys go to the game, not to its chat | the chat lies on top of the cards, so it closes that. A keyboard that nobody has used for a minute goes away, too |
 | A window gives no picture: something may lie over it | Android gives none, although the game is in front. The bar says so after 20 seconds, and that gets reported |
 | It goes on looking while it is stopped | it takes no pictures until START. For how long anything has been so counts from there |
 

@@ -220,6 +220,18 @@ class Map:
             return Stands(*map(float, last.turned(turns[best:best + 1])[0]), float(much[best]), last.behind)
         return last if still else None
 
+    def again(self, img, before, view):
+        """The view in this picture once the camera looks about where it did before your finger turned and tilted it. As long as you haven't
+        walked you stand where you did then, and its units are where that view had them."""
+        seen = Seen(img)
+        turns, downs = np.meshgrid(np.radians(np.arange(-2, 2.01, 0.25)), np.radians(np.arange(-1.5, 1.51, 0.25)))
+        views = before.turned(view.turn + turns.ravel(), view.down + downs.ravel())
+        much = self.fits(seen, CLOSE, views)
+        best = int(np.argmax(much))
+        if much[best] < SAME * float(self.fits(seen, CLOSE, view.turned())[0]):
+            return view
+        return Stands(*map(float, views[best]), float(much[best]), float(before.behind / np.cos(before.down) * np.cos(views[best][3])))
+
     def _tilted(self, seen, last):
         """The best view after the camera was turned around you and tilted as well, which is what a finger does: (how well it fits, how well
         the best one does that stands somewhere else, that view). It stays as far from your head as it was."""
@@ -255,6 +267,10 @@ class Stands(View):
         behind = back * np.cos(downs)
         return np.stack([x - np.sin(turns) * behind, z + np.cos(turns) * behind, turns, downs,
                          self.high + back * (np.sin(downs) - np.sin(self.down))], axis=-1)
+
+    def to(self, other):
+        """So many degrees it has to turn to the right to look where the other view does."""
+        return float(np.degrees(other.turn - self.turn) + 180) % 360 - 180
 
     def after(self, angle):
         """The view after the camera has turned so many degrees to the right."""

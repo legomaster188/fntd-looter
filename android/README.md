@@ -36,9 +36,12 @@ STOP. All of its code is here.
 2. Press **START** and walk into an elevator. From there on it does everything: it picks the night, places and upgrades units, turns the camera, and presses Play
    Again.
 3. Leave the phone on the charger with the game in front. When you touch the game yourself, it waits for 5 seconds. If you want to go on yourself, press **STOP**.
+   If something else comes up while nobody touches the phone, it opens the game again after a minute, but never over a call or an alarm.
 
 It plays the nights and the Christmas nights. It can't play Endless yet. It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as
-on a PC. When Roblox asks anything else, it waits for you.
+on a PC. It closes the game's chat if you have left it open, because that lies on top of the units' cards. When Roblox asks anything else, it waits for you.
+
+On a Samsung, **Touch protection** in Game Booster can lock the game while nobody touches it. Set that to Never.
 
 The bar says what it is doing, or what it needs from you. If that is **Can't see the game**, Android gives it no pictures: restart the phone if it stays like that.
 
@@ -48,9 +51,8 @@ Tap to Move you walk to every place that it taps.
 
 Units that only make others stronger, such as Endo, go between your other units once the first of those are down.
 
-Better don't drag on the game while it plays: that turns the camera. On the ten nights it knows, it finds its units again most of the time, least of all on
-Game 2, Night 4. On the other nights it turns the camera back, but if you have tilted it as well, it can't tell where its units are now. Then it says so, leaves the
-units it has placed alone, and goes on with new ones.
+Better don't drag on the game while it plays: that turns the camera. It turns it back to its units then, and that can take up to half a minute. If it can't find them
+any more, it says so, leaves the units it has placed alone, and goes on with new ones.
 
 ## Updates and reports
 

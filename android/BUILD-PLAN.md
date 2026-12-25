@@ -98,7 +98,10 @@ The code has the macro of 2.1 since, for the version after 0.3. This is differen
 - Roblox's own pages are upright (`android.upright`). They count as if another app was in front, and the bar says "Open the game".
 - It doesn't look while it is stopped or another app is in front. So a page, a wave, or money it couldn't read before that say nothing about now (`phone.play`,
   `Bot.problem`), and when you have left a match meanwhile, it doesn't report that it is back in the lobby (`Player._check`).
-- Reconnect, the messages with the number of an error, other servers and watching how you pick a night are only for a PC. A box of Roblox's is always "Roblox asks something".
+- It presses Reconnect and closes the pop-ups about events as on a PC, but never presses anything in the box about too little memory: there the white button leaves the game.
+  Other servers and watching how you pick a night are only for a PC. Every other box of Roblox's is "Roblox asks something".
+- Your finger can turn the camera anywhere, and 60 degrees are a centimetre. So afterwards it looks all the way round for the path or the floor, and turns back to where
+  its units are (`DRAGGED`, `Match.home`, `Map.again`).
 
 ## Review Focus
 
@@ -237,7 +240,7 @@ only knows touches, gives 3 pictures a second and has a clock of its own.
 
 **Produces:** `version.json` (`code`, `name`, `sha256`, `size`, `news`) beside `FNTD-Looter-2.apk` in the release `android`.
 
-- [x] Looks when the page opens and every hour, not while it plays. Newer `code`: the page and the bar say so
+- [x] Looks when the page opens and every hour, also while it plays. Newer `code`: the page and the bar say so
 - [x] One tap downloads, compares size and checksum, and opens Android's own window. Every way it can go wrong has a sentence for the player: no internet, wrong checksum, not enough room, stopped by Android,
   other signature
 - [x] On the PC with stand-ins: newer, same, older, broken download, no internet
