@@ -323,10 +323,10 @@ def test_keeps_the_map_while_it_does_not_find_it_again(app, monkeypatch, name, t
     somewhere else, and by that it would give up the right map."""
     find, fails = app.maps.Map.find, []
 
-    def later(self, img, last, still=True):
+    def later(self, img, last, still=True, tilts=False):
         if not still and len(fails) < 2:
             return fails.append(world.now)
-        return find(self, img, last, still)
+        return find(self, img, last, still, tilts)
     world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=0, caps=ONE), when)
     monkeypatch.setattr(app.maps.Map, "find", later)
     world.bridge.yours, world.yaw, world.down = world.now, world.yaw + turned, math.radians(down)

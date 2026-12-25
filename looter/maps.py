@@ -4,15 +4,14 @@ whether the path is on one side of its edges and the floor on the other. On ever
 
 Places on a map are in studs from where you begin: x to the right and z towards you, for somebody who looks along the map's
 straight pieces."""
-import math
 from dataclasses import dataclass, replace
 from functools import cache, cached_property
 
 import cv2
 import numpy as np
 
-from . import camera, layout
-from .camera import HALF_HIGH, HEAD
+from . import layout
+from .camera import HALF_HIGH, HEAD, TILTED
 from .endless import GOOD, REACH, View
 
 HIGH = 360                              # pictures are looked at so high
@@ -26,11 +25,14 @@ LITTLE = 0.15                           # with so much of all edges in sight hal
 SAID, SURE, SURER, CLEARLY = 0.4, 0.45, 0.5, 1.3     # it is that map if so much of its edges is where it should be: when the page with the
 #                                         votes said so, when only that night was chosen, and when nobody knows. Then also so many times more
 #                                         than on any other map. On 190 pictures that was so for the right one of ten on 168, never for a wrong one
+HIDDEN = 0.4                            # after a finger it still stands like that if it is so much of what it was before: in 295 moves the old
+#                                         view was 0.39 of that at most, and with units and enemies in front of the path never less than 0.4
+TILTS, ALONE, APART_BY, SAME = 0.3, 1.5, (8, 4), 0.9    # on a phone a finger tilts it as well. A tilted view only has to fit so much, with
+#                                         units and enemies in front of the path, but so many times as well as any that is more than so many degrees
+#                                         away, by its turn or by its tilt. Else it was only turned, if that fits nearly as well as the best tilted
+#                                         one: so much of it. Of 295 moves that found 238 again, 8 a little beside where it is, 2 wrong, and 44 not at all
 KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if it is so much of what it was before. Else it has turned if
 #                                         another direction is that good, and so many times better than this one
-TILTS, SUREST = (12, 45), 0.6           # so far down a finger on a phone can make it look, and when that is something else than it can read
-#                                         in the picture, it has to fit so well. By chance up to 0.52 did, on 150 real pictures, but with the
-#                                         tilt that it has read only up to 0.41
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
 LATER = 1.0                             # the end of a way counts so much more than where the enemies come in
 
@@ -192,39 +194,52 @@ class Map:
                 out.append(np.linalg.norm(a + (b - a) * np.clip((p - a) @ (b - a) / max(1e-9, (b - a) @ (b - a)), 0, 1) - p))
         return float(min(out))
 
-    def find(self, img, last, still=True):
+    def find(self, img, last, still=True, tilts=False):
         """The view in this picture after the one before it, and that is the answer as long as it can be right: what hides the path goes
-        away again. Turning the camera changes nothing but the direction. None if it has turned and the path isn't to be seen."""
+        away again. Turning the camera changes nothing but the direction. None if it has turned and the path isn't to be seen. tilts:
+        a finger has been on the game, on a phone. That turns the camera and tilts it as well."""
         seen = Seen(img)
         now = float(self.fits(seen, CLOSE, last.turned())[0])
         if now >= KEEPS * last.fits:
             return last
+        tilted = 0.0
+        if tilts:
+            if now >= HIDDEN * last.fits:              # the finger has only tapped. Units and enemies are in front of the path
+                return last
+            tilted, other, view = self._tilted(seen, last)                         # that takes ten times as long as looking for a turn
+            if tilted >= max(TILTS, BETTER * now, ALONE * other):
+                back = last.behind / np.cos(last.down)         # and now exactly: a small mistake in the last view gets larger with each turn
+                near = np.array([[view.turn, view.down, back, view.high - back * np.sin(view.down), 0.0]])
+                return max(view, _exactly(seen, self, np.degrees(view.down), near)[1], key=lambda one: one.fits)
         turns = np.radians(np.arange(0, 360, 3.0))
         first = turns[np.argsort(-self.fits(seen, WIDE, last.turned(turns)))[:4]]
         turns = (first[:, None] + np.radians(np.arange(-2, 2.01, 0.25))).ravel()
         much = self.fits(seen, CLOSE, last.turned(turns))
         best = int(np.argmax(much))
-        if much[best] >= max(AGAIN, BETTER * now):
+        if much[best] >= max(AGAIN, BETTER * now, SAME * tilted):                  # no tilted one fits better, so it was only turned
             return Stands(*map(float, last.turned(turns[best:best + 1])[0]), float(much[best]), last.behind)
-        return last if still else self._tilted(img, seen, last, now) if layout.now.touch else None
+        return last if still else None
 
-    def _tilted(self, img, seen, last, now):
-        """The same after a finger has moved the camera on a phone: that tilts it as well. If you have walked away nothing fits, or only by
-        chance, and then with another tilt than the picture tells. But that can be read wrong, too."""
-        told, back = camera.tilt(camera.upright(img)), last.behind / math.cos(last.down)
-        for downs, sure in ([told], SURE), (range(*TILTS, 4), SUREST if told else SURER):
-            if downs == [None]:
-                continue
-            ways = np.array([(turn, down) for turn in range(0, 360, 4) for down in downs], float)
-            much = self.fits(seen, WIDE, last.turned(*np.radians(ways).T))
-            ways = np.concatenate([way + [(a, b) for a in range(-3, 4) for b in range(-3, 4)] for way in ways[np.argsort(-much)[:4]]])
-            much = self.fits(seen, WIDE, last.turned(*np.radians(ways).T))
-            best = np.argsort(-much)[:12]
-            every = np.column_stack([np.radians(ways[best]), *np.broadcast_arrays(back, last.high - back * math.sin(last.down), np.zeros(len(best)))])
-            much, view = _exactly(seen, self, ways[best[0], 1], every)
-            if much >= max(sure, BETTER * now) and (sure != SURE or abs(math.degrees(view.down) - told) < 2):
-                return view
-        return None
+    def _tilted(self, seen, last):
+        """The best view after the camera was turned around you and tilted as well, which is what a finger does: (how well it fits, how well
+        the best one does that stands somewhere else, that view). It stays as far from your head as it was."""
+        low, most = np.radians(TILTED)
+
+        def around(turns, downs, wide, high, step):
+            a, b = np.meshgrid(np.radians(np.arange(-wide, wide + 0.01, step)), np.radians(np.arange(-high, high + 0.01, step)))
+            return (turns[:, None] + a.ravel()).ravel(), np.clip((downs[:, None] + b.ravel()).ravel(), low, most)
+        turns, downs = (v.ravel() for v in np.meshgrid(np.radians(np.arange(0, 360, 3.0)), np.arange(low, most + 0.01, np.radians(2.0))))
+        best = np.argsort(-self.fits(seen, WIDE, last.turned(turns, downs), 2))[:6]
+        turns, downs = around(turns[best], downs[best], 2.0, 1.5, 0.5)
+        much = self.fits(seen, CLOSE, last.turned(turns, downs))
+        best = int(np.argmax(much))
+        apart = (np.abs((turns - turns[best] + np.pi) % (2 * np.pi) - np.pi) > np.radians(APART_BY[0])) | (np.abs(downs - downs[best]) > np.radians(APART_BY[1]))
+        other = float(much[apart].max(initial=0.0))
+        turns, downs = around(turns[best:best + 1], downs[best:best + 1], 0.5, 0.5, 0.125)
+        views = last.turned(turns, downs)
+        much = self.fits(seen, CLOSE, views)
+        best = int(np.argmax(much))
+        return float(much[best]), other, Stands(*map(float, views[best]), float(much[best]), float(last.behind / np.cos(last.down) * np.cos(downs[best])))
 
 
 @dataclass(frozen=True)

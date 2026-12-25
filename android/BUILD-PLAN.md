@@ -67,6 +67,28 @@ Version 0.2 has the macro of 2.0.9. This is different there on a phone:
 - As long as it can read the money, a unit only counts as down when that went down (`_placed`). A phone takes so long for it that an enemy may have stood there before.
 - It sells nothing, because it doesn't play Endless. `TouchHands.sell` only says no.
 
+Version 0.3 is about what a phone has and a PC doesn't: a finger on the game, and the bar at the top. All of it is behind `layout.now.touch`, so a PC plays as before.
+
+- **A finger tilts the camera.** After one has been on the game, `maps.Map.find` also looks for the tilt (`_tilted`, asked for with `tilts`): every turn and every tilt,
+  as far from your head as it was. Such a view may fit less than a turned one (`TILTS`), because units and enemies stand on the path by then, but it has to fit 1.5 times
+  as well as any view that stands somewhere else (`ALONE`). Else it was only turned, as its own swipes do, if that fits nearly as well (`SAME`). Of 295 drawn moves that
+  found 238 again, 8 a little beside where it is, 2 wrong, and 44 not at all (looking for turns alone: 115).
+- **Only after a finger, and not after a mere tap.** That search takes ten times as long as the one for a turn, and on some maps units and enemies hide the path in two
+  looks of three. So `Match.fingered` asks for it, and `HIDDEN` tells a tap from a move: after a real move the old view fitted 0.39 of what it did before at most, with
+  the path only hidden never less than 0.4.
+- **The runner tells the window that you touch the game** (`Bot.touched_by_you`). A view that doesn't fit any more isn't kept then. And whether the enemies walk on the
+  map is checked after the camera (`_check_map` from `_see_map`): one look through the old view was enough to give up a map that was right.
+- **Without a map** it keeps the last pictures (`Bot.lately`), takes one from before your touch, measures the turn and turns back (`_find_back`, without looking around).
+  A tilt looks like a small turn to `camera.Change`, but only to a part of the picture: after a finger a turn counts if 0.55 of what has moved fits it (`TURNED`; tilts
+  came to 0.48 at most, 13 real turns by the tester's finger to 0.59 at least). Where a place on the floor is after a tilt, the floor itself tells (`_on_the_floor`, a
+  homography of what moved in the lower part of the picture, if most of that lies on one plane). On the drawn floor that is right to within a hundredth of the picture's
+  height. On the tester's real pictures the floor had enough to go by in only 2 of 13 pairs, so on a real phone a tilt will mostly end in `_lost_sight`: it says so
+  once and never taps those units again. Then it reads the tilt again.
+- **The bar at the top hides the path where it is far away.** The bars of the enemies are behind it, so `_moves_on` counts what moves on a seen carpet as enemies
+  (`WALKED`). And when no place reaches the path (`_out_of_reach`), `_beside_the_buttons` turns the camera to where more of it is clear of the buttons. Turning before
+  anybody is out, or whenever more could be seen, cost time and lives on the real layouts, so it doesn't.
+- `tests/test_phone_finger.py` has a test for each of these.
+
 ## Review Focus
 
 1. Another window comes to the front in the middle of a step (a call, the notification shade, the keyboard, Roblox closed): not one more tap, and it goes

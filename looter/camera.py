@@ -13,6 +13,10 @@ DEGREES_S, LATE_S = 120.0, 0.026        # how fast an arrow key turns it, and ho
 HALF_HIGH = np.tan(np.radians(35))      # the picture shows 70 degrees from top to bottom
 WIDE = 640                              # pictures are compared at this width
 ENOUGH = 20                             # so many things have to agree. By chance up to 14 did, on two different maps
+FLAT, LOWER = 0.6, 0.38                 # on a phone: so much of what has moved lies on one plane, if that is the floor. It is looked for below
+#                                         this part of the picture's height
+TURNED = 0.55                           # after a finger a turn is one if so much of what has moved fits it. A tilt looks like a small turn, too, but to
+#                                         0.48 of it at most. Of 13 real turns by a finger the least was 0.59
 NEAR = 8                                # and so many around a place tell where it is now
 HEAD = 4.5                              # it looks at your head, so many studs above the floor
 FAR = 0.08                              # so little below the horizon a place is as far away as it gets
@@ -247,9 +251,10 @@ def _better(turn, way, off):
     return _bad(d), turn, np.abs(d) < 1
 
 
-def _on_a_phone(at, to, lens, eye):
+def _on_a_phone(at, to, lens, eye, finger):
     """(how many degrees the camera has turned to the right, which points say so), or None. If it isn't known how the camera stands, it
-    tries whatever that can be. When you have walked meanwhile, it takes what RANSAC finds, but a few things agree on that by chance."""
+    tries whatever that can be. When you have walked meanwhile, or your finger has tilted it as well, it takes what RANSAC finds, but
+    a few things agree on that by chance."""
     angles, near = np.arange(-MOST, MOST + 0.1, 0.5), lambda *more: [dataclasses.replace(eye, down=eye.down + much) for much in more]
     if eye is None:
         eye, angle, _ = _around_you(at, to, lens, [Eye(down) for down in range(12, 46, 4)], angles)
@@ -257,7 +262,7 @@ def _on_a_phone(at, to, lens, eye):
     else:
         eye, angle, _ = _around_you(at, to, lens, [eye], angles)
     _, angle, fits = _around_you(at, to, lens, near(-0.5, 0, 0.5), angle + np.arange(-0.6, 0.61, 0.05))
-    if fits.sum() >= max(AGREE, SHARE * len(at)):
+    if fits.sum() >= max(AGREE, (TURNED if finger else SHARE) * len(at)):
         return float(angle), fits
     how, fits = cv2.findEssentialMat(at, to, lens, cv2.RANSAC, 0.999, 1.0)
     if how is None or fits is None or fits.sum() < ENOUGH:
@@ -272,11 +277,13 @@ def _on_a_phone(at, to, lens, eye):
 
 class Change:
     """What the camera did between two small pictures: `angle` is how many degrees it has turned to the right, or None if they
-    don't show the same place. Things may have moved in between, as long as most of the others are still to be seen. eye: how the
-    camera stands, if that is known. It helps on a phone."""
+    don't show the same place. Things may have moved in between, as long as most of the others are still to be seen. On a phone it
+    helps to know how the camera stands (eye), and that your finger has moved it."""
 
-    def __init__(self, a, b, eye=None):
+    def __init__(self, a, b, eye=None, finger=False):
         self.angle, self.size, self.at = None, (a.shape[1], a.shape[0]), np.zeros((0, 2))
+        self.floor, self.share = None, 0.0             # on a phone: how what lies on the floor has moved. And how much of all that has
+        #                                                moved fits the turn
         (ka, da), (kb, db) = _things(a), _things(b)
         if a.shape != b.shape or da is None or db is None or len(kb) < 2:
             return
@@ -294,11 +301,14 @@ class Change:
         w, h = self.size
         f = h / 2 / HALF_HIGH
         lens = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
-        found = _on_a_phone(at, to, lens, eye) if layout.now.touch else self._found(at, to, lens)
+        if layout.now.touch:                           # a finger tilts the camera as well. That is no turn around you, but the floor
+            self._on_the_floor(at, to)                 # is still there
+        found = _on_a_phone(at, to, lens, eye, finger) if layout.now.touch else self._found(at, to, lens)
         self.angle = found and (found[0] if layout.now.touch else _angle(found[0]))
         if self.angle is None:
             return
         fits = found[1].ravel() > 0
+        self.share = float(fits.mean())
         self.at, self.moved = at[fits], (to - at)[fits]
 
     @staticmethod
@@ -312,12 +322,27 @@ class Change:
             return None
         return cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())[1], fits
 
+    def _on_the_floor(self, at, to):
+        """Keeps how the things have moved that lie on one plane, if most of them do: that is the floor. It says where a place on the floor
+        is now, however the camera was moved, to within a few pixels. A turn alone, measured by what is near a place, was off by up to a
+        fifth of the picture's height after 25 degrees."""
+        low = at[:, 1] > LOWER * self.size[1]           # further up there are walls, and those are other planes
+        if low.sum() < ENOUGH:
+            return
+        at, to = at[low], to[low]
+        how, fits = cv2.findHomography(at, to, cv2.RANSAC, 3.0)
+        if how is not None and fits is not None and fits.sum() >= max(ENOUGH, FLAT * len(at)):
+            self.floor, self.at, self.moved = how, at[fits.ravel() > 0], (to - at)[fits.ravel() > 0]
+
     def _spread(self, places):
         """In how many parts of the picture there are some of these places."""
         return len(np.unique(np.reshape(places, (-1, 2)) // (self.size[0] / 8), axis=0))
 
     def place(self, x, y):
         """Where a place is on the second picture that was at (x, y) on the first one, as fractions."""
+        if self.floor is not None:
+            to = self.floor @ (x * self.size[0], y * self.size[1], 1.0)
+            return float(to[0] / to[2] / self.size[0]), float(to[1] / to[2] / self.size[1])
         if not len(self.at):
             return x, y
         far = np.linalg.norm(self.at - (x * self.size[0], y * self.size[1]), axis=1)
