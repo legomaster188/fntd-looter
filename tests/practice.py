@@ -29,6 +29,7 @@ class Practice:
     WALL = 75.0                                         # how far away the wall is
     PRICES, UPGRADES = {"1": 200, "2": 800}, (300, 500, 700)
     BOOSTERS, BOOST = (), 15.0                          # slots whose unit does nothing but make those so close to it stronger
+    pictures = 3.0                                      # so many seconds after their prices the pictures come up on the cards
     last_ones = None                                    # the background is the same for all of them
     doors = 18
 

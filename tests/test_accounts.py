@@ -2799,6 +2799,15 @@ def test_does_not_fight_its_way_back_in(desk, number, says, reported):
     assert [what for what, *_ in wrong] == ([f"lost the connection, error {number}"] if reported else [])
 
 
+def test_goes_on_after_a_failed_move_when_there_is_a_button_for_it(desk):
+    """The same error can come with a white button to reconnect."""
+    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 2)
+    game.image = shapes.error(_shot("match_night_15x"), 769)
+    _play(desk, runner, 10)
+    assert len(_clicks(game)) == 1 and runner.bots[1].state() == "Reconnecting"
+
+
 def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):
     """The loop is a thread of its own: it would be gone without a word, and the window would still say that it plays."""
     _, runner, wrong = _watched(desk, Idle("match_night_15x"))

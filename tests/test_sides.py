@@ -29,7 +29,12 @@ def play(monkeypatch, world, seconds, until=lambda: False, **settings):
     bot = B.Bot(FakeWin(), {"slots": ["1", "2"], "maps": [], **settings}, lambda who, text: said.append((round(world.now, 1), text)))
     bot.money.read, bot.waves.read = lambda img: world.purse(), lambda img: (world.wave, world.waves)
     bot.prices.read = lambda img: dict(world.PRICES)
-    bot.prices.boosters = lambda img: {slot: slot in world.BOOSTERS for slot in world.PRICES}
+    asked = []
+
+    def boosters(img):
+        asked.append(world.now)
+        return {slot: slot in world.BOOSTERS if world.now - asked[0] >= world.pictures else None for slot in world.PRICES}
+    bot.prices.boosters = boosters
     world.bot, world.hands = bot, FakeHands(world)
     return go_on(world, seconds - world.now, until)
 
@@ -767,3 +772,103 @@ def test_a_second_booster_goes_to_those_without_one(monkeypatch):
     m = world.bot.match
     where = {u.side for u in m.units if u.slot == "3"}
     assert len({u.side for u in m.units if u.slot != "3"}) > 1 and len(where) == 2, (where, [(u.slot, u.side) for u in m.units], world.said)
+
+
+def _in_a_match(slots, money, units=(), sides=(), at=0, **match):
+    """A bot in the middle of a match. slots: {key: (price, whether it is a booster)}, units: (slot, x, y, side, level)."""
+    bot = B.Bot(FakeWin(), {"slots": list(slots), "maps": [], "upgrade": True}, lambda who, text: None)
+    m = bot.match = B.Match(0.0, came=0.0, wave=5, total=15, money=money, cards=set(slots), at=at, **{"looks": 99, **match})
+    bot.screen, bot.frame = "match", np.zeros((720, 1280, 3), np.uint8)
+    m.slots = {key: B.Slot(key, price, booster) for key, (price, booster) in slots.items()}
+    m.sides.update(sides)
+    m.units = [B.Unit(x, y, key, level, slots[key][0], side=side) for key, x, y, side, level in units]
+    return bot
+
+
+TWO = [("1", 0.45, 0.6, 0, 4), ("1", 0.55, 0.6, 0, 4)]
+
+
+def test_a_booster_comes_when_the_money_lies_idle(monkeypatch):
+    """The unit for $15,000 is far away, and nothing else is left to buy."""
+    class Dear(Practice):
+        PRICES, BOOSTERS = {"1": 200, "2": 15000, "3": 1000}, ("3",)
+    world = Dear([NIGHT_1], money=5000, income=10, caps=(2, 1, 1))
+    play(monkeypatch, world, 150, until=lambda: any(u["slot"] == "3" for u in world.units), **ALL)
+    bought = [when for when, text in world.said if "placed a unit" in text or "upgraded" in text]
+    assert [(u["slot"], u["level"]) for u in world.units] == [("1", 4), ("1", 4), ("3", 1)], (world.now, world.said)
+    assert B.IDLE_S <= bought[-1] - bought[-2] < B.IDLE_S + 10, world.said
+
+
+@pytest.mark.parametrize("units, money, idle, comes", [(TWO, 3000, 21, True), (TWO, 3000, 19, False), (TWO, 900, 99, False), ([], 3000, 99, False)],
+                         ids=["idle", "not for long", "too little", "nobody there"])
+def test_a_booster_comes_early_only_for_idle_money_and_to_somebody(units, money, idle, comes):
+    bot = _in_a_match({"1": (600, False), "2": (1000, True), "3": (15000, False)}, money, units, idle=idle)
+    assert ("2" in [s.key for s in bot._left(0)]) == comes
+
+
+def test_a_unit_that_hits_goes_before_a_booster():
+    """Both are worth their money, and there is enough for either."""
+    bot = _in_a_match({"1": (600, False), "2": (1000, True)}, 5000, TWO, spent=90000)
+    assert {s.key for s in bot._left(0)} == {"1", "2"} and bot._pick_slot(5000, 100.0).key == "1"
+
+
+def test_a_booster_whose_price_cannot_be_read_waits_as_well():
+    """It is known by its picture. Without a price it was worth it at once."""
+    slots = {"1": (600, False), "2": (0, True)}
+    bot = _in_a_match(slots, 500)
+    assert [s.key for s in bot._left(0)] == ["1"] and bot._pick_slot(500, 100.0) is None
+    assert "2" in [s.key for s in _in_a_match(slots, 500, TWO * 2, spent=B.PAYS * 1000)._left(0)]
+
+
+def test_a_booster_does_not_go_down_before_its_picture_is_there(monkeypatch):
+    """What it costs is known ten seconds earlier, and there is just enough for it."""
+    world = Boosted([NIGHT_1], money=1000, income=60, caps=(4, 4, 2))
+    world.pictures = 10.0
+    play(monkeypatch, world, 30, **ALL)
+    assert world.units and "3" not in [u["slot"] for u in world.units], world.said
+
+
+def test_a_unit_whose_picture_never_comes_is_not_held_back_for_ever():
+    slots = {"1": (600, False), "2": (1000, None)}
+    left = lambda **match: [s.key for s in _in_a_match(slots, 1000, **match)._left(0)]
+    assert left(looks=B.PICTURES - 1) == ["1"] and left(looks=B.PICTURES) == ["1", "2"]
+    slots = {"2": (1000, None)}                                             # and not at all when there is no other
+    assert left(looks=B.LOOKS) == ["2"]
+
+
+def test_a_booster_whose_card_comes_up_first_waits_for_the_others(monkeypatch):
+    world = Boosted([NIGHT_1], money=1000, income=60, caps=(4, 4, 2))
+    world.pictures, asked = 0.0, []
+    play(monkeypatch, world, 0, **ALL)
+    world.bot.prices.read = lambda img: asked.append(world.now) or ({"3": 1000} if world.now - asked[0] < 1.5 else dict(world.PRICES))
+    go_on(world, 30)
+    assert world.units and "3" not in [u["slot"] for u in world.units], world.said
+
+
+def test_one_bad_look_at_a_card_does_not_count_for_the_whole_match():
+    """Something was in front of half the picture on it at the first look."""
+    clear = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+    bot = _in_a_match({"1": (0, None), "2": (0, None)}, 1000, looks=0)
+    low, row = bot.prices.cards(clear)
+    (x, y, w, _), hidden = row["2"], clear.copy()
+    y += len(clear) - len(low)
+    hidden[y - round(0.68 * w):y - round(0.36 * w), x:x + w] = 25
+    seen = []
+    for now, bot.frame in enumerate([hidden, clear, hidden]):
+        bot._read_prices(2.0 * now)
+        seen.append([bot._slot(key).booster for key in "12"])
+    assert seen == [[False, False], [False, True], [False, True]]
+
+
+def test_a_booster_goes_to_another_side_when_there_is_no_room_where_most_are():
+    units = [("1", x, 0.6, 0, 4) for x in (0.4, 0.5, 0.6)] + [("1", 0.5, 0.6, 1, 4)]
+    left = lambda *full: [s.key for s in _in_a_match({"1": (600, None), "2": (1000, True)}, 50000, units, spent=9000, at=1,
+                          sides={s: B.Side(walked=True, full=it) for s, it in enumerate(full)})._left(1)]
+    assert left(B.NO_PLACE, 0) == ["1", "2"] and left(0, 0) == ["1"] and left(B.NO_PLACE, B.NO_PLACE) == ["1"]
+
+
+def test_asks_for_the_pictures_only_when_there_are_cards():
+    bot = _in_a_match({"1": (0, None)}, 1000, looks=0)
+    bot.prices.boosters = lambda img: pytest.fail("there are no cards")
+    bot._read_prices(1.0)
+    assert bot._slot("1").booster is None and bot.match.looks == 0

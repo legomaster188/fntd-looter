@@ -179,6 +179,14 @@ def test_does_not_know_that_before_the_picture_is_there():
     assert prices.boosters(img) == {"1": False, "2": None, "3": False, "4": None, "5": False}
 
 
+def test_a_green_box_without_a_picture_on_its_card():
+    """It is right below where the part of the picture with the hotbar begins."""
+    for down in range(5):
+        img = np.zeros((720, 1280, 3), np.uint8)
+        cv2.rectangle(img, (620, 468 + down), (659, 481 + down), (60, 230, 60), 2)
+        assert set(prices.cards(img)[1]) == {"3"} and prices.boosters(img) == {"3": None}, down
+
+
 def _money_in(path, size, blur):
     """That money on the HUD of a window of this size, squashed and blurred the way a picture can get."""
     top = np.zeros((300, 1280, 3), np.uint8)
