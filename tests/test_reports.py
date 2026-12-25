@@ -228,6 +228,14 @@ def test_the_buttons_of_a_card_come_as_they_were(receiver):
     assert part[::4, ::4].mean() > 200 and part[2::4, 2::4].mean() < 55 and picture[720:, 600:].max() < 40
 
 
+def test_pictures_of_other_sides_do_not_replace_the_buttons_of_a_card():
+    """A match nearly always has those, and then the one thing that tells why no unit got better was missing."""
+    frame, side, row = (np.full((*size, 3), light, np.uint8) for size, light in (((720, 1280), 60), ((240, 426), 120), ((40, 300), 250)))
+    without, with_it = (cv2.imdecode(np.frombuffer(R.picture(frame, [side] * 2, one), np.uint8), 1) for one in (None, row))
+    assert len(without) < 720 + 250 and len(with_it) == len(without) + 80
+    assert with_it[-70:-10, 10:590].min() > 230
+
+
 @pytest.mark.parametrize("answers, went", [(204, True), (429, False), (502, False)])
 def test_sending_it_yourself(receiver, answers, went):
     receiver.answers = answers

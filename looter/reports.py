@@ -45,10 +45,10 @@ def picture(frame, sides=(), row=None):
     wide = img.shape[1] // 3
     for i in range(0, len(sides), 3):
         some = [_private(side, wide, side.shape[1] / frame.shape[1]) for side in sides[i:i + 3]]
-        row = np.zeros((some[0].shape[0], img.shape[1], 3), np.uint8)
+        strip = np.zeros((some[0].shape[0], img.shape[1], 3), np.uint8)
         for j, one in enumerate(some):
-            row[:, j * wide:(j + 1) * wide] = one
-        img = np.vstack([img, row])
+            strip[:, j * wide:(j + 1) * wide] = one
+        img = np.vstack([img, strip])
     if row is not None:
         large = cv2.resize(row, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)[:, :img.shape[1]]
         img = np.vstack([img, np.pad(large, ((0, 0), (0, img.shape[1] - large.shape[1]), (0, 0)))])
