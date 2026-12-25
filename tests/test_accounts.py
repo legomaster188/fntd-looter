@@ -3114,6 +3114,47 @@ def test_a_mistake_in_one_account_does_not_stop_the_others(desk, monkeypatch, pa
     assert [who for who, text in runner.said if "ZeroDivisionError" in text] == ["Account 1"]          # said once, not every time
 
 
+def test_a_report_that_cannot_be_written_does_not_stop_the_others(desk, monkeypatch):
+    """It asks the window what it knows about its match, and that can be the very thing that is wrong."""
+    monkeypatch.setattr(B.Bot, "wants_hands", lambda self, now, real=B.Bot.wants_hands: 1 // (self.win.hwnd - 1) and real(self, now))
+    games, runner = _rich(desk, windows=2, CAP=9)
+
+    def wrong(what, bot=None, more=""):
+        raise KeyError("side 3")
+    runner.wrong = wrong
+    _go_on(desk, runner, 50)
+    assert sum(u[3] for u in games[1].units) > 12
+    assert sum("KeyError" in text for _, text in runner.said) == 1
+
+
+def test_an_account_keeps_its_settings_when_they_cannot_be_saved(desk, monkeypatch):
+    """With a full disk it had its name, but went by the settings of the others and wasn't switched on."""
+    def full(cfg):
+        raise OSError(28, "No space left on device")
+    own = {"plays": True, "own": True, "slots": ["6"]}
+    desk.open(1, Idle("match_night_15x")), desk.open(2, Idle("match_night_15x"))
+    runner = _runner(accounts={"Kiki_77": own})
+    runner.refresh()
+    runner.own(1, True)                                  # something to save as soon as the name is known
+    monkeypatch.setattr(config, "save", full)
+    desk.sign_in(1, "Kiki_77")
+    runner.names.forget(1)
+    runner.bots[1].own["speed"] = False
+    runner.refresh()
+    assert runner.bots[1].name == "Kiki_77" and 1 in runner.chosen and runner.bots[1].cfg["slots"] == ["6"]
+    assert ("", "couldn't save the settings: No space left on device") in runner.said
+
+
+def test_an_account_whose_name_cannot_be_read_does_not_stop_the_others(desk, monkeypatch):
+    log_of = desk.log_of
+    monkeypatch.setattr(desk, "log_of", lambda win: 1 // (win.hwnd - 1) and log_of(win))
+    desk.sign_in(2, "Kiki_77", "a1b2")
+    desk.open(1, Idle("match_night_15x")), desk.open(2, Idle("match_night_15x"))
+    runner = _runner()
+    runner.refresh()
+    assert runner.bots[2].name == "Kiki_77"
+
+
 def test_an_end_screen_that_does_not_react_and_then_has_no_picture(desk):
     games, runner = _rich(desk, windows=2, CAP=9)
     grab, games[0].DEAF, games[0].END_S = desk.grab, 99, 1000

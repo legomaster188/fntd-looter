@@ -68,10 +68,13 @@ class Runner(threading.Thread):
                     if len(wins) == 1 or self.cfg.get("all_windows"):
                         self.chosen.add(hwnd)
             for hwnd, b in self.bots.items():
-                self._sign_in(b)
+                try:
+                    self._sign_in(b)
+                except Exception as ex:                # its log can't be read, say. The others go on
+                    self.failed("name", ex, b)
                 if self.running and hwnd in self.chosen and b.name in self.cfg["accounts"] and "plays" not in b.own:
                     b.own.setdefault("plays", True)    # it was the only one. The next time it may not be
-                    config.save(self.cfg)
+                    self._save()
         self.found_at = time.monotonic()
 
     def _sign_in(self, b):
@@ -89,7 +92,7 @@ class Runner(threading.Thread):
             done = {**new.get("picked", {}), **done}
         b.own.update(done)
         if done:
-            config.save(self.cfg)
+            self._save()
         self._settle(b)
         plays = b.own.get("plays")
         if plays:
@@ -111,7 +114,7 @@ class Runner(threading.Thread):
             b.own.update(copy.deepcopy(new)), b.copied.update(new)
         b.own["own"] = on
         self._settle(b)
-        config.save(self.cfg)
+        self._save()
 
     def _free_the_lock(self):
         """Roblox allows one window. Asked every few seconds, because every newly opened Roblox can take it again."""
@@ -126,7 +129,7 @@ class Runner(threading.Thread):
         (self.chosen.add if on else self.chosen.discard)(hwnd)
         if hwnd in self.bots:
             self.bots[hwnd].own["plays"] = on
-            config.save(self.cfg)
+            self._save()
 
     def play_all(self, on):
         """Every window plays, also the ones opened later. Switched off, those that play now go on."""
@@ -136,7 +139,7 @@ class Runner(threading.Thread):
                 self.chosen |= set(self.bots)
                 for b in self.bots.values():
                     b.own["plays"] = True
-        config.save(self.cfg)
+        self._save()
 
     def toggle(self):
         """Start or stop. It starts right away, whatever you have done with the mouse before."""
@@ -162,6 +165,13 @@ class Runner(threading.Thread):
                 self.failed("round", ex)
                 time.sleep(1)
             self._rest()
+
+    def _save(self):
+        """Keeps the settings. A full disk, or a virus scanner that holds the file, must not stop what it was doing."""
+        try:
+            config.save(self.cfg)
+        except Exception as ex:
+            self.log("", f"couldn't save the settings: {getattr(ex, 'strerror', None) or ex}")
 
     def _rest(self):
         """The break until the next turn. Start ends it."""
@@ -190,7 +200,7 @@ class Runner(threading.Thread):
         playing = [b for b in bots if b.win.hwnd in self.chosen]
         if system.flashes() and not self.cfg.get("from_screen"):
             self.cfg["from_screen"] = True
-            config.save(self.cfg)
+            self._save()
             self.log("", FLASHES)
         system.from_screen(self.cfg.get("from_screen", False))
         if self.awake != (self.running and bool(playing)):
@@ -314,10 +324,15 @@ class Runner(threading.Thread):
     def failed(self, what, ex, b=None):
         """A mistake in the app itself. It may come back many times a second, so it is only said once a minute."""
         now, line = time.monotonic(), (b.name if b else "", f"{what} failed: {type(ex).__name__}: {ex}")
-        if now - self.failures.get(line, -60) >= 60:
+        first = now - self.failures.get(line, -60) >= 60
+        if first:
             self.failures[line] = now
             self.log(*line)
-        self.wrong(f"{what} failed: {type(ex).__name__}", b, "".join(traceback.format_exception(ex)))
+        try:
+            self.wrong(f"{what} failed: {type(ex).__name__}", b, "".join(traceback.format_exception(ex)))
+        except Exception as more:                      # the report asks the window what it knows, and that can be what fails
+            if first:
+                self.log(b.name if b else "", f"no report about that: {type(more).__name__}: {more}")
 
     # ---- the night you pick
     def _watch(self):
@@ -356,7 +371,7 @@ class Runner(threading.Thread):
             self._settle(b)
             self.log(b.name, f"after Play Again it picks {name_of(b.wanted())}" if b.picks_itself() else
                      "remembered the night you picked: after Play Again it picks the same")
-            config.save(self.cfg)
+            self._save()
 
     # ---- F6 / F7: marking
     def _fg_bot(self):
@@ -384,7 +399,7 @@ class Runner(threading.Thread):
         entry = self._map_entry(b, create=True)
         entry["spots"].append(at)
         self.log(b.name, f"marked spot {len(entry['spots'])} for this map")
-        config.save(self.cfg)
+        self._save()
 
     def clear(self):
         b = self._fg_bot()
@@ -407,7 +422,7 @@ class Runner(threading.Thread):
             self.log(b.name if b else "", "F7 forgot nothing here: in a match it forgets the spots you marked, and while you "
                      "pick a night, the last one you picked")
             return
-        config.save(self.cfg)
+        self._save()
 
     def _map_entry(self, b, create):
         best, entry = MAP_MATCH, None
