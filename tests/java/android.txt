@@ -115,7 +115,7 @@ public final class Phone {
     private static Window at(float x, float y) { Window hit = null;
         for (Window w : windows) if (w.touchable() && w.place().contains((int) x, (int) y) && (hit == null || w.layer > hit.layer)) hit = w; return hit; }
     private static void send(int action) { Window w = held; float x = heldAt[0], y = heldAt[1]; Rect p = w.place();
-        if (w.root != null) Looper.getMainLooper().run(() -> w.root.dispatch(new MotionEvent(action, x, y, x - p.left, y - p.top, now()))); }
+        if (w.root != null) Looper.getMainLooper().run(() -> w.root.dispatch(new MotionEvent(action, x, y, x - p.left, y - p.top, now(), 4))); }
     public static void press(float x, float y) { held = at(x, y); heldAt = new float[] {x, y}; send(MotionEvent.ACTION_DOWN); }
     public static void slide(float x, float y) { if (held == null) return; heldAt = new float[] {x, y}; send(MotionEvent.ACTION_MOVE); }
     public static void lift() { if (held != null) send(MotionEvent.ACTION_UP); held = null; }
@@ -132,7 +132,7 @@ public final class Phone {
         Window hit = null;
         for (Window w : windows) if (w.touchable() && (w.touches == null ? w.place() : w.touches).contains((int) a[0], (int) a[1]) && (hit == null || w.layer > hit.layer)) hit = w;
         for (Window w : windows) if (w.root != null && w != hit && (w.now.flags & WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) != 0)
-            new Handler(Looper.getMainLooper()).post(() -> w.root.touch(new MotionEvent(MotionEvent.ACTION_OUTSIDE, 0, 0, 0, 0, t)));
+            new Handler(Looper.getMainLooper()).post(() -> w.root.touch(new MotionEvent(MotionEvent.ACTION_OUTSIDE, 0, 0, 0, 0, t, app ? -1 : 4)));
         String what = (a[0] == b[0] && a[1] == b[1] ? "tap " + (int) a[0] + " " + (int) a[1] : "swipe " + (int) a[0] + " " + (int) a[1] + " " + (int) b[0] + " " + (int) b[1]);
         did.add((app ? "" : "player's ") + what + " on " + (hit == null ? "nothing" : hit.root != null ? "the bar" : hit.app));
         if (hit == null) return;
@@ -141,7 +141,7 @@ public final class Phone {
         int[][] steps = {{MotionEvent.ACTION_DOWN, 0}, {MotionEvent.ACTION_MOVE, 1}, {MotionEvent.ACTION_MOVE, 2}, {MotionEvent.ACTION_UP, 2}};
         for (int[] s : steps) {
             float x = a[0] + (b[0] - a[0]) * s[1] / 2, y = a[1] + (b[1] - a[1]) * s[1] / 2;
-            Looper.getMainLooper().run(() -> root.dispatch(new MotionEvent(s[0], x, y, x - at.left, y - at.top, t)));
+            Looper.getMainLooper().run(() -> root.dispatch(new MotionEvent(s[0], x, y, x - at.left, y - at.top, t, app ? -1 : 4)));
         }
     }
 }
@@ -374,12 +374,17 @@ public final class Gravity { public static final int CENTER = 17, TOP = 48, LEFT
 package android.view;
 public final class ViewConfiguration { public static ViewConfiguration get(android.content.Context c) { return new ViewConfiguration(); } public int getScaledTouchSlop() { return Math.round(8 * sim.Phone.density); } }
 
+//// android/view/KeyCharacterMap.java
+package android.view;
+public final class KeyCharacterMap { public static final int VIRTUAL_KEYBOARD = -1; }
+
 //// android/view/MotionEvent.java
 package android.view;
 public final class MotionEvent {
     public static final int ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3, ACTION_OUTSIDE = 4;
-    final int action; final float rawX, rawY, x, y; final long at;
-    public MotionEvent(int action, float rawX, float rawY, float x, float y, long at) { this.action = action; this.rawX = rawX; this.rawY = rawY; this.x = x; this.y = y; this.at = at; }
+    final int action; final float rawX, rawY, x, y; final long at; final int device;             // -1: a gesture of an accessibility service
+    public MotionEvent(int action, float rawX, float rawY, float x, float y, long at, int device) { this.action = action; this.rawX = rawX; this.rawY = rawY; this.x = x; this.y = y; this.at = at; this.device = device; }
+    public int getDeviceId() { return device; }
     public int getActionMasked() { return action; } public float getRawX() { return rawX; } public float getRawY() { return rawY; } public float getX() { return x; } public float getY() { return y; } public long getEventTime() { return at; }
 }
 
@@ -443,7 +448,7 @@ public class ViewGroup extends View {
             for (View v : kids) if (v.visible == VISIBLE && e.x >= v.left && e.x < v.left + v.wide && e.y >= v.top && e.y < v.top + v.high && v.dispatch(to(v, e))) { got = v; return true; } }
         return got != null ? got.dispatch(to(got, e)) : super.dispatch(e);
     }
-    private static MotionEvent to(View v, MotionEvent e) { return new MotionEvent(e.action, e.rawX, e.rawY, e.x - v.left, e.y - v.top, e.at); }
+    private static MotionEvent to(View v, MotionEvent e) { return new MotionEvent(e.action, e.rawX, e.rawY, e.x - v.left, e.y - v.top, e.at, e.device); }
 }
 
 //// android/widget/FrameLayout.java

@@ -470,6 +470,34 @@ public final class Check {
         must(!bridge.tap(500, 600, 60) && log().contains("Android refused a touch"), "Android can refuse it");
     }
 
+    static void aFingerMeanwhile() {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> !Fingers.stopped);
+        Phone.sleep(300);
+        long before = Phone.now();
+        new Thread(() -> { Phone.sleep(200); Phone.finger(900, 700); }).start();
+        boolean went = bridge.swipe(1400, 500, 1200, 500, 500);
+        Phone.sleep(100);
+        long ago = bridge.touched(), all = Phone.now() - before;
+        System.out.println("swipe says " + went + ", touched() " + ago + " ms, the whole thing took " + all + " ms, did " + Phone.did);
+        must(ago < all, "the finger that came during the swipe went unnoticed");
+        must(!went, "and the swipe counts as done");
+    }
+
+    static void aRemoteControl() {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> !Fingers.stopped);
+        Phone.sleep(300);
+        Rect at = bar();
+        TextView stop = button(window().root, "STOP");
+        float x = at.left + 20, y = at.top + stop.top + stop.high / 2f;
+        for (int what : new int[] {android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP})
+            main(() -> window().root.dispatch(new android.view.MotionEvent(what, x, y, x - at.left, y - at.top, Phone.now(), -1)));
+        until("STOP works from a PC as well", () -> asked.contains("play [false]"));
+    }
+
     // ---- when the phone does something to it
     static void switchedOff() {
         ready();

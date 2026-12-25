@@ -6,6 +6,8 @@ import android.graphics.Path;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.view.KeyCharacterMap;
+import android.view.MotionEvent;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -73,7 +75,7 @@ final class Fingers {
             Boolean went = over.poll(ms + LATE_MS, TimeUnit.MILLISECONDS);
             if (went == null) Notes.add("Android doesn't say what came of a touch");
             else if (!went) yours = SystemClock.uptimeMillis();                         // a finger of the player got in the way
-            return went != null && went;
+            return went != null && went && yours < from;         // from Android 16 on it is "completed" also when a finger has cut it short
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
@@ -83,9 +85,10 @@ final class Fingers {
         }
     }
 
-    /** Somebody has touched the screen then. */
-    void touched(long at) {
-        if (at + MINE_MS < from || at - MINE_MS > to) yours = Math.max(yours, at);
+    /** Somebody has touched the screen. A finger always comes from a real device, and its own touches never do. */
+    void touched(MotionEvent e) {
+        long at = e.getEventTime();
+        if (e.getDeviceId() != KeyCharacterMap.VIRTUAL_KEYBOARD || at + MINE_MS < from || at - MINE_MS > to) yours = Math.max(yours, at);
     }
 
     static void pause(long ms) {

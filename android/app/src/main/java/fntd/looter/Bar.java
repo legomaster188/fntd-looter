@@ -149,7 +149,7 @@ final class Bar {
     private boolean touch(MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_OUTSIDE:
-                service.fingers.touched(e.getEventTime());
+                service.fingers.touched(e);
                 return false;
             case MotionEvent.ACTION_DOWN:
                 held = true;
