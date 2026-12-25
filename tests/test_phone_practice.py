@@ -506,25 +506,39 @@ def test_a_pop_up_of_robloxs_in_front_of_the_match(app, monkeypatch):
 class Cut(Night):
     """The connection is lost in the middle of the night. Reconnect leads to another server, and there to the page for picking one."""
     gone, pressed = False, False
+    BOX, RIGHT, HALF = {"number": 277}, 93, 87           # and where its button is, from the middle, in points
 
     def frame(self):
         self.gone = self.gone or not self.pressed and self.stage == "match" and self.now - self.since > 20
-        return shapes.error(super().frame(), 277, self.point) if self.gone else super().frame()
+        return shapes.error(super().frame(), size=self.point, **self.BOX) if self.gone else super().frame()
 
     def on_tap(self, x, y):
         if not self.gone:
             super().on_tap(x, y)
-        elif abs(x - self.w / 2 - 93 * self.point) < 87 * self.point and abs(y - self.h / 2 - 87 * self.point) < 18 * self.point:
+        elif abs(x - self.w / 2 - self.RIGHT * self.point) < self.HALF * self.point and abs(y - self.h / 2 - 87 * self.point) < 16 * self.point:
             self.gone, self.pressed = False, True
             self.go("choose")
         else:
-            self.wrong.append(("beside Reconnect", x, y))
+            self.wrong.append(("beside the button", x, y))
 
 
 def test_goes_on_after_the_connection_was_lost(app, monkeypatch):
     world, night = Cut([NIGHT_1], income=60), {"game": 1, "night": 1, "level": "Nightmare"}
     play(app, monkeypatch, world, 100, lambda: world.stages.count("match") == 2 and world.units, night=night)
     assert fine(world) and world.stages == ["choose", "votes", "match"] * 2 and world.units, (world.stages, world.wrong, world.said)
+
+
+class NoServer(Cut):
+    """Roblox couldn't move the account to the game's next server. Its box has nothing but an OK, and behind that the game goes on."""
+    BOX, RIGHT, HALF = {"number": 769, "words": "(Error Code: #)", "base": 267}, 0, 170
+
+
+def test_goes_on_after_the_next_server_did_not_answer(app, monkeypatch):
+    world, night = NoServer([NIGHT_1], income=60), {"game": 1, "night": 1, "level": "Nightmare"}
+    play(app, monkeypatch, world, 110, lambda: world.stages.count("match") == 2 and world.units, night=night)
+    said = " / ".join(text for _, text in world.said)
+    assert fine(world) and world.stages == ["choose", "votes", "match"] * 2 and world.units, (world.stages, world.wrong, world.said)
+    assert "(error 769), so it pressed OK and looks whether the game is still there / the game is still there, so it goes on" in said, said
 
 
 def test_from_the_night_page_to_play_again(app, monkeypatch):

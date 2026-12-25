@@ -70,6 +70,27 @@ def test_a_game_that_counts_the_money_down_bit_by_bit(app, monkeypatch, takes):
     assert built(world) and not world.wrong, (world.units, world.wrong, world.said)
 
 
+class Deaf(PhoneMap):
+    """Every other tap on Upgrade gets lost."""
+    taps = 0
+
+    def on_key(self, k):
+        self.taps += k == "E"
+        if k != "E" or self.taps % 2 == 0:
+            super().on_key(k)
+
+
+def test_taps_on_upgrade_that_get_lost(app, monkeypatch):
+    """The card is open and there is enough money by far, so a second tap costs less than to open that card once more."""
+    world = Deaf([NIGHT_1], money=40000, income=30, caps=TWO)
+    opened, on_tap = [], world.on_tap
+    world.on_tap = lambda x, y: (on_tap(x, y), opened.append(world.selected) if world.selected and not opened[-1:] == [world.selected] else None)
+    play(app, monkeypatch, world, 100, lambda: built(world))
+    said = [text for _, text in world.said]
+    assert built(world) and not world.wrong, (world.units, world.wrong, said)
+    assert said.count("the first tap on Upgrade did nothing, but the second one did") == 1 and world.bot.match.pushed == 0, said
+
+
 class LateCard(PhoneMap):
     """The money is gone first, and a moment later the unit's card shows what the next level costs."""
     LATE = 0.3
