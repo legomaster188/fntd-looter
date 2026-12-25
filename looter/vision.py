@@ -55,7 +55,7 @@ def _glyph_boxes(mask, s):
     out = []
     for i in range(1, n):
         x, y, w, h, area = stats[i]
-        if 9 * s <= h <= 34 * s and w <= 1.6 * h and area >= 12 * s * s:
+        if (8 if layout.now.touch else 9) * s <= h <= 34 * s and w <= 1.6 * h and area >= 12 * s * s:
             out.append((int(x), int(y), int(w), int(h)))
     return sorted(out)
 
@@ -420,7 +420,7 @@ class PriceReader:
             return None
         lit = np.flatnonzero(light.max(axis=0) > 0.4 * light.max())
         wide = {n: (lit[-1] - lit[0] + 1) / (n - 1 / 8) for n in range(3, 8)}            # a letter with the space after it
-        found = [self._read_as(light, lit[0], n, f * one) for n, one in wide.items() if 0.115 * w < one < 0.16 * w for f in (0.97, 1, 1.03)]
+        found = [self._read_as(light, lit[0], n, f * one) for n, one in wide.items() if (0.1 if layout.now.touch else 0.115) * w < one < 0.16 * w for f in (0.97, 1, 1.03)]
         like, sure, number = max(found, default=(0, 0, 0))
         return number if number >= 50 and (like > 0.6 and sure > 0.1 or like > 0.705 and sure > 0.06) else None
 
@@ -1217,7 +1217,7 @@ def _says_on_phone(button):
 
 # ---------------------------------------------------------------- what is only there on a phone
 
-CONFIRM = (0.0, 0.7, 0.45, 1.0), (1.9, 3.4), (0.09, 0.22)          # where the button is, how many times as wide as high, and how high
+CONFIRM = (0.0, 0.7, 0.45, 1.0), (1.6, 3.4), (0.09, 0.22)          # where the button is, how many times as wide as high, and how high
 CROSS_AT = 0.27, -4.26                  # where the X of a card is, from the middle of its Sell button, in widths and heights of that
 
 

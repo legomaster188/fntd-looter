@@ -177,6 +177,7 @@ IN_MATCH = "match", "loading", "hidden"                    # what the window of 
 #                                                            look that it can't make out, or the window minimized for a moment
 DEAR = 3                                # and its next level counts as so many times as dear
 IDLE_S = 20.0                           # but it comes at once when nothing has been bought for so long, and there is money for it
+NIGHTS_TITLE = 0.86                     # CHOOSE GAME over the nights is so large at least, compared with the boxes of the games below it
 BOOSTERS_COST = 1000, 1500, 2000, 15000                    # what those there are in the game cost,
 LIKELY = 1000                           # and what one costs whose price can't be read
 ASKS = 3                                # so often it reads on an open card what a slot's units do. In a small window the letters are too
@@ -2749,6 +2750,8 @@ def classify(img, T, games=()):
         found, pair = T.find(img, name), ()
         if found and screen == "choose" and not 0.85 < found.scale / min(img.shape[1] / 1280, img.shape[0] / 612) < 1.15:
             pair = two_games(img, games)                 # the title of another size is the one on the page of Endless
+            if pair and layout.now.touch and found.scale > NIGHTS_TITLE * pair[0].w / 67:
+                pair = ()                                # on a phone it's the size of its letters that differs, by whole points
         if found:
             return screen, {**hits, "games": pair} if pair else {**hits, name: found}
     pair = two_games(img, games)
