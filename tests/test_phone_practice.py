@@ -427,6 +427,33 @@ def test_knows_its_units_when_the_game_answers_late(app, monkeypatch):
         len(world.units), world.bot.match.units, world.wrong, world.said)
 
 
+class Lags(PhoneMap):
+    """For some seconds nothing gets through, neither what Confirm has bought nor what an enemy brings."""
+    lags, money_then = (20, 35), None
+
+    def on_click(self):
+        if self.holding and self.lags[0] <= self.now < self.lags[1]:
+            self.holding = None
+        else:
+            super().on_click()
+
+    def purse(self):
+        if not self.lags[0] <= self.now < self.lags[1]:
+            self.money_then = None
+        elif self.money_then is None:
+            self.money_then = int(self.money)
+        return super().purse() if self.money_then is None else self.money_then
+
+
+@pytest.mark.parametrize("seconds", [10, 15, 30])
+def test_a_slot_is_not_full_because_the_connection_was_gone(app, monkeypatch, seconds):
+    """Twice in a row nothing came of Confirm. So that slot was left alone for the rest of the match."""
+    world = Lags([NIGHT_1], money=1500, income=60, caps=dict.fromkeys(PhoneMap.PRICES, 4))
+    world.lags = 20, 20 + seconds
+    play(app, monkeypatch, world, 100, lambda: sum(u["slot"] == "2" for u in world.units) == 4)
+    assert fine(world) and sum(u["slot"] == "2" for u in world.units) == 4, (world.units, world.said)
+
+
 class WaveEnds(PhoneMap):
     """The first unit is hardly down when the wave ends, and that brings as much money as it cost."""
     due = None

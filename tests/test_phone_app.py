@@ -299,11 +299,22 @@ def test_every_text_fits_in_the_bar(app):
     assert {"Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading", "Can't reconnect"} <= set(states), states
     assert set(app.phone.SAYS) <= set(states)
     says = [app.phone.SAYS.get(it, it) for it in states if not it.startswith("Endless")]                     # there it says something else
-    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED, app.phone.ASKS]:
+    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED, app.phone.ASKS, app.phone.MISTAKE]:
         lines, line = 1, 0
         for word in text.split():
             lines, line = (lines, line + 1 + len(word)) if line and line + 1 + len(word) <= 13 else (lines + bool(line), len(word))
         assert lines <= 3, text
+
+
+@pytest.mark.parametrize("where, what", [("bot", "classify"), ("bot", "health"), ("system", "flashes")], ids=["the page", "the match", "the round"])
+def test_the_bar_says_when_everything_goes_wrong(app, monkeypatch, where, what):
+    """It said "Wave 1 of 15" for the whole night, and did nothing any more."""
+    bridge = started(app, monkeypatch, "calm")
+    assert goes_on(app, bridge, 5) == "Wave 1 of 15"
+    with monkeypatch.context() as broken:
+        broken.setattr(getattr(app, where), what, lambda *_, **__: 1 / 0)
+        assert goes_on(app, bridge, 45) == app.phone.MISTAKE
+    assert goes_on(app, bridge, 10).startswith("Wave")
 
 
 def test_state(app):

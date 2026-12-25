@@ -321,6 +321,7 @@ class Slot:
     floor: int = 0             # money it was too little at
     tried_at: float = -100.0
     refused: int = 0           # times in a row it wasn't placed although it wasn't red there
+    had: int = None            # the money there was when nothing came of Confirm the last time
     cool_until: float = 0.0
     capped: bool = False       # at its limit, for this match
 
@@ -2731,7 +2732,7 @@ class Bot:
             if down:
                 slot.price = max(slot.price, cost)
                 slot.refused = tries.refused = tries.vain = side.full = 0
-                slot.cool_until = tries.cool_until = 0.0
+                slot.had, slot.cool_until, tries.cool_until = None, 0.0, 0.0
                 self.tints = self.tints or green
                 side.bad.update(red)                     # it could be placed, only not there
                 if chat:                                 # nor there: the chat is open, and swallowed the click
@@ -2777,8 +2778,12 @@ class Bot:
                 tries.cool_until = now + min(SLOT_COOL_MAX_S, SPOTS_S * 2 ** max(0, tries.vain - PATIENT))         # the next ones
                 return
             side.full += 1
+        vain, had = green and sure is not False and slot.price and money >= slot.price, slot.had
+        slot.had = money if vain else had
+        if layout.now.touch and vain and had in (None, money):           # that alone doesn't tell. If the money stands still as well, the connection
+            vain, slot.refused = False, slot.refused - (had == money)    # may be gone, and then it soon tries again
         _refused(it, now)
-        if full or green and sure is not False and slot.price and money >= slot.price and slot.refused >= FULL and any(u.slot == slot.key for u in m.units):
+        if full or vain and slot.refused >= FULL and any(u.slot == slot.key for u in m.units):
             slot.capped = True
             if not (layout.now.touch and m.joined):      # else that would be too few, and in the next match it would save nothing for the others
                 self.limits[slot.key, slot.price] = sum(u.slot == slot.key for u in m.units)

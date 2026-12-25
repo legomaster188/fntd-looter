@@ -23,6 +23,7 @@ SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In 
         "Pick a night": "Can't pick that night"}
 ENDLESS, WAITS, COVERED = "No Endless on phones yet", "Waits for you", "Waits: something is in front"
 ASKS = "A question: see the app"        # nobody has said yes or no to reports, and a night is over
+MISTAKE, BAD_S = "A mistake: see the app", 30           # every turn has ended in one for so long. What it says otherwise is from before that
 
 NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobody's vote is on
 DAY_S = 24 * 3600
@@ -50,6 +51,7 @@ class Player(Runner):
         self.odd, self.few = deque(maxlen=4), None              # the last pages it didn't know: (the picture, and that very small). few: that of its last look
         self.game = False               # whether it has seen a page of the game since that came to the front
         self.saw = False                # whether it has seen a match, or the end of one, since START
+        self.bad, self.bad_at = 0, None         # how many mistakes there were, and since when no turn went by without one
 
     def shows(self, b):
         """The screen for a report. A tablet can show a page there that isn't the game's, and nobody else needs to read that."""
@@ -79,6 +81,7 @@ class Player(Runner):
     def failed(self, what, ex, b=None):
         """A report that is sent by hand has nothing but the log, so that says where it was as well, once."""
         many = len(self.failures)
+        self.bad += 1
         super().failed(what, ex, b)
         if len(self.failures) > many:
             log("", "".join(traceback.format_exception(ex)).rstrip())
@@ -92,9 +95,15 @@ class Player(Runner):
 
     def turn(self):
         if self.running:
-            super().turn()
-            _first_night()
-            _keep_count()
+            bad = self.bad
+            try:
+                super().turn()
+                _first_night()
+                _keep_count()
+            except Exception as ex:     # the bar has to say that, too
+                self.failed("round", ex)
+                time.sleep(1)
+            self.bad_at = None if self.bad == bad else self.bad_at or time.monotonic()
         elif self.awake:
             self.awake = False
             system.stay_awake(False)
@@ -269,7 +278,7 @@ def play(on):
     if runner.running != on:
         if on:                          # it hasn't looked since STOP
             runner.refresh()
-            runner.saw = runner.game = False
+            runner.saw, runner.game, runner.bad_at = False, False, None
             bot.screen, bot.since, bot.page, bot.dark, bot.trouble = "none", time.monotonic(), None, None, None
         runner.toggle()
         wake.set()
@@ -286,6 +295,8 @@ def doing():
     """What it is doing, in few words: the bar is small."""
     if not runner.running:
         return ASKS if cfg["reports"] is None and bot.stats["wins"] + bot.stats["losses"] else ""
+    if runner.bad_at and time.monotonic() - runner.bad_at > BAD_S:
+        return MISTAKE
     if runner.hands.waits():
         return WAITS if runner.hands.why == YOURS else COVERED
     if bot.screen == "choose" and bot.no_nights() or bot.screen == "match" and bot.match is not None and bot.match.endless:
