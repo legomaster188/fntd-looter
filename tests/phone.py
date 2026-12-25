@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 import shapes
+from looter import vision
 from practice import Practice
 
 SHOTS = Path(__file__).resolve().parent / "phone"
@@ -368,6 +369,47 @@ def priced(img, lines, x=CARD[0], y=CARD[1], size=1.0, wide=0.78):
             there = part[top:top + one.shape[0], left:left + one.shape[1]]
             there[:] = np.maximum(there, (one[..., None] * (16, 250, 16)).astype(np.uint8))
     return img
+
+
+# What stands on the open card of a unit that hits somebody, and of one that only makes others stronger. And more letters than the macro
+# has to know, in rows of dots like those in vision.SMALL
+HITS = "DAMAGE: 10 -> 12.5", "RANGE: 20 -> 22", "COOLDOWN: 0.5 -> 0.5", "TYPE: SINGLE"
+BOOSTS = "DAMAGE BOOST: +16.5% -> +22.2%", "RANGE: 20 -> 20", "COOLDOWN: 1 -> 1", "TYPE: SUPPORT (DAMAGE BOOST)"
+SMALL = {**vision.SMALL, **{c: np.array([[dot == "1" for dot in row] for row in rows.split()], np.float32) for c, rows in {
+    "0": "0110 1001 1001 1001 0110", "1": "110 010 010 010 111", "2": "1110 0001 0110 1000 1111", "5": "1111 1000 1110 0001 1110",
+    "6": "0110 1000 1110 1001 0110", "I": "1 1 1 1 1", ".": "0 0 0 0 1", "-": "000 000 111 000 000", ">": "100 010 001 010 100",
+    "+": "000 010 111 010 000", "%": "11001 11010 00100 01011 10011", "(": "01 10 10 10 01", ")": "10 01 01 01 10"}.items()}}
+
+
+def says(card, lines):
+    """Writes these four lines on the picture of an open card, as the game does it: each is as large as its room allows, in more than one
+    line if that makes it larger."""
+    (h, w), high = card.shape[:2], 0.1155 * card.shape[0]
+    card[round(0.27 * h):round(0.7 * h), round(0.1 * w):round(0.9 * w)] = 14
+    for text, down, colour in zip(lines, (0.336, 0.449, 0.5455, 0.6475), ((30, 14, 235), (255, 150, 20), (215, 180, 160), (215, 180, 160))):
+        size, rows = next((size, rows) for size in range(round(high), 0, -1) for rows in [_rows(text, 0.749 * w * 9.65 / size)]
+                          if rows is not None and len(rows) * size <= high)
+        for i, row in enumerate(rows):                  # a line is 9.65 dots high, and the letters are 5 of them
+            dot, light = size / 9.65, np.kron(_dots(row), np.ones((8, 8), np.float32))
+            light = cv2.resize(light, (round(light.shape[1] / 8 * dot), round(5 * dot)), interpolation=cv2.INTER_AREA)[..., None]
+            x, y = round(0.128 * w), round(down * h + (i - len(rows) / 2 + 0.5) * size - 2.5 * dot)
+            card[y:y + light.shape[0], x:x + light.shape[1]] = 14 + light * (np.array(colour) - 14)
+
+
+def _dots(text):
+    """A line of them. Between two letters there are two free dots, and a space is two more."""
+    return np.hstack([np.pad(SMALL[c] if c != " " else np.zeros((5, 2), np.float32), ((0, 0), (0, 2))) for c in text])[:, :-2]
+
+
+def _rows(text, room):
+    """That text in lines of at most so many dots, or None if there is no room for one of its words."""
+    rows = []
+    for word in text.split():
+        if rows and _dots(f"{rows[-1]} {word}").shape[1] <= room:
+            rows[-1] += f" {word}"
+        else:
+            rows.append(word)
+    return rows if all(_dots(row).shape[1] <= room for row in rows) else None
 
 
 def _line(text, size):

@@ -217,6 +217,66 @@ def test_no_price_is_taken_for_the_highest_level(price, fat):
             assert not card.most and (card.price < 10 ** (len(price) - 2) if fat else card.price == 10 ** (len(price) - 3)), (name, lines, card)
 
 
+# phones: how large the screen is, how many pixels of it are one point, and how much Roblox keeps free on both sides
+SCREENS = {"A55": ((2340, 1080), 2.81, 88), "20 to 9": ((2400, 1080), 2.63, 118), "HD": ((1600, 720), 2.0, 60), "16 to 9": ((1920, 1080), 3.0, 0),
+         "tablet": ((2560, 1600), 2.0, 0)}
+
+
+def opened(lines, size="A55"):
+    """The screen of that phone with the open card of a unit on which these lines stand."""
+    (w, h), point, side = SCREENS[size]
+    img, room = np.full((h, w, 3), 90, np.uint8), h - 58 * point
+    card, (x, _), _ = shapes.side_card(w - 2 * side, round(1.106 * room), "$ 1200", left=True)
+    phone.says(card, lines)
+    y = round(h - 0.8 * room)
+    img[y:y + card.shape[0], side + x:side + x + card.shape[1]] = card
+    return made_smaller(img)
+
+
+def only_boosts(img):
+    return V.only_boosts(img, V.unit_card(img))
+
+
+@pytest.mark.parametrize("name", ["card_1200", "card_800", "A55", "20 to 9", "HD"])
+def test_reads_on_an_open_card_that_a_unit_hits_somebody(name):
+    assert only_boosts(opened(phone.HITS, name) if name in SCREENS else shown(name)) is False
+
+
+@pytest.mark.parametrize("size", SCREENS)
+@pytest.mark.parametrize("stat", V.STATS)
+def test_reads_on_an_open_card_that_a_unit_only_makes_others_stronger(stat, size):
+    """There is no picture of one on a phone. Its longest lines have no room there, so they go on in the next one."""
+    for much in "+16.5% -> +22.2%", "+12%":
+        assert only_boosts(opened([line.replace("DAMAGE", stat).replace("+16.5% -> +22.2%", much) for line in phone.BOOSTS], size)) is True, much
+
+
+@pytest.mark.parametrize("word", ["BURST", "BONUS", "BLAST", "TOTAL"])
+def test_another_word_than_boost_is_not_taken_for_it(word):
+    for much in "+16.5% -> +22.2%", "+12%":
+        assert only_boosts(opened([f"DAMAGE {word}: {much}", *phone.BOOSTS[1:3], "TYPE: SUPPORT"])) is None, much
+
+
+@pytest.mark.parametrize("gone", range(4))
+def test_cannot_tell_what_a_unit_does_when_a_line_is_not_there(gone):
+    """They can come up late, and something can be in front of them."""
+    less = lambda lines: ["" if n == gone else line for n, line in enumerate(lines)]
+    assert only_boosts(opened(less(phone.HITS))) is None
+    assert only_boosts(opened(less(phone.BOOSTS))) is (True if gone else None)
+    img = opened(phone.HITS)
+    y = 329 + 40 * gone
+    img[y:y + 40, 150:210] = 20, 20, 230
+    assert V.unit_card(img) and only_boosts(img) is None
+
+
+def test_reading_a_card_holds_nothing_up(monkeypatch):
+    """It took half a second on a PC, and a phone is two to four times slower. All of the macro stands still until then."""
+    many, real = [], cv2.matchTemplate
+    monkeypatch.setattr(cv2, "matchTemplate", lambda *what: (many.append(1), real(*what))[1])
+    for img in shown("card_1200"), shown("card_800"), opened(phone.BOOSTS):
+        many.clear()
+        assert only_boosts(img) is not None and len(many) < 250, len(many)
+
+
 def test_no_card_where_there_is_none():
     for name in PHONE:
         if "card" not in name:
@@ -411,6 +471,18 @@ def test_unit_in_hand():
     without[180:300, 1040:1130] = (118, 118, 110)
     assert V.in_hand(without, green, x, y, V.ui_scale(green))[0] == "green"
     assert before.shape == green.shape and red is not None
+
+
+def test_a_unit_is_tapped_at_its_head_and_beside_that():
+    """Where that was while it was in hand. Your finger was at its feet, and it stands there after Confirm."""
+    green, (x, y) = shown("green"), (1085, 288)
+    (h, w), without = green.shape[:2], green.copy()
+    without[180:300, 1040:1130] = (118, 118, 110)
+    _, body = V.in_hand(without, green, x, y, V.ui_scale(green))
+    assert body.min(axis=0).tolist() == pytest.approx([215, 1061], abs=3) and body.max(axis=0).tolist() == pytest.approx([288, 1107], abs=3)
+    stud = float(camera.Eye(25.0).stud(y / h)) * h
+    head, left, right = ((x + a * w, y + b * h) for a, b in B._aims(body, x, y, w, h, stud))
+    assert near(head, 1091, 226) and near(left, head[0] - 3 * stud, head[1], 1) and near(right, head[0] + 3 * stud, head[1], 1), (head, left, right)
 
 
 def test_more_money_is_not_the_limit():

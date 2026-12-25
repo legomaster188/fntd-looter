@@ -1306,12 +1306,18 @@ READS, MAYBE = 0.8, 0.75                # a line begins with some words if it lo
 #                                         the right ones reach 0.85 and more, others up to 0.7
 ALIKE = 0.09                            # another letter may look so much more like one of BOOST: it's 0.04 at most, and 0.14 if it is one
 THIN, LIT = 0.75, 80                    # a line can't be read when its dots are lower than so many pixels. And a letter is that bright
+# How it looks for words with a mouse, and by touch: the letters, how wide a dot can be, in fifths of their height, first for one word, then for
+# all of them, how high it is then, in widths of that, and MAYBE. A phone would take a second or two for all of those sizes. But its cards are
+# larger, so there the letters can be exact, with the second free dot behind each of them: the right words reach 0.88 and more, others up to 0.77
+SHAPES = {False: (SMALL, np.linspace(0.95, 1.45, 17), np.linspace(0.95, 1.05, 11), (0.77, 0.86, 0.95), MAYBE),
+          True: ({c: np.pad(dots, ((0, 0), (0, int(c != " ")))) for c, dots in SMALL.items()}, np.linspace(0.86, 1.04, 7),
+                 np.linspace(0.97, 1.03, 5), (1,), 0.79)}
 
 
 @functools.lru_cache(500)
-def _words(text, wide, high):
+def _words(text, wide, high, touch=False):
     """What that looks like on a card where a dot is so many pixels wide and high."""
-    dots = np.pad(np.hstack([np.pad(SMALL[c], ((0, 0), (0, 1))) for c in text])[:, :-1], 1)
+    dots = np.pad(np.hstack([np.pad(SHAPES[touch][0][c], ((0, 0), (0, 1))) for c in text])[:, :-1], 1)
     return cv2.GaussianBlur(np.kron(dots, np.ones((FINE, FINE), np.float32)), (0, 0), sigmaX=0.65 * FINE / wide, sigmaY=0.65 * FINE / high)
 
 
@@ -1323,16 +1329,16 @@ def _begins(line, high, text):
 
 def _fits(line, high, text):
     """The same, with (the width and the height of a dot, and where those words are on it)."""
-    head, best = text.split()[0], (0.0, 0.0)
-    for words, sizes in (head, high / 5 * np.linspace(0.95, 1.45, 17)), (text, None):
+    head, best, (letters, first, then, flat, maybe) = text.split()[0], (0.0, 0.0), SHAPES[layout.now.touch]
+    for words, sizes in (head, high / 5 * first), (text, None):
         if sizes is None:
-            if words == head or best[0] < MAYBE:
+            if words == head or best[0] < maybe:
                 break
-            sizes, best = best[1] * np.linspace(0.95, 1.05, 11), (0.0, 0.0)
-        room = sum(SMALL[c].shape[1] + 1 for c in words) + 2
+            sizes, best = best[1] * then, (0.0, 0.0)
+        room = sum(letters[c].shape[1] + 1 for c in words) + 2
         for wide in np.round(sizes, 2).tolist():
-            for tall in (round(wide * f, 2) for f in (0.77, 0.86, 0.95)):
-                like = _words(words, wide, tall)
+            for tall in (round(wide * f, 2) for f in flat):
+                like = _words(words, wide, tall, layout.now.touch)
                 big = cv2.resize(line[:, :round(room * wide) + 6], None, fx=FINE / wide, fy=FINE / tall, interpolation=cv2.INTER_LINEAR)
                 if big.shape[0] >= like.shape[0] and big.shape[1] >= like.shape[1]:
                     _, much, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(big, like, cv2.TM_CCOEFF_NORMED))
@@ -1348,16 +1354,16 @@ def _says_boost(line, high, stat):
     like, *fit = _fits(line, high, text)
     if like < READS:
         return like
-    wide, tall, (x, y) = fit
+    (wide, tall, (x, y)), (letters, *_, maybe) = fit, SHAPES[layout.now.touch]
     big = cv2.resize(line, None, fx=FINE / wide, fy=FINE / tall, interpolation=cv2.INTER_LINEAR)
     for i in range(len(stat) + 1, len(text)):
-        left = FINE * sum(SMALL[c].shape[1] + 1 for c in text[:i])
+        left = FINE * sum(letters[c].shape[1] + 1 for c in text[:i])
         right = left + FINE * (SMALL[text[i]].shape[1] + 2)
         part = big[max(0, y - 1):y + 7 * FINE + 1, max(0, x + left - 3):x + right + 3]              # it can be a bit beside its place
-        same = {c: cv2.matchTemplate(part, _words(text[:i] + c + text[i + 1:], wide, tall)[:, left:right], cv2.TM_CCOEFF_NORMED).max()
-                for c in SMALL if c.isalpha() and SMALL[c].shape == SMALL[text[i]].shape}
+        same = {c: cv2.matchTemplate(part, _words(text[:i] + c + text[i + 1:], wide, tall, layout.now.touch)[:, left:right],
+                                     cv2.TM_CCOEFF_NORMED).max() for c in SMALL if c.isalpha() and SMALL[c].shape == SMALL[text[i]].shape}
         if max(same.values()) > same[text[i]] + ALIKE:
-            return MAYBE
+            return maybe
     return like
 
 
@@ -1377,14 +1383,14 @@ def only_boosts(img, card):
     for a, b in rows[rows[0][0] == 0:] if rows else ():          # without the end of the name above them
         left = max(0, int(np.flatnonzero(text[a:b].max(axis=0) > LIT)[0]) - 3)
         lines.append((np.pad(text[max(0, a - 3):b + 3, left:], ((3, 3), (3, 0))), b - a))
-    readable = [line for line in lines if line[1] >= 5 * THIN]
+    readable, maybe = [line for line in lines if line[1] >= 5 * THIN], SHAPES[layout.now.touch][-1]
     boost = max((_says_boost(*line, stat) for line in readable for stat in STATS), default=0.0)
     if boost >= READS:
         return True
-    if boost >= MAYBE or len(readable) != len(lines) or len(lines) != 4 or right > img.shape[1]:
+    if boost >= maybe or len(readable) != len(lines) or len(lines) != 4 or right > img.shape[1]:
         return None
     plain = all(_begins(*line, f"{word}:") >= READS for line, word in zip(lines, (*STATS, "TYPE")))
-    return False if plain and _begins(*lines[3], "TYPE: SUPPORT") < MAYBE else None
+    return False if plain and _begins(*lines[3], "TYPE: SUPPORT") < maybe else None
 
 
 # ---------------------------------------------------------------- the enemy path, learned from motion
