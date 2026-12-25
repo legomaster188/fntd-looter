@@ -578,6 +578,19 @@ public final class Check {
         until("it writes that down", () -> log().split("now: switched on, .*heat 0, 2048 MB free", -1).length == 3);
     }
 
+    /** Without a lock screen the game stays in front then, but Android gives no pictures of it. */
+    static void theScreenIsOff() {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> !Fingers.stopped && bridge.front());
+        Phone.dark = true;
+        until("nothing can be seen", () -> !bridge.front() && bridge.picture() == null);
+        until("the log says why", () -> log().contains("the screen is off"));
+        Phone.dark = false;
+        shot();
+        must(goes(() -> bridge.tap(500, 600, 60)), "then it goes on");
+    }
+
     /** On Android 12 the list of windows is kept until the next event, also when it was old by the time it came. */
     static void oldListComing() {
         ready();

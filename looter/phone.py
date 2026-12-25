@@ -30,6 +30,7 @@ SURE_S = 0.5                            # so long after a picture it is known wh
 TIMED = 40                              # after so many looks at a match the log says how long they take here
 ODD, OTHER = ("loading", "question"), 8  # what it takes a page for that it doesn't know, and how much the colours of two of them differ at least
 TABLET, OWN = 600, "maybe Roblox's own page"     # from so many points on (its shorter side) Roblox shows its own pages sideways as well, with your friends on them
+LONG_S = 60                             # none of the game's own pages that it doesn't know is there for so long
 STACK = 8 << 20                         # bytes for each thread. A phone gives them a lot less than Python is used to
 
 runner = bot = cfg = mail = None
@@ -56,7 +57,7 @@ class Player(Runner):
 
     def _look(self, b):
         super()._look(b)
-        self.game = b.screen not in ("none", "hidden", "error") and (self.game or b.screen not in ODD)
+        self.game = b.screen not in ("none", "hidden", "error") and (self.game and time.monotonic() - b.since < LONG_S or b.screen not in ODD)
         if b.frame is not None:
             self.last_at = android.last_at
             if not self.seen or self.last_at - self.seen[-1][0] >= android.SLIDES_S:

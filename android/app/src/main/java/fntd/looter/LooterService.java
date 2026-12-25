@@ -106,8 +106,10 @@ public class LooterService extends AccessibilityService {
     }
 
     // ---- what is on the screen
-    /** What is there at this moment. Android keeps the list of the windows ready, so this is quick. */
+    /** What is there at this moment. Android keeps the list of the windows ready, so this is quick. Nothing while the screen is off: without a
+     *  lock screen the game stays in front then. */
     Screen look() {
+        if (!getSystemService(PowerManager.class).isInteractive()) return Screen.OTHER;
         int then = changes;
         List<AccessibilityWindowInfo> all = getWindows();
         if (then != changes && Build.VERSION.SDK_INT < 33) {    // Android 12 can keep a list that was old by the time it came, until the next event

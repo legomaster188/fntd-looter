@@ -149,6 +149,20 @@ def test_nor_when_you_went_there_while_it_was_stopped(app, begin, receiver, firs
     assert sharp(picture(got(receiver)), *where) < 0.1 * sharp(page, *where)
 
 
+def test_nor_when_you_went_there_while_it_plays(app, begin, receiver, monkeypatch):
+    """From the game to the next one there are pages that it doesn't know, too. None of those is there for so long."""
+    bridge, page, now = begin("calm"), write(np.full_like(CALM, (24, 20, 18)), 0.5, 0.26), time.monotonic
+    bridge.point = 0.9
+    looks(app, 3)
+    bridge.world.all = [page]
+    for late in range(0, app.phone.LONG_S + 5, 5):
+        monkeypatch.setattr(time, "monotonic", lambda: now() + late)
+        looks(app, 1)
+    app.phone.wrong("stuck on a screen it doesn't know")
+    where = 0.5, 0.2, 0.7, 0.3
+    assert sharp(picture(got(receiver)), *where) < 0.1 * sharp(page, *where)
+
+
 def test_the_macro_can_read_the_picture_of_a_report(app, begin, receiver):
     """When the money can't be read on somebody's phone, whoever makes this has nothing else to try it with."""
     bridge, reads = begin("calm"), app.vision.MoneyReader().read
