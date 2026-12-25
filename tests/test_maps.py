@@ -299,13 +299,37 @@ def test_goes_on_when_you_turn_the_camera(monkeypatch, one):
     assert sum(u["level"] for u in world.units) >= before + 6, (before, world.said)
 
 
-def test_goes_by_the_enemies_if_they_walk_somewhere_else(monkeypatch):
+@pytest.mark.parametrize("down", [19, 24], ids=["flat", "usual"])
+def test_goes_by_the_enemies_if_they_walk_somewhere_else(monkeypatch, down):
     """The floor looks like a map that it knows, but it isn't that one."""
     one = MAPS[0]
-    world = Night(one, money=600, income=40, begins=3)
+    world = Night(one, money=600, income=40, begins=3, down=down)
     world.paths = [np.array([(-30.0, 40.0), (-18.0, 12.0), (25.0, 12.0), (60.0, 14.0)])]
     play(monkeypatch, world, 60)
     assert any("somewhere else" in text for _, text in world.said) and world.bot.match.view is None, world.said
+
+
+class Tall(Night):
+    """The enemies are a little taller than most, and some jump on their way in. So what is under their bars seems further away."""
+    TALLER, JUMP = 1.0, 0.0
+
+    def _box(self, x, z, tall, wide, above=0.0):
+        if (tall, wide) == (6.2, 2.6):                  # that is an enemy
+            far = min(math.dist((x, -z), way[0]) for way in self.one.ways)
+            above = self.TALLER + self.JUMP * max(0, math.sin(far / 3))
+        return super()._box(x, z, tall, wide, above)
+
+
+class Jumping(Tall):
+    TALLER, JUMP = 0.0, 7.0
+
+
+@pytest.mark.parametrize("kind, name", [(Tall, "Game 1, Night 1"), (Jumping, "Christmas 1-1")])
+def test_keeps_the_map_when_the_first_enemies_are_far_away(monkeypatch, kind, name):
+    """Seen from so low, a little more height is many studs on the floor there."""
+    one = next(one for one in MAPS if one.name == name)
+    world = play(monkeypatch, kind(one, money=300, income=10, begins=3, down=20, strong=False), 40)
+    assert world.bot.match.map is one and world.bot.match.proven, world.said
 
 
 def test_an_unknown_map_costs_little(monkeypatch):
