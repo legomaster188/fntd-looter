@@ -403,6 +403,7 @@ class Match:
     wave: int = None           # None until it could be read
     wave_at: float = 0.0       # when that one began
     total: int = None          # waves this night has; None on Endless
+    joined: bool = False       # it was going on already, so units of yours can stand here that it doesn't know
     to_sell: list = None       # where to click to end an Endless run, once it is time
     sold: int = 0              # units, in this run
     searches: int = 0          # how often it has looked for all of them,
@@ -854,6 +855,7 @@ class Bot:
         elif sure:
             if m is None or (m.wave is not None and got[0] < m.wave):
                 self._start(img)
+            self.match.joined |= self.match.wave is None and got[0] > 1
             if got != (self.match.wave, self.match.total):
                 self.match.wave_at = time.monotonic()
             self.match.wave, self.match.total = got
@@ -2438,7 +2440,9 @@ class Bot:
             side.full += 1
         _refused(it, now)
         if full or green and slot.price and money >= slot.price and slot.refused >= FULL and any(u.slot == slot.key for u in m.units):
-            slot.capped, self.limits[slot.key, slot.price] = True, sum(u.slot == slot.key for u in m.units)
+            slot.capped = True
+            if not (layout.now.touch and m.joined):      # else that would be too few, and in the next match it would save nothing for the others
+                self.limits[slot.key, slot.price] = sum(u.slot == slot.key for u in m.units)
             self.log(self.name, f"slot {slot.key} is at its limit for this match")
 
     def _placed(self, money, before, held, body):

@@ -176,6 +176,20 @@ class Shared(PhoneMap):
                                "z": u["z"] + (x * math.sin(turn) + z * math.cos(turn)) * near})
 
 
+@pytest.mark.parametrize("joined", [True, False], ids=["closed in the middle", "from the beginning"])
+def test_learns_how_many_units_can_stand_there_only_from_a_whole_match(app, monkeypatch, joined):
+    """When the phone has closed the app, it comes back to units of its own that it doesn't know. The game takes no more of them then, but in the
+    next match it does, and money has to be saved for them."""
+    world = PhoneMap([FRONT], money=4000, income=200, caps=TWO)
+    if joined:
+        world.advance(100)
+        world.units = [{"x": x, "z": z, "slot": slot, "level": 1} for slot, x, z in (("2", -20, 30), ("2", -14, 30), ("3", 14, 34), ("3", 20, 34))]
+    play(app, monkeypatch, world, 60)
+    full = [text for _, text in world.said if "slot 2 is at its limit" in text or "slot 3 is at its limit" in text]
+    limits = {slot: many for (slot, _), many in world.bot.limits.items()}
+    assert len(full) == 2 and (not limits if joined else limits["2"] == limits["3"] == 2), (limits, world.said)
+
+
 def test_leaves_the_units_of_other_players_alone(app, monkeypatch):
     """It learns from two upgrades what its own name is. From then on a card with another one makes it look for its own unit beside it."""
     world = Shared([NIGHT_1], money=1500, income=170, caps=TWO)
