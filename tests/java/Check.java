@@ -79,6 +79,7 @@ public final class Check {
             }
             case "change" -> settings.put((String) with[0], new JSONTokener((String) with[1]).nextValue());
             case "report" -> {
+                if (fails) throw new IllegalStateException("ValueError: too many values to unpack");
                 if (sending == null) return true;
                 sending.await();
                 return false;
@@ -431,6 +432,7 @@ public final class Check {
         until("it opens the game again", () -> Phone.opened.stream().anyMatch(i -> i.action.equals("open " + GAME)));
         Phone.sleep(12_000);
         must(Phone.opened.size() == 10 && !staysOn(), "it gives up after ten times: " + Phone.opened.size());
+        must(asked.stream().filter(a -> a.equals("wrong [the game went away by itself]")).count() == 1, "whoever makes this gets to know it once: " + asked);
         Phone.front(GAME);
         until("it goes on", bridge::front);
     }
@@ -463,6 +465,7 @@ public final class Check {
         until("it knows", () -> log().contains("something else is in front"));
         Phone.sleep(5000);
         must(Phone.opened.isEmpty() && !staysOn(), "you are doing something else, so it leaves you alone");
+        must(asked.stream().noneMatch(a -> a.startsWith("wrong")), "that is no problem: " + asked);
     }
 
     static void theScreenWasLocked() {
@@ -1031,6 +1034,21 @@ public final class Check {
         must(r.contains("name=\"what\"\r\n\r\nsent by hand: " + why) && r.contains("name=\"about\"\r\n\r\nAndroid app 0.5, samsung SM-A556B, Android 17 (36), 2340 x 1080 at 450, 8192 MB, pages of 4 KB, Roblox 2.700\r\n")
                 && r.contains("name=\"log\"; filename=\"log\"\r\n\r\n") && r.contains("==== opened") && r.endsWith("--\r\n"), "what is in it: " + r);
         must(got.get("agent").equals("fntd-looter"), "it doesn't say more about the phone than the text does");
+    }
+
+    static boolean fails;
+
+    /** A mistake in the macro while it puts a report together: that one has to go out all the more. */
+    static void aReportThatFails() throws Exception {
+        fails = true;
+        Sender.to = "http://127.0.0.1:" + server(Map.of()).getAddress().getPort() + "/";
+        open();
+        page();
+        until("the choices", () -> see(page.root, "Units it may place") != null);
+        press("Send a report");
+        until("it says how that went", () -> see(page.root, "Sent. Thank you!") != null || see(page.root, "It couldn't be sent") != null);
+        must(got.get("report") != null, "nothing has arrived, and the page says: " + (see(page.root, "Is the phone online") != null ? "It couldn't be sent. Is the phone online?" : "?"));
+        must(got.get("report").contains("sent by hand: ") && got.get("report").contains("too many values to unpack"), got.get("report"));
     }
 
     // ---- the page

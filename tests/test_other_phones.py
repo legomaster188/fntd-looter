@@ -80,6 +80,47 @@ def test_confirm_on_a_tablet():
     assert found and abs(found.center[0] - 192) < 6 and abs(found.center[1] - 637) < 6
 
 
+@pytest.mark.parametrize("wide, size", [(838, (158, 115)), (838, (158, 62)), (746, (140, 119)), (746, (140, 55)), (1963, (353, 100))])
+def test_confirm_on_a_folding_phone(wide, size):
+    """Inside it is nearly as high as wide. Nobody has seen the button there: it can be as high as on other phones and less wide, or keep its
+    shape and be small. The screen on the outside is so long that it can be four times as wide as high."""
+    button = cv2.imread(str(ROOT / "tests" / "phone" / "green.jpg"))[592:698, 164:435]
+    img = np.full((720, wide, 3), 60, np.uint8)
+    x, y = wide // 6 + 6 * (wide > 1000), 639
+    left, top = x - size[0] // 2, y - size[1] // 2
+    img[top:top + size[1], left:left + size[0]] = cv2.resize(button, size, interpolation=cv2.INTER_AREA)
+    found = V.confirm_button(img)
+    assert found and abs(found.center[0] - x) < 6 and abs(found.center[1] - y) < 6
+
+
+def test_nothing_on_an_open_card_is_taken_for_confirm():
+    """The button to upgrade a unit is black in a green frame as well, on a phone whose speed button is beside it and not on its corner, too."""
+    for name in "card_800", "card_1200":
+        img = cv2.imread(str(ROOT / "tests" / "phone" / f"{name}.jpg"))
+        assert V.confirm_button(img) is None
+        x, y, w, h = V.unit_card(img).upgrade
+        for wide in 1.0, 1.25, 1.6:                 # the frame closed, and the button wider
+            free = img.copy()
+            cv2.rectangle(free, (x + 2, y + 2), (x + round(w * wide) - 3, y + h - 3), (20, 250, 16), 5)
+            free[y + 5:y + h - 5, x + 5:x + round(w * wide) - 5] = 8
+            assert V.confirm_button(free) is None, (name, wide)
+
+
+@pytest.mark.parametrize("size", [(19, 19), (10, 10), (14, 21), (0, 0)])
+def test_closes_a_card_whose_x_is_smaller(size):
+    """Inside a folding phone a card is half as wide, and nobody has seen its X there. As long as a card was open and that not found, the macro
+    waited for you."""
+    for name in "card_800", "card_1200":
+        img = cv2.imread(str(ROOT / "tests" / "phone" / f"{name}.jpg"))
+        cross = img[261:280, 380:399].copy()
+        img[259:282, 378:401] = 20, 8, 9
+        if any(size):
+            x, y = 389 - size[0] // 2, 270 - size[1] // 2
+            img[y:y + size[1], x:x + size[0]] = cv2.resize(cross, size, interpolation=cv2.INTER_AREA)
+        found = V.card_close(img, V.unit_card(img))
+        assert found and abs(found.center[0] - 389) < 4 and abs(found.center[1] - 270) < 4, (name, found)
+
+
 @pytest.mark.parametrize("size", [28, 29, 30])
 def test_money_in_smaller_letters(size):
     """On an A55 its $ is just as high as it has to be. At some display sizes all the letters are a pixel lower."""

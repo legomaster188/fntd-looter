@@ -708,7 +708,7 @@ def roblox_box(img):
 def _error(box, x, y):
     """What roblox_box says about a box in the colour of the errors, which is at x, y."""
     size = box.shape[1] / 400
-    box = cv2.resize(box, (400, int(box.shape[0] / size)), interpolation=cv2.INTER_AREA)
+    box = cv2.resize(box, (400, int(box.shape[0] / size)), interpolation=cv2.INTER_CUBIC if size < 1 and layout.now.touch else cv2.INTER_AREA)
     number = error_number(box)
     if number is None:
         return "question", None, None
@@ -1272,7 +1272,8 @@ def _says_on_phone(button):
 
 # ---------------------------------------------------------------- what is only there on a phone
 
-CONFIRM = (0.0, 0.7, 0.45, 1.0), (1.7, 4.0), (0.07, 0.2)           # where the button is, how many times as wide as high its inside is, and how high
+CONFIRM = (0.0, 0.79, 0.45, 1.0), (1.2, 4.6), (0.05, 0.2)          # where the button is, how many times as wide as high its inside is, and how high.
+#                                         The button to upgrade a unit ends above that, and on a folding phone Confirm is nearly square or small
 CROSS_AT = 0.27, -4.26                  # where the X of a card is, from the middle of its Sell button, in widths and heights of that
 
 
@@ -1291,7 +1292,8 @@ def confirm_button(img):
 
 
 def card_close(img, card):
-    """The X that closes this open card at the side of the screen, or None if it isn't where it has to be."""
+    """The X that closes this open card at the side of the screen. If nothing there looks like one, it is the place where that has to be: nobody
+    has seen it on every kind of screen, and a tap there can only hit the card."""
     if card.sell is None or card.upgrade is None:
         return None
     _, _, w, h = card.upgrade
@@ -1307,7 +1309,7 @@ def card_close(img, card):
             shape = cv2.resize(light[y:y + bh, x:x + bw].astype(np.float32), (15, 15), interpolation=cv2.INTER_AREA)
             like = np.corrcoef(shape.ravel(), CROSS.ravel())[0, 1] if shape.std() else 0.0
             best = max(best, (like, (x0 + x, y0 + y, bw, bh)), key=lambda it: it[0])
-    return Hit(*best[1], float(best[0])) if best[1] else None
+    return Hit(*best[1], float(best[0])) if best[1] else Hit(round(cx), round(cy), 1, 1, 0.0)
 
 
 def open_chat(img, point):

@@ -29,7 +29,7 @@ class TouchHands(Hands):
         self.prices = PriceReader()              # that finds the units in the bar
         self.slot, self.holds = None, False      # the unit it took last, and whether that is still in hand
         self.unsure = True                       # a unit of yours may be in hand, or a card open
-        self.over = False                        # the end screen is there: nothing that shows behind it reacts any more
+        self.over = False                        # the end screen or a box of Roblox's is there: nothing that shows behind it reacts
         self.units = []                          # where units are in the picture
         self.eye = None                          # how the camera stands, if that is known
         self.points = 0.0                        # how far it has swiped to the right for the last turn, in points of the screen

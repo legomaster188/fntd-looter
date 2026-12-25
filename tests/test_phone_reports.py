@@ -79,7 +79,7 @@ def test_which_phone_and_the_log_of_the_app(app, begin, receiver):
     assert app.phone.report("sent by hand")
     report = got(receiver)
     assert report["what"] == b"sent by hand" and re.search(rb", copy [0-9a-f]{4}, Android app 0.1, samsung SM-A556B, Android 17 \(37\), window 1561 x 720, ", report["about"])
-    assert b"a line of the Java part" in report["log"] and b'"slots": ["1"' in report["log"] and picture(report).shape[1] == 1280
+    assert b"a line of the Java part" in report["log"] and b'"slots": ["1"' in report["log"] and picture(report).shape == CALM.shape
 
 
 @pytest.mark.parametrize("name", ["calm", "votes_game1", "end_lost"])
@@ -99,6 +99,46 @@ def test_a_report_from_the_apps_page_shows_the_game(app, begin, receiver, name, 
     report = got(receiver)
     assert "picture" in report and sharp(picture(report), 0.36, 0.46, 0.64, 0.98) > 0.5 * sharp(phone.shot(name), 0.36, 0.46, 0.64, 0.98)
     assert re.search(rb", the picture is \d+ s old and shows: (match|votes|end)$", report["about"])
+
+
+@pytest.mark.parametrize("name", ["end_lost", "votes_game1"])
+def test_a_page_it_did_not_know_is_in_a_report(app, begin, receiver, name):
+    """It passes, and when somebody sends one, the lobby or the next match is there. Only that page shows why it didn't know it."""
+    bridge, page = begin("calm"), cv2.resize(cv2.flip(phone.shot(name), 1), phone.SIZE)       # nothing on it is where or how it looks for it
+    assert app.bot.classify(page, app.bot.Templates())[0] in ("loading", "question")
+    for img in CALM, page, CALM:
+        bridge.world.all = [img]
+        app.phone.bot.observe()
+        app.phone.bot.since -= 2
+        looks(app, 5)
+    bridge.there = False
+    assert app.phone.report("sent by hand")
+    report = got(receiver)
+    sent, small = picture(report, "before"), lambda img: cv2.resize(img, (160, 74), interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
+    assert len(sent) % 720 == 0 and np.corrcoef(small(sent[-720:]), small(page))[0, 1] > 0.8 and report["about"].endswith(b", 1 pages it didn't know")
+
+
+@pytest.mark.parametrize("closed", [True, False], ids=["Roblox was closed", "still in the game"])
+def test_robloxs_own_page_on_a_tablet_cannot_be_read(app, begin, receiver, closed):
+    """There it is sideways, like the game, and your friends are on it."""
+    bridge, page = begin("calm"), write(np.full_like(CALM, (24, 20, 18)), 0.5, 0.26)
+    bridge.point = 0.9
+    for bridge.there, img in (True, CALM), (not closed, CALM), (True, page):
+        bridge.world.all = [img]
+        looks(app, 3)
+    app.phone.wrong("stuck on a screen it doesn't know")
+    where = 0.5, 0.2, 0.7, 0.3
+    assert (sharp(picture(got(receiver)), *where) < 0.1 * sharp(page, *where)) == closed
+
+
+def test_the_macro_can_read_the_picture_of_a_report(app, begin, receiver):
+    """When the money can't be read on somebody's phone, whoever makes this has nothing else to try it with."""
+    bridge, reads = begin("calm"), app.vision.MoneyReader().read
+    for many, name in enumerate(("calm", "card_1200", "enemies", "full"), 1):
+        bridge.world.all = [phone.shot(name)]
+        looks(app, 4)
+        assert app.phone.report("sent by hand")
+        assert reads(picture(got(receiver, many))) == reads(phone.shot(name)) is not None, name
 
 
 def looks(app, times):
@@ -162,6 +202,35 @@ def test_one_that_could_not_be_sent_is_tried_again(app, begin, receiver, says, m
     time.sleep(1)
     assert len(receiver.got) == many and ("reported a problem: something" in bridge.log()) == (many == 2)
     assert f"couldn't send the report: HTTP Error {says}" in bridge.log()
+
+
+@pytest.mark.parametrize("where", ["phone._for_others", "reports.picture"])
+@pytest.mark.parametrize("by_hand", [True, False])
+def test_a_mistake_with_the_pictures_keeps_no_report_back(app, begin, receiver, monkeypatch, by_hand, where):
+    """The report says what the mistake is, so that one has to arrive all the more."""
+    begin()
+    of, name = where.split(".")
+    monkeypatch.setattr(getattr(app, of), name, lambda *_: 1 / 0)
+    assert app.phone.report("sent by hand") if by_hand else app.phone.wrong("something") is None
+    report = got(receiver)
+    assert not {"picture", "before"} & set(report) and b"ZeroDivisionError" in report["log"]
+
+
+def test_one_that_is_too_large_goes_without_its_pictures(app, begin, receiver):
+    begin()
+    receiver.answers = 413
+    assert not app.phone.report("sent by hand") and ["picture" in one for one in receiver.got] == [True, False]
+
+
+def test_nothing_more_goes_out_after_a_no(app, begin, receiver):
+    bridge = begin()
+    app.phone.mail.TRIES, receiver.answers = (0, 0.4), 500
+    app.phone.wrong("something")
+    got(receiver)
+    app.phone.change("reports", "false")
+    receiver.answers = 204
+    time.sleep(1)
+    assert len(receiver.got) == 1 and "reported a problem" not in bridge.log()
 
 
 def test_so_many_a_day(app, begin, receiver, monkeypatch):

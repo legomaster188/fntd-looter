@@ -231,6 +231,7 @@ public class LooterService extends AccessibilityService {
         backs++;
         if (locked() || !getSystemService(PowerManager.class).isInteractive()) return;
         Notes.add("nobody has touched the phone, so it opens Roblox again");
+        if (backs == 1) Brain.ask(null, "wrong", "the game went away by itself");           // that night is over if Roblox has closed it
         Intent i = App.roblox();
         if (i != null) startActivity(i);
     }

@@ -1706,7 +1706,7 @@ class Bot:
     def act(self, hands, now):
         """Does the step wants_hands() came up with."""
         self.fresh = False
-        hands.over = over = layout.now.touch and self.screen == "end"
+        hands.over = over = layout.now.touch and (self.screen in ("end", "error") or "popup" in self.hits)          # nothing behind those reacts
         if not hands.focus(self.win.hwnd):
             self.say_once("front", "couldn't bring the window to the front, so it keeps trying")
             self.next_at = now + 3
@@ -1716,9 +1716,9 @@ class Bot:
         self.touched = now
         if self.cut_short and not over:
             hands.key("Q")                             # a unit may still be in hand, or a card open
-        self.cut_short = True
+        self.cut_short, left = True, over and self.cut_short       # behind a box of Roblox's that is still there when the box is gone
         self.todo(hands, now)
-        self.cut_short = False
+        self.cut_short = left
 
     def _click(self, hands, x, y):
         cx, cy, _, _ = self.win.client_rect()

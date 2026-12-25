@@ -268,10 +268,20 @@ def reads(app, monkeypatch, tmp_path):
     return read
 
 
+def stands(world, app, slot, x, z):
+    """One of its units, there on the floor."""
+    sx, sy, _ = world.to_screen(x, 0, z)
+    world.units.append({"x": x, "z": z, "slot": slot, "level": 1})
+    return app.bot.Unit(sx / world.w, sy / world.h, slot, last_cost=500)
+
+
 def test_learns_from_their_cards_which_units_only_make_others_stronger(app, monkeypatch, tmp_path, reads):
     """The picture of the ones in slot 5 came with the app, and that counts more than what one of their cards says."""
-    world = Told([NIGHT_1], money=1500, income=170, caps=TWO)
-    play(app, monkeypatch, world, 240, lambda: len({slot for slot, *_ in reads}) == 3)
+    world = Told([NIGHT_1], money=0, income=0, caps=dict.fromkeys(PhoneMap.PRICES, 0))
+    play(app, monkeypatch, world, 5)
+    world.bot.match.units, world.bot.mine = [stands(world, app, *one) for one in (("2", *at(-24, 20)), ("3", *at(0, 24)), ("5", *at(24, 20)))], world.MINE
+    world.money = 9000
+    play(app, monkeypatch, world, 60, lambda: len(reads) == 3)
     assert fine(world) and {slot: does for slot, _, does in reads} == {"2": False, "3": True, "5": False}, (reads, world.said)
     assert [world.bot.match.slots[slot].booster for slot in "235"] == [False, True, True], world.said
     assert len(list(tmp_path.glob("boosters/*.png"))) == 1 and all(("tap", *spot) in world.bridge.done for _, spot, _ in reads)
@@ -284,10 +294,8 @@ def test_learns_what_a_unit_does_from_the_card_of_its_own_one(app, monkeypatch, 
     """It wants to open its unit from slot 3 again and again. But one of another player can stand there, or you open one right after that."""
     world = Told([NIGHT_1], money=700)
     play(app, monkeypatch, world, 5, lambda: world.bot.match, slots=[])
-    bot, tap, (x, z), world.does = world.bot, world.on_tap, at(20, 18), {slot: does}
-    sx, sy, _ = world.to_screen(x, 0, z)
-    unit = app.bot.Unit(sx / world.w, sy / world.h, "3", last_cost=500)
-    world.units, bot.match.units, bot.mine = [{"x": x, "z": z, "slot": slot, "level": 1}], [unit], world.MINE
+    bot, tap, world.does, unit = world.bot, world.on_tap, {slot: does}, stands(world, app, slot, *at(20, 18))
+    unit.slot, bot.match.units, bot.mine = "3", [unit], world.MINE
     if finger:
         world.on_tap = lambda x, y: (tap(x, y), setattr(world.bridge, "yours", world.now))
     for _ in range(app.bot.ASKS + 1):

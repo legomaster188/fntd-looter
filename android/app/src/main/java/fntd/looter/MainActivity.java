@@ -315,9 +315,17 @@ public class MainActivity extends Activity {
     private void report() {
         if (SENDING.contentEquals(sent.getText())) return;
         sent.setText(SENDING);
-        if (Brain.ready) Brain.askAside(ok -> sent("True".equals(ok)), "report", "sent by hand");
-        else new Thread(() -> {
-            boolean ok = Sender.send("sent by hand: " + (Brain.broken == null ? "it is still loading" : Brain.broken), App.about(), Notes.end(Sender.MOST) + App.now());
+        if (!Brain.ready) plain(Brain.broken == null ? "it is still loading" : Brain.broken);
+        else Brain.askAside(ok -> {
+            if (ok == null) plain("a mistake while putting it together");        // the log says which, and that one has to arrive all the more
+            else sent("True".equals(ok));
+        }, "report", "sent by hand");
+    }
+
+    /** One without Python, so only with the log. */
+    private void plain(String why) {
+        new Thread(() -> {
+            boolean ok = Sender.send("sent by hand: " + why, App.about(), Notes.end(Sender.MOST) + App.now());
             main.post(() -> sent(ok));
         }).start();
     }

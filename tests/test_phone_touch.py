@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import phone  # noqa: E402
+import shapes  # noqa: E402
 from practice import at  # noqa: E402
 
 SLOTS = {"1": (611, 655), "2": (695, 655), "3": (780, 655), "4": (865, 655), "5": (949, 655)}
@@ -482,6 +483,24 @@ def test_what_shows_behind_the_end_screen_does_not_matter(app, holds, piece, lig
     bot.cut_short = cut_short
     looks(bot, hands, bridge, 2)
     assert near(taps(bridge)[:1], (672, 614)), (bridge.done, said)
+
+
+@pytest.mark.parametrize("cut_short", [False, True])
+@pytest.mark.parametrize("piece", ["card_800", "confirm"])
+@pytest.mark.parametrize("front", [277, 292, "a pop-up"], ids=["a lost connection", "low memory", "a pop-up"])
+def test_what_shows_behind_a_box_of_robloxs_does_not_matter(app, holds, front, piece, cut_short):
+    """Roblox takes every tap beside its box, so the card can't be closed first. It waited for that all night, and never pressed Reconnect."""
+    img, (x0, y0, x1, y1) = phone.shot("calm"), phone.PIECES[piece][1]
+    img[y0:y1, x0:x1] = phone._piece(piece, 1)
+    if front == "a pop-up":
+        img, where, _ = phone.event(img, phone.POINT)
+    else:
+        own = shapes.error(np.zeros_like(img), front, phone.POINT)                   # on a phone the game beside it isn't darker
+        img, where = np.where(own.any(axis=2, keepdims=True), own, img), (780 + (93 if front == 277 else -93) * phone.POINT, 360 + 87 * phone.POINT)
+    bot, hands, bridge, said = bot_with(app, holds, img, ready=False)
+    bot.cut_short = cut_short
+    looks(bot, hands, bridge, 2)
+    assert math.dist(taps(bridge)[0], where) <= 7 * phone.POINT and bot.cut_short == cut_short, (bridge.done, said)
 
 
 # ---- what it says: the page of the app shows the log, and there is no window and no mouse

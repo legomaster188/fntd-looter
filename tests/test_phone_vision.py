@@ -432,8 +432,6 @@ def test_a_lost_connection(size, number):
         img = (made_smaller(shown(name)) * 0.5).astype(np.uint8)
         shapes._put(img, shapes._bigger(box, size), 0.5, 0.54)
         screen, hits = B.classify(img, T)
-        if size < 1 and screen == "question":                  # the digits are too small to be sure there, so it waits
-            continue
         assert screen == "error" and hits["number"] == number, (name, screen, hits)
         side = -1 if number == V.LOW_MEMORY else 1             # Keep Playing is the one that isn't white
         assert near(hits["button"].center, img.shape[1] / 2 + side * 93 * size, 0.54 * 720 + 87 * size, 6 * size), name
@@ -474,7 +472,8 @@ def test_unit_in_hand():
 
 
 def test_a_unit_is_tapped_at_its_head_and_beside_that():
-    """Where that was while it was in hand. Your finger was at its feet, and it stands there after Confirm."""
+    """Where that was while it was in hand. Your finger was at its feet, and it stands there after Confirm. Beside it is counted from there: its
+    body can be a little further to one side."""
     green, (x, y) = shown("green"), (1085, 288)
     (h, w), without = green.shape[:2], green.copy()
     without[180:300, 1040:1130] = (118, 118, 110)
@@ -482,7 +481,7 @@ def test_a_unit_is_tapped_at_its_head_and_beside_that():
     assert body.min(axis=0).tolist() == pytest.approx([215, 1061], abs=3) and body.max(axis=0).tolist() == pytest.approx([288, 1107], abs=3)
     stud = float(camera.Eye(25.0).stud(y / h)) * h
     head, left, right = ((x + a * w, y + b * h) for a, b in B._aims(body, x, y, w, h, stud))
-    assert near(head, 1091, 226) and near(left, head[0] - 3 * stud, head[1], 1) and near(right, head[0] + 3 * stud, head[1], 1), (head, left, right)
+    assert near(head, 1091, 226) and near(left, head[0] - 3 * stud, head[1], 1) and near(right, x + 3 * stud, head[1], 1), (head, left, right)
 
 
 def test_more_money_is_not_the_limit():

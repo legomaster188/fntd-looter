@@ -28,6 +28,8 @@ NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobo
 DAY_S = 24 * 3600
 SURE_S = 0.5                            # so long after a picture it is known whether something else was about to come up on it
 TIMED = 40                              # after so many looks at a match the log says how long they take here
+ODD, OTHER = ("loading", "question"), 8  # what it takes a page for that it doesn't know, and how much the colours of two of them differ at least
+TABLET, OWN = 600, "maybe Roblox's own page"     # from so many points on (its shorter side) Roblox shows its own pages sideways as well, with your friends on them
 STACK = 8 << 20                         # bytes for each thread. A phone gives them a lot less than Python is used to
 
 runner = bot = cfg = mail = None
@@ -44,14 +46,26 @@ class Player(Runner):
         self.times = []                 # how long the first looks at a match took
         self.on = None                  # the screen that the log says it is on
         self.seen, self.last_at = deque(maxlen=3), 0.0          # its last pictures for a report that is sent from the app's page: (when, it, which screen)
+        self.odd, self.few = deque(maxlen=4), None              # the last pages it didn't know: (the picture, and that very small). few: that of its last look
+        self.game = False               # whether it has seen a page of the game since that came to the front
         self.saw = False                # whether it has seen a match, or the end of one, since START
+
+    def shows(self, b):
+        """The screen for a report. A tablet can show a page there that isn't the game's, and nobody else needs to read that."""
+        return OWN if b.screen in ODD and not self.game and min(android.GAME.size) / android.point() >= TABLET else b.screen
 
     def _look(self, b):
         super()._look(b)
+        self.game = b.screen not in ("hidden", "error") and (self.game or b.screen not in ODD)
         if b.frame is not None:
             self.last_at = android.last_at
             if not self.seen or self.last_at - self.seen[-1][0] >= android.SLIDES_S:
-                self.seen.append((self.last_at, b.frame, b.screen))
+                self.seen.append((self.last_at, b.frame, self.shows(b)))
+        few = cv2.resize(b.frame, (32, 18), interpolation=cv2.INTER_AREA).astype(np.int16) if b.frame is not None and b.screen in ODD else None
+        still = few is not None and self.few is not None and np.abs(few - self.few).mean() < OTHER / 2       # not one that is just coming or going
+        if still and self.shows(b) != OWN and few.std() > OTHER and (not self.odd or np.abs(few - self.odd[-1][1]).mean() > OTHER):
+            self.odd.append((b.frame, few))
+        self.few = few
         if b.screen != self.on and time.monotonic() - b.since > 1:                  # not one that is only there for a moment
             self.on = b.screen
             log("", f"the screen is: {b.screen}")
@@ -113,11 +127,13 @@ class Mail(Reports):
         parts = super()._parts(what, bot, more)
         if match and not match.units and match.tried is not None:      # that says more than the same match without one in hand
             parts["before"] = match.tried
-        return {**parts, "screen": bot.screen if bot else None, "since": match.started if match else 0.0}
+        return {**parts, "screen": runner.shows(bot) if bot else None, "since": match.started if match else 0.0}
 
     def _deliver(self, parts):
         for pause in self.TRIES:
             time.sleep(pause)
+            if pause and not self.cfg["reports"]:        # you have said No meanwhile
+                break
             if self._send(dict(parts)):
                 return True
             if getattr(self.why, "code", 0) == 429:      # the receiver has enough of them
@@ -126,25 +142,44 @@ class Mail(Reports):
 
     def _send(self, parts):
         time.sleep(SURE_S)
-        screen, since, img, before = parts.pop("screen"), parts.pop("since"), parts["picture"], parts["before"]
-        if android.others_on(img) is None:      # the app's page is in front by now, and the last picture can show the game going away: so an older one
-            at, img, screen = next((one for one in list(runner.seen)[::-1] if runner.last_at - one[0] >= 2 * android.SLIDES_S
-                                    and android.others_on(one[1]) is not None), (0, None, screen))
-            parts["about"] += f", the picture is {time.monotonic() - at:.0f} s old and shows: {screen}" if img is not None else ""
-        parts["picture"] = _for_others(img, layout.now.names + (() if screen in NAMELESS else layout.now.votes), android.others_on(img))
-        played, sides, row = before if isinstance(before, tuple) else (before, [], None)
-        others = android.others_on(played)
-        parts["before"] = before = _for_others(played, layout.now.names, others)
-        if before is not None and android.changed_at + android.SLIDES_S < since:     # when those were taken isn't known, so they only count if
-            parts["before"] = (before, [_for_others(one, layout.now.names, others, one.shape[1] / played.shape[1]) for one in sides],
-                               None if others else row)      # nothing has come up in all of that match. And where the row was isn't known either
-        if not super()._send(parts):
+        plain = {name: parts[name] for name in ("what", "about", "log")}
+        try:
+            sent = super()._send(self._shown(dict(parts)))
+        except Exception as ex:
+            self.why, sent = ex, False
+        if not sent and (not isinstance(self.why, OSError) or getattr(self.why, "code", 0) == 413):       # a mistake of its own with the pictures, or
+            # they are too large for the receiver: so it goes without them
+            sent = super()._send({**plain, "log": "\n".join((plain["log"], *traceback.format_exception(self.why)))})
+        if not sent:
             log("", f"couldn't send the report: {self.why}")
             return False
         if parts["what"].startswith(_first()):
             cfg["first_night"] = about.split(",")[0]
             _save()
         return True
+
+    def _shown(self, parts):
+        """With its pictures as others may see them."""
+        screen, since, img, before = parts.pop("screen"), parts.pop("since"), parts["picture"], parts["before"]
+        if android.others_on(img) is None:      # the app's page is in front by now, and the last picture can show the game going away: so an older one
+            at, img, screen = next((one for one in list(runner.seen)[::-1] if runner.last_at - one[0] >= 2 * android.SLIDES_S
+                                    and android.others_on(one[1]) is not None), (0, None, screen))
+            parts["about"] += f", the picture is {time.monotonic() - at:.0f} s old and shows: {screen}" if img is not None else ""
+        areas = ((0, 0, 1, 1),) if screen == OWN else layout.now.names + (() if screen in NAMELESS else layout.now.votes)
+        parts["picture"] = _for_others(img, areas, android.others_on(img))
+        played, sides, row = before if isinstance(before, tuple) else (before, [], None)
+        others = android.others_on(played)
+        parts["before"] = before = _for_others(played, layout.now.names, others)
+        if before is not None and android.changed_at + android.SLIDES_S < since:     # when those were taken isn't known, so they only count if
+            parts["before"] = (before, [_for_others(one, layout.now.names, others, one.shape[1] / played.shape[1]) for one in sides],
+                               None if others else row)      # nothing has come up in all of that match. And where the row was isn't known either
+        odd = [_for_others(one, layout.now.names + layout.now.votes, android.others_on(one)) for one, _ in list(runner.odd)]
+        if odd := [one for one in odd if one is not None]:                       # below it, as large: only that shows why it didn't know them
+            parts["about"] += f", {len(odd)} pages it didn't know"
+            odd = odd if before is None else [before, *odd]
+            sheet, more = np.vstack([cv2.resize(one, odd[0].shape[1::-1]) for one in odd]), parts["before"]
+            parts["before"] = (sheet, *more[1:]) if isinstance(more, tuple) else sheet
+        return parts
 
 
 def _for_others(img, areas, others, small=1.0):

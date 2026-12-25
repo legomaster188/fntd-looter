@@ -24,7 +24,10 @@ ADDRESS = "https://fntd-looter-reports.legomaster188.workers.dev/"      # the re
 AGAIN_S = 3600                          # before the same problem is reported again
 MOST = 20                               # reports from the time the app opens until it closes
 LINES, CHARS = 400, 100_000             # of the log, from its end
-WIDE = 1280                             # pixels of a picture. A smaller window is sent as it is
+WIDE, QUALITY = 1280, (70,)             # pixels of a picture. A smaller window is sent as it is
+if layout.now.touch:                    # there it is 720 high already. Made smaller once more, nobody could find out why the money can't be read on it
+    WIDE, QUALITY = 2000, (90, 70, 50)
+PART = 400_000                          # so many bytes one of them may have, if it can: the receiver takes a million in all
 CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size
 SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "several", "all_windows", "from_screen", "night", "vote_steps",
             "steps_before", "endless_steps")
@@ -61,7 +64,11 @@ def picture(frame, sides=(), row=None):
     if row is not None:
         large = cv2.resize(row, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)[:, :img.shape[1]]
         img = np.vstack([img, np.pad(large, ((0, 0), (0, img.shape[1] - large.shape[1]), (0, 0)))])
-    return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+    for quality in QUALITY:
+        done = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+        if len(done) < PART:
+            break
+    return done
 
 
 def _pack(parts):
