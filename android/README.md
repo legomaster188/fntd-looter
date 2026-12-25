@@ -57,8 +57,11 @@ any more, it says so, leaves the units it has placed alone, and goes on with new
 
 ## Updates and reports
 
-The app looks for a newer version every hour and says so on its page and on the bar. One tap downloads it, and your phone asks once more. Use that button, also if you
-have a link: after an update from a link Android 14 has it switched off under Accessibility.
+The app looks for a newer version every hour and says so on its page and on the bar. One tap downloads it, and your phone asks once more. The app
+closes then: open it again afterwards. Use that button, also if you have a link: after an update from a link Android 14 has it switched off under Accessibility.
+
+**Version 0.3 doesn't look while it plays**, and it still plays when you have only closed the game. If its page says nothing about a newer version, open the game, press
+**STOP** on the bar, and open the page again. Restarting the phone does it, too.
 
 If you said yes to reports, it sends one when something goes wrong, and one after your first night with each version: the log, your settings, the kind of phone and
 pictures of the game. The chat, the list of players and the names over units can't be read on them, and other apps on top of the game are black. A name above a

@@ -597,6 +597,20 @@ def test_does_not_open_and_close_the_chat_for_ever(holds):
     assert len(asked) == 3
 
 
+def test_says_that_it_reconnects(app, holds):
+    """Roblox's box stays while it does that, with black over a third of the light of its white button. It said that the game had thrown the account out."""
+    lost = shapes.error(phone.shot("calm"), 277, phone.POINT)
+    busy = lost.copy()
+    part = busy[round(360 + 68 * phone.POINT):round(360 + 108 * phone.POINT)]
+    part[(part > 234).all(axis=2)] = 178
+    bot, hands, bridge, said = bot_with(app, holds, lost, busy, slots=[])
+    looks(bot, hands, bridge, 15)
+    assert said == ["lost the connection (error 277), pressed Reconnect"] and bot.state() == "Reconnecting" and len(taps(bridge)) == 1, (said, bot.state())
+    bridge.world.all = [lost]                            # that didn't work, and the button is white again
+    looks(bot, hands, bridge, 15)
+    assert len(taps(bridge)) == 2 and len(said) == 2 and bot.state() == "Reconnecting", (said, bridge.done)
+
+
 # ---- a slow phone
 def step_in(world, monkeypatch, do):
     """Its next step in the match is that, once."""

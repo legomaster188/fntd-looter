@@ -41,7 +41,7 @@ public final class Updater extends BroadcastReceiver {
     private static volatile JSONObject newer;                   // what version.json says about it, once there is one
     private static volatile String says = "";
     private static volatile boolean busy;
-    private static volatile long next;                          // when it looks again
+    private static volatile long next, looked;                  // when it looks again, and when it did the last time
     private static Activity page;                               // while that is in front
     private static Intent question;                             // what Android wants to ask you there, until it has an answer,
     private static int asks;                                    // for which session,
@@ -74,6 +74,7 @@ public final class Updater extends BroadcastReceiver {
         page = now;
         ends = false;
         ask();
+        if (now != null) next = Math.min(next, looked + 60_000);                 // whoever opens the page may just have heard of a new one
         look();
     }
 
@@ -81,7 +82,7 @@ public final class Updater extends BroadcastReceiver {
     static void look() {
         long now = SystemClock.elapsedRealtime();
         if (busy || now < next) return;
-        next = now + AGAIN_MS;
+        next = (looked = now) + AGAIN_MS;
         work.execute(() -> {
             try {
                 JSONObject v = told();
@@ -140,7 +141,7 @@ public final class Updater extends BroadcastReceiver {
         work.execute(() -> {
             try {
                 download(c);
-                says = "Your phone will ask whether to install it.";
+                says = "Your phone will ask whether to install it. The app closes then. Open it again afterwards.";
             } catch (Sorry e) {
                 says = e.getMessage();
                 Notes.add("no update: " + e.getMessage() + " " + e.getCause());

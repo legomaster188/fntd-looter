@@ -1255,7 +1255,7 @@ class Bot:
                 return self._press_ok if self.ok_left and now - self.since >= OK_S else None
             elif not self.reconnects and waited >= RECONNECT_S:
                 self.say_once("later", "couldn't reconnect, so from now on it tries again every 5 minutes")
-            return self._reconnect if not why and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
+            return self._reconnect if not why and self.hits.get("button") and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
         if s == "end" and not self.hits.get("yes"):
             self.say_once("strange", "the match is over, but it can't see Play Again on this screen, so press it yourself")
         elif s == "end" and self._needs_yes(self.frame, now):
@@ -1818,6 +1818,9 @@ class Bot:
             return "this account was opened somewhere else, so it stays out. To let it play again, press Reconnect yourself"
         if number == FAILED and self.hits.get("ok") and (self.ok_left or time.monotonic() - self.ok_at < OK_S):
             return None                                # that click is still to come, or it has just been
+        if layout.now.touch and number not in OUT and not self.hits.get("button") and not self.hits.get("ok") and (
+                time.monotonic() - self.reconnect_at < ASKED_S):
+            return None                                # Roblox is at it. Until that is over its box stays there, with a grey button
         if number in MOVING and self.hits.get("button") is None:
             return f"Roblox couldn't move this account to its next server (error {number}). That's no ban, just join again"
         if number in OUT or self.hits.get("button") is None:

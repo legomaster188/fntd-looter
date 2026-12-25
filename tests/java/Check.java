@@ -1274,6 +1274,7 @@ public final class Check {
         page();
         until("the choices", () -> see(page.root, "Units it may place") != null);
         must(see(page.root, "not Tap to Move") != null, "with that a tap on the floor makes you walk there");
+        must(see(page.root, "screen timeout to 10 minutes") != null, "in the dark it can't go on after the phone has closed it");
         must(see(page.root, "Game 1, Night 1 on Easy") != null || until1("how it goes", "It will play Game 1, Night 1 on Easy.\nNights won: 3, lost: 1"), "how it goes");
         press("Open Accessibility");
         press("Open App info");
@@ -1473,6 +1474,7 @@ public final class Check {
         until("Android asks", () -> Phone.opened.stream().anyMatch(i -> i.action.equals("install?")));
         must(Arrays.equals(PackageInstaller.given.apk.toByteArray(), APK), "it got the right one");
         must(see(page.root, "Your phone will ask") != null || until1("what comes now", "Your phone will ask whether to install it."), "it says what comes now");
+        must(see(page.root, "The app closes then. Open it again afterwards.") != null, "and what comes after that");
         PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions");
         until("you said no", () -> see(page.root, "The update wasn't installed.") != null && button(page.root, "Update") != null);
         must(got.get("agent").equals("fntd-looter"), "it doesn't tell GitHub which phone this is");
@@ -1712,6 +1714,54 @@ public final class Check {
         }
         PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions");
         until("a no is a no", () -> see(page.root, "The update wasn't installed.") != null);
+    }
+
+    /** From the published 0.3, which played when you pressed Update. */
+    static void updatedFromPublished() throws Exception {
+        put(5, "0.5", apk(0));
+        serve();
+        Phone.prefs.put("loading", false);                                      // 0.3 writes that down, but not which version it is
+        Phone.prefs.put("playing", true);
+        Phone.ends.add(new ApplicationExitInfo(16, 77, "installPackageLI"));
+        open();
+        on();
+        page();
+        until("Python is there", () -> Brain.ready);
+        quiet(2000);
+        must(see(page.root, "This is version 0.5 now.") != null, "it says so");
+        must(asked.stream().noneMatch(a -> a.startsWith("wrong")), "that is no problem to report: " + asked);
+    }
+
+    /** The very first time it is opened. */
+    static void openedTheFirstTime() throws Exception {
+        put(5, "0.5", apk(0));
+        serve();
+        open();
+        on();
+        page();
+        until("Python is there", () -> Brain.ready);
+        quiet(1500);
+        must(see(page.root, "This is version") == null, "nothing about an update: " + news());
+    }
+
+    /** You hear of a new version and open the page, but it has looked for one a few minutes ago. */
+    static void heardOfItToday() throws Exception {
+        put(5, "0.5", apk(0));
+        serve();
+        open();
+        page();
+        Phone.sleep(2000);
+        must(news().isEmpty(), "nothing new yet: " + news());
+        main(page::leave);
+        put(6, "0.6", apk(1));                                                  // now it is out
+        for (String name : new String[] {"next", "looked"}) {                   // and two minutes have passed
+            java.lang.reflect.Field f = Updater.class.getDeclaredField(name);
+            f.setAccessible(true);
+            f.set(null, (long) f.get(null) - 120_000);
+        }
+        main(page::back);
+        Phone.sleep(4000);
+        must(news().startsWith("Version 0.6 is there.") && button(page.root, "Update") != null, "the page says so");
     }
 
     static void updated() throws Exception {

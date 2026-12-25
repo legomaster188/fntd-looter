@@ -44,7 +44,7 @@ public class App extends Application {
         Notes.add("==== opened, " + about());
         long was = kept().getLong("version", 0), is = version().getLongVersionCode();
         kept().edit().putLong("version", is).apply();
-        boolean updated = was > 0 && was != is;
+        boolean updated = was != is && (was > 0 || kept().contains("loading"));     // 0.3 didn't write down which one it is, but that it was loading
         if (updated) {
             Notes.add("it is another version than before, that was number " + was);
             Updater.done();

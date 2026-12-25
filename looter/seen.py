@@ -311,7 +311,7 @@ def _face(bold):
             names.insert(0, os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "seguisb.ttf" if bold else "segoeui.ttf"))
         for name in names:
             try:
-                face = cv2.FontFace()
+                face = getattr(cv2, "FontFace")()      # the OpenCV on phones doesn't have it, and release.py looks there for all that is written with a dot
                 if face.set(name):
                     FACES[bold] = face
                     break

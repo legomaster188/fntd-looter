@@ -459,3 +459,13 @@ def test_java_calls_what_phone_has(app):
 def test_both_send_the_same_way():
     address, letters = re.search(r'ADDRESS = "(\S+)"', python("reports"))[1], re.search(r"LINES, CHARS = \d+, ([\d_]+)", python("reports"))[1]
     assert f'to = "{address}"' in java("Sender") and f"MOST = {letters};" in java("Sender")
+
+
+def test_the_phones_opencv_has_all_that_the_macro_asks_for():
+    """release.py looks for these names in the APK, but only after half an hour of tests and building. The phone's Python has the phone's OpenCV here, too."""
+    import cv2
+    here = Path(__file__).resolve().parent.parent
+    only_pcs = set(re.findall(r'"looter/(\w+)\.py"', (here / "android/app/build.gradle").read_text(encoding="utf-8")))
+    asked = {(name, p.name) for p in (here / "looter").glob("*.py") if p.stem not in only_pcs
+             for name in re.findall(r"\bcv2\.([A-Za-z_]\w*)", p.read_text(encoding="utf-8"))}
+    assert not [one for one in asked if not hasattr(cv2, one[0])]
