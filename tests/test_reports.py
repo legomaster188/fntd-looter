@@ -57,8 +57,9 @@ def _reports(yes=True, **settings):
     return r
 
 
-def _window(name="Account 1", frame=FRAME, played=None, sides=(), story="", **settings):
+def _window(name="Account 1", frame=FRAME, played=None, sides=(), story="", row=None, **settings):
     return SimpleNamespace(name=name, frame=frame, played=played, state=lambda: "Wave 4 of 15", story=lambda: (story, list(sides)),
+                           close_up=lambda: row,
                            cfg={**config.DEFAULTS, **settings})
 
 
@@ -206,6 +207,25 @@ def test_nobody_can_read_the_chat_or_the_list_of_players(receiver):
     assert sharp(picture, 690, 0, 816, 330) < 0.15 * sharp(frame, 690, 0, 816, 330)
     assert sharp(picture, 320, 510, 400, 550) > 0.7 * sharp(frame, 320, 510, 400, 550)
     assert np.array_equal(frame, before)                                        # the bot still looks at this one
+
+
+def test_a_report_has_the_buttons_of_the_card_that_kept_it_from_an_upgrade(receiver):
+    row = np.zeros((60, 300, 3), np.uint8)
+    row[::2, ::2] = 255
+    assert _reports(yes=False).send("sent by hand", _window(played=FRAME.copy(), row=row))
+    before = cv2.imdecode(np.frombuffer(receiver.got[0]["before"], np.uint8), 1)
+    assert before.shape[:2] == (720 + 2 * 60, 1280) and before[720:, :600].max() > 200
+
+
+def test_the_buttons_of_a_card_come_as_they_were(receiver):
+    """What a unit's card said is in letters a few pixels high: made smaller with the rest of the picture, nobody can read them."""
+    frame = np.full((1080, 1920, 3), 40, np.uint8)
+    row = np.zeros((60, 300, 3), np.uint8)
+    row[::2, ::2] = 255                                                         # a pattern that any other size would blur
+    picture = cv2.imdecode(np.frombuffer(R.picture(frame, (), row), np.uint8), 1)
+    assert picture.shape[:2] == (720 + 2 * 60, 1280)
+    part = picture[720:, :600].astype(int)
+    assert part[::4, ::4].mean() > 200 and part[2::4, 2::4].mean() < 55 and picture[720:, 600:].max() < 40
 
 
 @pytest.mark.parametrize("answers, went", [(204, True), (429, False), (502, False)])

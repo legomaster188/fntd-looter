@@ -38,8 +38,9 @@ def _private(frame, wide, small=1.0):
     return cv2.resize(img, (wide, h * wide // w), interpolation=cv2.INTER_AREA) if w > wide else img
 
 
-def picture(frame, sides=()):
-    """The game as a JPEG, and below it what it looked like in other directions, three in a row."""
+def picture(frame, sides=(), row=None):
+    """The game as a JPEG, and below it what it looked like in other directions, three in a row. row: the buttons of a unit's card as
+    they were in the window, which go below all that, twice as large: made smaller with the rest, nobody could read them."""
     img = _private(frame, WIDE)
     wide = img.shape[1] // 3
     for i in range(0, len(sides), 3):
@@ -48,6 +49,9 @@ def picture(frame, sides=()):
         for j, one in enumerate(some):
             row[:, j * wide:(j + 1) * wide] = one
         img = np.vstack([img, row])
+    if row is not None:
+        large = cv2.resize(row, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)[:, :img.shape[1]]
+        img = np.vstack([img, np.pad(large, ((0, 0), (0, img.shape[1] - large.shape[1]), (0, 0)))])
     return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
 
 
@@ -96,13 +100,14 @@ class Reports:
     def _parts(self, what, bot, more):
         frame, played, cfg = (bot.frame, bot.played, bot.cfg) if bot else (None, None, self.cfg)
         story, sides = bot.story() if bot else ("", [])
+        row = bot.close_up() if bot else None
         self.cfg["copy"] = self.cfg["copy"] or uuid.uuid4().hex[:4]
         about = f"{__version__}, copy {self.cfg['copy']}, {platform.platform()}" + (", mouse buttons swapped" if system.swapped() else "")
         if frame is not None:
             about += f", window {frame.shape[1]} x {frame.shape[0]}, {bot.state()}"
         log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self.lines, story, more])[-CHARS:]
-        if sides and played is not None:
-            return {"what": what, "about": about, "log": log, "picture": frame, "before": (played, sides)}
+        if (sides or row is not None) and played is not None:
+            return {"what": what, "about": about, "log": log, "picture": frame, "before": (played, sides, row)}
         return {"what": what, "about": about, "log": log, "picture": frame, "before": None if played is frame else played}
 
     def _send(self, parts):

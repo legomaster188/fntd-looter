@@ -391,6 +391,8 @@ class Match:
     waited: Counter = field(default_factory=Counter)       # for how many seconds nothing could be done here, and why
     fits: set = field(default_factory=set)                 # the slots of which a card was where it has to be for the unit it clicked,
     fronts: int = 0            # and how often the card of another one of its units opened instead
+    vain: Counter = field(default_factory=Counter)         # what it saw when it tried to upgrade a unit and nothing came of it
+    row: object = None         # the buttons of the last card that kept it from an upgrade, as they were in the window
     spent: int = 0             # what it has paid,
     bought: tuple = None       # when it saw that change last, and to what,
     idle: float = 0.0          # and how many seconds ago that was
@@ -450,6 +452,7 @@ class Bot:
         self.tints = self.cards = False            # a green preview, or a unit's card, was seen here before: so they can be
         self.aside = False                         # and the cards are at the side of the screen, where they may slide in
         self.misread = False                       # one of them said MAX, and there was another level all the same
+        self.clicks = False                        # E has bought no level here, and a click on the card's green button has
         self.told = {}                             # what the open cards said that a slot's units do: (its picture, that, how often read)
         self.limits = {}                           # how many units of a slot, at that price, the game has let it place
         self.known = {}                            # and for the same night and loadout: [that number, how many matches in a row the game
@@ -563,6 +566,8 @@ class Bot:
         lines.append("cards of units: " + ("none seen" if not self.cards else "at the side of the screen" if self.aside else "above the unit")
                      + (", one said MAX by mistake" if self.misread else "")
                      + (f", {m.fronts} times the one of a unit in front opened" if m.fronts else ""))
+        if m.vain:
+            lines.append("upgrades in vain: " + ", ".join(f"{n} x {what}" for what, n in m.vain.most_common()))
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   for s in m.slots.values()]
         if m.wave is not None:
@@ -591,6 +596,11 @@ class Bot:
                          f"page: games {', '.join(box.colour for box in page.games) or 'none'}; nights "
                          f"{', '.join(box.colour for box in page.nights) or 'none'}; VOTE {'lit' if page.vote else 'not lit'}")
         return lines
+
+    def close_up(self):
+        """The buttons of the last card that kept it from an upgrade, for a report: what they say is too small in its other pictures."""
+        m = self.match or self.last
+        return m.row if m is not None else None
 
     @staticmethod
     def _how_far(m, u):
@@ -2428,24 +2438,41 @@ class Bot:
         opened = card, img, letters
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
         front = self._is_in_front(card, u)               # then the levels aren't for that one, and it clicks somewhere else
-        more = not (u.most if card is None else card.most and u.most or card.price > money) and not (theirs and money < 2 * u.vain)
+        dear = card is not None and not card.most and card.price > money
+        odd = dear and money >= u.last_cost * NEXT_PRICE > 0                 # more than this unit can cost: read wrong, or another one's
+        more = not (u.most if card is None else card.most and u.most or dear and not odd) and not (theirs and money < 2 * u.vain)
         more = more and not front
         self.match.fronts += front
+        pressed = clicked = False
         while more:
-            hands.key("E")                               # at first also without a card: it may have come up late, or not be readable,
-            cost = self._paid(money, 0.6)                # and once when it says MAX: that may be read wrong
+            self._buy(hands, card)                       # at first also without a card: it may have come up late, or not be readable,
+            cost, pressed = self._paid(money, 0.6), True                     # and once when it says MAX: that may be read wrong
             if cost and card is not None and card.most:
                 self.misread = True
                 self.log(self.name, "a unit's card said MAX, but it could go up, so from now on it doesn't go by the cards")
+            elif cost and odd:
+                self.misread = True
+                self.log(self.name, f"a unit's card said ${card.price:,} or more, but its next level cost ${cost:,}, "
+                                    "so from now on it doesn't go by the cards")
             if cost:
                 self._is_own(letters)
                 card, money = self._went_up(u, cost)
                 front = self._is_in_front(card, u)
-                letters, theirs, ups = None, False, ups + 1
+                letters, theirs, ups, odd = None, False, ups + 1, False
             elif theirs:
                 u.vain = money
             more = (cost and card is not None and not front and card.price and money is not None
                     and u.next_cost <= self._spare(money, time.monotonic()))
+        if (pressed and not ups and not self.clicks and not (theirs or front) and card is not None and card.price
+                and money >= 10 * card.price):           # there was enough by far, so the key may not be the one for it here
+            clicked = self._buy(hands, card, True)
+            cost = self._paid(money, 0.6) if clicked else 0
+            if cost:
+                self.clicks = True
+                self.log(self.name, "E bought no level for a unit, but a click on the button of its card did, so from now on it clicks that")
+                self._is_own(letters)
+                card, money = self._went_up(u, cost)
+                front, ups = self._is_in_front(card, u), ups + 1
         hands.key("Q")
         if card is not None:
             self._card(False)                            # the next step may come right away, and has to see the map without it
@@ -2454,9 +2481,12 @@ class Bot:
         self.next_at = now + 0.4
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return
+        if not ups:
+            self._in_vain(opened, theirs, front, pressed, clicked)
         other = theirs or front or card is not None and not card.most and money >= u.last_cost * NEXT_PRICE > 0   # its own can't be so dear
         if card is not None and money < 10 * card.price and not other:
-            u.needs = card.price if money < card.price else min(10 * card.price, round(money * MORE_MONEY))
+            most = round(u.last_cost * NEXT_PRICE) or card.price             # a price above that isn't this unit's, so it doesn't wait for it
+            u.needs = min(card.price, most) if money < card.price else min(10 * card.price, round(money * MORE_MONEY))
             u.most = 0
         elif not other and (u.most or card is not None and card.most):       # it, or one that stands in front of it
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
@@ -2474,6 +2504,30 @@ class Bot:
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
+
+    def _buy(self, hands, card, click=False):
+        """Asks for the next level of the unit whose card is open: with E, or with a click on the card's green button where E has
+        bought nothing before. Whether it has clicked. Not on a button that isn't there any more or that something lies on."""
+        if (click or self.clicks) and card is not None and card.buttons:
+            x, _, _, y, w, h = card.buttons
+            if self._is_open(card) and not self._in_the_way(hands, x + w // 2, y + h // 2):
+                self._click(hands, x + w // 2, y + h // 2)
+                return True
+        if not click:
+            hands.key("E")
+        return False
+
+    def _in_vain(self, opened, theirs, front, pressed, clicked):
+        """Notes for a report what it saw when it tried to upgrade a unit and nothing came of it, and keeps the card's buttons."""
+        card, img, _ = opened
+        saw = ("no card" if card is None else "a card that said MAX" if card.most else
+               f"a card that said ${card.price:,} or more" if card.price else "a card with a price it can't read")
+        saw += " of another player" if theirs else " of a unit in front" if front else ""
+        self.match.vain[saw + (", E and a click on its button took nothing" if clicked else ", E took nothing" if pressed
+                               else ", E not pressed")] += 1
+        if card is not None and card.buttons and img is not None:
+            x, _, last, y, w, h = card.buttons
+            self.match.row = img[max(0, y - h // 2):y + h + h // 2, max(0, x - w // 4):last + w + w // 4].copy()
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.

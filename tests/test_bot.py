@@ -558,11 +558,86 @@ def test_the_next_step_does_not_see_the_card_of_the_unit_before(monkeypatch):
 def test_waits_for_the_money_an_upgrade_costs_at_least(monkeypatch):
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=100, world=Carded, costs=(12000, 14000, 16000), money=5000,
                                      paid=3500)
-    assert _e(hands) == 0 and hands.focused == 1 and bot.match.units[0].needs == 10000
+    assert _e(hands) == 0 and hands.focused == 1 and bot.match.units[0].needs == round(3500 * B.NEXT_PRICE)   # not what the card says
     world.money = 13000
     for i in range(20):
         turn(bot, hands, 300.0 + 2 * i)
     assert world.levels == [2] and _e(hands) == 1
+
+
+class SaysTooMuch(AtTheSide):
+    """The card says $ 10000 whatever the next level costs: read wrong, or the one of a dearer unit."""
+
+    def frame(self):
+        img = self.base.copy()
+        if self.open is not None:
+            card, (x, y), _ = self.CARDS["max" if self.levels[self.open] == 4 else "10000"]
+            img[y:y + card.shape[0], x:x + card.shape[1]] = card
+        return img
+
+
+def test_a_price_that_the_unit_cannot_have_does_not_stop_its_upgrades(monkeypatch):
+    """For two testers no unit went up in whole matches. A card that says more than there is kept E from being pressed, and no
+    upgrade costs that many times what the unit cost."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=SaysTooMuch, money=6000)
+    assert world.levels == [4] and bot.misread
+
+
+def test_a_price_that_the_unit_cannot_have_is_not_waited_for(monkeypatch):
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=10, world=SaysTooMuch, money=1000)
+    assert world.levels == [1] and _e(hands) == 0 and bot.match.units[0].needs == round(600 * B.NEXT_PRICE)
+    world.money = 6000
+    for i in range(60):
+        turn(bot, hands, 300.0 + 2 * i)
+    assert world.levels == [4]
+
+
+class DeafToE(Carded):
+    """E buys nothing here, as for a player who has that on another key. A click on the green button of the card does."""
+    deaf, clicked = True, 0
+
+    def on_key(self, k):
+        if k != "E" or not self.deaf:
+            super().on_key(k)
+
+    def on_click(self):
+        card = B.unit_card(self.frame()) if self.open is not None else None
+        x, _, _, y, w, h = card.buttons if card is not None else (0, 0, 0, 0, 0, 0)
+        if not (0 <= self.cursor[0] - x < w and 0 <= self.cursor[1] - y < h):
+            return super().on_click()
+        self.clicked += 1
+        Placed.on_key(self, "E")
+
+
+class DeafAtTheSide(DeafToE, AtTheSide):
+    pass
+
+
+@pytest.mark.parametrize("world", [DeafToE, DeafAtTheSide], ids=["above the unit", "at the side"])
+def test_clicks_the_button_on_the_card_when_e_buys_nothing(monkeypatch, world):
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=world)
+    assert world.levels == [4] and world.clicked == 3 and _e(hands) == 1
+
+
+@pytest.mark.parametrize("money, went", [(50000, [4]), (1500, [1])], ids=["enough", "short"])
+def test_leaves_the_button_alone_where_e_works_or_the_money_is_short(monkeypatch, money, went):
+    monkeypatch.setattr(DeafToE, "deaf", False)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=20, world=DeafToE, costs=(1800, 2400, 3000), money=money,
+                                     paid=1000)
+    assert world.levels == went and world.clicked == 0
+
+
+def test_a_report_says_what_the_tries_to_upgrade_in_vain_saw(monkeypatch):
+    _, bot, hands = _upgrade_run(monkeypatch, [(100, 100)], plays=14)                    # no click opens this one
+    line = next(line for line in bot.story()[0].split("\n") if line.startswith("upgrades in vain: "))
+    assert line == f"upgrades in vain: {_e(hands)} x no card, E took nothing" and _e(hands) >= len(B.AIMS)
+
+
+def test_a_report_says_what_a_card_said_that_kept_it_from_an_upgrade(monkeypatch):
+    _, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=10, world=SaysTooMuch, money=1000)
+    assert "upgrades in vain: 1 x a card that said $10,000 or more, E not pressed" in bot.story()[0].split("\n")
+    row = bot.match.row                              # its three buttons, as they were, for the report
+    assert row is not None and row.shape[1] > 250 and unit_card(np.pad(row, ((200, 200), (200, 200), (0, 0)))) is not None
 
 
 def test_a_unit_behind_another_one_is_upgraded_as_well(monkeypatch):
