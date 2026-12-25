@@ -114,6 +114,7 @@ public class MainActivity extends Activity {
         both = row(page);
         cell(both, "Send a report", this::report);
         cell(both, "Share the log", this::share);
+        add(page, text("A report sends the log, your settings, the kind of phone and pictures of the game to the maker of this, also if you chose No in step 1.", 13, DIM, false), 6);
         sent = add(page, text("", 15, DIM, false), 8);
         add(page, text("Version " + App.version().versionName, 13, DIM, false), 24);
     }
@@ -198,7 +199,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject s = new JSONObject(text);
             how.setText((s.getBoolean("running") ? "Playing " : "It will play ") + s.getString("night") + ".\nNights won: " + s.getInt("wins") + ", lost: " + s.getInt("losses")
-                    + " since the app was opened.");
+                    + " since the app was opened." + (now != null && now.isNull("reports") ? "\n\nPlease say yes or no to problem reports, see step 1." : ""));
         } catch (JSONException e) {
             Notes.add("state: " + e);
         }
@@ -314,7 +315,7 @@ public class MainActivity extends Activity {
         sent.setText(SENDING);
         if (Brain.ready) Brain.askAside(ok -> sent("True".equals(ok)), "report", "sent by hand");
         else new Thread(() -> {
-            boolean ok = Sender.send("sent by hand: " + (Brain.broken == null ? "it is still loading" : Brain.broken), App.about(), Notes.end(Sender.MOST));
+            boolean ok = Sender.send("sent by hand: " + (Brain.broken == null ? "it is still loading" : Brain.broken), App.about(), Notes.end(Sender.MOST) + App.now());
             main.post(() -> sent(ok));
         }).start();
     }
@@ -324,7 +325,7 @@ public class MainActivity extends Activity {
     }
 
     private void share() {
-        open(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, App.about() + "\n\n" + Notes.end(60_000)), null));
+        open(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, App.about() + "\n\n" + Notes.end(60_000) + App.now()), null));
     }
 
     // ---- how it looks

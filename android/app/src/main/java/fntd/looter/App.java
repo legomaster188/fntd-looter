@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
@@ -50,7 +51,8 @@ public class App extends Application {
         kept().edit().putBoolean("playing", false).apply();
         ApplicationExitInfo end = lastEnd();
         String why = end == null ? null : why(end);
-        if (end != null) Notes.add("the last time Android closed this app" + (played ? " while it played" : "") + ": " + why);
+        if (end != null) Notes.add("the last time Android closed this app" + (played ? " while it played" : "") + ": " + why
+                + (end.getPss() == 0 ? "" : ", it had " + (end.getPss() >> 10) + " MB") + Crash.of(end));
         // a crash while Python was loading would come again and again, and then nobody could send a report or get an update
         if (end != null && end.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE && kept().getBoolean("loading", false)) Brain.leave("it crashed while it was loading");
         else {
@@ -95,6 +97,18 @@ public class App extends Application {
         } catch (PackageManager.NameNotFoundException e) {
             throw new IllegalStateException(e);                 // this app itself is always there
         }
+    }
+
+    /** What the phone lets it do right now. Some of that changes from one day to the next, and nothing else tells why it doesn't play then. */
+    static String now() {
+        PowerManager power = app.getSystemService(PowerManager.class);
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        ActivityManager apps = app.getSystemService(ActivityManager.class);
+        apps.getMemoryInfo(memory);
+        LooterService s = LooterService.on;
+        return "now: " + (s == null ? "switched off" : "switched on") + (Brain.ready ? "" : ", Python isn't there") + (power.isIgnoringBatteryOptimizations(app.getPackageName())
+                ? "" : ", with battery limits") + (apps.isBackgroundRestricted() ? ", not allowed in the background" : "") + (power.isPowerSaveMode() ? ", power saving" : "")
+                + ", heat " + power.getCurrentThermalStatus() + ", " + (memory.availMem >> 20) + " MB free" + (memory.lowMemory ? ", too few" : "");
     }
 
     /** The versions, and what kind of phone this is. */

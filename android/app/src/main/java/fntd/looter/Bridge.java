@@ -71,8 +71,8 @@ public final class Bridge {
         Notes.add(text);
     }
 
-    /** The end of the log, for a report. */
+    /** The end of the log, for a report, and how it is right now. */
     public String log() {
-        return Notes.end(Sender.MOST);
+        return Notes.end(Sender.MOST) + App.now();
     }
 }

@@ -584,6 +584,66 @@ public final class Check {
         must(!App.goesOn, "it wasn't playing");
     }
 
+    /** OpenCV and Python can end the app without a word. Android keeps where that was. */
+    static void crashedOutsideOfJava() {
+        byte[] frame = join(field(1, 0x1f2a40), field(4, "cv::Something::run()"), field(6, "/data/app/x/lib/arm64/cv2.so"));
+        byte[] other = field(16, join(field(1, 7), field(2, join(field(2, "main"), field(4, join(field(1, 1), field(4, "poll")))))));
+        byte[] stone = join(field(6, 1234), field(10, join(field(1, 11), field(2, "SIGSEGV"), field(4, "SEGV_MAPERR"))), other,
+                field(16, join(field(1, 1234), field(2, join(field(2, "looter"), field(3, new byte[300]), field(4, frame))))));
+        Phone.prefs.put("playing", true);
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_CRASH_NATIVE, 77, "crash", stone));
+        open();
+        must(log().contains("while it played: a crash (crash)\nSIGSEGV SEGV_MAPERR , in looter\n  cv2.so 1f2a40 cv::Something::run()\n") && !log().contains("poll"), "where it was");
+        until("it tells", () -> asked.contains("wrong [the app was closed while it played: a crash (crash)]"));
+    }
+
+    static void didNotAnswer() {
+        String text = "----- pid 1 -----\nand much more\n\"Signal Catcher\" daemon prio=10\n\"main\" prio=5 tid=1 Blocked\n  at fntd.looter.Bar.place(Bar.java:1)\n";
+        Phone.ends.add(new ApplicationExitInfo(6, 77, "input dispatching timed out", text.getBytes(StandardCharsets.UTF_8)));
+        open();
+        must(log().contains("it didn't answer any more (input dispatching timed out)\n\"main\" prio=5 tid=1 Blocked\n  at fntd.looter.Bar.place(") && !log().contains("Catcher"), "what it did");
+    }
+
+    static void brokenTrace() {
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_CRASH_NATIVE, 77, null, new byte[] {(byte) 0x82, (byte) 0x81}));
+        open();
+        must(log().contains("closed this app: a crash\nits trace can't be read"), "it goes on all the same");
+    }
+
+    /** One field of a protobuf message: a number, a text, or another message. */
+    private static byte[] field(int number, Object value) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] many = value instanceof byte[] ? (byte[]) value : value instanceof String ? ((String) value).getBytes(StandardCharsets.UTF_8) : null;
+        varint(out, (long) number << 3 | (many == null ? 0 : 2));
+        varint(out, many == null ? ((Number) value).longValue() : many.length);
+        if (many != null) out.writeBytes(many);
+        return out.toByteArray();
+    }
+
+    private static void varint(java.io.ByteArrayOutputStream out, long value) {
+        for (; value > 127; value >>>= 7) out.write((int) (value & 127 | 128));
+        out.write((int) value);
+    }
+
+    private static byte[] join(byte[]... all) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (byte[] one : all) out.writeBytes(one);
+        return out.toByteArray();
+    }
+
+    /** When no bar comes, a report has to tell whether the game was ever found, and what the phone lets the app do. */
+    static void whatIsAllowed() {
+        ready();
+        must(log().split("Roblox is in front", -1).length == 2, "found once, also while it doesn't play");
+        Phone.saves = true;
+        must(bridge.log().endsWith("\nnow: switched on, with battery limits, power saving, heat 0, 2048 MB free"), bridge.log());
+        Phone.front(OTHER);
+        Phone.sleep(1500);
+        Phone.front(GAME);
+        Phone.sleep(1500);
+        must(log().split("Roblox is in front", -1).length == 2 && !log().contains("something else"), "but not each time");
+    }
+
     static void notInFront() {
         Phone.frontRefused = true;
         ready();
@@ -681,8 +741,10 @@ public final class Check {
         must(button(page.root, "Open Accessibility") == null && see(page.root, "Restricted setting") == null && button(page.root, "Let it run") == null, "nothing left to do");
 
         must(!button(page.root, "Yes").selected && !button(page.root, "No").selected, "nobody has said anything yet");
+        until("it asks for it", () -> see(page.root, "Please say yes or no to problem reports") != null);
         press("Yes");
         until("yes", () -> asked.contains("change [reports, true]") && button(page.root, "Yes").selected && !button(page.root, "No").selected);
+        until("no more of that", () -> see(page.root, "Please say yes or no") == null);
         choose("Night", "3", "change [night, 3]");
         choose("Difficulty", "Hard", "change [level, \"Hard\"]");
         choose("Units it may place", "6", "change [slots, [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]]");
@@ -867,8 +929,9 @@ public final class Check {
 
     static void older() throws Exception {
         published(4, APK, APK);
+        until("it has looked", () -> got.containsKey("agent"));
         Phone.sleep(500);
-        must(see(page.root, "Version 0.6") == null && got.containsKey("agent"), "nothing new");
+        must(see(page.root, "Version 0.6") == null, "nothing new");
     }
 
     static void wrongFile() throws Exception {

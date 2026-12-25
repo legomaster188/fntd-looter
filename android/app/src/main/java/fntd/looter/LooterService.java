@@ -51,6 +51,7 @@ public class LooterService extends AccessibilityService {
     private final Set<Integer> told = ConcurrentHashMap.newKeySet();                     // the windows on top of the game that are in the log
     private volatile int known = -1;                            // a window that is the game's
     private volatile boolean there;                             // the game is in front, and since when
+    private boolean met;                                        // it was once, since this was switched on
     private volatile long cameAt, tick, woke;                   // woke: when it noticed that the phone had held it up
     private boolean soon;
 
@@ -170,7 +171,8 @@ public class LooterService extends AccessibilityService {
         if (now != there) {
             cameAt = SystemClock.uptimeMillis();
             there = now;
-            if (Brain.playing) Notes.add(now ? "Roblox is in front" : "something else is in front");
+            if (Brain.playing || now && !met) Notes.add(now ? "Roblox is in front" : "something else is in front");
+            met |= now;
         }
         bar.there(now);
     }
