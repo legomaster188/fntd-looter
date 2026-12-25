@@ -186,6 +186,7 @@ QUICK_S = 0.1                           # and how long it waits for one where it
 SOLD_S = 1.0                            # how long the card of a sold unit may take to close
 VANISH_S = 0.4                          # it closes at once, also when the game then refuses. A sold unit is gone so much later
 SLIDES = 8                              # so many pictures more for a card that is still on its way to the side of the screen
+STILL_SELLS_S = 30.0                    # so often it says how far it has got with that
 SELL_TRIES = 3                          # on one unit of its own that won't sell
 SEEMS_SOLD = 2                          # so often one may seem to be sold at the same place, if nobody knows whose they are
 SAME = 4                                # pixels: a card above a unit that opens so close to where one was belongs to the same one
@@ -415,6 +416,8 @@ class Match:
     deaf: int = 0              # and so many units of its own didn't sell
     button: bool = False       # a click on Sell has sold a unit that X didn't, so that comes first for the next ones
     told: int = None           # how many were sold when it last said so
+    said_at: float = None      # when it last said how far it has got,
+    saw: str = "nothing yet"   # and what came of the last click
     doubted: set = field(default_factory=set)              # what stood on cards of others that it has tried to sell all the same
     sales: Counter = field(default_factory=Counter)        # how often another card opened at a place where it had just sold one
     blind: float = None        # since when its money can't be read
@@ -1642,6 +1645,11 @@ class Bot:
         """Clicks one place after the other for a moment, and sells the unit wherever a card opens, unless that is somebody else's."""
         m, began, quick = self.match, time.monotonic(), []
         h, w = self.frame.shape[:2]
+        m.said_at = began if m.said_at is None else m.said_at
+        if began - m.said_at >= STILL_SELLS_S:
+            m.said_at = began
+            self.log(self.name, f"still selling: {m.sold} sold, {len(m.units)} of those it has placed are left, {len(m.to_sell)} places to "
+                                f"click. The last click: {m.saw}")
         while m.to_sell and time.monotonic() - began < HURRY_S:
             side, u, (right, down), seconds = m.to_sell[0]
             if side != m.at and not m.stuck:
@@ -1662,6 +1670,7 @@ class Bot:
             slow = self.aside or m.searches and not self.cards         # then the next click would close it before it was seen
             seconds = CARD_S if last or slow else seconds
             card, img = self._card(True, seconds)
+            m.saw = f"at {at[0] / w:.2f} {at[1] / h:.2f}, " + ("no card" if card is None else "")
             if card is None:
                 place = m.to_sell.pop(0)
                 quick = [*quick, place][-3:] if seconds < CARD_S else []
@@ -1671,6 +1680,7 @@ class Bot:
             met = not mine and not card.aside and any(math.dist(_place(card), place) < SAME for place in m.others)
             # some of its own are left after all that. Maybe it is wrong about what it is called, so each other name gets one try
             doubt = mine is False and m.told is not None and m.units and name not in m.doubted
+            m.saw += f"a card with {'its own name' if mine else 'another name' if mine is False else 'a name it could not read'}"
             if (mine is False or met) and not doubt:   # that costs one click, and no more
                 m.theirs += not met
                 self._leave(hands, card, met)
@@ -1679,6 +1689,7 @@ class Bot:
                 hands.key("Q")
             else:
                 self._sell_it(hands, card, img, mine or None, at)
+                m.saw += ", sold" if m.sold > sold else ", not sold"
                 self._learn(u, card, img, letters, at)
                 if doubt and m.sold == sold:
                     m.doubted.add(name)

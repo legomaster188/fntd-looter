@@ -1213,6 +1213,15 @@ def test_says_so_when_nothing_can_be_sold(desk, kind):
         assert "sold 0 units in this run, 5 of those it has placed are left" in text and " 0 didn't react" not in text
 
 
+def test_says_now_and_then_how_far_it_is_with_selling(desk):
+    """In the reports of runs that didn't end there was nothing between the first line about it and the end of the log."""
+    games, runner, bots = _crowd(desk, KEY=False, CLICK=False)
+    _go_on(desk, runner, 100)
+    said = [text for who, text in runner.said if who == NAMES[0] and "still selling" in text]
+    assert 2 <= len(said) <= 3 and all("0 sold, 5 of those it has placed are left, " in text for text in said)
+    assert any("name" in text or "no card" in text for text in said)
+
+
 def test_a_folder_that_opens_in_the_middle_of_a_step_gets_nothing(desk):
     """Or you switch to another program with the keyboard. The rest of the step would go there, as if you had done it."""
     game, opened = desk.open(1, Game("night", NIGHT, seconds=45)), []
