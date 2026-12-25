@@ -35,7 +35,7 @@ import numpy as np
 from . import camera, config, endless, maps, system
 from .config import night_of
 from .inputs import YOURS
-from .picker import NIGHTS_HERE, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, two_games
+from .picker import NIGHTS_HERE, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import MAPS
 from .vision import SAME as SAME_UNIT
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
@@ -401,6 +401,7 @@ class Match:
     others: list = field(default_factory=list)             # where the cards are that belong to somebody else, or do nothing
     theirs: int = 0            # so many cards belonged to other players,
     deaf: int = 0              # and so many units of its own didn't sell
+    button: bool = False       # a click on Sell has sold a unit that X didn't, so that comes first for the next ones
     told: int = None           # how many were sold when it last said so
     doubted: set = field(default_factory=set)              # what stood on cards of others that it has tried to sell all the same
     sales: Counter = field(default_factory=Counter)        # how often another card opened at a place where it had just sold one
@@ -541,6 +542,8 @@ class Bot:
                      + (f", {m.fronts} times the one of a unit in front opened" if m.fronts else ""))
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   for s in m.slots.values()]
+        if m.wave is not None:
+            lines.append(f"the last wave it saw: {m.wave}" + (f", {time.monotonic() - m.wave_at:.0f} s ago" if m.wave_at else ""))
         if m.to_sell is not None:
             lines.append(f"selling: {m.sold} sold, {m.theirs} cards of other players, {m.deaf} didn't react, "
                          f"its own name is {'known' if self.mine else 'not known yet'}")
@@ -1263,7 +1266,7 @@ class Bot:
         if m.known and m.came is not None and now - m.came > KNOWN_S:
             known, m.known, m.all_round = {round((a - m.facing) / camera.SIDE) % camera.SIDES for a in m.known}, [], False
             return [s for s in others if s in known]
-        lost = m.losses >= LOSSES and not m.map        # on a map it knows, it knows where they walk: there more units help
+        lost = m.losses >= LOSSES and (not m.map or m.map is endless)       # on a night it knows, it knows where they walk
         if now < m.look_at or not lost and (m.side.full < NO_PLACE or not m.hurt):
             return None                                # while nobody gets through, more units would only stand around
         if not lost and self._pick_upgrade(money, now + SOON_S):
@@ -1488,9 +1491,15 @@ class Bot:
         return ways[self.in_vain // 2 % len(ways)] if ways else []
 
     def _is_picked(self, step):
-        """Whether that click is for a game that is picked already, on a page that it knows by its boxes. It would undo that."""
-        (h, w), boxes = self.frame.shape[:2], two_games(self.frame, self.games) if self.games else []
-        return any(box.colour == "green" and box.has(step[0] * w, step[1] * h) for box in boxes)
+        """Whether that click is for a game or a night that is picked already. It would undo that: a quick double click of yours
+        counted once, but here there is a pause between the two."""
+        (h, w), page = self.frame.shape[:2], self._picks()
+        return any(box.colour == "green" and box.has(step[0] * w, step[1] * h) for box in page.games + page.nights)
+
+    def _picks(self):
+        """What is on the page for picking now. Nothing on one that it doesn't know."""
+        title = self._title()
+        return read(self.frame, title, self.games) if title or self.games else Page()
 
     def _vote(self, hands, now):
         """The next of the clicks you picked your last night with, and as slowly: that is how long the pages take to come up.
@@ -1519,7 +1528,10 @@ class Bot:
         pause = min(3, max([0.9, *left[0][2:]])) if left else 20
         self.vote_at = max(self.vote_at, self.clicked_at + pause)      # later if you have just clicked there
         if not left:
-            self.log(self.name, "pressed VOTE, that night was still picked" if self.row == 1 < len(steps) else
+            page = self._picks()
+            none = page.nights and not page.vote and not {"green", "hidden"} & {box.colour for box in page.nights}
+            self.log(self.name, "pressed VOTE, but no night is picked on this page. If that goes on, choose one in the app under "
+                     "Night to play" if none else "pressed VOTE, that night was still picked" if self.row == 1 < len(steps) else
                      "picked the same night as you did last")
             self.row = 0
 
@@ -1611,13 +1623,16 @@ class Bot:
         """Sells the unit whose card is open. The card closes at once, also when the game then refuses, so that proves nothing: the unit
         is gone when a click there doesn't open the same card again. mine: whether it surely is its own."""
         m, u = self.match, self.match.to_sell[0][1]
-        for _ in range(SELL_TRIES if mine else 1):
-            closed = self._closes(hands, card)
+        for tried in range(SELL_TRIES if mine else 1):
+            button = bool(card.sell) and (tried % 2 == 1) != m.button
+            closed = self._closes(hands, card, button=button)
             if not closed:
                 break
             time.sleep(VANISH_S)
             again, gone = self._opens_again(hands, card, img, mine, at)
             if not again:
+                if tried:                              # what has worked where the other way didn't comes first from now on
+                    m.button = button
                 name, here = self.mine or self.name, (m.at, at)
                 m.sales[here] += 1
                 often = m.sales[here] >= (SELL_TRIES if mine else SEEMS_SOLD)
@@ -1633,18 +1648,30 @@ class Bot:
                     m.to_sell.pop(0)
                 return
         m.theirs, m.deaf = m.theirs + (closed and not mine), m.deaf + (not closed or bool(mine))
+        if not closed or mine:
+            how = "after X and after a click on Sell" if card.sell else "after X"
+            why = f"its card closed {SELL_TRIES} times, {how}, and each time a click there opened the same one again" if closed else self.stays
+            self.say_once(f"unsold {closed} {m.started}", f"can't sell one of the {f'slot {u.slot} ' if u.slot else ''}units: {why}")
         self._leave(hands, card, mine)
         if mine:                                       # it isn't sold with a click somewhere else on it either
             m.to_sell = [point for point in m.to_sell if point[1] is not u]
 
-    def _closes(self, hands, card):
-        """Asks the game to sell the unit with this card, which closes it. Whether it did."""
-        if hands.sell(lambda: self._is_open(card)) and self._card(False)[0] is None:
+    stays = ""                                 # what it did in vain to a card that didn't close, for the log
+
+    def _closes(self, hands, card, button=False):
+        """Asks the game to sell the unit with this card, which closes it. Whether it did. button: with a click on Sell right away,
+        because X has closed this card before and the unit was still there."""
+        pressed = not button and hands.sell(lambda: self._is_open(card))
+        if pressed and self._card(False)[0] is None:
             return True
+        did, closed = ["X"] if pressed else [], False
         if card.sell and self._is_open(card):          # that key did nothing, but maybe a click on the button does
+            h, w = self.frame.shape[:2]
+            did.append(f"a click on Sell at {card.sell[0] / w:.2f} {card.sell[1] / h:.2f}")
             self._click(hands, *card.sell)
-            return self._card(False, SOLD_S)[0] is None
-        return False
+            closed = self._card(False, SOLD_S)[0] is None
+        self.stays = "its card stayed open after " + " and after ".join(did) if did else "its card wasn't at the same place any more"
+        return closed
 
     def _is_open(self, card):
         """Whether that card is still there."""
@@ -1801,7 +1828,8 @@ class Bot:
     def _left(self, side=None):
         """Those that aren't at their limit yet. One that only makes others stronger waits until it is worth it, unless there are none
         to come any more, and on that side it is only left if most of those without one are there, not counting sides without room.
-        One that costs as much as those do waits as well while the picture on its card isn't there yet, if there is another."""
+        One that costs as much as those do waits as well while the picture on its card isn't there yet, if there is another, or
+        if your other accounts are in this match: they hold the line until then."""
         left = [s for s in self._slots() if not s.capped and not (self.match.cards and s.key not in self.match.cards)]
         tries, hitters = self.match.sides[self.match.at if side is None else side].tries, self._hitters()
         others = [s for s in left if not s.booster and self._comes(s, tries)]
@@ -1812,7 +1840,7 @@ class Bot:
         goes = lambda s: not self._ahead() if alone else bool(hitters) and self._pays(s)
         may = [s for s in left if not s.booster or here and goes(s)]
         known = [s for s in may if s.booster is not None or s.key not in self.match.cards or s.price not in BOOSTERS_COST]
-        return known if self.match.looks < (PICTURES if known else LOOKS) else may
+        return known if self.match.looks < (PICTURES if known or self._allies() else LOOKS) else may
 
     def _comes(self, slot, tries):
         """Whether more of them are likely to go down here. Not after one was held over every good spot in vain or wasn't placed: the

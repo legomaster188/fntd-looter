@@ -1478,6 +1478,62 @@ def test_says_what_became_of_its_units_whatever_works(monkeypatch, once, world, 
     assert f"selling: {sold} sold, 0 cards of other players, {bot.match.deaf} didn't react" in bot.story()[0]
 
 
+class OnlyCloses(Sideways):
+    """X closes the card, but the unit is still there."""
+
+    def sell(self, how):
+        self.open = None
+
+
+class OnlyTheButton(Sideways):
+    """X closes the card and sells nothing. The Sell button on it does."""
+
+    def sell(self, how):
+        if how == "Sell":
+            return super().sell(how)
+        self.open = None
+
+
+def test_sells_with_the_button_when_x_closes_the_card_and_sells_nothing(monkeypatch, once):
+    """Accounts in one run sold nothing: each card closed, and the unit was still there. Then a click on Sell is worth a try, and
+    what has worked comes first for the next ones."""
+    world = OnlyTheButton(UNITS)
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    for t in range(20):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and bot.match.units == [] and bot.stats["sold"] == 4, said
+    assert "sold 4 units in this run, 0 of those it has placed are left" in _told(said)[0] and " 0 didn't react" in _told(said)[0]
+    assert hands.events.count(("key", "X")) == 1
+
+
+@pytest.mark.parametrize("world, why", [
+    (Sideways, "its card stayed open after X and after a click on Sell at 0.94 0.72"),
+    (OnlyCloses, "its card closed 3 times, after X and after a click on Sell, and each time a click there opened the same one again")],
+    ids=["stays open", "only closes"])
+def test_says_what_the_card_did_when_a_unit_cannot_be_sold(monkeypatch, once, world, why):
+    """Both only counted as "didn't react", so a log couldn't tell whether the key is wrong or the game refuses."""
+    world = world(UNITS[:2])
+    world.reacts = ()
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS[:2])
+    for t in range(60):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert "sold 0 units in this run, 2 of those it has placed are left" in _told(said)[0] and "2 didn't react" in _told(said)[0]
+    assert [line for line in said if "can't sell" in line] == [f"can't sell one of the slot 1 units: {why}"], said    # once is enough
+
+
+def test_a_report_says_which_wave_it_saw_last(monkeypatch, once):
+    """One account never began to sell, and nothing told whether it had missed the wave."""
+    bot, _, _ = _endless(monkeypatch, once, EndlessWorld(UNITS), UNITS, wave=149)
+    monkeypatch.setattr(B.time, "monotonic", lambda: 500.0)
+    assert "the last wave it saw: 149" in bot.story()[0].split("\n")
+    bot.match.wave_at = 380.0
+    assert "the last wave it saw: 149, 120 s ago" in bot.story()[0].split("\n")
+
+
 @pytest.mark.parametrize("world, name, tries", [(EndlessWorld, "TestFox_12", 2), (Sideways, "TestFox_12", 1), (Sideways, "Account 1", 99)],
                          ids=["above the unit", "at the side", "at the side, its name unknown"])
 def test_a_unit_that_was_refused_is_not_sold(monkeypatch, once, world, name, tries):

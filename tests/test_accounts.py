@@ -2184,6 +2184,33 @@ def test_somebody_else_votes_while_you_pick(desk):
     assert ("Account 1", NO_NIGHT + ", so it goes by those from before that") in runner.said
 
 
+TWICE = [(595, 277, 0), (595, 277, 0.1)], [(927, 289, 1.1), (926, 511, 0.7)]           # the game with a double click, then the rest
+
+
+@pytest.mark.parametrize("clicks", [
+    TWICE[0] + TWICE[1],
+    TWICE[0] + [(926, 511, 0.6), (927, 289, 2.2), (926, 511, 0.7), (926, 511, 0.7)] + TWICE[0] + TWICE[1],
+    TWICE[0] + [(926, 511, 0.6)] + TWICE[0] + [(927, 289, 0.6), (926, 511, 4.1), (926, 511, 0.2)],
+    [(595, 277, 0), (927, 289, 1), (927, 289, 0.1), (926, 511, 1)]], ids=["the game", "all of it", "the game and VOTE", "the night"])
+def test_a_double_click_of_yours_does_not_undo_what_it_picks(desk, clicks):
+    """For the game two quick clicks were one. It does them one by one, and the second would undo the first."""
+    game, runner, wrong = _watched(desk, Picked(), vote_steps=[[x / 1280, y / 720, pause] for x, y, pause in clicks])
+    game.go("choose")
+    _play(desk, runner, 25)
+    assert game.plays[:1] == [OLDER]
+
+
+def test_does_not_say_a_night_is_picked_when_none_is(desk):
+    """That night isn't unlocked on this account, so the click on it does nothing."""
+    game, runner, wrong = _watched(desk, Picked(locked=(2,)), vote_steps=OLD)
+    game.go("choose")
+    _play(desk, runner, 35)
+    said = [text for _, text in runner.said]
+    assert game.plays == [] and game.page.game == 1
+    assert not [text for text in said if "still picked" in text or "picked the same" in text]
+    assert [text for text in said if text.startswith("pressed VOTE, but no night is picked")]
+
+
 class Unseen(Game):
     """Nothing can be placed anywhere, and there is no preview that would tell."""
     box = None                  # what is in front of the game

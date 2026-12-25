@@ -874,7 +874,7 @@ def test_a_booster_whose_card_comes_up_first_waits_for_the_others(monkeypatch):
 
 
 def test_one_bad_look_at_a_card_does_not_count_for_the_whole_match():
-    """Something was in front of half the picture on it at the first look."""
+    """Something was in front of half the picture on it at the first look. Then it can't tell yet who that is."""
     clear = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
     bot = _in_a_match({"1": (0, None), "2": (0, None)}, 1000, looks=0)
     low, row = bot.prices.cards(clear)
@@ -885,7 +885,7 @@ def test_one_bad_look_at_a_card_does_not_count_for_the_whole_match():
     for now, bot.frame in enumerate([hidden, clear, hidden]):
         bot._read_prices(2.0 * now)
         seen.append([bot._slot(key).booster for key in "12"])
-    assert seen == [[False, False], [False, True], [False, True]]
+    assert seen == [[False, None], [False, True], [False, True]]
 
 
 def test_a_booster_goes_to_another_side_when_there_is_no_room_where_most_are():
