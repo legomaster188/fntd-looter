@@ -1265,8 +1265,8 @@ def test_a_window_with_nothing_to_do_stays_in_the_background(desk):
     runner.refresh()
     runner.play(1, True), runner.play(2, True), runner.toggle()
     start = desk.clock.now
-    while desk.clock.now - start < 200:
-        runner.turn()
+    while desk.clock.now - start < 240:                                            # the last thing it tries is one more of those that
+        runner.turn()                                                             # only make others stronger: they all have one
         desk.clock.sleep(0.5)
     assert [u[3] for u in game.units] == [4] * 6
     before, desk.switches = len(game.events), []
@@ -1294,6 +1294,18 @@ def test_upgrades_although_only_two_units_fit(desk, monkeypatch, preview):
     assert max(tried) <= 20
 
 
+def test_the_one_that_only_makes_others_stronger_goes_down_after_the_others(desk):
+    """The second card here is an Endo. With money for everything it went down first, as the dearest."""
+    game = desk.open(1, Game("night", NIGHT, seconds=400))
+    game.money = 3000
+    runner = _runner()
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 60)
+    order = [u[2] for u in game.units]
+    assert order[:4] == ["1", "1", "1", "2"], (order, runner.said)
+    assert ("Account 1", "slot 2 only makes others stronger, so it goes between them") in runner.said
+
+
 def test_a_unit_at_its_limit_leaves_the_spots_to_the_others(desk, monkeypatch):
     monkeypatch.setattr(Game, "CAP", 1)
     monkeypatch.setattr(Game, "AT_LIMIT", "red")
@@ -1312,6 +1324,7 @@ def test_units_that_are_too_dear_do_not_hold_up_the_others(desk, monkeypatch, pr
     monkeypatch.setattr(Game, "PRICES", {"1": 600, "2": 1000, "3": 7500, "4": 15000, "5": 20000})
     monkeypatch.setattr(Game, "TOO_DEAR", preview)
     monkeypatch.setattr(Game, "PAYS", 60)
+    monkeypatch.setattr(B.PriceReader, "boosters", lambda self, img: dict.fromkeys("12345", False))       # all of them hit somebody
     if card == "not readable":
         monkeypatch.setattr(B.PriceReader, "read", lambda self, img: {})
     game = desk.open(1, Game("night", NIGHT, seconds=400))

@@ -1724,10 +1724,17 @@ class Bot:
         """Those that aren't at their limit yet. One that only makes others stronger waits until it is worth it, unless there are none
         to come any more, and on that side it is only left if most of those without one are there."""
         left = [s for s in self._slots() if not s.capped and not (self.match.cards and s.key not in self.match.cards)]
-        others, hitters = [s for s in left if not s.booster], self._hitters()
+        tries, hitters = self.match.sides[self.match.at if side is None else side].tries, self._hitters()
+        others = [s for s in left if not s.booster and self._comes(s, tries)]
         down = Counter(u.side for u in [u for u in hitters if not self._boosted(u)] or hitters)
         here = side is None or down[side] >= max(down.values(), default=0)
         return [s for s in left if not s.booster or here and (not others or self._pays(s))]
+
+    def _comes(self, slot, tries):
+        """Whether more of them are likely to go down here. Not after one was held over every spot in vain or wasn't placed: the game
+        doesn't always say that a unit is at its limit, and then nothing may wait for it."""
+        down = sum(u.slot == slot.key for u in self.match.units)
+        return not slot.refused and not tries[slot.key].vain and down < self.limits.get((slot.key, slot.price), math.inf)
 
     def _boosted(self, u):
         """Whether one that makes others stronger stands close enough to it."""
