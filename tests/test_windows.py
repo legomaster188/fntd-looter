@@ -496,12 +496,20 @@ def test_knows_where_a_window_shows_nothing(monkeypatch):
     def frame(hwnd, what, rect, size):
         if hwnd == 9 or what != 9:
             return -2147024890                          # Windows doesn't say
-        rect._obj.left, rect._obj.top, rect._obj.right, rect._obj.bottom = 100, 50, 300, 250
+        rect._obj.left, rect._obj.top, rect._obj.right, rect._obj.bottom = (150, 75, 450, 375) if hwnd == 8 else (100, 50, 300, 250)
         return 0
+
+    def all_of_it(hwnd, rect):
+        rect._obj.left, rect._obj.top, rect._obj.right, rect._obj.bottom = 93, 50, 307, 257
+        return hwnd != 6
     monkeypatch.setattr(windows, "dwm", SimpleNamespace(DwmGetWindowAttribute=frame))
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(GetWindowRect=all_of_it))
     assert windows._shows(7, 100, 50) and windows._shows(7, 299, 249)
     assert not windows._shows(7, 96, 100) and not windows._shows(7, 300, 100) and not windows._shows(7, 200, 252)
     assert windows._shows(9, 0, 0)                      # then it counts as one that can be seen
+    assert windows._shows(6, 96, 100)                   # and so it does when nobody says how far it reaches
+    # where this app can't count in real pixels, that frame is somewhere else than the window. Then it is believed at the edge only
+    assert windows._shows(8, 140, 150) and not windows._shows(8, 96, 150)
 
 
 def test_a_window_that_can_be_seen_in_parts_is_rarely_asked(monkeypatch, screen):

@@ -1117,6 +1117,24 @@ def test_a_picture_that_cannot_be_deleted_is_forgotten_all_the_same(tmp_path, mo
     assert first.learn(img, "3") and not first.boosters(img)["1"] and not second.boosters(img)["1"] and second.boosters(img)["3"]
 
 
+def test_a_picture_that_cannot_be_opened_for_a_moment_is_still_known(tmp_path, monkeypatch):
+    """A virus scanner holds the file while another window saves a second one. What it knew of the first still holds."""
+    img, folder = _hotbar(), tmp_path / "boosters"
+    first, second = PriceReader(folder), PriceReader(folder)
+    assert first.learn(img, "1") and second.boosters(img)["1"]
+    held, saved = next(folder.iterdir()), PriceReader._saved
+
+    def busy(self, path):
+        if path == held:
+            raise PermissionError
+        return saved(self, path)
+    monkeypatch.setattr(PriceReader, "_saved", busy)
+    assert first.learn(img, "3")                         # the folder has changed, so they open all of it again
+    assert second.boosters(img)["1"] and second.boosters(img)["3"] and first.boosters(img)["1"]
+    monkeypatch.undo()
+    assert second.boosters(img)["1"] and len(second.learned) == 2
+
+
 def test_a_folder_that_cannot_be_used_does_no_harm(tmp_path, monkeypatch):
     """There is a file in its place, it can't be opened, or somebody deletes it: then what it learns lasts until it is closed."""
     img = _hotbar()

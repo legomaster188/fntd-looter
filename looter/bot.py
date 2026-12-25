@@ -162,6 +162,8 @@ FRIENDS, PAYS = 3, 10                   # what it adds is a few percent of what 
 #                                         until there are so many of them, and there has been so many times as much money as it costs
 AHEAD_S = 60.0                          # an account that has nothing to place but boosters waits so long for the first units of your
 #                                         other accounts in its match
+IN_MATCH = "match", "loading", "hidden"                    # what the window of one of those shows while its match goes on: also one
+#                                                            look that it can't make out, or the window minimized for a moment
 DEAR = 3                                # and its next level counts as so many times as dear
 IDLE_S = 20.0                           # but it comes at once when nothing has been bought for so long, and there is money for it
 BOOSTERS_COST = 1000, 1500, 2000, 15000                    # what those there are in the game cost,
@@ -1621,18 +1623,18 @@ class Bot:
 
     def _sell_it(self, hands, card, img, mine, at):
         """Sells the unit whose card is open. The card closes at once, also when the game then refuses, so that proves nothing: the unit
-        is gone when a click there doesn't open the same card again. mine: whether it surely is its own."""
-        m, u = self.match, self.match.to_sell[0][1]
-        for tried in range(SELL_TRIES if mine else 1):
-            button = bool(card.sell) and (tried % 2 == 1) != m.button
-            closed = self._closes(hands, card, button=button)
+        is gone when a click there doesn't open the same card again. mine: whether it surely is its own. One that it has placed
+        itself gets both ways once also where no name says so: X first, and then a click on Sell."""
+        m, u, by = self.match, self.match.to_sell[0][1], []
+        for tried in range(SELL_TRIES if mine else 2 if u.slot and card.sell else 1):
+            closed = self._closes(hands, card, button=bool(card.sell) and (tried % 2 == 1) != m.button)
             if not closed:
                 break
+            by.append(closed)
             time.sleep(VANISH_S)
             again, gone = self._opens_again(hands, card, img, mine, at)
             if not again:
-                if tried:                              # what has worked where the other way didn't comes first from now on
-                    m.button = button
+                m.button = closed == "Sell"            # what has worked comes first from now on
                 name, here = self.mine or self.name, (m.at, at)
                 m.sales[here] += 1
                 often = m.sales[here] >= (SELL_TRIES if mine else SEEMS_SOLD)
@@ -1647,11 +1649,11 @@ class Bot:
                 elif again is None or often:           # else the place is the next one again, because units stand behind each other
                     m.to_sell.pop(0)
                 return
-        m.theirs, m.deaf = m.theirs + (closed and not mine), m.deaf + (not closed or bool(mine))
+        m.theirs, m.deaf = m.theirs + (bool(closed) and not mine), m.deaf + (not closed or bool(mine))
         if not closed or mine:
-            how = "after X and after a click on Sell" if card.sell else "after X"
-            why = f"its card closed {SELL_TRIES} times, {how}, and each time a click there opened the same one again" if closed else self.stays
-            self.say_once(f"unsold {closed} {m.started}", f"can't sell one of the {f'slot {u.slot} ' if u.slot else ''}units: {why}")
+            how = " and after ".join(dict.fromkeys("a click on Sell" if way == "Sell" else way for way in by))
+            why = f"its card closed {len(by)} times, after {how}, and each time a click there opened the same one again" if closed else self.stays
+            self.say_once(f"unsold {bool(closed)} {m.started}", f"can't sell one of the {f'slot {u.slot} ' if u.slot else ''}units: {why}")
         self._leave(hands, card, mine)
         if mine:                                       # it isn't sold with a click somewhere else on it either
             m.to_sell = [point for point in m.to_sell if point[1] is not u]
@@ -1659,19 +1661,28 @@ class Bot:
     stays = ""                                 # what it did in vain to a card that didn't close, for the log
 
     def _closes(self, hands, card, button=False):
-        """Asks the game to sell the unit with this card, which closes it. Whether it did. button: with a click on Sell right away,
-        because X has closed this card before and the unit was still there."""
-        pressed = not button and hands.sell(lambda: self._is_open(card))
-        if pressed and self._card(False)[0] is None:
-            return True
-        did, closed = ["X"] if pressed else [], False
-        if card.sell and self._is_open(card):          # that key did nothing, but maybe a click on the button does
-            h, w = self.frame.shape[:2]
-            did.append(f"a click on Sell at {card.sell[0] / w:.2f} {card.sell[1] / h:.2f}")
-            self._click(hands, *card.sell)
-            closed = self._card(False, SOLD_S)[0] is None
+        """Asks the game to sell the unit with this card, which closes it: with X, and if the card is still open then, with a click
+        on its Sell button. What closed it, "X" or "Sell", or None. button: the click comes first, because X has closed a card
+        before and the unit was still there. Not on a button that something of another program lies on: that click would be
+        refused every time."""
+        did = []
+        for way in ("Sell", "X") if button else ("X", "Sell"):
+            if way == "X":
+                if not hands.sell(lambda: self._is_open(card)):
+                    continue
+                did.append(way)
+                closed = self._card(False)[0] is None
+            elif card.sell and self._is_open(card) and not self._in_the_way(hands, *card.sell):
+                h, w = self.frame.shape[:2]
+                did.append(f"a click on Sell at {card.sell[0] / w:.2f} {card.sell[1] / h:.2f}")
+                self._click(hands, *card.sell)
+                closed = self._card(False, SOLD_S)[0] is None
+            else:
+                continue
+            if closed:
+                return way
         self.stays = "its card stayed open after " + " and after ".join(did) if did else "its card wasn't at the same place any more"
-        return closed
+        return None
 
     def _is_open(self, card):
         """Whether that card is still there."""
@@ -1870,7 +1881,7 @@ class Bot:
         """The matches of your other accounts that are this one as well. Nothing on the screen says so, but Roblox's log does: their
         windows are on the same server. Two that begin the same night at the same second, each for itself, are not. On a map it
         doesn't know there are none: nobody could tell where their units are."""
-        m, found = self.match, [o.match for o in self.others() if self.server and o.server == self.server and o.screen == "match"]
+        m, found = self.match, [o.match for o in self.others() if self.server and o.server == self.server and o.screen in IN_MATCH]
         return [o for o in found if o and m.map and m.map is not endless and o.map is m.map]
 
     def _theirs(self):

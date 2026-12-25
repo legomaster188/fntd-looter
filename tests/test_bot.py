@@ -1485,7 +1485,7 @@ class OnlyCloses(Sideways):
         self.open = None
 
 
-class OnlyTheButton(Sideways):
+class ButtonOnly:
     """X closes the card and sells nothing. The Sell button on it does."""
 
     def sell(self, how):
@@ -1494,18 +1494,77 @@ class OnlyTheButton(Sideways):
         self.open = None
 
 
-def test_sells_with_the_button_when_x_closes_the_card_and_sells_nothing(monkeypatch, once):
+class OnlyTheButton(ButtonOnly, Sideways):
+    pass
+
+
+class OnlyTheButtonAbove(ButtonOnly, EndlessWorld):
+    pass
+
+
+@pytest.mark.parametrize("world, name", [(OnlyTheButton, "TestFox_12"), (OnlyTheButton, "Account 1"), (OnlyTheButtonAbove, "TestFox_12")],
+                         ids=["at the side", "at the side, its name unknown", "above the unit"])
+def test_sells_with_the_button_when_x_closes_the_card_and_sells_nothing(monkeypatch, once, world, name):
     """Accounts in one run sold nothing: each card closed, and the unit was still there. Then a click on Sell is worth a try, and
-    what has worked comes first for the next ones."""
-    world = OnlyTheButton(UNITS)
+    what has worked comes first for the next ones. A card above its unit names nobody, and one it has placed itself gets that try
+    all the same."""
+    world = world(UNITS)
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    bot.name = name
+    for t in range(30):
+        if not world.units and _told(said):
+            break
+        turn(bot, hands, float(t))
+    pressed = hands.events.count(("key", "X"))
+    assert world.units == [] and bot.match.button, said
+    if name == "Account 1":             # without a name to go by, two of its own behind each other look like one that is still there:
+        assert pressed <= 2, hands.events                              # that costs one more X, and its count is one short
+    else:
+        assert pressed == 1 and bot.match.units == [] and bot.stats["sold"] == 4, hands.events
+        assert "sold 4 units in this run, 0 of those it has placed are left" in _told(said)[0] and " 0 didn't react" in _told(said)[0]
+
+
+class TwiceX(Sideways):
+    """The game is slow: the first X on a unit only closes its card, the second one sells it. A click on Sell does nothing."""
+
+    def __init__(self, units, theirs=()):
+        super().__init__(units, theirs)
+        self.asked = []
+
+    def sell(self, how):
+        if how == "X" and self.open in self.asked:
+            return super().sell(how)
+        if how == "X":
+            self.asked.append(self.open)
+            self.open = None
+
+
+def test_presses_x_again_when_a_click_on_sell_does_nothing(monkeypatch, once):
+    """The second try starts with a click on Sell. When the card stays open after that, X is next, as it always was: else a unit
+    that X sells late would be given up."""
+    world = TwiceX(UNITS)
     bot, hands, said = _endless(monkeypatch, once, world, UNITS)
     for t in range(20):
         if _told(said):
             break
         turn(bot, hands, float(t))
-    assert world.units == [] and bot.match.units == [] and bot.stats["sold"] == 4, said
-    assert "sold 4 units in this run, 0 of those it has placed are left" in _told(said)[0] and " 0 didn't react" in _told(said)[0]
-    assert hands.events.count(("key", "X")) == 1
+    assert world.units == [] and bot.stats["sold"] == 4 and " 0 didn't react" in _told(said)[0], said
+    assert not bot.match.button
+
+
+def test_a_sell_button_that_something_covers_is_left_alone(monkeypatch, once):
+    """Something small of another program lies on that button. A click there is refused, and would be again for the same unit
+    for as long as that stays there: so it sticks to X, and goes on with the other units."""
+    world = OnlyTheButton(UNITS)
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    x, y = world.SELL
+    covers(hands, lambda a, b: abs(a - x) <= 40 and abs(b - y) <= 25)
+    for t in range(20):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert _told(said) and len(world.units) == 4 and bot.match.deaf >= 3, said
+    assert [line for line in said if "its card closed 3 times, after X, and each time" in line], said
 
 
 @pytest.mark.parametrize("world, why", [

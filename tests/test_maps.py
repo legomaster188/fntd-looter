@@ -263,6 +263,8 @@ def test_the_units_of_an_account_in_another_match_do_not_count(monkeypatch):
     assert bot._allies() == [match]
     world.screen = "error"                              # it has lost the connection, and still knows what it had placed
     assert bot._allies() == []
+    world.screen = "loading"                            # one look that it can't make out: the match goes on
+    assert bot._allies() == [match]
     world.screen = "match"
     world.match = None
     assert bot._allies() == []

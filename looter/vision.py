@@ -233,12 +233,15 @@ class PriceReader:
         if now == self.seen:
             return
         self.past += [plain for plain, path in self.learned if path and path not in now]
+        before = {path: plain for plain, path in self.learned if path}
         self.learned = [one for one in self.learned if not one[1]]
         for path in now:
             try:
                 plain = self._saved(path)
-            except OSError:                              # another one is writing it, say: the next time, then
-                now[path] = None
+            except OSError:                              # another one is writing it, say: the next time, then. Until then
+                now[path] = None                         # what it knew of it holds
+                if path in before:
+                    self.learned.append((before[path], path))
                 continue
             if plain is not None and not self._alike(plain, self.known):
                 self.learned.append((plain, path))

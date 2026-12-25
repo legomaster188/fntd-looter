@@ -341,12 +341,19 @@ def _in_front(hwnd, x, y):
     return over if not over or _shows(over, x, y) else None
 
 
+EDGE = 32                               # a window reaches at most so many pixels further than what it shows, on each side
+
+
 def _shows(hwnd, x, y) -> bool:
-    """Whether that window can be seen there: inside the frame that it shows. If Windows doesn't say, it can."""
-    r = wt.RECT()
-    if dwm.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)):
+    """Whether that window can be seen there: inside the frame that it shows. If Windows doesn't say, it can. So it can further
+    inside the window than such an edge is wide: there the frame isn't counted in the same pixels as the window, as on a PC where
+    this app can't count in real ones."""
+    shown, all_of_it = wt.RECT(), wt.RECT()
+    if dwm.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(shown), ctypes.sizeof(shown)) or not u32.GetWindowRect(hwnd, ctypes.byref(all_of_it)):
         return True
-    return r.left <= x < r.right and r.top <= y < r.bottom
+    if shown.left <= x < shown.right and shown.top <= y < shown.bottom:
+        return True
+    return min(x - all_of_it.left, all_of_it.right - 1 - x, y - all_of_it.top, all_of_it.bottom - 1 - y) >= EDGE
 
 
 def _of_this_app(hwnd):
