@@ -1067,7 +1067,8 @@ BASE = 0.375                            # how wide the bar of the base is, in wi
 
 
 def health(img):
-    """How much of the green bar under the waves is left, 0 to 1. None where there is no such bar. It has a black frame."""
+    """How much of the green bar under the waves is left, 0 to 1. None where there is no such bar. It has a black frame, and is
+    all black when nothing is left."""
     h, w = img.shape[:2]
     top, left = int(0.08 * h), int(0.25 * w)
     n, _, stats, _ = cv2.connectedComponentsWithStats(_green(img[top:int(0.27 * h), left:w - left]), connectivity=4)
@@ -1077,7 +1078,24 @@ def health(img):
         if (0.022 * h < bh < 0.06 * h and area > 0.5 * bw * bh and abs(full / w - BASE) < 0.02
                 and (img[y:y + bh, x - 4:x - 1].max(axis=2) < 70).mean() > 0.7):
             return min(1.0, bw / (full - bh / 5))
-    return None
+    return 0.0 if _empty(img) else None
+
+
+def _empty(img):
+    """Whether that bar is there without any green: a black band that is as wide, with something else beside it, above it and
+    below it, and only the white number in its middle."""
+    h, w = img.shape[:2]
+    y0, y1, x0, x1 = int(0.06 * h), int(0.27 * h), round((1 - BASE) / 2 * w), round((1 + BASE) / 2 * w)
+    n0, n1 = int(0.42 * w), int(0.58 * w)                                 # the number is between these
+    black = cv2.inRange(img[y0:y1], (0, 0, 0), (24, 24, 24)) > 0
+    rows = np.hstack((black[:, x0 + 2:n0], black[:, n1:x1 - 2])).mean(axis=1) > 0.98
+    ends = np.flatnonzero(np.diff(np.r_[False, rows, False]))
+    for top, low in zip(ends[::2].tolist(), ends[1::2].tolist()):
+        beside = np.hstack((black[top:low, int(0.25 * w):int(0.28 * w)], black[top:low, int(0.72 * w):int(0.75 * w)]))
+        number = (img[y0 + top:y0 + low, n0:n1].min(axis=2) > 150).mean()
+        if top > 0 and low < len(rows) and 0.022 * h < low - top < 0.08 * h and beside.mean() < 0.5 and 0.02 < number < 0.4:
+            return True
+    return False
 
 
 FEET = 2.0                              # so many times as far below the bar as that is wide: 1.7 for small enemies, 2.4 for big ones

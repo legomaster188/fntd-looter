@@ -1437,6 +1437,17 @@ def test_a_match_that_stands_still_is_a_problem(thinks, monkeypatch):
     assert thinks.problem() == "the wave hasn't changed for 5 minutes"
 
 
+def test_notices_a_base_that_goes_from_full_to_nothing(thinks, monkeypatch):
+    """That is one loss, however much it was, and only when two looks agree."""
+    m, left = thinks.match, iter([1.0, 1.0, 0.0, None, 0.0, 0.0, 0.0])
+    m.units = [B.Unit(.4, .5, "1")]
+    monkeypatch.setattr(B, "health", lambda img: next(left))
+    for after, losses in enumerate([0, 0, 0, 0, 0, 1, 1]):
+        thinks._see_health(thinks.frame)
+        assert m.losses == len(m.hurt) == losses, after
+    assert m.hurt[0][1] == 0.0 and "0% health" in thinks._went(m)
+
+
 def test_says_when_neither_money_nor_waves_can_be_read(thinks, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
