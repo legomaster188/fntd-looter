@@ -316,6 +316,118 @@ public final class Check {
     }
 
     // ---- pictures
+    /** Roblox's chat was left open, and it has tapped on the line for typing there. */
+    static void aKeyboardThatNobodyUses() {
+        LooterService.back = 2000;
+        ready();
+        Brain.play(true);
+        until("it plays", () -> !Fingers.stopped);
+        Phone.finger(500, 600);
+        Phone.above(2, "com.samsung.android.honeyboard", 90, 500, 2200, 1080);
+        for (int i = 0; i < 5; i++) {
+            Phone.sleep(1000);
+            Phone.finger(500 + i, 900);
+        }
+        must(!bridge.front() && !Phone.did.contains("global action 1"), "you are typing: " + Phone.did);
+        until("it closes the keyboard", () -> Phone.did.contains("global action 1"));
+        until("it can go on", bridge::front);
+        Phone.sleep(3000);
+        must(Phone.did.stream().filter(d -> d.equals("global action 1")).count() == 1, "in the game that would open its menu: " + Phone.did);
+    }
+
+    static boolean staysOn() {
+        return (window().now.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0;
+    }
+
+    /** An alert, or the box of an app that has crashed, and nobody is there. */
+    static void comesByItself() {
+        LooterService.back = 1000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+        Phone.front(OTHER);
+        until("the log says it", () -> log().contains("something else has come to the front by itself: another app, kind 1, "));
+        must(!log().contains(OTHER), "which app that is is nobody's business");
+        Phone.sleep(300);
+        must(staysOn() && Phone.opened.isEmpty(), "the phone doesn't lock itself in the meantime");
+        until("it opens the game again", () -> Phone.opened.stream().anyMatch(i -> i.action.equals("open " + GAME)));
+        Phone.sleep(12_000);
+        must(Phone.opened.size() == 10 && !staysOn(), "it gives up after ten times: " + Phone.opened.size());
+        Phone.front(GAME);
+        until("it goes on", bridge::front);
+    }
+
+    static void anAlert() {
+        LooterService.back = 1000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+        Phone.front("com.google.android.cellbroadcastreceiver");
+        until("the log says it", () -> log().contains("by itself: com.google.android.cellbroadcastreceiver, kind 1, "));
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty() && staysOn(), "whoever comes sees it");
+        Phone.front(GAME);
+        until("it goes on", bridge::front);
+    }
+
+    static void youHaveOpenedIt() {
+        LooterService.back = 2000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.sleep(3500);
+        Phone.finger(1100, 1075);
+        Phone.sleep(300);
+        Phone.front(OTHER);
+        until("it knows", () -> log().contains("something else is in front"));
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty() && !staysOn(), "you are doing something else, so it leaves you alone");
+    }
+
+    static void theScreenWasLocked() {
+        LooterService.back = 2000;
+        ready();
+        Brain.play(true);
+        Phone.sleep(3500);
+        Phone.locked = true;
+        Phone.front("com.android.systemui");
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty(), "nothing is opened on a locked phone");
+    }
+
+    /** On Android 12 the list of windows is kept until the next event, also when it was old by the time it came. */
+    static void oldListComing() {
+        ready();
+        Phone.front(OTHER);
+        until("only a dot is left", () -> bar().width() <= 10);
+        Phone.sleep(300);
+        android.accessibilityservice.AccessibilityService.between = () -> {      // the phone has answered: the other app is in front
+            Phone.front(GAME);                                                  // now you come back to the game
+            Phone.sleep(30);
+        };
+        android.accessibilityservice.AccessibilityService.clearCache12();
+        new Thread(() -> bridge.front(), "python").start();
+        Phone.sleep(3000);
+        must(bridge.front() && bar().width() > 10, "the game is in front, and there is no bar");
+    }
+
+    static void oldListLeaving() {
+        ready();
+        android.accessibilityservice.AccessibilityService.between = () -> {      // the phone has answered: the game is in front
+            Phone.front(OTHER);
+            Phone.sleep(30);
+        };
+        android.accessibilityservice.AccessibilityService.clearCache12();
+        new Thread(() -> bridge.front(), "python").start();
+        Phone.sleep(3000);
+        must(!bridge.front(), "something else is in front, and it takes that for the game");
+    }
+
     static void pictures() {
         open();
         on();

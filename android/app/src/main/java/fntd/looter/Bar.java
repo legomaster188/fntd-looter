@@ -39,7 +39,7 @@ final class Bar {
     private final int slop;
     private volatile Rect covers = new Rect();
     volatile boolean held;                                      // the player's finger is on it: up to Android 14 a tap would take that away
-    private boolean there, playing, awake, dragged, gone;
+    private boolean there, stays, playing, awake, dragged, gone;
     private String text = "";
     private float height, touchY, touchAt;                      // height: how far down it is, as a part of the way it can go
 
@@ -115,7 +115,7 @@ final class Bar {
         at.y = there ? (int) (s.y * TOP + height * room(s.y)) : 0;
         at.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | (there && awake && Brain.broken == null ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0)
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | ((there || stays) && awake && Brain.broken == null ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0)
                 | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH            // else it gets no finger while another one is on the game, up to Android 15
                 | (there ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         windows.updateViewLayout(root, at);
@@ -179,10 +179,11 @@ final class Bar {
     }
 
     // ---- what it shows
-    /** Whether the game is in front. */
-    void there(boolean now) {
-        if (now == there) return;
+    /** Whether the game is in front. stays: whether the screen stays on all the same, because it is about to open that again. */
+    void there(boolean now, boolean stays) {
+        if (now == there && stays == this.stays) return;
         there = now;
+        this.stays = stays;
         place();
     }
 

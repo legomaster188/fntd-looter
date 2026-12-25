@@ -163,7 +163,7 @@ def test_the_bar_says_what_is_wrong(app):
 def test_the_bar_says_that_it_does_not_play_endless(app, monkeypatch):
     begin(app, thread=False)
     app.phone.play(True)
-    monkeypatch.setattr(app.phone.bot, "_on_endless", lambda: True)
+    monkeypatch.setattr(app.phone.bot, "no_nights", lambda: True)
     app.phone.bot.screen = "choose"
     assert app.phone.doing() == "No Endless on phones yet"
 

@@ -20,7 +20,7 @@ public final class Phone {
     public static final List<android.content.Intent> opened = new CopyOnWriteArrayList<>();
     public static volatile Throwable crash;
     public static AccessibilityService service;
-    public static boolean battery, saves, mayInstall = true, frontRefused;
+    public static boolean battery, saves, mayInstall = true, frontRefused, locked;
     public static volatile String enabled;                                      // what is switched on under Accessibility, as the settings have it
 
     /** Something on the screen. */
@@ -68,7 +68,7 @@ public final class Phone {
     }
     public static void gone(Window w) { windows.remove(w); tell(android.view.accessibility.AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, -1); }
     public static void tell(int type, String app, int window) {
-        if (service != null) new Handler(Looper.getMainLooper()).post(() -> service.onAccessibilityEvent(new android.view.accessibility.AccessibilityEvent(type, app, window)));
+        if (service != null) new Handler(Looper.getMainLooper()).post(() -> { AccessibilityService.clearCache12(); service.onAccessibilityEvent(new android.view.accessibility.AccessibilityEvent(type, app, window)); });
     }
 
     // ---- pictures: 10 lines of the screen, where each pixel says where it is. `scene` is in the fourth byte
@@ -233,7 +233,7 @@ public final class Bundle { }
 //// android/os/PowerManager.java
 package android.os;
 public final class PowerManager { public boolean isIgnoringBatteryOptimizations(String app) { return sim.Phone.battery; } public boolean isPowerSaveMode() { return sim.Phone.saves; }
-    public int getCurrentThermalStatus() { return 0; } }
+    public int getCurrentThermalStatus() { return 0; } public boolean isInteractive() { return true; } }
 
 //// android/system/Os.java
 package android.system;
@@ -529,8 +529,8 @@ public class AccessibilityNodeInfo { final String app; AccessibilityNodeInfo(Str
 package android.view.accessibility;
 public final class AccessibilityWindowInfo {
     public static final int TYPE_APPLICATION = 1, TYPE_INPUT_METHOD = 2, TYPE_SYSTEM = 3, TYPE_ACCESSIBILITY_OVERLAY = 4; public static final java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
-    final sim.Phone.Window w; public AccessibilityWindowInfo(sim.Phone.Window w) { this.w = w; }
-    public int getType() { return w.type; } public int getId() { return w.id; } public int getLayer() { return w.layer; } public boolean isFocused() { return w.type == 1 && w.focused; } public boolean isActive() { return isFocused(); } public CharSequence getTitle() { return w.title; }
+    final sim.Phone.Window w; final boolean f; public AccessibilityWindowInfo(sim.Phone.Window w) { this.w = w; f = w.focused; }
+    public int getType() { return w.type; } public int getId() { return w.id; } public int getLayer() { return w.layer; } public boolean isFocused() { return w.type == 1 && f; } public boolean isActive() { return isFocused(); } public CharSequence getTitle() { return w.title; }
     public AccessibilityNodeInfo getRoot() { asked.incrementAndGet(); sim.Phone.sleep(5); return w.secret ? null : new AccessibilityNodeInfo(w.app); }
     public void getBoundsInScreen(android.graphics.Rect r) { android.graphics.Rect p = w.place(); r.left = p.left; r.top = p.top; r.right = p.right; r.bottom = p.bottom; }
     public void getRegionInScreen(android.graphics.Region r) { if (w.touches == null) getBoundsInScreen(r.r); else r.r.union(w.touches); }
@@ -544,6 +544,10 @@ public final class GestureDescription { public StrokeDescription stroke;
     public static class StrokeDescription { public final Path path; public final long ms; public StrokeDescription(Path path, long start, long ms) { if (ms <= 0) throw new IllegalArgumentException("Duration must be positive");
         for (float[] p : path.points) if (p[0] < 0 || p[1] < 0) throw new IllegalArgumentException("Path bounds must not be negative"); this.path = path; this.ms = ms; } } }
 
+//// android/accessibilityservice/AccessibilityServiceInfo.java
+package android.accessibilityservice;
+public class AccessibilityServiceInfo { }
+
 //// android/accessibilityservice/AccessibilityService.java
 package android.accessibilityservice;
 import java.util.*;
@@ -554,7 +558,20 @@ public abstract class AccessibilityService extends android.app.Service {
         public android.hardware.HardwareBuffer getHardwareBuffer() { return b; } public android.graphics.ColorSpace getColorSpace() { return sim.Phone.colours; } public long getTimestamp() { return at; } }
     public static abstract class GestureResultCallback { public void onCompleted(GestureDescription d) { } public void onCancelled(GestureDescription d) { } }
     protected void onServiceConnected() { } public abstract void onAccessibilityEvent(android.view.accessibility.AccessibilityEvent e); public abstract void onInterrupt();
-    public List<android.view.accessibility.AccessibilityWindowInfo> getWindows() { List<android.view.accessibility.AccessibilityWindowInfo> all = new ArrayList<>(); for (sim.Phone.Window w : sim.Phone.windows) all.add(new android.view.accessibility.AccessibilityWindowInfo(w)); return all; }
+    // As on Android 12.0 (AccessibilityInteractionClient.getWindowsOnAllDisplays and AccessibilityCache.setWindowsOnAllDisplays): the list is kept
+    // in the app until an event about windows comes, and what the system has answered is kept without a look whether one came meanwhile.
+    private static List<android.view.accessibility.AccessibilityWindowInfo> kept; private static final Object lock = new Object();
+    public static volatile Runnable between; public static int asked;
+    public static void clearCache12() { synchronized (lock) { kept = null; } }
+    public List<android.view.accessibility.AccessibilityWindowInfo> getWindows() {
+        synchronized (lock) { if (kept != null && sim.Phone.sdk < 33) return new ArrayList<>(kept); }
+        List<android.view.accessibility.AccessibilityWindowInfo> all = new ArrayList<>(); for (sim.Phone.Window w : sim.Phone.windows) all.add(new android.view.accessibility.AccessibilityWindowInfo(w));
+        asked++; Runnable then = between; if (then != null) { between = null; then.run(); }
+        synchronized (lock) { kept = all; } return new ArrayList<>(all); }
+    public final android.accessibilityservice.AccessibilityServiceInfo getServiceInfo() { return new android.accessibilityservice.AccessibilityServiceInfo(); }
+    public final void setServiceInfo(android.accessibilityservice.AccessibilityServiceInfo i) { clearCache12(); }
+    public static final int GLOBAL_ACTION_BACK = 1;
+    public final boolean performGlobalAction(int what) { sim.Phone.did.add("global action " + what); if (what == GLOBAL_ACTION_BACK) for (sim.Phone.Window w : sim.Phone.windows) if (w.type == 2) sim.Phone.gone(w); return true; }
     public final void takeScreenshot(int display, java.util.concurrent.Executor ex, TakeScreenshotCallback cb) { sim.Phone.takeScreenshot(ex, cb); }
     public final boolean dispatchGesture(GestureDescription g, GestureResultCallback cb, android.os.Handler h) { return sim.Phone.dispatchGesture(g, cb, h); }
     public void connect() { sim.Phone.service = this; onServiceConnected(); }
@@ -596,6 +613,10 @@ public final class ApplicationExitInfo { public static final int REASON_LOW_MEMO
     public ApplicationExitInfo(int why, long at, String more, byte[] trace) { this.why = why; this.at = at; this.more = more; this.trace = trace; }
     public java.io.InputStream getTraceInputStream() { return trace == null ? null : new java.io.ByteArrayInputStream(trace); } public int getReason() { return why; } public long getTimestamp() { return at; } public String getDescription() { return more; } }
 
+//// android/app/KeyguardManager.java
+package android.app;
+public final class KeyguardManager { public boolean isKeyguardLocked() { return sim.Phone.locked; } }
+
 //// android/app/Notification.java
 package android.app;
 public class Notification { public static class Builder { public Builder(android.content.Context c, String channel) { } public Builder setSmallIcon(int i) { return this; } public Builder setContentTitle(CharSequence t) { return this; } public Builder setContentText(CharSequence t) { return this; }
@@ -636,6 +657,7 @@ package android.content;
 public class Intent {
     public static final String ACTION_SEND = "SEND", EXTRA_TEXT = "text", EXTRA_INTENT = "intent"; public String action = "", type = ""; public android.net.Uri data; public Context to; public Class<?> kind; public final java.util.Map<String, Object> extras = new java.util.HashMap<>();
     public Intent(String action) { this.action = action; } public Intent(String action, android.net.Uri data) { this.action = action; this.data = data; } public Intent(Context c, Class<?> kind) { to = c; this.kind = kind; }
+    public static final int FLAG_ACTIVITY_RESET_TASK_IF_NEEDED = 0x00200000; public int flags; public Intent addFlags(int f) { flags |= f; return this; }
     public Intent putExtra(String k, String v) { extras.put(k, v); return this; } public Intent putExtra(String k, int v) { extras.put(k, v); return this; } public Intent setType(String t) { type = t; return this; } public Intent setPackage(String app) { return this; }
     public int getIntExtra(String k, int other) { return extras.get(k) instanceof Integer n ? n : other; } public String getStringExtra(String k) { return (String) extras.get(k); } public boolean hasExtra(String k) { return extras.containsKey(k); }
     @SuppressWarnings("unchecked") public <T> T getParcelableExtra(String k) { return (T) extras.get(k); } public String getAction() { return action; }

@@ -236,7 +236,7 @@ def doing():
         return ASKS if cfg["reports"] is None and bot.stats["wins"] + bot.stats["losses"] else ""
     if runner.hands.waits():
         return WAITS if runner.hands.why == YOURS else COVERED
-    if bot.screen == "choose" and bot._on_endless() or bot.screen == "match" and bot.match is not None and bot.match.endless:
+    if bot.screen == "choose" and bot.no_nights() or bot.screen == "match" and bot.match is not None and bot.match.endless:
         return ENDLESS
     state = bot.state()
     if bot.screen not in ("hidden", "lobby") and not state.startswith(NEEDS_YOU):

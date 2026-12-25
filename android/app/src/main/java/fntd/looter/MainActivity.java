@@ -307,14 +307,9 @@ public class MainActivity extends Activity {
 
     private void openRoblox() {
         if (LooterService.on == null) say("It isn't running, so there is no bar in the game. See the top of this page.");
-        for (String name : App.ROBLOX) {
-            Intent i = getPackageManager().getLaunchIntentForPackage(name);
-            if (i != null) {
-                open(i);
-                return;
-            }
-        }
-        say("Roblox isn't installed on this phone.");
+        Intent i = App.roblox();
+        if (i != null) open(i);
+        else say("Roblox isn't installed on this phone.");
     }
 
     private void report() {

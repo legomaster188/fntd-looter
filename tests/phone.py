@@ -20,6 +20,7 @@ PARTS = ("android", "bot", "camera", "config", "endless", "inputs", "layout", "m
          "system", "touch", "vision")
 LEFT_OUT = "windows", "mac", "ui", "updates"            # see android/app/build.gradle
 SIZE, POINT = (1561, 720), 1.875                        # an A55's screen when it is made 720 high, and one of its points there
+CHAT = 0.05, 0.165, 0.415, 0.63                         # where Roblox's chat is while it is open
 SIDE, TOP = 59, 109                                     # Roblox keeps so much free beside the camera's hole, and at the top
 
 
@@ -218,8 +219,9 @@ class PhoneMap(Practice):
     bar = 0.367
     PRICES, UPGRADES = {"1": 5000, "2": 600, "3": 500, "4": 7500, "5": 1000}, (800, 1200, 1200)
 
-    def __init__(self, paths, size=SIZE, point=POINT, side=SIDE, far=1.0, caps=None, **more):
+    def __init__(self, paths, size=SIZE, point=POINT, side=SIDE, far=1.0, caps=None, chatting=False, **more):
         super().__init__(paths, size=size, **more)
+        self.chatting, self.swallowed = chatting, []    # whether Roblox's chat is open, and the taps that went to it
         self.point, self.side, self.top, self.far = point, side, 58 * point, far
         self.cap = caps or dict.fromkeys(self.PRICES, 9)
         self.much = min((size[0] - 2 * side) / (SIZE[0] - 2 * SIDE), (size[1] - self.top) / (SIZE[1] - TOP))
@@ -272,6 +274,13 @@ class PhoneMap(Practice):
         self._write(img, _waves(f"Wave {self.wave}/{self.waves}", 16.9 * much), 135, (255, 255, 255))
         if self.purse() is not None:
             self._write(img, _line(f"${self.purse():,}", 11.3 * much), 207, (60, 235, 40))
+        if self.chatting:                               # it lies on top of all that, and its button is filled
+            x0, y0, x1, y1 = (round(part * s) for part, s in zip(CHAT, (self.w, self.h) * 2))
+            img[y0:y1, x0:x1] = (img[y0:y1, x0:x1] * 0.35).astype(img.dtype)
+            (x0, y0), (x1, y1) = (map(round, self.spot(*at)) for at in ((299.5, 46.7), (338.2, 82)))
+            img[y0:y1, x0:x1] = 255
+            for down in 0.28, 0.48:
+                img[y0 + round(down * (y1 - y0)):y0 + round((down + 0.1) * (y1 - y0)), x0 + (x1 - x0) // 5:x1 - (x1 - x0) // 5] = 40
         return img
 
     def _write(self, img, light, y, colour):
@@ -288,7 +297,11 @@ class PhoneMap(Practice):
     # ---- what touches do
     def on_tap(self, x, y):
         self.last = x, y
-        if self.selected and self.hits(self._card(), x, y):
+        if self.hits("roblox", x, y, (290, 38, 348, 92)):
+            self.chatting = not self.chatting
+        elif self.chatting and CHAT[0] * self.w <= x <= CHAT[2] * self.w and CHAT[1] * self.h <= y <= CHAT[3] * self.h:
+            self.swallowed.append((round(self.now), round(x / self.w, 2), round(y / self.h, 2)))
+        elif self.selected and self.hits(self._card(), x, y):
             if self.hits(self._card(), x, y, (378, 246, 414, 292)):
                 self.selected = None
             elif self.hits(self._card(), x, y, (88, 504, 190, 566)) and not self.hits(self.speed, x, y):

@@ -237,6 +237,18 @@ def test_confirm_on_other_phones():
         assert V.confirm_button(phone)
 
 
+def test_confirm_in_front_of_the_ring():
+    """Around a unit that can stand there the game draws a ring as wide as it reaches, as green as the frame of the button. It can go on behind that."""
+    for name in "green", "calm":
+        img = shown(name)
+        for one, other in (((300, 500), (420, 719)), ((0, 640), (700, 640)), ((180, 500), (120, 719)), ((440, 400), (440, 719))):
+            ringed = cv2.line(img.copy(), one, other, (0, 250, 0), 22)
+            if name == "green":
+                ringed[592:698, 164:435] = img[592:698, 164:435]
+            found = V.confirm_button(ringed)
+            assert near(found and found.center, 299, 645) if name == "green" else found is None, (name, one, other)
+
+
 def test_the_whole_screen():
     """2340 x 1080 pixels, as the phone has them."""
     img = made_smaller(shown("full"))
@@ -381,6 +393,15 @@ def test_never_taps_what_buys_something(size):
         for old in True, False:
             for last in None, "Gems (277)", "(Gems: 199)", "(Gems: 277 Robux)":
                 assert B.classify(shapes.purchase(made_smaller(shown(name)), size, old, last), T) == ("question", {}), (name, old, last)
+
+
+@pytest.mark.parametrize("name, says", [("match_night_15x", "match"), ("loading_grey", "loading")])
+def test_what_only_looks_like_a_box_of_robloxs(name, says):
+    """The dark floor of Game 1, Night 1, and the page on which Roblox loads the game. With this app's own bar at the right edge, too."""
+    img = cv2.imread(str(ROOT / "tests" / "screens" / f"{name}.jpg"))
+    assert B.classify(img, T)[0] == says
+    img[40:560, -90:] = 20
+    assert B.classify(img, T)[0] == says
 
 
 def test_unit_in_hand():

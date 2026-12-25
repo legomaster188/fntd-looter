@@ -3,6 +3,7 @@ package fntd.looter;
 import android.app.ActivityManager;
 import android.app.Application;
 import android.app.ApplicationExitInfo;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -109,6 +110,15 @@ public class App extends Application {
         return "now: " + (s == null ? "switched off" : "switched on") + (Brain.ready ? "" : ", Python isn't there") + (power.isIgnoringBatteryOptimizations(app.getPackageName())
                 ? "" : ", with battery limits") + (apps.isBackgroundRestricted() ? ", not allowed in the background" : "") + (power.isPowerSaveMode() ? ", power saving" : "")
                 + ", heat " + power.getCurrentThermalStatus() + ", " + (memory.availMem >> 20) + " MB free" + (memory.lowMemory ? ", too few" : "");
+    }
+
+    /** What opens Roblox, or brings it back to the front. Null if it isn't there. */
+    static Intent roblox() {
+        for (String name : ROBLOX) {
+            Intent i = app.getPackageManager().getLaunchIntentForPackage(name);
+            if (i != null) return i.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);         // like its icon: a game that a link has opened goes on
+        }
+        return null;
     }
 
     /** The versions, and what kind of phone this is. */

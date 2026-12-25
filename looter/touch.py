@@ -7,7 +7,7 @@ from collections import deque
 
 from . import android, camera, config, layout
 from .inputs import YOURS, Hands, HandsOff, Unseen
-from .vision import PriceReader, card_close, confirm_button, unit_card
+from .vision import PriceReader, card_close, confirm_button, open_chat, unit_card
 
 OLD_S = 10.0                            # it taps nothing by a picture older than this: the phone can hold the whole app up for a while
 SETTLES_S = 0.2                         # so soon the game shows what came of a touch
@@ -16,6 +16,7 @@ TRY, KNOWN, SURE = 12.0, (0.4, 2.5), camera.ENOUGH          # so many degrees it
 WRONG = 0.05                            # what it has kept is wrong if the map says that a turn went that much further, or less far
 SIGN = 6.0                              # so many points a swipe goes to and fro that is only a sign of life
 FREE = 0.42, 0.96, 0.36, 0.68           # where a swipe may be: left, right, top, bottom. On the left it would make you walk
+CHATS = 4                               # so many taps in a row may find the chat open. When closing it doesn't help, that button is something else
 BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from every unit if it can, as a part of the height
 
 
@@ -34,6 +35,7 @@ class TouchHands(Hands):
         self.points = 0.0                        # how far it has swiped to the right for the last turn, in points of the screen
         self.begun = -self.PAUSE_S
         self.diary = deque(maxlen=30)            # its last touches for a report: when, what for and where, and whether Android let it through
+        self.chats = CHATS
 
     def begin(self):
         super().begin()
@@ -134,13 +136,20 @@ class TouchHands(Hands):
         self.slot, self.holds = slot, True
 
     def _no_card(self):
-        """Closes the card of a unit before it taps anything behind that: there is a button to sell it."""
+        """Closes the card of a unit before it taps anything behind that: there is a button to sell it. And before that Roblox's chat, if you have
+        left it open: it lies on top of the card's X, and a tap on its line for typing brings the keyboard."""
         self._reaches()
+        chat = self._sees(lambda img: open_chat(img, android.point()))
+        self.chats = max(0, self.chats - 1) if chat else CHATS
+        if chat and self.chats:
+            self._tap(*chat.center)
+            time.sleep(SETTLES_S)
         if self._sees(unit_card):
             self._put_away()
             time.sleep(SETTLES_S)
             if self._sees(unit_card):
-                raise HandsOff("the card of a unit doesn't close, so it waits until that is gone")
+                self.covered_at, self.why = time.monotonic(), "the card of a unit doesn't close, so it waits until that is gone"
+                raise HandsOff(self.why)                 # and the bar says that it waits
 
     def _put_away(self):
         """A unit in hand goes back when it is tapped in the bar once more. Which one you have in hand can't be seen, and something can

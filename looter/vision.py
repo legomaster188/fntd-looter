@@ -1224,7 +1224,7 @@ def _says_on_phone(button):
 
 # ---------------------------------------------------------------- what is only there on a phone
 
-CONFIRM = (0.0, 0.7, 0.45, 1.0), (1.6, 3.4), (0.09, 0.22)          # where the button is, how many times as wide as high, and how high
+CONFIRM = (0.0, 0.7, 0.45, 1.0), (1.7, 4.0), (0.07, 0.2)           # where the button is, how many times as wide as high its inside is, and how high
 CROSS_AT = 0.27, -4.26                  # where the X of a card is, from the middle of its Sell button, in widths and heights of that
 
 
@@ -1234,9 +1234,10 @@ def confirm_button(img):
     x0, y0, x1, y1 = (round(at * size) for at, size in zip(CONFIRM[0], (w, h, w, h)))
     b, g, r = cv2.split(img[y0:y1, x0:x1])
     green = _mostly(g, (r, b), 150, 255)
-    for x, y, bw, bh in _buttons(green):
-        if (CONFIRM[1][0] < bw / bh < CONFIRM[1][1] and CONFIRM[2][0] * h < bh < CONFIRM[2][1] * h and _framed(green, x, y, bw, bh) > 0.9
-                and np.median(img[y0 + y + bh // 5:y0 + y + bh - bh // 5, x0 + x + bw // 8:x0 + x + bw - bw // 8].max(axis=2)) < 60):
+    # by its black inside: the ring around a unit that can stand there is as green as the frame, and wherever it goes on behind it the two are one
+    for x, y, bw, bh, _ in cv2.connectedComponentsWithStats(cv2.bitwise_not(green), connectivity=4)[2][1:].tolist():
+        if (CONFIRM[1][0] < bw / bh < CONFIRM[1][1] and CONFIRM[2][0] * h < bh < CONFIRM[2][1] * h and _framed(green, x - 1, y - 1, bw + 2, bh + 2) > 0.9
+                and np.median(img[y0 + y:y0 + y + bh, x0 + x:x0 + x + bw].max(axis=2)) < 60):
             return Hit(x0 + x, y0 + y, bw, bh, 1.0)
     return None
 
@@ -1261,15 +1262,31 @@ def card_close(img, card):
     return Hit(*best[1], float(best[0])) if best[1] else None
 
 
+def open_chat(img, point):
+    """The chat's button at the top left while the chat is open, or None. It is filled with white then, else there is only its outline. 44 points
+    further left is the one for the menu, with three lines. point: so many pixels one point of the screen has. Roblox's own buttons go by those."""
+    light = (img[:round(64 * point), :round(0.4 * img.shape[1])].min(axis=2) > 200).astype(np.uint8)
+    parts = [(x + w / 2, y + h / 2, Hit(x, y, w, h, much / (w * h))) for x, y, w, h, much in
+             cv2.connectedComponentsWithStats(light, connectivity=8)[2][1:].tolist() if abs(w / point - 20.6) < 3]
+    return next((it for x, y, it in parts if abs(it.h / point - 18.8) < 3 and it.score > 0.5 and
+                 any(line.h < 3 * point and max(abs(left + 44 * point - x), abs(high - y)) < 3 * point for left, high, line in parts)), None)
+
+
 def phone_box(img):
     """Whether something large and plain in the colour of Roblox's own boxes is in the middle. For those that roblox_box doesn't know: this
-    only tells that there is one."""
-    h, w = img.shape[:2]
-    part = cv2.resize(img[h // 4:h - h // 4, w // 4:w - w // 4], (120, 60), interpolation=cv2.INTER_NEAREST)
+    only tells that there is one. All of a box is in one and the same colour, and it ends before the edge of the picture. The dark floor of
+    a night and the page on which Roblox loads the game can have such a colour, too."""
+    h = img.shape[0]
+    part = cv2.resize(img[h // 4:h - h // 4], (240, 60), interpolation=cv2.INTER_NEAREST)
+    middle, edges = part[:, 60:180], (part[:, :12], part[:, -12:])
     for colour, _, _ in BOXES:
-        plain = cv2.inRange(part, tuple(c - 7 for c in colour), tuple(c + 7 for c in colour)) > 0
-        rows, columns = plain.mean(axis=1) > 0.4, plain.mean(axis=0) > 0.4
-        if rows.mean() > 0.5 and columns.mean() > 0.4:
+        near = cv2.inRange(middle, tuple(c - 7 for c in colour), tuple(c + 7 for c in colour)) > 0
+        if near.mean() < 0.2:
+            continue
+        own = np.median(middle[near], axis=0)
+        plain = lambda part: cv2.inRange(part, own - 2, own + 2) > 0
+        rows, columns = plain(middle).mean(axis=1) > 0.4, plain(middle).mean(axis=0) > 0.4
+        if rows.mean() > 0.5 and columns.mean() > 0.4 and all(plain(edge).mean() < 0.5 for edge in edges):
             return True
     return False
 

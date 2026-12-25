@@ -1,6 +1,7 @@
 package fntd.looter;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -13,6 +14,7 @@ import android.graphics.Region;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -41,6 +43,10 @@ public class LooterService extends AccessibilityService {
     private static final double LARGE = 0.5;                    // and in a window that is larger than so much of the game, nobody knows where something can be seen
     private static final String THE_PHONES = "android|com\\.(android|google\\.android|samsung|sec|miui|xiaomi|oplus|coloros|oneplus|vivo|huawei|hihonor|motorola)\\..*";
     private static final int MOST = 30;                         // lines about what lies on top of the game
+    private static final long YOURS_MS = 3000;                  // what comes to the front so soon after a touch of yours was opened by you
+    static long back = 60_000;                                  // so long after your last touch it closes the keyboard, and what has come up by itself may stay so long
+    private static final String FOR_YOU = ".*(cellbroadcast|cmas|clock|alarm|incall|dialer|telecom).*";             // an alert, an alarm, a call: it never covers those
+    private static final int BACKS = 10;                        // so often it opens the game again then. The box of an app that has crashed goes away after five minutes
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private ExecutorService work;                               // for looking: that can take a moment
@@ -51,9 +57,12 @@ public class LooterService extends AccessibilityService {
     private final Set<Integer> told = ConcurrentHashMap.newKeySet();                     // the windows on top of the game that are in the log
     private volatile int known = -1;                            // a window that is the game's
     private volatile boolean there;                             // the game is in front, and since when
-    private boolean met;                                        // it was once, since this was switched on
     private volatile long cameAt, tick, woke;                   // woke: when it noticed that the phone had held it up
+    private volatile boolean forYou;                            // what is in front instead is one of those
+    private volatile int changes;                               // how many events about windows have come
     private boolean soon;
+    private int backs;
+    private long shut;                                          // when it has closed a keyboard last
 
     @Override
     protected void onServiceConnected() {
@@ -95,7 +104,12 @@ public class LooterService extends AccessibilityService {
     // ---- what is on the screen
     /** What is there at this moment. Android keeps the list of the windows ready, so this is quick. */
     Screen look() {
+        int then = changes;
         List<AccessibilityWindowInfo> all = getWindows();
+        if (then != changes && Build.VERSION.SDK_INT < 33) {    // Android 12 can keep a list that was old by the time it came, until the next event
+            setServiceInfo(getServiceInfo());                   // this makes it forget that
+            all = getWindows();
+        }
         for (AccessibilityWindowInfo w : all) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION || !(w.isFocused() || w.isActive()) || !isGame(w)) continue;
             Rect at = new Rect();
@@ -122,12 +136,29 @@ public class LooterService extends AccessibilityService {
         return Screen.OTHER;
     }
 
-    /** Each kind of phone has something of its own there, and the log shows what. Which other apps somebody has is nobody's business. */
     private static void tell(AccessibilityWindowInfo w, Rect at, Rect touched) {
+        Notes.add("on top of the game: " + what(w, at) + (touched.equals(at) ? "" : ", touches " + touched.toShortString()));
+    }
+
+    /** Each kind of phone has something of its own there, and the log shows what. Which other apps somebody has is nobody's business. */
+    private static String what(AccessibilityWindowInfo w, Rect at) {
         AccessibilityNodeInfo root = w.getRoot();
         String app = root == null ? "" : String.valueOf(root.getPackageName());
-        Notes.add("on top of the game: " + (app.matches(THE_PHONES) ? app : app.isEmpty() ? "something" : "another app") + ", kind " + w.getType() + ", " + at.toShortString()
-                + (touched.equals(at) ? "" : ", touches " + touched.toShortString()));
+        return (app.matches(THE_PHONES) ? app : app.isEmpty() ? "something" : "another app") + ", kind " + w.getType() + ", " + at.toShortString();
+    }
+
+    /** What has the screen instead of the game. */
+    private String instead() {
+        forYou = false;
+        for (AccessibilityWindowInfo w : getWindows()) {
+            if (!w.isFocused()) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            forYou = root != null && String.valueOf(root.getPackageName()).matches(FOR_YOU);
+            Rect at = new Rect();
+            w.getBoundsInScreen(at);
+            return what(w, at);
+        }
+        return "no window that Android tells of";
     }
 
     /** What is in a window has to be asked for, so that is only done once for each of the game's. Other apps can keep it to themselves whose a window is, when
@@ -159,26 +190,53 @@ public class LooterService extends AccessibilityService {
             main.removeCallbacks(this);
             soon = false;
             work.execute(() -> {
-                boolean now = look().there();
-                main.post(() -> found(now));
+                Screen now = look();
+                String instead = there && !now.there() ? instead() : "";
+                main.post(() -> found(now, instead));
             });
             main.postDelayed(this, LOOK_MS);
         }
     };
 
-    private void found(boolean now) {
+    private void found(Screen s, String instead) {
         if (on != this) return;
+        boolean now = s.there();
         if (now != there) {
             cameAt = SystemClock.uptimeMillis();
             there = now;
-            if (Brain.playing || now && !met) Notes.add(now ? "Roblox is in front" : "something else is in front");
-            met |= now;
+            if (now && (Brain.playing || told.add(s.game))) Notes.add("Roblox is in front, " + s.at.toShortString());
+            if (!now && Brain.playing) Notes.add((byItself() ? "something else has come to the front by itself: " : "something else is in front: ") + instead);
         }
-        bar.there(now);
+        long time = SystemClock.uptimeMillis();
+        if (s.typing && Brain.playing && time - Math.max(fingers.yours, shut) > back) {
+            shut = time;                                        // whoever types touches the screen. So you have gone away, or one of its own taps has opened it
+            Notes.add("nobody types, so it closes the keyboard");
+            performGlobalAction(GLOBAL_ACTION_BACK);
+        }
+        bar.there(now, Brain.playing && byItself() && backs < BACKS && !locked());
+    }
+
+    /** Whether nobody had touched the phone when the game went away: an alert has come up then, or the box of an app that has crashed. */
+    private boolean byItself() {
+        return !there && fingers.yours < cameAt - YOURS_MS;
+    }
+
+    private boolean locked() {
+        return getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
+    /** At night nobody is there to close it. */
+    private void openAgain() {
+        backs++;
+        if (locked() || !getSystemService(PowerManager.class).isInteractive()) return;
+        Notes.add("nobody has touched the phone, so it opens Roblox again");
+        Intent i = App.roblox();
+        if (i != null) startActivity(i);
     }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
+        changes++;
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && isRoblox(e.getPackageName()) && e.getWindowId() >= 0) known = e.getWindowId();
         if (soon || on != this) return;                         // while windows keep changing it would be put off again and again
         soon = true;
@@ -197,6 +255,8 @@ public class LooterService extends AccessibilityService {
                 Notes.add("the phone held this app up for " + gone / 1000 + " seconds");
                 if (Brain.playing) Brain.ask(null, "wrong", "the phone held the app up");
             }
+            if (Brain.playing && byItself() && !forYou && backs < BACKS && now - cameAt > back * (backs + 1)) openAgain();
+            if (there && now - cameAt > back) backs = 0;
             Updater.look();
             main.postDelayed(this, TICK_MS);
         }

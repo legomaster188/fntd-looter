@@ -1125,8 +1125,6 @@ class Bot:
             self.say_once("strange", "the match is over, but it can't see Play Again on this screen, so press it yourself")
         elif s == "end" and self._needs_yes(self.frame, now):
             todo = self._end
-        elif s == "choose" and layout.now.touch and self._on_endless():
-            self.say_once("endless", NO_ENDLESS)
         elif s == "choose" and self.picks_itself():
             todo = self._pick(now) if now >= self.vote_at else None
         elif ((s == "choose" and self._knows_page() or s == "loading" and self.who and not self.picks_itself()) and self._both()
@@ -1678,6 +1676,9 @@ class Bot:
             self.picker = Picker(dict(night), self.picker or self.before)
         at = self.picker.next(self.frame, self._title(), now)
         self.games = self.picker.games or self.games
+        if self.no_nights():
+            self.say_once("endless", NO_ENDLESS)
+            return None
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
@@ -1692,6 +1693,11 @@ class Bot:
                 self.say_once("pick", self.picker.failed + (" Choose another night in the app" if layout.now.touch else
                                                             " Pick a night yourself: it remembers that one, difficulty too"))
         return self._click_on_page if at else None
+
+    def no_nights(self):
+        """On a phone: a game is picked, and there is a VOTE, but no nights have come up. Only then is it the page of Endless for sure, which
+        it can't play there: a title that can't be read may just be in another language."""
+        return layout.now.touch and self._on_endless() and self.picker is not None and self.picker.step[-1] == "endless"
 
     def _title(self):
         """Where CHOOSE GAME stands on the page for nights. The one on the page of Endless isn't where it is there."""

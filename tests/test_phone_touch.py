@@ -150,6 +150,7 @@ def test_never_taps_a_card_that_does_not_close(app, holds):
     for what in lambda: hands.click(361, 535), lambda: hands.key("2"):
         with pytest.raises(app.inputs.HandsOff, match="doesn't close"):
             what()
+        assert "card" in hands.waits()                   # so the bar says that it waits
     assert near(taps(bridge), CROSS, CROSS), bridge.done
 
 
@@ -512,3 +513,26 @@ def test_the_rest_of_the_macro_finds_all_it_asks_for(app):
         for what in set(re.findall(r"\bsystem\.(\w+)", (ROOT / "looter" / f"{name}.py").read_text(encoding="utf-8"))):
             assert hasattr(app.system, what), (name, what)
     assert app.system.grab is app.android.grab and app.layout.now is app.layout.PHONE
+
+
+# ---- Roblox's own chat
+def test_closes_the_chat_that_you_have_left_open(holds):
+    """It lies on top of the X of a unit's card, so not one more unit was placed or upgraded once a card was open."""
+    world = phone.PhoneMap([WAY], chatting=True)
+    hands, bridge = holds(world)
+    hands.click(700, 400)
+    assert not world.chatting and not world.swallowed and world.last == pytest.approx((700, 400), abs=2)
+    hands.click(720, 400)
+    assert not world.chatting                       # and it doesn't open it again
+
+
+def test_does_not_open_and_close_the_chat_for_ever(holds):
+    """When that button stays filled whatever it does, it is something else."""
+    world = phone.PhoneMap([WAY], chatting=True)
+    hands, bridge = holds(world)
+    tap = type(world).on_tap
+    asked = []
+    world.on_tap = lambda x, y: asked.append((x, y)) if y < 92 else tap(world, x, y)
+    for x in range(700, 760, 10):
+        hands.click(x, 400)
+    assert len(asked) == 3

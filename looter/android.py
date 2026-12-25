@@ -164,7 +164,7 @@ def front():
 
 
 def focus(hwnd) -> bool:
-    """An app can't bring another one to the front here."""
+    """The app itself opens the game again if something has come up while nobody is there, see LooterService."""
     return front() == hwnd
 
 
