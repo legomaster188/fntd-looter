@@ -699,6 +699,22 @@ def test_a_card_that_may_be_the_one_of_another_unit_says_nothing_about_a_slot(mo
     assert bot.cards                                     # it did see them
 
 
+def test_a_card_that_cannot_be_read_is_not_read_again_and_again(monkeypatch, tmp_path):
+    """In a small window its letters are too small. Reading takes a moment, and that would be spent at every upgrade."""
+    reads, opened, learn = [], [], B.Bot._learn
+    monkeypatch.setattr(B, "only_boosts", lambda img, card: reads.append(1))
+    monkeypatch.setattr(B.Bot, "_learn", lambda self, *a: (opened.append(1), learn(self, *a))[1])
+    bot, img, said = _told_by_its_card(monkeypatch, tmp_path, "booster", "1")
+    assert len(opened) > B.ASKS == len(reads) and bot._slot("1").booster is False
+
+
+def test_one_card_does_not_count_more_than_a_picture_that_came_with_the_app(monkeypatch, tmp_path):
+    """The card of a unit that stands in front of it may have opened instead."""
+    endo = next(key for key, yes in B.PriceReader().boosters(Told(0, []).frame()).items() if yes)
+    bot, img, said = _told_by_its_card(monkeypatch, tmp_path, "hits", endo)
+    assert bot._slot(endo).booster and not any("doesn't only make" in line for line in said)
+
+
 @pytest.mark.parametrize("always", [False, True], ids=["until it learns that name", "whatever it learns"])
 def test_a_name_that_is_read_wrong_does_not_stop_the_upgrades(monkeypatch, always):
     """All of its own cards seem to belong to somebody else. In one version a price was taken for MAX on every card, and a match was

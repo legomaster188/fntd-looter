@@ -283,12 +283,13 @@ class PriceReader:
         return True
 
     def forget(self, img, slot):
-        """The unit in that slot is none of those after all, so a picture it has learned of it was wrong."""
+        """The unit in that slot is none of those after all, so a picture it has learned of it was wrong. Whether there was one."""
         low, row = self.cards(img)
         if not row.get(slot):
-            return
+            return False
         plain = self._plain(self.picture(low, row[slot]))
-        for one in [one for one in self.learned if float((one[0] * plain).sum()) > SAME]:
+        wrong = [one for one in self.learned if float((one[0] * plain).sum()) > SAME]
+        for one in wrong:
             self.learned = [other for other in self.learned if other is not one]
             self.known = [other for other in self.known if other is not one[0]]
             try:
@@ -296,6 +297,7 @@ class PriceReader:
                     one[1].unlink(missing_ok=True)
             except OSError:
                 pass
+        return bool(wrong)
 
     @staticmethod
     def _boxes(mask):

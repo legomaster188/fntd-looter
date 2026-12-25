@@ -154,6 +154,8 @@ BOOST, TWICE = (12.0, 15.0), 0.7        # studs: a unit that only makes others s
 FRIENDS, PAYS = 3, 10                   # what it adds is a few percent of what they do. For the same money another unit or level does more
 #                                         until there are so many of them, and there has been so many times as much money as it costs
 DEAR = 3                                # and its next level counts as so many times as dear
+ASKS = 3                                # so often it reads on an open card what a slot's units do. In a small window the letters are too
+#                                         small for that, and reading them takes a moment that every upgrade would wait for
 KEEP_AWAKE_S = 600.0                    # Roblox closes a window that got no input for 20 minutes
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
@@ -250,6 +252,7 @@ class Slot:
     booster: bool = None       # whether it hits nobody, and only makes those around it stronger. None while that isn't known
     says: bool = None          # the same, as an open card of one of its units says it,
     kept: bool = False         # and whether its picture is known by now
+    asked: int = 0             # how often such a card was read for that
     floor: int = 0             # money it was too little at
     tried_at: float = -100.0
     refused: int = 0           # times in a row it wasn't placed although it wasn't red there
@@ -1775,16 +1778,18 @@ class Bot:
         if card is None or not u.slot or self._whose(letters) is not True or any(o.slot != u.slot for o in self._there(at)):
             return
         s = self._slot(u.slot)
-        if s.says is False or s.kept:
+        if s.says is False or s.kept or s.says is None and s.asked >= ASKS:
             return
         if s.says is None:
-            s.says = only_boosts(img, card)
-            if s.says and not s.booster:
+            s.asked += 1
+            says = only_boosts(img, card)
+            if says is False and s.booster and not self.prices.forget(self.frame, s.key):
+                return                                   # its picture came with the app, and that counts more than one card: the
+            if says and not s.booster:                   # card of a unit that stands in front of it may have opened instead
                 self._tell_booster(s)
-            elif s.says is False and s.booster:
+            elif says is False and s.booster:
                 self.log(self.name, f"slot {s.key} doesn't only make others stronger, says its card")
-                self.prices.forget(self.frame, s.key)
-            s.booster = s.booster if s.says is None else s.says
+            s.says, s.booster = says, s.booster if says is None else says
         if s.says:
             s.kept = self.prices.learn(self.frame, s.key)
 
