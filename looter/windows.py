@@ -47,6 +47,7 @@ for fn, res, args in (
     (u32.WindowFromPoint, wt.HWND, [wt.POINT]),
     (u32.GetAncestor, wt.HWND, [wt.HWND, wt.UINT]),
     (u32.GetWindowRect, wt.BOOL, [wt.HWND, _vp]),
+    (dwm.DwmGetWindowAttribute, ctypes.c_long, [wt.HWND, wt.DWORD, _vp, wt.DWORD]),
     (u32.SendMessageTimeoutW, _vp, [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT, _vp]),
     (g32.CreateCompatibleDC, _vp, [_vp]),
     (g32.CreateCompatibleBitmap, _vp, [_vp, ctypes.c_int, ctypes.c_int]),

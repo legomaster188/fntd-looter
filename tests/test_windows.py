@@ -275,7 +275,8 @@ import ctypes, sys, time
 from ctypes import wintypes
 u32, style, left, top = ctypes.windll.user32, 0x08000008 | int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 u32.CreateWindowExW.restype = wintypes.HWND
-window = wintypes.HWND(u32.CreateWindowExW(style, "Static", "other", 0x90000100, left, top, 100, 100, None, None, None, None))
+look, size = (int(more) for more in (*sys.argv[4:], 0x90000100, 100)[:2])
+window = wintypes.HWND(u32.CreateWindowExW(style, "Static", "other", look, left, top, size, size, None, None, None, None))
 if style & 0x80000:
     u32.SetLayeredWindowAttributes(window, 0, 120, 2)
 print("there", flush=True)
@@ -318,6 +319,26 @@ def test_a_window_of_another_program_on_top(style, is_covered):
         assert windows.covered(ours, *MIDDLE) is is_covered
         over = windows._on_top(ours, *MIDDLE)
         assert bool(over) is is_covered and (not over or windows._of_this_app(over) is None)
+    finally:
+        other.kill(), other.communicate()
+        windows.u32.DestroyWindow(ours)
+
+
+def test_a_window_reaches_further_than_it_shows():
+    """Around the frame it shows, Windows gives a window that can be resized a few pixels more, and they take the clicks there. That
+    is how the game beside it comes to lie under it, with nothing hidden."""
+    ours = _window()
+    other = subprocess.Popen([sys.executable, "-c", OTHER, *map(str, (0, LEFT + 40, TOP + 20, 0x90040100, 60))], text=True,
+                             stdout=subprocess.PIPE, creationflags=0x08000000)
+    try:
+        assert other.stdout.readline().strip() == "there"
+        theirs, edge, inside, until = int(other.stdout.readline()), (LEFT + 42, TOP + 50), (LEFT + 70, TOP + 50), time.monotonic() + 5
+        assert windows._on_top(ours, *edge) == windows._on_top(ours, *inside) == theirs
+        while windows._shows(theirs, *edge) and time.monotonic() < until:
+            time.sleep(0.1)
+        if windows._shows(theirs, *edge):
+            pytest.skip("this Windows shows all of a window's frame")
+        assert windows._in_front(ours, *edge) is None and windows._in_front(ours, *inside) == theirs
     finally:
         other.kill(), other.communicate()
         windows.u32.DestroyWindow(ours)
