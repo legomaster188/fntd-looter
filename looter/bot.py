@@ -521,7 +521,7 @@ class Bot:
         self.plays = None                          # (game, night) that gets played, by the page with the votes
         self.before = None                         # the picker that was on this page before it
         self.came_up = False                       # whether it has brought this page to the front only to see all of it. "due": it will
-        self.chat_open = False                     # whether Roblox's chat is known to lie open over the top left corner, until Start
+        self.chat_open = False                     # whether Roblox's chat is known to lie open over the top left corner in this match
         self.behind_at = None                      # since when it can't be brought to the front, and when that failed last
         self.behind = 0.0
         self.gave_up, self.again_at = None, 0.0    # the night it couldn't pick, and when it tries that one again
@@ -761,7 +761,9 @@ class Bot:
         failed = self.picker is not None and self.picker.failed
         if self.again or failed and self.picker.want != self.wanted():
             begun, self.again, self.gave_up, self.came_up = self.again, None, None, False
-            self.chat_open = self.chat_open and not begun
+            if begun:
+                self.chat_open = False
+                self.said.discard("chat")
             self.said.discard("pick")
             if begun and self.clicked_at < begun and self.picks_itself():      # so you are done with your own clicks there
                 self.vote_at = 0.0
@@ -1104,7 +1106,7 @@ class Bot:
             if last.rounds and not self.match.known and last.night == self.match.night:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
         self.said.discard("lobby")
-        self.left = False
+        self.left = self.chat_open = False
         self.misread = False                           # that may have been money that went away for another reason
         self.ok_left = self.ok_left or time.monotonic() - self.ok_at > LATER_S       # never again and again
         self.speed_left = max(self.speed_left, SPEED_AGAIN)
@@ -1596,6 +1598,8 @@ class Bot:
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
+        if self.picker.failed and not self.picker.voted:                   # without the ones that did nothing: you go on from there
+            del self.clicks[max(0, len(self.clicks) - self.picker.tries):]
         if self.picker.failed and self.cfg.get("from_screen") and not self.came_up:
             # the app itself can be in front of the nights, and that is black in such a picture. Over all of them it can't read the
             # page, over some it misses a night. What this picker has read so far is kept for the next one
@@ -1604,8 +1608,6 @@ class Bot:
         if self.picker.failed:
             if "choose_game" not in self.hits and self.picker.failed == UNREAD:
                 self.say_once("english", ENGLISH)
-            if not self.picker.voted:                  # without the ones that did nothing: you go on from there
-                del self.clicks[len(self.clicks) - self.picker.tries:]
             start = not self.clicks or self.picker.failed == COLOUR          # then it has clicked the game and nothing after it
             if self._both() and (start or self._on_endless()):                 # those are for a page on which nothing is picked
                 self.gave_up, self.again_at, self.clicks = dict(night), now + LATER_S, []       # yet, or for the one of Endless
@@ -2240,14 +2242,14 @@ class Bot:
     def _typed(self, hands, before):
         """Whether the E for a unit went into Roblox's chat: that lies open over the unit, and the click was one on its box. From then
         on every key is a letter in there, and a click on its round button would send them to everybody. So it takes the keys back,
-        and leaves alone what is under the chat until you press Start again."""
+        and leaves alone what is under the chat for the rest of this match, or until you press Start again."""
         img = system.grab(self.win)
         if img is None or not typed_in_chat(before, img, system.zoom(self.win)):
             return False
         self.chat_open = True
         self._keys_back(hands)
         self.say_once("chat", "Roblox's chat is open over some units, and a click on one of them went into it. It leaves those alone "
-                              "now. Close the chat and press Start again, then it upgrades them too")
+                              "in this match. Close the chat and press Start again, then it upgrades them too")
         return True
 
     def _spots(self, marked, slot):
@@ -2750,16 +2752,19 @@ class Bot:
 
 
 def typed_in_chat(before, img, zoom=1.0):
-    """Whether Roblox's chat has just got a key: in the top left corner its round blue button for sending has come up, which is only
-    there while something stands in its box. before: the picture from before the key."""
+    """Whether Roblox's chat has just got a key: in the top left corner its round blue button for sending has come up, with a white
+    arrow on it. That is only there while something stands in its box. before: the picture from before the key."""
     def buttons(picture):
         h, w = picture.shape[:2]
-        b, g, r = (picture[:min(h, round(CHAT[1] * zoom)), :min(w, round(CHAT[0] * zoom)), i].astype(np.int16) for i in range(3))
-        count, _, boxes, _ = cv2.connectedComponentsWithStats(((b > 150) & (b - r > 90) & (b - g > 70)).astype(np.uint8))
+        corner = picture[:min(h, round(CHAT[1] * zoom)), :min(w, round(CHAT[0] * zoom))].astype(np.int16)
+        (b, g, r), pale = (corner[..., i] for i in range(3)), corner.min(axis=2)
+        blue = (b > 150) & (b - r > 90) & (b > 1.9 * g)        # the signs on the doors of Endless are of a lighter one
+        count, _, boxes, _ = cv2.connectedComponentsWithStats(blue.astype(np.uint8))
         least, most = 0.7 * SEND * zoom, 1.35 * SEND * zoom
         return [(x, y, wide, high) for x, y, wide, high, area in boxes[1:count]           # all of it in the corner: not the end of
                 if least <= wide <= most and least <= high <= most and area >= 0.4 * wide * high             # something longer
-                and x + wide < b.shape[1] and y + high < b.shape[0]]
+                and x + wide < b.shape[1] and y + high < b.shape[0]
+                and pale[y + high // 4:y + high - high // 4, x + wide // 4:x + wide - wide // 4].max() > 110]
 
     old = buttons(before) if before is not None and before.shape == img.shape else []
     return any(all(abs(x - a) > wide / 2 or abs(y - c) > high / 2 for a, c, _, _ in old) for x, y, wide, high in buttons(img))

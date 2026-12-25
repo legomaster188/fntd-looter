@@ -2718,6 +2718,15 @@ def test_the_chosen_night_is_unlocked_meanwhile(desk):
     assert game.plays == [theirs, HARD, HARD]
 
 
+@pytest.mark.parametrize("from_screen", [False, True])
+def test_plays_the_last_night_when_the_game_of_the_chosen_one_is_locked(desk, from_screen):
+    """With pictures from the screen it has a second look with the window in front. The clicks from before that one did nothing either."""
+    game, runner, wrong = _watched(desk, Picked(closed=(2,)), night=HARD, vote_steps=OLD, from_screen=from_screen)
+    game.go("choose")
+    _until(desk, runner, lambda: len(game.plays) == 3, 500)
+    assert all(play == OLDER for play in game.plays) and not [text for _, text in runner.said if "yourself" in text]
+
+
 def test_f7_forgets_the_clicks_from_before_too(desk):
     game, runner, wrong = _watched(desk, Picked(), vote_steps=OLD)
     runner.toggle()

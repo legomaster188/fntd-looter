@@ -503,6 +503,28 @@ def test_knows_the_button_of_the_chat_that_sends_a_letter(zoom):
     assert not B.typed_in_chat(empty, _send_button(empty.copy(), (1200, 600), 27 * zoom), zoom)             # not in that corner
     assert not B.typed_in_chat(empty, _send_button(empty.copy(), at, 12 * zoom), zoom)                      # too small for it
     assert not B.typed_in_chat(empty, _send_button(empty.copy(), at, 27 * zoom, (60, 200, 60)), zoom)       # and a green one
+    plain = cv2.circle(empty.copy(), at, round(27 * zoom / 2), (194, 80, 50), -1, cv2.LINE_AA)
+    assert not B.typed_in_chat(empty, plain, zoom)                               # nor one without the arrow
+
+
+@pytest.mark.parametrize("name, x, y", [("1cd053a", 113, 113), ("2900a70", 82, 169), ("4740aac", 190, 122), ("4740aac", 5, 125),
+                                        ("84005e", 35, 173), ("84005e", 210, 174), ("df0bd0", 115, 174)])
+def test_a_sign_on_a_door_of_endless_is_not_the_button_of_the_chat(name, x, y):
+    """It is round, blue and as large. When an enemy that was in front of it has gone on, it comes up just like that button."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))
+    before = img.copy()
+    before[y - 4:y + 38, x - 4:x + 34] = 40
+    b, g, r = img[y + 15, x + 12].tolist()
+    assert b > 200 and b - r > 90 and b - g > 70                                 # the sign is there
+    assert not B.typed_in_chat(before, img) and not B.typed_in_chat(None, img)
+
+
+def test_looks_anew_in_the_next_match_whether_the_chat_is_open(sim):
+    """You may have closed it meanwhile, and what lies there is left alone for as long as it is thought to be open."""
+    bot, _, _ = sim
+    bot.chat_open = True
+    bot._start(np.zeros((720, 1280, 3), np.uint8))
+    assert not bot.chat_open
 
 
 def test_the_chat_is_larger_where_windows_shows_everything_larger(sim, monkeypatch):
