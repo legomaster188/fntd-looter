@@ -1216,7 +1216,7 @@ def test_says_so_when_nothing_can_be_sold(desk, kind):
 def test_says_now_and_then_how_far_it_is_with_selling(desk):
     """In the reports of runs that didn't end there was nothing between the first line about it and the end of the log."""
     games, runner, bots = _crowd(desk, KEY=False, CLICK=False)
-    _go_on(desk, runner, 100)
+    _go_on(desk, runner, 130)                            # after 30 seconds, and then after twice as long every time
     said = [text for who, text in runner.said if who == NAMES[0] and "still selling" in text]
     assert 2 <= len(said) <= 3 and all("0 sold, 5 of those it has placed are left, " in text for text in said)
     assert any("name" in text or "no card" in text for text in said)
@@ -1528,6 +1528,17 @@ def test_forgets_a_limit_when_the_game_is_another(change):
     few = match(2)
     b._at_known_limit(few)
     assert not few.capped
+    if change == "one more fits":
+        match(4)                                         # one more could be placed after all
+        b._know_limit(b.match.slots["1"])
+    if change == "the players":
+        b.server = "a1b2"
+        other = B.Bot(Win(2), b.cfg, b.log)
+        other.server = "a1b2"
+        b.others = lambda: [other]
+    slot = match(3, 650 if change == "the price" else 600, 2 if change == "the night" else 1)
+    b._at_known_limit(slot)
+    assert slot.capped is (change == "nothing")
 
 
 def test_learns_no_limit_in_a_match_of_which_it_has_forgotten_units():
@@ -1541,17 +1552,6 @@ def test_learns_no_limit_in_a_match_of_which_it_has_forgotten_units():
         m.units = [B.Unit(.1, .5, "1")]
         b._know_limit(slot)
     assert [known[:2] for known in b.known.values()] == [[1, 1]]
-    if change == "one more fits":
-        match(4)                                         # one more could be placed after all
-        b._know_limit(b.match.slots["1"])
-    if change == "the players":
-        b.server = "a1b2"
-        other = B.Bot(Win(2), b.cfg, b.log)
-        other.server = "a1b2"
-        b.others = lambda: [other]
-    slot = match(3, 650 if change == "the price" else 600, 2 if change == "the night" else 1)
-    b._at_known_limit(slot)
-    assert slot.capped is (change == "nothing")
 
 
 class Stubborn(Game):
