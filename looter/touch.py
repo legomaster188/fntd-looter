@@ -10,8 +10,9 @@ from .vision import PriceReader, card_close, confirm_button, unit_card
 
 OLD_S = 10.0                            # it taps nothing by a picture older than this: the phone can hold the whole app up for a while
 SETTLES_S = 0.2                         # so soon the game shows what came of a touch
-TRY, KNOWN, SURE = 12.0, (0.4, 2.5), 2 * camera.ENOUGH      # so many degrees it turns to find out how far that goes, how many times as
-#                                         far as it should that may be, and how many things have to say so, because it is kept for good
+TRY, KNOWN, SURE = 12.0, (0.4, 2.5), camera.ENOUGH          # so many degrees it turns to find out how far that goes, how many times as
+#                                         far as it should that may be, and how many things have to say so, because it is kept
+WRONG = 0.05                            # what it has kept is wrong if the map says that a turn went that much further, or less far
 SIGN = 6.0                              # so many points a swipe goes to and fro that is only a sign of life
 FREE = 0.42, 0.96, 0.36, 0.68           # where a swipe may be: left, right, top, bottom. On the left it would make you walk
 BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from every unit if it can, as a part of the height
@@ -27,6 +28,8 @@ class TouchHands(Hands):
         self.slot, self.holds = None, False      # the unit it took last, and whether that is still in hand
         self.unsure = True                       # a unit of yours may be in hand, or a card open
         self.units = []                          # where units are in the picture
+        self.eye = None                          # how the camera stands, if that is known
+        self.points = 0.0                        # how far it has swiped to the right for the last turn, in points of the screen
         self.begun = -self.PAUSE_S
 
     def begin(self):
@@ -155,6 +158,7 @@ class TouchHands(Hands):
     # ---- swipes
     def _turn(self, angle):
         """Turns the camera so many degrees to the right, or to the left if that is less than 0."""
+        self.points = 0.0
         if not self.cfg.get("turn") and abs(angle) >= TRY:
             angle -= self._try_out(math.copysign(TRY, angle))
         points = angle / (self.cfg.get("turn") or 1.0)
@@ -163,19 +167,31 @@ class TouchHands(Hands):
             self._swipe(points / math.ceil(abs(points) / most))
 
     def _try_out(self, angle):
-        """The first turn on this phone: a part of it, and how far that went. Kept for good, once it could be measured."""
+        """The first turn on this phone: a part of it, and how far that went. Kept once it could be measured."""
         before = android.fresh()
         self._swipe(angle)
         time.sleep(SETTLES_S)
         after = android.grab()
         if before is None or after is None:
             return angle
-        seen = camera.Change(camera.small(before), camera.small(after))
+        seen = camera.Change(camera.small(before), camera.small(after), self.eye)
         if not seen.angle or len(seen.at) < SURE or not KNOWN[0] < abs(seen.angle / angle) < KNOWN[1]:
             return angle
-        self.cfg["turn"] = round(seen.angle / angle, 3)
-        config.save(self.cfg)
+        self._keep(seen.angle / angle)
         return seen.angle
+
+    def _keep(self, far):
+        if not self.user_active():                     # else your finger may have turned it as well
+            self.cfg["turn"] = round(far, 3)
+            config.save(self.cfg)
+
+    def went(self, angle):
+        """On a map that it knows, that tells how far the camera has turned, also where two pictures have too little in common, and after
+        you have set another speed for the camera."""
+        can = [(angle % 360 + more) / self.points for more in (-360, 0, 360)] if abs(self.points) >= 2 * TRY else []
+        can = [far for far in can if KNOWN[0] < far < KNOWN[1]]
+        if len(can) == 1 and abs(can[0] / (self.cfg.get("turn") or 1e9) - 1) > WRONG:
+            self._keep(can[0])
 
     def _swipe(self, points):
         dx = points * android.point()
@@ -183,6 +199,7 @@ class TouchHands(Hands):
         self._reaches(x, y)
         if not android.swipe(x, y, x + dx, y, 150 + 2.2 * abs(points)):
             self._refused()
+        self.points += points
 
     def _begins(self, dx):
         """Where a swipe begins that goes so far to the right: on no button, on nothing that is in front of the game, and as far from

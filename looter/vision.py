@@ -1033,17 +1033,22 @@ def is_name(letters, name):
     return True if len(name) == len(letters) and best.min() >= 0.65 and less.max() <= 0.1 else None
 
 
-def name_in(letters):
-    """The name that owner() has read, or None if one of its letters isn't clear, or could just as well be another one."""
+def name_in(letters, sure=True):
+    """The name that owner() has read, or None if one of its letters isn't clear, or could just as well be another one. If it doesn't have
+    to be sure, it is made of what they look like most: is_name() then knows other cards with that name by it."""
     if letters is not None:
         second, best = np.sort(letters, axis=1)[:, -2:].T
-        if best.min() >= CLEAR and (best - second).min() >= 0.04:
+        if best.min() >= (CLEAR if sure else 0.5) and (best - second).min() >= (0.04 if sure else 0):
             return "".join(LETTERS[i] for i in letters.argmax(axis=1))
+
+
+SPACE = 0.6                             # the space on a card is wider than that, in heights of its letters. Between two of them it is 0.3
 
 
 def _says_on_phone(button):
     """The same on a phone. The speed button is on top of a corner there, so the frame isn't complete, and the letters aren't as wide
-    as high. But each stands for itself: the price is what follows the space after $, or the last one of two lines."""
+    as high. But most of the time each stands for itself: the price is what follows the space after $, or the last one of two lines.
+    MAX has no space."""
     lit = _lit(button)
     line = lit.mean(axis=1) > FRAMED                   # the frame is as thick on every side
     edge = 3 + max(int(line[:len(lit) // 4].cumsum().argmax()), int(line[:-len(lit) // 4 - 1:-1].cumsum().argmax()))
@@ -1054,11 +1059,9 @@ def _says_on_phone(button):
     top, low = lines[-1]
     solid = cv2.morphologyEx(lit[top:low].any(axis=0).astype(np.uint8)[None], cv2.MORPH_CLOSE, np.ones((1, 3), np.uint8))
     letters = [run for run in _runs(solid[0]) if run[1] - run[0] > 0.03 * button.shape[1]]          # a thin line in one can be missing
-    gaps = [b[0] - a[1] for a, b in zip(letters, letters[1:])]
-    space = int(np.argmax(gaps)) if gaps else 0
     if len(lines) > 1 or not letters:
         return False, len(letters)
-    if gaps and space == 0 and len(gaps) > 1 and gaps[0] > 1.5 * max(gaps[1:]):
+    if len(letters) > 1 and letters[1][0] - letters[0][1] > SPACE * (low - top):
         return False, len(letters) - 1
     middle = (letters[0][0] + letters[-1][1]) / 2
     return len(letters) < 5 and abs(middle - lit.shape[1] / 2) < 0.08 * lit.shape[1], 0

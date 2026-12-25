@@ -60,7 +60,8 @@ VIEW = 51.0                             # degrees from the middle of the picture
 # On Endless it knows the map, and those of some nights.
 TO = 0.74                               # there it wants the best places in the picture, if most of them are beside it.
 #                                         Not in the middle, where the money is in front of it
-EVERY, OFTEN = 6, 3                     # on a phone it takes the best of all directions, every so many degrees, and turns so often at most
+EVERY, OFTEN, MISSES = 6, 3, 0.05       # on a phone it takes the best of all directions, every so many degrees, and turns so often at most.
+#                                         A swipe can go so much too far or not far enough, as a part of it: that has to be good as well
 MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in sight again, and between tries to find it
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
 MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so soon which map that is, and so often if it is none it
@@ -105,6 +106,8 @@ LATER, WALK_S = 5.0, 30.0               # the end of the path counts so much mor
 TRAIL = 4                               # with fewer pieces of the path it goes by what moves
 AT_DOOR, GOES_ON = 4, 6                 # pieces: the drawn path begins that close to where the enemies come out, and up to twice so
 #                                         many of it count beyond the places where some have been
+HIDDEN_S, OUT_S = 2.0, 12.0             # on a phone the base's bar hides some of it, and the enemies there. So it waits no longer than that
+#                                         for somebody on a path that it sees on the floor. After so long they have come out from there
 SPOTS = 10                              # so many spots it tries with a unit, before it does something else,
 SPOTS_S, PATIENT = 1.0, 5               # and goes on so much later, as long as there are good ones it hasn't tried. When that was in
 #                                         vain more often than this, it waits twice as long each time
@@ -381,6 +384,10 @@ class Match:
     def side(self):
         return self.sides[self.at]
 
+    def read_eye(self):
+        """How the camera stands, or None as long as nothing has told how far down it looks."""
+        return self.eye if self.eye is not Match.eye else None
+
     def walks(self, s):
         """Whether it is known that enemies walk on that side."""
         s %= camera.SIDES
@@ -596,8 +603,8 @@ class Bot:
                 self._see_health(img)
                 if not self.match.units and not self.match.view and self.match.to_sell is None:
                     self._see_floor(img)
-                # on a phone your finger can turn the camera, and it only finds out how that stands now when you are done
-                lost = layout.now.touch and self.match.view and self.match.map_in < self.looks - 1
+                # on a phone your finger can turn the camera, and it only finds out how that stands now when you are done, or even later
+                lost = layout.now.touch and self.match.view and (self.match.map_in < self.looks - 1 or self.match.missed)
                 if not lost and (self.match.side.walked is None or self._left()):
                     self._see_enemies(img)
                     self._check_map()
@@ -816,7 +823,7 @@ class Bot:
         Without that it is the chosen one most of the time, else maybe any other."""
         m = self.match
         this = self.christmas, *(self.plays or [(m.night or {}).get(part) for part in ("game", "night")])
-        tilt = camera.tilt(sum(m.upright.values())) if m.upright else None
+        tilt = camera.tilt(camera.upright(self.frame) if layout.now.touch and m.units else sum(m.upright.values())) if m.upright else None
         first = [m.map] if m.map else [one for one in MAPS if this in one.nights]
         # on a phone a player's finger may have been on the map already, and what is in front of it hides more there
         sure = maps.SURER if layout.now.touch else maps.SAID if self.plays else maps.SURE
@@ -934,7 +941,7 @@ class Bot:
                 piece = round(float(right) / CELL), round(float(ahead) / CELL)
                 side.trail.setdefault(piece, now)
                 walking.append((x, y, piece))
-                if not any(0.05 < (m.eye.from_side(x, y, img.shape, steps) or 0) < 0.95 for steps in others):
+                if not any(_is_shown(m.eye.from_side(x, y, img.shape, steps)) for steps in others):
                     side.new.add(piece)
         if side.trail:
             when = [side.when(p) for p in side.trail]
@@ -1048,6 +1055,8 @@ class Bot:
             return lambda hands, now: self._face(hands, to)
         slot = self._pick_slot(money, now)
         spots, good = self._spots(marked, slot) if slot else ([], 0)
+        if slot and not good and self._hides_some(now):
+            slot = None                                # there will be good ones soon
         if slot and not spots:
             self.say_once("nospot", "no free spot left on screen")
             m.side.full += 1
@@ -1063,16 +1072,17 @@ class Bot:
             return lambda hands, now: self._place(hands, slot, spots, money, now, good)
         return None
 
+    def _hides_some(self, now):
+        """Whether the base's bar may still be in front of the first enemies, on a phone. On a map that it knows that is all the same."""
+        m = self.match
+        return layout.now.touch and not m.view and m.came is not None and now - m.came < OUT_S
+
     def _watch(self, now):
         """How many degrees to turn the camera (less than 0: to the left) so that it shows where the enemies walk. 0 when the
         first unit can go down, None to go on watching."""
         m, side, shape = self.match, self.match.side, self.frame.shape
         if m.view:
-            there, which = m.map.places()[2], self._in_sight()[3]
-            here = there[which]
-            if m.turns >= TURNS or m.stuck or (2 * endless.good(here) >= endless.good(there) if m.map is endless else
-                                               3 * endless.good(here) >= endless.good(there) and here.max(initial=0) >= BEST and
-                                               m.map.shares()[:, which].max(axis=1).min() >= endless.GOOD):          # of every way
+            if m.turns >= TURNS or m.stuck or self._shows(m.view)[0]:
                 return 0
             if layout.now.touch:
                 return self._clearest()
@@ -1094,26 +1104,48 @@ class Bot:
         clear = CLEAR / 4 if layout.now.touch and side.middle else CLEAR       # there the base's bar hides those that are far away
         if len(path) >= TRAIL or self.christmas and side.heat.score(x, y) >= clear:        # turns to them if they are close and
             angle = math.degrees(math.atan((2 * x - 1) * math.tan(math.radians(VIEW))))             # about to leave it
-            return float(angle) if y > 0.5 and beside(x) and m.turns < TURNS else 0
+            return float(angle) if y > 0.5 and beside(x) and m.turns < TURNS and not self._come_in() else 0
         back = (180 - m.facing) % 360 - 180
         if m.looked and not m.turns and not m.stuck and not side.trail and side.middle is None and abs(back) > 5:
             return back                                # it hasn't found any path. Most likely it begins where the match does
-        long = 3 if not self.christmas and not m.turns else 2 if side.middle else 1
-        if now - m.came < NOTHING_S * long:            # they may still have to walk to where the path is in sight
+        long = NOTHING_S * (3 if not self.christmas and not m.turns else 2 if side.middle else 1)
+        if now - m.came < (HIDDEN_S if layout.now.touch and in_view else long):          # they may still have to walk to where it is in sight
             return None
         return camera.SIDE if m.turns < TURNS and not side.trail and not in_view else 0
+
+    def _come_in(self):
+        """Whether the enemies come nearer to the middle. A phone is so wide that it sees them while they are still beside you."""
+        m, trail = self.match, self.match.side.trail
+        if not layout.now.touch or len(trail) < TRAIL:
+            return False
+        first, last = (abs(m.eye.on_screen(*(np.array(find(trail, key=trail.get)) * CELL), self.frame.shape)[0] - 0.5) for find in (min, max))
+        return last < first
+
+    def _shows(self, view):
+        """(whether enough of the good places are in sight from there, how many are)."""
+        m, which = self.match, self._in_sight(view)[3]
+        there = m.map.places()[2]
+        here, many = there[which], endless.good(there[which])
+        if m.map is endless:
+            return 2 * many >= endless.good(there), many
+        return bool(3 * many >= endless.good(there) and here.max(initial=0) >= BEST
+                    and m.map.shares()[:, which].max(axis=1, initial=0).min() >= endless.GOOD), many                      # of every way
 
     def _clearest(self):
         """On a phone the buttons hide more of the map. How many degrees to turn the camera there, so that most of the good places are clear
         of them, and some for every way the enemies walk. 0 if it is as good as it gets."""
-        m, there = self.match, self.match.map.places()[2]
+        m = self.match
+        if m.looked + m.turns >= OFTEN:
+            return 0
+        shown = {angle: self._shows(m.view.after(angle)) for angle in range(-180, 180, EVERY)}
+        bad = [angle for angle, (enough, _) in shown.items() if not enough]
 
-        def shows(angle):
-            which = self._in_sight(m.view.after(angle))[3]
-            here, ways = there[which], m.map.shares()[:, which].max(axis=1, initial=0)
-            return here.max(initial=0) >= BEST and ways.min() >= endless.GOOD, endless.good(here)
-        best = max(range(-180, 180, EVERY), key=lambda angle: (*shows(angle), -abs(angle)))
-        return best if m.looked + m.turns < OFTEN and shows(best) > shows(0) else 0
+        def good(angle):
+            enough, many = shown[angle]
+            room = min((abs((angle - one + 180) % 360 - 180) for one in bad), default=180) - EVERY
+            return enough, enough and min(1.0, room / max(1.0, MISSES * abs(angle))), many, -abs(angle)
+        best = max(shown, key=good)
+        return best if shown[best] > shown[0] else 0
 
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
@@ -1123,7 +1155,7 @@ class Bot:
         else:
             m.turns, m.came = m.turns + 1, done
         m.facing += angle
-        if after is not None and not has_turned(self.frame, after):            # it can't be turned here
+        if after is not None and not has_turned(self.frame, after, m.read_eye()):                  # it can't be turned here
             m.turns, m.stuck = TURNS, True
         elif m.looked + m.turns == 1:
             self.log(self.name, why)
@@ -1144,10 +1176,10 @@ class Bot:
             if img is None:                            # it goes back first
                 side.picture, side.astray = camera.small(self.frame), True
                 return
-            if has_turned(self.frame, img):
+            if has_turned(self.frame, img, m.read_eye()):
                 m.turns += 1
                 m.sides[m.at] = Side(side.walked, time.monotonic())                        # all of it is somewhere else now
-                self._moved(camera.Change(camera.small(self.frame), camera.small(img)), m.at)
+                self._moved(camera.Change(camera.small(self.frame), camera.small(img), m.read_eye()), m.at)
                 if not m.aside:
                     self.log(self.name, why)
             elif len(m.sides) == 1:
@@ -1167,6 +1199,7 @@ class Bot:
         if layout.now.touch and self.match is not None and self.frame is not None:         # a swipe that begins on a unit opens its card
             h, w = self.frame.shape[:2]
             hands.units = [(u.fx * w, u.fy * h) for u in self.match.units if u.side == self.match.at]
+            hands.eye = self.match.read_eye()
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
         time.sleep(0.2)
         img = system.grab(self.win)
@@ -1174,6 +1207,11 @@ class Bot:
             hands.key("Q")
             time.sleep(0.2)
             img = system.grab(self.win)
+        if layout.now.touch and img is not None and self.match is not None and self.match.view:
+            before = self.match.view
+            view = self.match.map.find(img, before.after(angle), False)
+            if view and view.fits >= maps.SURER:
+                hands.went(math.degrees(view.turn - before.turn))
         return img
 
     # ---- enemies that come from several sides
@@ -1246,7 +1284,7 @@ class Bot:
         m.side.picture = camera.small(self.frame)
         steps = (to - m.at + camera.SIDES // 2) % camera.SIDES - camera.SIDES // 2
         img = self._turn_by(hands, steps * camera.SIDE)
-        if len(m.sides) == 1 and img is not None and not has_turned(self.frame, img):              # the very first time
+        if len(m.sides) == 1 and img is not None and not has_turned(self.frame, img, m.read_eye()):                    # the very first time
             m.stuck = True
             return
         m.at = to
@@ -1262,11 +1300,12 @@ class Bot:
 
     def _find_back(self, hands, side, img):
         """It never comes back to exactly the same direction. Gets closer, and finds out where the units are now."""
+        eye = self.match.read_eye()
         for angle in ASTRAY:
             img = self._turn_by(hands, angle) if angle else img
             if img is None or self._is_over(img):      # without a picture it goes on here the next time
                 return
-            change = camera.Change(side.picture, camera.small(img))
+            change = camera.Change(side.picture, camera.small(img), eye)
             if change.angle is not None:
                 break
         for _ in range(2):
@@ -1275,7 +1314,7 @@ class Bot:
             img = self._turn_by(hands, -change.angle)
             if img is None:
                 return
-            change = camera.Change(side.picture, camera.small(img))
+            change = camera.Change(side.picture, camera.small(img), eye)
         self._moved(change, self.match.at)
         side.astray = False
 
@@ -1691,7 +1730,7 @@ class Bot:
             self.paid.clear()
             self.say_once("name", "one of its units seemed to belong to another player, so it learns again what stands on its cards")
         name = self.mine or self.name
-        known, new = is_name(letters, name), name_in(letters)
+        known, new = is_name(letters, name), name_in(letters, not layout.now.touch)      # there no log tells it, and nothing is sold
         if known:
             self.mine = name
         elif new and (known is False or " " in name):  # it is still called Account 1, say
@@ -1822,11 +1861,11 @@ class Bot:
         x, y = chat or self.match.chat
         return p[0] <= x and p[1] <= y - AIMS[-1][1]
 
-    def _spots(self, marked, slot):
+    def _spots(self, marked, slot, path=None):
         """(places for a unit from that slot as fractions, the best first, how many of them are good ones it hasn't tried). After
-        those come the ones a unit has to reach far from, and what was red before."""
+        those come the ones a unit has to reach far from, and what was red before. path: if that isn't the one it knows."""
         m, side = self.match, self.match.side
-        tried, path = side.tries[slot.key].spots, side.path()
+        tried, path = side.tries[slot.key].spots, path or side.path()
         if m.view:
             x, y, away, which = self._in_sight()
             best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in m.units if u.stands])
@@ -1846,6 +1885,8 @@ class Bot:
         places.sort(key=lambda p: (seen(p), poor(p), close[p], -worth[p][0], poor(p) and worth[p][2], -worth[p][1],
                                    abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
         good = sum(not seen(p) and not poor(p) for p in places)
+        if not good and self._hides_some(time.monotonic()) and side.middle and not side.drawn <= path:
+            return self._spots(marked, slot, path | side.drawn)          # it doesn't see how the two belong together
         return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
 
     def _spread(self, places):
@@ -2014,11 +2055,12 @@ class Bot:
     def _placed(self, money, before, held, body):
         """What came of the click with a unit in hand: (what it cost, whether it is down, whether the game says that it can't be
         placed any more). Without its price to be seen it is down if something stands there from now on. `before` is the picture
-        without it, and `held` the one with it in hand."""
+        without it, and `held` the one with it in hand. A phone takes so long for this that an enemy may have been there before. But as
+        long as it sees the money, that has to go down."""
         there, full = [], []
 
         def look(img):
-            there.append(is_there(before, img, body))
+            there.append(is_there(before, img, body) and not (layout.now.touch and self.money.read(img) is not None))
             full.append(no_more(held, img))
             return full[-1]
         cost = self._paid(money, 0.8, look)
@@ -2141,9 +2183,14 @@ class Bot:
         return pts
 
 
-def has_turned(before, after):
+def _is_shown(at):
+    """Whether a place is to be seen there. On a phone some of the map is behind the buttons and the base's bar."""
+    return at is not None and 0.05 < at[0] < 0.95 and not layout.inside(*at, layout.now.hud)
+
+
+def has_turned(before, after, eye=None):
     """Whether these are two directions. Where there is hardly anything to be seen, the pictures as a whole have to tell."""
-    angle = camera.Change(camera.small(before), camera.small(after)).angle
+    angle = camera.Change(camera.small(before), camera.small(after), eye).angle
     return bool(angle) if angle is not None else same_map(map_signature(before), map_signature(after)) >= 2
 
 

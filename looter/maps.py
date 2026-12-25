@@ -4,13 +4,14 @@ whether the path is on one side of its edges and the floor on the other. On ever
 
 Places on a map are in studs from where you begin: x to the right and z towards you, for somebody who looks along the map's
 straight pieces."""
+import math
 from dataclasses import dataclass, replace
 from functools import cache, cached_property
 
 import cv2
 import numpy as np
 
-from . import layout
+from . import camera, layout
 from .camera import HALF_HIGH, HEAD
 from .endless import GOOD, REACH, View
 
@@ -27,6 +28,9 @@ SAID, SURE, SURER, CLEARLY = 0.4, 0.45, 0.5, 1.3     # it is that map if so much
 #                                         than on any other map. On 190 pictures that was so for the right one of ten on 168, never for a wrong one
 KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if it is so much of what it was before. Else it has turned if
 #                                         another direction is that good, and so many times better than this one
+TILTS, SUREST = (12, 45), 0.6           # so far down a finger on a phone can make it look, and when that is something else than it can read
+#                                         in the picture, it has to fit so well. By chance up to 0.52 did, on 150 real pictures, but with the
+#                                         tilt that it has read only up to 0.41
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
 LATER = 1.0                             # the end of a way counts so much more than where the enemies come in
 
@@ -41,7 +45,7 @@ class Seen:
         b, g, r = np.moveaxis(np.log2(small.astype(np.float32) + 3), 2, 0)
         look = np.stack([(b + g + r) / 3, 1.5 * (r - g), 1.5 * (b - (r + g) / 2)], axis=-1)
         fine = np.ones((self.h, self.w), bool)
-        for x0, y0, x1, y1 in layout.now.front:
+        for x0, y0, x1, y1 in layout.front_of(img):
             fine[round(y0 * self.h):round(y1 * self.h), round(x0 * self.w):round(x1 * self.w)] = False
         self.look = np.vstack([look.reshape(-1, 3), np.zeros((1, 3), np.float32)])         # the last one is for all that is nowhere
         self.fine = np.append(fine.ravel(), False)
@@ -202,7 +206,25 @@ class Map:
         best = int(np.argmax(much))
         if much[best] >= max(AGAIN, BETTER * now):
             return Stands(*map(float, last.turned(turns[best:best + 1])[0]), float(much[best]), last.behind)
-        return last if still else None
+        return last if still else self._tilted(img, seen, last, now) if layout.now.touch else None
+
+    def _tilted(self, img, seen, last, now):
+        """The same after a finger has moved the camera on a phone: that tilts it as well. If you have walked away nothing fits, or only by
+        chance, and then with another tilt than the picture tells. But that can be read wrong, too."""
+        told, back = camera.tilt(camera.upright(img)), last.behind / math.cos(last.down)
+        for downs, sure in ([told], SURE), (range(*TILTS, 4), SUREST if told else SURER):
+            if downs == [None]:
+                continue
+            ways = np.array([(turn, down) for turn in range(0, 360, 4) for down in downs], float)
+            much = self.fits(seen, WIDE, last.turned(*np.radians(ways).T))
+            ways = np.concatenate([way + [(a, b) for a in range(-3, 4) for b in range(-3, 4)] for way in ways[np.argsort(-much)[:4]]])
+            much = self.fits(seen, WIDE, last.turned(*np.radians(ways).T))
+            best = np.argsort(-much)[:12]
+            every = np.column_stack([np.radians(ways[best]), *np.broadcast_arrays(back, last.high - back * math.sin(last.down), np.zeros(len(best)))])
+            much, view = _exactly(seen, self, ways[best[0], 1], every)
+            if much >= max(sure, BETTER * now) and (sure != SURE or abs(math.degrees(view.down) - told) < 2):
+                return view
+        return None
 
 
 @dataclass(frozen=True)
@@ -210,12 +232,14 @@ class Stands(View):
     """Where the camera stands on the map of a night, and how far that is behind you."""
     behind: float = 0.0
 
-    def turned(self, turns=None):
-        """The numbers of the views after it has turned around you, one row for each."""
-        turns = np.array([self.turn]) if turns is None else np.asarray(turns)
+    def turned(self, turns=None, downs=None):
+        """The numbers of the views after it has turned around you, one row for each. downs: and looks that far down then."""
+        turns, downs = np.broadcast_arrays(*(np.atleast_1d(old if new is None else new) for new, old in ((turns, self.turn), (downs, self.down))))
         x, z = self.x + np.sin(self.turn) * self.behind, self.z - np.cos(self.turn) * self.behind
-        return np.stack([x - np.sin(turns) * self.behind, z + np.cos(turns) * self.behind, turns, np.full(len(turns), self.down),
-                         np.full(len(turns), self.high)], axis=-1)
+        back = self.behind / np.cos(self.down)
+        behind = back * np.cos(downs)
+        return np.stack([x - np.sin(turns) * behind, z + np.cos(turns) * behind, turns, downs,
+                         self.high + back * (np.sin(downs) - np.sin(self.down))], axis=-1)
 
     def after(self, angle):
         """The view after the camera has turned so many degrees to the right."""

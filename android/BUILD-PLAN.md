@@ -41,8 +41,9 @@ The tasks below say what was planned. This is different now:
 - When the app crashes while Python is loading, it leaves Python out the next time, so that the page opens and a report can go out.
 - The Java part is checked by `tests/test_phone_java.py`, with the stand-ins in `tests/java/android.txt`. It needs a JDK 17 or newer, and the app has to be built once.
 - Other shapes of screens are tested with the drawn phone of `tests/phone.py`, not by cutting pictures.
-- On a phone a turn of the camera is measured without MAGSAC, because in OpenCV 4.5.1 that can crash when two pictures don't show the same place. It begins with RANSAC and with the
-  ways around the player that fit best, and makes the best of those exact itself. The first turn is only 12 degrees, so that phones on which a swipe goes further can measure it, too.
+- On a phone a turn of the camera is measured without MAGSAC, because in OpenCV 4.5.1 that can crash when two pictures don't show the same place. While the player stands still, the
+  camera can only go around them. So it tries every such turn up to 80 degrees and takes the one that most things agree on: at least 10 of them, and a third of all. Only if that
+  finds nothing, it asks RANSAC. The first turn is only 12 degrees, so that phones on which a swipe goes further can measure it, too.
 
 Version 0.2 has the macro of 2.0.9. This is different there on a phone:
 
@@ -52,7 +53,18 @@ Version 0.2 has the macro of 2.0.9. This is different there on a phone:
 - `layout.now` also has `front`, what is in front of the map, and `hides`, what is in front of the line over a card that says whose unit it is.
 - A map has to fit better before it counts (`maps.SURER`), because the player may have walked away already.
 - On a map it knows, the camera turns to where the buttons hide the fewest good places (`bot._clearest`). The PC's way put them behind the phone's top bar on some maps.
-- When a finger has turned the camera, it doesn't watch the enemies until it knows where the camera stands now, and it forgets where it saw them before.
+  One turn is enough, also when the swipe goes 5 % too far or not far enough.
+- The map also tells how far a swipe has turned the camera (`TouchHands.went`). Two pictures of a dark map often have too little in common for that.
+- When a finger has turned the camera, it doesn't watch the enemies until it knows where the camera stands now, and it forgets where it saw them before. It looks for the map at
+  other tilts as well then (`Map._tilted`).
+- A turn is measured with the tilt that was read, if there is one (`Match.read_eye`). On 717 drawn pairs of pictures that told 484 turns, 3 of them wrong. The way before told 435, 96 of
+  them wrong.
+- Windows of other apps on top of the game are left out where it looks for the map and the tilt (`layout.front_of`).
+- The base's bar hides the far end of the path and the enemies there. So on a map it doesn't know it waits only 2 seconds for somebody on the path that it sees on the floor
+  (`HIDDEN_S`), and up to 12 seconds for a good place to come in sight (`OUT_S`).
+- It doesn't turn to enemies that come nearer to the middle by themselves: a phone is so wide that it sees them while they are still beside the player.
+- There is no log of Roblox's to take the player's name from. It learns that from the cards of its own units, also where a letter isn't quite clear.
+- As long as it can read the money, a unit only counts as down when that went down (`_placed`). A phone takes so long for it that an enemy may have stood there before.
 - It sells nothing, because it doesn't play Endless. `TouchHands.sell` only says no.
 
 ## Review Focus

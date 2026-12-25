@@ -106,8 +106,8 @@ Since 0.1 it reads the health bar, the boxes and the votes as well. What 2.0.9 h
 | E upgrades | tap on the green price button of the open card |
 | Q closes a card | tap on the X at its corner, only while a card is open |
 | Q as a sign of life after 10 minutes | a tiny swipe |
-| Arrow keys turn the camera | swipe over a free part of the screen. In its first match it makes a small swipe, measures how far that turned the camera with the PC's own code (`camera.Change`), and keeps the result for this phone |
-| On a map it knows, it turns the camera so that the best places are in the picture | it takes the direction in which the buttons hide the fewest of them |
+| Arrow keys turn the camera | swipe over a free part of the screen. The first time it makes a small swipe, measures how far that turned the camera by what both pictures have in common, and keeps the result for this phone. On a map it knows, the map tells the same for every later turn, so a wrong result doesn't stay |
+| On a map it knows, it turns the camera so that the best places are in the picture | it takes the direction in which the buttons hide the fewest of them, and turns once |
 | Another window is in front | Roblox isn't in front, so it waits |
 
 It only presses Confirm on a spot where the unit is green.
@@ -199,8 +199,8 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
 ## Still open
 
 - **The end of a won night on a phone.** It should look like the lost one. The first reports show it.
-- **A finger that tilts the camera in the middle of a match.** On a map it knows, it finds its way again when the camera was turned, but not when it was tilted a lot as well.
-  Then it goes on without the map. Trying other tilts, too, found it again in 148 of 150 drawn cases, so that can be added.
+- **A finger that moves the camera on a map it doesn't know, after the first units are down.** It can't tell then where its units are now, so it doesn't upgrade them any more.
+  The PC can't either when you turn the camera yourself. On the ten maps it knows, it finds its way again, also when the finger has tilted the camera.
 - **Newest phones.** Some work with larger memory pages (16 KB), and this OpenCV may not load there. The app has to say so instead of crashing.
 - **Roblox** can tell that taps come from an app. It took all of them in the test. Whether it minds in the long run is unknown.
 - **From 2027** Google wants the makers of all Android apps registered (25 dollars and an ID), or every player has to allow the app in an extra step.

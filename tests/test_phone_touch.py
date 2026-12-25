@@ -1,4 +1,5 @@
 """Touch instead of mouse and keys: what the macro taps on a phone, and when it doesn't."""
+import contextlib
 import json
 import math
 import re
@@ -205,9 +206,9 @@ def test_measures_the_first_turn(app, holds, far):
 
 
 def test_keeps_only_what_it_is_sure_of(app, holds, monkeypatch):
-    """What it finds out is kept for good, so it doesn't take what a few points could also say by chance."""
+    """All later turns go by what it finds out, so it doesn't take what a few points could also say by chance."""
     hands, bridge = holds(phone.PhoneMap([WAY]), turn=None)
-    monkeypatch.setattr(app.camera, "Change", lambda before, after: SimpleNamespace(angle=17.0, at=np.zeros((30, 2))))
+    monkeypatch.setattr(app.camera, "Change", lambda before, after, eye: SimpleNamespace(angle=17.0, at=np.zeros((15, 2))))
     hands.key("RIGHT", app.camera.hold(72))
     assert not hands.cfg["turn"] and sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) == pytest.approx(72 * phone.POINT, abs=2)
 
@@ -217,6 +218,44 @@ def test_a_turn_that_cannot_be_measured(app, holds):
     hands, bridge = holds(phone.Shown(np.zeros((720, 1561, 3), np.uint8)), turn=None)
     hands.key("RIGHT", app.camera.hold(72))
     assert not hands.cfg["turn"] and sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) == pytest.approx(72 * phone.POINT, abs=2)
+
+
+@pytest.mark.parametrize("asked, went, kept", [(60, 60.5, 1.008), (60, 40, 0.667), (-90, -140, 1.556), (150, -150, 1.4), (-150, -120, 0.8), (180, 90, 0.5),
+                                               (12, 12, None), (60, 3, None), (60, -170, None), (180, 80, None)])
+def test_takes_it_from_the_map(app, holds, asked, went, kept):
+    """That only knows where the camera looks after a turn, so 210 degrees to the right look like 150 to the left. After too short a turn that
+    is not exact enough, and one that goes nowhere or further than it can says nothing. After 180 it can be 80 or 440."""
+    hands, bridge = holds(phone.Shown(np.zeros((720, 1561, 3), np.uint8)), turn=None)
+    hands.key("RIGHT" if asked > 0 else "LEFT", app.camera.hold(asked))
+    hands.went(went)
+    assert hands.cfg["turn"] == (kept and pytest.approx(kept, abs=0.03)), hands.points
+
+
+@pytest.mark.parametrize("had, went, kept", [(1.0, 62, 1.0), (1.0, 40, 0.667), (0.6, 100, 1.0), (0.6, 62, 0.6)])
+def test_the_map_puts_a_wrong_length_right(app, holds, had, went, kept):
+    """It was measured wrong, or you have set another speed for the camera since. Then every turn would go wrong for good."""
+    hands, bridge = holds(phone.Shown(np.zeros((720, 1561, 3), np.uint8)), turn=had)
+    hands.key("RIGHT", app.camera.hold(60))
+    hands.went(went)
+    assert hands.cfg["turn"] == pytest.approx(kept, abs=0.01), hands.points
+
+
+@pytest.mark.parametrize("turn", [None, 1.0])
+def test_does_not_measure_what_your_finger_did(app, holds, turn):
+    """You turn the camera yourself while it does. That is no swipe to go by for all the others."""
+    world = phone.PhoneMap([WAY])
+    world.advance(9)
+    hands, bridge = holds(world, turn=turn)
+    swipe = world.on_swipe
+
+    def both(*args):
+        bridge.yours, world.yaw = world.now, world.yaw + 9
+        return swipe(*args)
+    world.on_swipe = both
+    with contextlib.suppress(app.inputs.HandsOff):
+        hands.key("RIGHT", app.camera.hold(60))
+    hands.went(world.yaw)
+    assert hands.cfg["turn"] == turn, world.yaw
 
 
 def test_swipe_begins_beside_units(app, holds):
@@ -306,10 +345,11 @@ def test_measures_a_turn_without_what_can_crash_on_a_phone(app, monkeypatch, ang
     before = app.camera.small(world.frame())
     world.yaw += angle
     world.advance(2)
-    near = 0.5 if down == 24 else 1              # when it looks down more or less than usual that isn't as exact
-    assert app.camera.Change(before, app.camera.small(world.frame())).angle == pytest.approx(angle, abs=near)
+    after = app.camera.small(world.frame())
+    assert app.camera.Change(before, after, app.camera.Eye(down + 0.4)).angle == pytest.approx(angle, abs=0.5)
+    assert app.camera.Change(before, after).angle == pytest.approx(angle, abs=1.2)                    # as long as it hasn't read the tilt
     assert app.camera.Change(before, app.camera.small(phone.shot("card_800"))).angle is None
-    assert asked == {cv2.RANSAC}
+    assert asked <= {cv2.RANSAC}
 
 
 # ---- pictures

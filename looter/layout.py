@@ -4,6 +4,11 @@ walk and jump are there as well. How high and how wide all that is depends on th
 import sys
 from dataclasses import dataclass
 
+if hasattr(sys, "getandroidapilevel"):
+    from .android import others_on
+else:
+    others_on = lambda img: ()          # Windows and Mac give a picture of the game alone
+
 
 @dataclass(frozen=True)
 class Layout:
@@ -52,7 +57,7 @@ PHONE = Layout(waves=(0.06, 0.28), slash=(0.08, 0.26), health=(0.10, 0.33), base
                regions={"votes": (0.12, 0.09, 0.88, 0.32), "lobby_swords": (0, 0.1, 1, 1)},
                play=(0.05, 0.16, 0.93, 0.805),
                #    Roblox's buttons, waves and money, FEEDBACK, this app's own bar, Sprint and jump, the speed button
-               hud=((0, 0, 0.26, 0.18), (0.29, 0, 0.71, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.70, 1, 1), (0, 0.72, 0.13, 1)),
+               hud=((0, 0, 0.29, 0.2), (0.29, 0, 0.71, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.70, 1, 1), (0, 0.72, 0.13, 1)),
                still=((0, 0, 0.26, 0.18), (0.27, 0, 0.73, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.72, 1, 1), (0, 0.72, 0.3, 1),
                       (0.28, 0.79, 0.72, 1), (0.43, 0.33, 0.57, 0.8)),
                others=((0, 0, 0.26, 0.18), (0.29, 0, 0.71, 0.29), (0.42, 0.29, 0.58, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8),
@@ -63,6 +68,13 @@ PHONE = Layout(waves=(0.06, 0.28), slash=(0.08, 0.26), health=(0.10, 0.33), base
                chat=(0.42, 0.65), players=0.25, names=((0, 0, 0.42, 0.65), (0.75, 0, 1, 0.55)), votes=((0, 0.29, 1, 0.44),), touch=True, look_s=0.35, looks=3, rest=1.0)
 
 now = PHONE if hasattr(sys, "getandroidapilevel") else PC               # the one in use
+
+
+def front_of(img):
+    """What is in front of the map on this picture. On a phone that can be something of another app as well."""
+    h, w = img.shape[:2]
+    part = lambda at, long: min(max(at / long, 0), 1)
+    return now.front + tuple((part(x0, w), part(y0, h), part(x1, w), part(y1, h)) for x0, y0, x1, y1 in others_on(img) or ())
 
 
 def inside(x, y, areas):

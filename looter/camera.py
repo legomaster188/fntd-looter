@@ -24,6 +24,9 @@ UPRIGHT = 14, 60                        # how long an edge has to be to count, a
 LEANS = 1.2                             # so many degrees an upright one leans more or less than it should
 SPEAKS = 50, 2.4                        # so much of them has to fit, and so many times what fits the other angles,
 PLACES, APART = 3, 1 / 15               # at so many places, which are so far apart from left to right, in heights of the picture
+MOST, WALL, NEARER = 80.0, 120.0, 0.55  # a phone looks for turns of up to so many degrees. What is to be seen is that many studs away at
+#                                         most, and at least that much of the way to the floor behind it
+AGREE, SHARE = 10, 1 / 3                # so many things have to say the same about that, and that many of all. By chance up to 8 did
 
 
 def hold(angle):
@@ -78,14 +81,12 @@ class Eye:
         return out
 
     def from_side(self, x, y, shape, steps):
-        """How far to the right that place is on the picture after turning so many sides to the right, as a fraction. None if it
-        is behind the camera then."""
-        h, w = shape[:2]
+        """Where that place is on the picture after turning so many sides to the right, as fractions. None if it is behind the camera
+        then."""
         right, ahead = self.ground(x, y, shape)
         a, ahead = np.radians(steps * SIDE), ahead - self.behind
         right, ahead = right * np.cos(a) - ahead * np.sin(a), right * np.sin(a) + ahead * np.cos(a) + self.behind
-        away = ahead * self.cos + self.high * self.sin
-        return 0.5 + right / away / (2 * HALF_HIGH * w / h) if away > 1 else None
+        return self.on_screen(right, ahead, shape) if ahead * self.cos + self.high * self.sin > 1 else None
 
 
 def small(img):
@@ -106,9 +107,10 @@ def _moves(shape, but=None):
 def upright(img):
     """How much speaks for each of ANGLES to be how far the camera looks down, and at how many places. All that stands upright, doors and
     walls and posts, points at one place below the picture: the further down it looks, the nearer that is."""
+    front = layout.front_of(img) if layout.now.touch else None                 # there the buttons hide so much that every bit counts
     img = small(img)
     (h, w), grey = img.shape[:2], cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    mask = _moves(img.shape, layout.now.front if layout.now.touch else None)   # there the buttons hide so much that every bit counts
+    mask = _moves(img.shape, front)
     lines = _edges(grey, mask) if layout.now.touch else cv2.createLineSegmentDetector().detect(grey)[0]
     if lines is None:
         return np.zeros((2, len(ANGLES)))
@@ -191,14 +193,25 @@ def _angle(turn):
 
 
 # ---- on a phone the way from one picture to the other is found without MAGSAC: that can crash in the older OpenCV there
-def _around(angle):
-    """What the camera does when it goes so many degrees around you to the right: (its turn, the direction it has moved in). That is only
-    where the search begins, so it is good enough for every match, however far down it looks there."""
-    eye = Eye()
-    up, ahead = np.array([0, -eye.cos, -eye.sin]), np.array([0, -eye.sin, eye.cos])
-    turn = cv2.Rodrigues(np.radians(angle) * up)[0]
-    way = ahead - turn @ ahead
-    return turn, way / np.linalg.norm(way)
+def _around_you(at, to, lens, eyes, angles):
+    """How the camera has turned if it did nothing but go around you, as it does while you stand still. Then all of the floor has just one
+    place to be, and what stands there is a little nearer. The best of those eyes and angles: (that eye, that angle, which points fit)."""
+    f, middle, ways = lens[0, 0], lens[:2, 2], []
+    rays = np.c_[(at - middle) / f, np.ones(len(at))]
+    for eye in eyes:
+        up, you, ends = np.array([0, -eye.cos, -eye.sin]), np.array([0, 0, eye.back]), []
+        floor = np.minimum(eye.high / np.maximum(-rays @ up, 1e-3), WALL)[:, None] * rays
+        turns = np.stack([cv2.Rodrigues(np.radians(angle) * up)[0].T for angle in angles])
+        for much in NEARER, 1:
+            now = (much * floor - you) @ turns + you
+            ends.append(now[..., :2] / np.maximum(now[..., 2:], 1e-3) * f + middle)
+        way = ends[1] - ends[0]
+        much = np.clip(((to - ends[0]) * way).sum(-1) / np.maximum((way * way).sum(-1), 1e-9), 0, 1)
+        off = np.linalg.norm(ends[0] + much[..., None] * way - to, axis=-1) / 1.5
+        bad = np.minimum(off * off, 1).sum(axis=1)
+        best = int(np.argmin(bad))
+        ways.append((bad[best], eye, float(angles[best]), off[best] < 1))
+    return min(ways, key=lambda way: way[0])[1:]
 
 
 def _off(turn, way, a, b):
@@ -234,27 +247,35 @@ def _better(turn, way, off):
     return _bad(d), turn, np.abs(d) < 1
 
 
-def _on_a_phone(at, to, lens):
-    """(how the camera has turned, which points say so), or None. It begins with what RANSAC takes from five of the points, and with
-    the three ways around you that fit best. The best one of what becomes of those is it."""
+def _on_a_phone(at, to, lens, eye):
+    """(how many degrees the camera has turned to the right, which points say so), or None. If it isn't known how the camera stands, it
+    tries whatever that can be. When you have walked meanwhile, it takes what RANSAC finds, but a few things agree on that by chance."""
+    angles, near = np.arange(-MOST, MOST + 0.1, 0.5), lambda *more: [dataclasses.replace(eye, down=eye.down + much) for much in more]
+    if eye is None:
+        eye, angle, _ = _around_you(at, to, lens, [Eye(down) for down in range(12, 46, 4)], angles)
+        eye, angle, _ = _around_you(at, to, lens, near(*range(-3, 4)), angle + np.arange(-4, 4.1, 0.25))
+    else:
+        eye, angle, _ = _around_you(at, to, lens, [eye], angles)
+    _, angle, fits = _around_you(at, to, lens, near(-0.5, 0, 0.5), angle + np.arange(-0.6, 0.61, 0.05))
+    if fits.sum() >= max(AGREE, SHARE * len(at)):
+        return float(angle), fits
+    how, fits = cv2.findEssentialMat(at, to, lens, cv2.RANSAC, 0.999, 1.0)
+    if how is None or fits is None or fits.sum() < ENOUGH:
+        return None
+    _, turn, way, _ = cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())
     back = np.linalg.inv(lens).T
     a, b = (np.c_[places, np.ones(len(places))] @ back for places in (at, to))
-    off = lambda turn, way: lens[0, 0] * _off(turn, way, a, b)
-    starts = sorted((_around(angle) for angle in range(-60, 61, 3) if angle), key=lambda how: _bad(off(*how)))[:3]
-    how, fits = cv2.findEssentialMat(at, to, lens, cv2.RANSAC, 0.999, 1.0)
-    if how is not None and fits is not None and fits.sum() >= ENOUGH:
-        _, turn, way, _ = cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())
-        starts.append((turn, way.ravel()))
-    ends = [_better(*start, off) for start in starts]
-    ends = [end for end in ends if end[2].sum() >= ENOUGH and _angle(end[1]) is not None]
-    return min(ends, key=lambda end: end[0])[1:] if ends else None
+    _, turn, fits = _better(turn, way.ravel(), lambda turn, way: lens[0, 0] * _off(turn, way, a, b))
+    angle = _angle(turn)
+    return None if angle is None or fits.sum() < 2 * ENOUGH else (angle, fits)
 
 
 class Change:
     """What the camera did between two small pictures: `angle` is how many degrees it has turned to the right, or None if they
-    don't show the same place. Things may have moved in between, as long as most of the others are still to be seen."""
+    don't show the same place. Things may have moved in between, as long as most of the others are still to be seen. eye: how the
+    camera stands, if that is known. It helps on a phone."""
 
-    def __init__(self, a, b):
+    def __init__(self, a, b, eye=None):
         self.angle, self.size, self.at = None, (a.shape[1], a.shape[0]), np.zeros((0, 2))
         (ka, da), (kb, db) = _things(a), _things(b)
         if a.shape != b.shape or da is None or db is None or len(kb) < 2:
@@ -273,8 +294,8 @@ class Change:
         w, h = self.size
         f = h / 2 / HALF_HIGH
         lens = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
-        found = _on_a_phone(at, to, lens) if layout.now.touch else self._found(at, to, lens)
-        self.angle = found and _angle(found[0])
+        found = _on_a_phone(at, to, lens, eye) if layout.now.touch else self._found(at, to, lens)
+        self.angle = found and (found[0] if layout.now.touch else _angle(found[0]))
         if self.angle is None:
             return
         fits = found[1].ravel() > 0

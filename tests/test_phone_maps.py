@@ -1,8 +1,10 @@
 """What the picture of a phone tells about the map: which night's it is, how the camera stands there and how far down it looks. On screens
 of all shapes, and with nothing that the app's older OpenCV doesn't have (see phone.OLDER)."""
 import dataclasses
+import itertools
 import math
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -13,11 +15,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import phone  # noqa: E402
 import shapes  # noqa: E402
+import test_phone_practice  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
 from practice import at  # noqa: E402
-from test_maps import MAPS, Night  # noqa: E402
+from test_maps import MAPS, Night, reached  # noqa: E402
 
-FRONT, RIGHT = [at(-45, 45), at(-15, 20), at(40, 24)], [at(80, 42), at(105, 18), at(140, 40)]
+FRONT, RIGHT, BACK = [at(-45, 45), at(-15, 20), at(40, 24)], [at(80, 42), at(105, 18), at(140, 40)], [at(140, 42), at(185, 18), at(225, 40)]
 SCREENS = {"16 to 9": dict(size=(1280, 720), point=2.0, side=0), "19.5 to 9": {}, "20 to 9": dict(size=(1600, 720), point=2.33, side=50),
            "21 to 9": dict(size=(1680, 720), point=1.6, side=60)}
 ONE = {**dict.fromkeys(PhoneMap.PRICES, 1), "1": 0, "4": 0}                 # so many of each unit can stand there
@@ -113,6 +116,59 @@ def test_reads_it_on_real_pictures(app, picture, down):
     assert math.degrees(view.down) == pytest.approx(down, abs=1)
 
 
+# ---- how far the camera has turned
+@EACH
+def test_measures_a_turn_on_every_map(app, name):
+    """Two pictures of a dark map have little in common, so it couldn't tell for one of four of these, or it was wrong. But the camera only
+    ever goes around you, and there are not many ways to do that."""
+    wrong, silent = [], 0
+    for k, (down, angle) in enumerate(itertools.product((15, 19, 23, 27), (1.5, -3, 5, -8))):
+        world = PhoneNight(known(app, name), 7 * k % 40 - 20, down=down, back=13 + k % 7, **list(SCREENS.values())[k % 4])
+        world.advance(20)
+        before = app.camera.small(world.frame())
+        world.yaw += angle
+        world.advance(1)                                # the enemies walk on meanwhile
+        seen = app.camera.Change(before, app.camera.small(world.frame()), app.camera.Eye(down + 0.5)).angle
+        silent += seen is None
+        if seen is not None and abs(seen - angle) > 0.6:
+            wrong.append((down, angle, seen))
+    assert not wrong and silent <= 4, (wrong, silent)
+
+
+def test_measures_turns_by_the_tilt_that_it_has_read(app, monkeypatch):
+    """Then there is only one thing left to find out. The very first swipe is measured like that as well."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    eyes, change = [], app.camera.Change
+    monkeypatch.setattr(app.camera, "Change", lambda a, b, eye=None: eyes.append(eye) or change(a, b, eye))
+    world = PhoneMap([FRONT, BACK], money=1500, income=70, down=29)
+    play(app, monkeypatch, world, 60)
+    assert len(eyes) >= 3 and all(eye and abs(eye.down - 29) <= 1 for eye in eyes), (eyes, world.said)
+
+
+@EACH
+def test_finds_its_units_again_after_looking_round(app, monkeypatch, name):
+    """It never comes back to exactly the same direction. On a dark map it couldn't tell how far that was off, looked round some more for
+    something that it knew, and tapped beside its units after that."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = PhoneNight(known(app, name), money=3000, income=0, begins=8, down=26, strong=False)
+    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 2, christmas=name.startswith("Christmas"))
+    bot, hands, began = world.bot, world.runner.hands, len(world.swiped)
+    hands.cfg["turn"] = 1.0
+    for to, slip in (1, 1.03), (0, 0.98):
+        bot.observe()
+        world.far = slip
+        bot._face(hands, to)
+    off = [math.dist((unit.fx * world.w, unit.fy * world.h), world.to_screen(real["x"], 0.0, real["z"])[:2]) for unit, real in zip(bot.match.units, world.units)]
+    assert len(world.swiped) - began <= 3 and off and max(off) < 14, (world.swiped[began:], off, bot.match.eye)
+
+
+def test_two_maps_are_not_the_same_place(app):
+    """So that it doesn't make up an angle where there is none."""
+    shots = {name: app.camera.small(phone.shot(name)) for name in ("start_christmas", "start_game1", "calm", "votes_game1", "card_800", "end_lost")}
+    for a, b in itertools.permutations(shots, 2):
+        assert app.camera.Change(shots[a], shots[b]).angle is None, (a, b)
+
+
 def test_finds_the_edges_of_what_stands_there(app):
     """Bars that lean this way and that, some lighter and some darker than what is behind them: each has two sides."""
     img, sides = np.full((295, 640), 110, np.uint8), []
@@ -140,13 +196,99 @@ def test_the_first_unit_is_down_early_and_next_to_the_path(app, monkeypatch, nam
     assert abs(sum(angle for angle, *_ in world.swiped)) < 120 and any("knows this map" in text for _, text in world.said), (world.swiped, world.said)
 
 
-@SOME
+@EACH
 def test_all_units_reach_the_path(app, monkeypatch, name):
+    """And every way that the enemies come."""
     one = known(app, name)
     world = play(app, monkeypatch, PhoneNight(one, money=600, income=60, reach=11), 60)
     away = [round(one.away(u["x"], -u["z"]), 1) for u in world.units]
     assert len(world.units) >= 6 and max(away) < 11 and np.median(away) < 8, (away, world.said)
-    assert world.lives > 90 and not world.wrong, (world.lives, world.wrong, world.said)
+    have = reached(one, [(u["x"], -u["z"]) for u in world.units])
+    assert have.min() > 0.5 * have.max() and world.lives > 90 and not world.wrong, (world.lives, have, world.wrong, world.said)
+
+
+@pytest.mark.parametrize("name", ["Game 2, Night 1", "Game 2, Night 4", "Christmas 1-1", "Christmas 1-5"])
+def test_one_turn_is_enough(app, monkeypatch, name):
+    """Wherever you look, and also if the swipe goes a little too far or not far enough: every one takes a second, and there the buttons
+    hide so much that not every direction is good."""
+    bot, again = play(app, monkeypatch, PhoneNight(known(app, name)), 0.1).bot, []
+    for turn in range(0, 360, 8):
+        for off in 0.95, 1.05:
+            down, back = math.radians(18 + turn % 13), 13 + turn % 6
+            view = app.maps.Stands(*app.maps.stand(math.radians(turn), down, back).tolist(), 0.7, back * math.cos(down))
+            bot.match = app.bot.Match(0.0, map=known(app, name), view=view)
+            angle = bot._watch(1.0)
+            bot.match.view, bot.match.looked = view.after(angle * off), 1
+            if bot._watch(2.0):
+                again.append((turn, off, angle, bot._watch(2.0)))
+    assert not again
+
+
+@pytest.mark.parametrize("name, beside, far", [("Christmas 1-1", 130, 0.6), ("Christmas 1-1", 130, 1.0), ("Christmas 1-3", 130, 1.25), ("Christmas 1-5", -110, 1.6)])
+def test_the_map_tells_how_far_a_swipe_turns(app, monkeypatch, name, beside, far):
+    """The first turn also has to find that out for all the others, and most matches need just one. Two pictures of a dark map have too
+    little in common to tell."""
+    world = PhoneNight(known(app, name), beside, money=1500, begins=14, far=far)
+    play(app, monkeypatch, world, 14, lambda: world.units)
+    assert world.swiped and world.runner.cfg["turn"] == pytest.approx(far, rel=0.05), (world.swiped, world.said)
+
+
+@pytest.mark.parametrize("name, beside, far", [("Christmas 1-1", 130, 0.6), ("Christmas 1-5", -110, 1.6)])
+def test_the_map_tells_that_a_swipe_turns_another_way_now(app, monkeypatch, name, beside, far):
+    """It has kept a length that is wrong, so it turns twice in this match, but not in the next ones."""
+    world = PhoneNight(known(app, name), beside, money=1500, begins=14, far=far)
+    play(app, monkeypatch, world, 14, lambda: world.units, turn=1.0)
+    assert world.swiped and world.runner.cfg["turn"] == pytest.approx(far, rel=0.03), (world.swiped, world.said)
+
+
+@pytest.mark.parametrize("name, beside, far", [("Game 2, Night 1", 25, 0.7), ("Christmas 2-3", 25, 0.7), ("Christmas 1-3", 0, 1.0), ("Christmas 1-5", 0, 1.0)])
+def test_measures_the_first_turn_on_a_dark_map(app, monkeypatch, name, beside, far):
+    """Two pictures of it have no more than 20 to 40 things in common, and all of them say the same."""
+    world = PhoneNight(known(app, name), beside, far=far)
+    world.advance(9)
+    monkeypatch.setattr(time, "sleep", world.advance)
+    monkeypatch.setattr(time, "monotonic", lambda: world.now)
+    app.android.begin(phone.Bridge(world))
+    hands, begins = app.touch.TouchHands(lambda: True, {**app.config.DEFAULTS, "turn": None}), world.yaw
+    hands.begin()
+    app.android.grab()
+    assert hands.focus(app.android.GAME.hwnd)
+    hands.key("RIGHT", app.camera.hold(72))
+    assert hands.cfg["turn"] == pytest.approx(far, rel=0.04) and world.yaw - begins == pytest.approx(72, abs=4)
+
+
+def test_a_view_that_hardly_fits_does_not_tell_that(app, monkeypatch):
+    """All later turns go by it, and the map finds itself again also where it isn't that sure."""
+    find = app.maps.Map.find
+
+    def hardly(self, img, last, still=True):
+        view = find(self, img, last, still)
+        return view if view is None or view is last else dataclasses.replace(view, fits=0.47)
+    monkeypatch.setattr(app.maps.Map, "find", hardly)
+    world = PhoneNight(known(app, "Christmas 1-1"), 130, money=1500, begins=14, far=0.6)
+    play(app, monkeypatch, world, 14, lambda: world.units, turn=1.0)
+    assert world.swiped and world.runner.cfg["turn"] == 1.0, (world.swiped, world.said)
+
+
+class Film(PhoneNight):
+    """Another app shows a film in a small window on top of the map."""
+    AT = 936, 252, 1358, 446
+
+    def frame(self):
+        img, (x0, y0, x1, y1) = super().frame(), self.AT
+        img[y0:y1, x0:x1] = cv2.resize(phone.shot("full"), (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+        return img
+
+
+@pytest.mark.parametrize("name", ["Game 1, Night 3", "Christmas 1-1", "Christmas 1-3", "Christmas 1-5"])
+def test_what_another_app_shows_is_not_the_map(app, monkeypatch, name):
+    """It knows where that is, and goes by the rest."""
+    one = known(app, name)
+    world = play(app, monkeypatch, Film(one, money=600), 0.1)
+    world.bridge.above = [Film.AT]
+    play(app, monkeypatch, world, 10, lambda: world.units)
+    assert any("knows this map" in text for _, text in world.said) and not world.wrong, (world.wrong, world.said)
+    assert world.units and one.away(world.units[0]["x"], -world.units[0]["z"]) < 10, world.said
 
 
 def test_goes_on_after_your_finger_has_turned_the_camera(app, monkeypatch):
@@ -159,6 +301,65 @@ def test_goes_on_after_your_finger_has_turned_the_camera(app, monkeypatch):
     assert world.bot.match.view and world.off(world.bot.match.view) < 0.03, world.said
 
 
+@pytest.mark.parametrize("name, turned, down", [("Game 1, Night 1", 25, 33), ("Game 1, Night 1", -40, 33), ("Game 1, Night 3", -30, 17),
+                                                ("Game 2, Night 1", 40, 30), ("Christmas 1-1", 10, 38), ("Christmas 2-3", -20, 15)])
+def test_goes_on_after_your_finger_has_tilted_it_as_well(app, monkeypatch, name, turned, down):
+    """One swipe does both on a phone. It tapped beside its units after that, or stood around for ten seconds and forgot the map."""
+    world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=40, caps=ONE), 30, christmas=name.startswith("Christmas"))
+    world.bridge.yours, world.income = world.now, 70
+    world.yaw, world.down = world.yaw + turned, math.radians(down)
+    assert len(world.units) == 2 and all(u["level"] == 1 for u in world.units), world.units
+    play(app, monkeypatch, world, 8)                     # for five of those it waits until you are done
+    bot = world.bot
+    assert bot.match.view and world.off(bot.match.view) < 0.04 and abs(bot.match.eye.down - down) < 1, (bot.match.view, world.said)
+    play(app, monkeypatch, world, 40)
+    assert max(u["level"] for u in world.units) > 1 and not world.wrong, (world.units, world.wrong, world.said)
+
+
+@pytest.mark.parametrize("name, turned, down, when", [("Game 1, Night 1", 25, 33, 30), ("Game 1, Night 1", -60, 28, 30), ("Game 1, Night 2", 50, 33, 9),
+                                                      ("Game 1, Night 2", -50, 33, 9)])
+def test_keeps_the_map_while_it_does_not_find_it_again(app, monkeypatch, name, turned, down, when):
+    """Something is in front of it after your finger was there. Until it has found out how the camera stands now, the enemies seem to walk
+    somewhere else, and by that it would give up the right map."""
+    find, fails = app.maps.Map.find, []
+
+    def later(self, img, last, still=True):
+        if not still and len(fails) < 2:
+            return fails.append(world.now)
+        return find(self, img, last, still)
+    world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=0, caps=ONE), when)
+    monkeypatch.setattr(app.maps.Map, "find", later)
+    world.bridge.yours, world.yaw, world.down = world.now, world.yaw + turned, math.radians(down)
+    play(app, monkeypatch, world, 16)
+    view = world.bot.match.view
+    assert len(fails) == 2 and view and world.off(view) < 0.04 and not world.wrong, (fails, view, world.wrong, world.said)
+
+
+@pytest.mark.parametrize("name, down", [("Game 1, Night 1", 34), ("Game 1, Night 3", 16), ("Christmas 1-1", 36)])
+def test_knows_the_map_again_after_you_have_looked_somewhere_else(app, monkeypatch, name, down):
+    """The path was out of sight for so long that it went on without the map. Then you turn back, but the camera is tilted now."""
+    world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=0, caps=ONE), 30, christmas=name.startswith("Christmas"))
+    before, world.bridge.yours = world.yaw, world.now
+    world.yaw, world.down = world.yaw + 170, math.radians(down)
+    play(app, monkeypatch, world, 20)
+    assert world.bot.match.view is None, world.said
+    world.bridge.yours, world.yaw = world.now, before + 12
+    play(app, monkeypatch, world, 24)
+    view = world.bot.match.view
+    assert view and world.off(view) < 0.04, (view, world.bot.match.eye, world.said)
+
+
+def test_does_not_find_a_map_that_you_have_walked_away_on(app):
+    """Then the path is somewhere else, and every place on the map would be wrong."""
+    world = PhoneNight(known(app, "Game 1, Night 1"), down=26)
+    world.advance(12)
+    one, view = look(app, world.frame())
+    for x, z, turned, down in (12, 10, 20, 33), (-15, 5, -60, 18), (0, 18, 140, 38), (9, -14, 80, 15), (20, 20, -120, 29):
+        walked = dataclasses.replace(one, ways=tuple(tuple((a - x, b - z) for a, b in way) for way in one.ways))
+        found = one.find(PhoneNight(walked, turned, down=down).frame(), view, False)
+        assert found is None, (x, z, turned, down, found)
+
+
 @pytest.mark.parametrize("plays, chosen", [((1, 1), None), (None, {"game": 1, "night": 1, "level": "Easy"}), (None, None)],
                          ids=["the votes said which night", "it was chosen", "nobody knows"])
 def test_a_map_has_to_fit_well(app, monkeypatch, plays, chosen):
@@ -169,6 +370,209 @@ def test_a_map_has_to_fit_well(app, monkeypatch, plays, chosen):
     world.bot.plays = plays
     play(app, monkeypatch, world, 5)
     assert world.bot.match.view and set(asked) == {app.maps.SURER}, (asked, world.said)
+
+
+class Voted(test_phone_practice.Night, PhoneNight):
+    """Before the match there is the page with the votes. It says Game 1, Night 1."""
+
+
+@pytest.mark.parametrize("night", [1, 2], ids=["the chosen one", "others have voted for it"])
+def test_the_votes_say_which_map_it_is(app, monkeypatch, night):
+    """So it looks for no other one."""
+    asked, find = [], app.maps.find
+    monkeypatch.setattr(app.maps, "find", lambda img, which, *a: asked.append([one.name for one in which]) or find(img, which, *a))
+    world = Voted(known(app, "Game 1, Night 1"))
+    world.go("votes")
+    play(app, monkeypatch, world, 20, lambda: world.units, night={"game": 1, "night": night, "level": "Easy"})
+    assert world.stages[-2:] == ["votes", "match"] and world.now - world.since < 7 and not world.wrong, (world.now - world.since, world.said)
+    assert world.bot.plays == (1, 1) and asked and set(map(tuple, asked)) == {("Game 1, Night 1",)}, (asked, world.said)
+
+
+# ---- on a map that it doesn't know: the path by its floor
+@pytest.mark.parametrize("name, down, beside, screen", [("Game 1, Night 1", 24, 5, "20 to 9"), ("Game 1, Night 1", 27, 10, "21 to 9"),
+                                                        ("Game 1, Night 2", 24, -3, "19.5 to 9"), ("Game 2, Night 1", 27, 10, "21 to 9"),
+                                                        ("Game 2, Night 1", 18, 7, "16 to 9"), ("Christmas 2-3", 18, 7, "16 to 9")])
+def test_the_first_unit_is_down_early_on_a_map_it_does_not_know(app, monkeypatch, name, down, beside, screen):
+    """The base's bar and the waves hide a lot of the path there, and the first enemies on it. It waited for those for up to 25 seconds,
+    also when it had seen the path on the floor long before."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = PhoneNight(known(app, name), beside, money=600, reach=12, begins=12, down=down, **SCREENS[screen])
+    play(app, monkeypatch, world, 40, lambda: world.units, christmas=name.startswith("Christmas"))
+    late = world.now - world.begins
+    assert world.units and late < 8 and world.away(world.units[0]) < 10, (late, world.units, world.said)
+    assert not world.bot.match.turns and not world.wrong, (world.swiped, world.wrong)
+
+
+@pytest.mark.parametrize("screen", SCREENS)
+def test_goes_by_the_enemies_if_they_walk_somewhere_else(app, monkeypatch, screen):
+    """The floor looks like a map that it knows, but it isn't that one."""
+    world = PhoneNight(known(app, "Game 1, Night 1"), money=600, income=40, begins=3, **SCREENS[screen])
+    world.paths = [np.array([(-30.0, 40.0), (-18.0, 12.0), (25.0, 12.0), (60.0, 14.0)])]
+    play(app, monkeypatch, world, 60)
+    texts = [text for _, text in world.said]
+    late = next((k for k, text in enumerate(texts) if "somewhere else" in text), None)
+    assert late is not None and world.bot.match.view is None, texts
+    after = [world.reaches(unit, 0) for unit in world.units[sum("placed a unit" in text for text in texts[:late]):]]
+    assert sum(reach >= 10 for reach in after) >= 2, (after, texts)
+
+
+def test_an_unknown_map_costs_little(app, monkeypatch):
+    """It gives up after a few looks, and goes by what it sees. Looking for all ten takes a phone a while."""
+    calls, find = [], app.maps.find
+    monkeypatch.setattr(app.maps, "find", lambda img, *a: calls.append(id(img)) or find(img, *a))
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=600, income=40), 40)
+    assert world.units and 1 <= len(set(calls)) <= 8 and world.bot.match.view is None, (len(set(calls)), world.said)
+
+
+def test_the_report_says_what_it_knows(app, monkeypatch):
+    """A tester's phone is far away. So the report tells whether it knew the map, how the camera stands and where each unit is, but no names."""
+    class Named(test_phone_practice.Shared, PhoneNight):
+        """Somebody else plays there, too, and their name is on the cards."""
+    world = Named(known(app, "Game 1, Night 1"), money=3000, income=170, caps=test_phone_practice.TWO)
+    play(app, monkeypatch, world, 120, lambda: sum(unit["level"] for unit in world.units if unit["slot"] != "9") >= 12)
+    text = world.bot.story()[0]
+    assert "knows the map: Game 1, Night 1" in text and "the camera looks down" in text and "cards of units: at the side of" in text, text
+    assert text.count(" studs from the path") == len(world.bot.match.units) >= 3 and world.bot.mine, text
+    said = (text + "".join(line for _, line in world.said)).lower().replace("_", "")
+    assert not any(name.lower().replace("_", "") in said for name in (world.MINE, world.THEIRS, world.bot.mine)), said
+
+
+PATHS = {"carpet": ([(36, 44), (-13, 20), (-40, 42)], dict(drawn=(14, 10, 30), on=(30, 21, 17))),
+         "snow": ([(32, 54), (32, 16), (10, 16), (10, 39), (48, 39), (48, -1)], dict(drawn=(29, 23, 158)))}
+
+
+@pytest.mark.parametrize("floor", PATHS)
+@pytest.mark.parametrize("down, screen", [(18, "16 to 9"), (21, "21 to 9"), (27, "19.5 to 9"), (30, "20 to 9")])
+def test_sees_the_path_however_the_camera_stands(app, monkeypatch, floor, down, screen):
+    """Also with the base's bar, the waves and all the buttons in front of it."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    path, look = PATHS[floor]
+    world = PhoneMap([path], money=600, reach=12, begins=14, down=down, **look, **SCREENS[screen])
+    play(app, monkeypatch, world, 10, christmas=floor == "snow")
+    bot, cell = world.bot, app.bot.CELL
+    side, eye = bot.match.side, bot.match.eye
+    assert side.middle and abs(eye.down - down) <= 1 and not world.swiped, (side.middle, eye, world.said)
+    off = [min(math.dist((x * cell, z * cell - eye.behind), world.along(world.paths[0], s)) for s in np.arange(0, world.length(world.paths[0]), 0.5))
+           for x, z in side.drawn]
+    assert np.median(off) < 2, off
+    play(app, monkeypatch, world, 12, lambda: world.units)
+    assert world.units and world.away(world.units[0]) < 9 and world.now - world.begins < 4, (world.now - world.begins, world.units, world.said)
+
+
+@pytest.mark.parametrize("screen", SCREENS)
+@pytest.mark.parametrize("walked", [0, 1], ids=["left", "right"])
+def test_goes_by_the_enemies_when_two_paths_are_drawn(app, monkeypatch, walked, screen):
+    """They only walk on one of them at first."""
+    world = PhoneMap([[at(-40, 55), at(-32, 32), at(-65, 26)], [at(40, 55), at(32, 32), at(65, 26)]], money=600, drawn=(170, 120, 20), **SCREENS[screen])
+    world.paths = world.paths[walked:walked + 1]
+    play(app, monkeypatch, world, 40, lambda: world.units, christmas=True)
+    late = world.now - world.begins
+    assert late < 6 and world.away(world.units[0]) < 15 and not world.swiped, (late, world.away(world.units[0]), world.said)
+
+
+FLOOR = (30, 21, 17)
+FLOORS = {"red": dict(drawn=(14, 10, 30), on=FLOOR), "green": dict(drawn=(16, 40, 12), on=FLOOR), "nothing drawn": {},
+          "chequered": dict(drawn=(24, 17, 15), on=(20, 15, 14), squares=(150, 120, 125))}
+
+
+@pytest.mark.parametrize("screen", ["16 to 9", "21 to 9"])
+@pytest.mark.parametrize("floor", FLOORS)
+def test_the_first_unit_stands_at_the_path_and_not_at_a_lamp(app, monkeypatch, floor, screen):
+    """Lamps and screens flicker beside it all the time, before any enemy is out."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = PhoneMap([[(50, 46), (-14, 24), (-50, 40)]], money=600, reach=12, lamp=(30, 14), begins=14, **FLOORS[floor], **SCREENS[screen])
+    play(app, monkeypatch, world, 40, lambda: world.units)
+    late = world.now - world.begins
+    assert world.reaches(world.units[0], 0) >= 13 and world.away(world.units[0]) < 9 and late < 8 and not world.swiped, (late, world.units, world.said)
+
+
+@pytest.mark.parametrize("path, seen, turns, most", [([at(-150, 62), at(-75, 34), at(0, 30), at(40, 45)], None, False, 17),
+                                                     ([at(-140, 45), at(-62, 26), at(0, 30), at(40, 45)], (28, 24, 145), False, 10),
+                                                     ([at(120, 55), at(180, 25), at(-120, 50)], None, True, 30)],
+                         ids=["still on their way", "from behind you", "they never come by"])
+def test_turns_only_when_nobody_comes_by(app, monkeypatch, path, seen, turns, most):
+    """The first enemies can take ten seconds to get to where they can be seen. Each turn is a swipe, or two."""
+    world = PhoneMap([path], money=600, **(dict(drawn=seen) if seen else dict(lamp=(17, 12))))
+    play(app, monkeypatch, world, 60, lambda: world.units, christmas=bool(seen))
+    late = world.now - world.begins
+    assert bool(world.swiped) == turns and late < most and world.covered(0), (late, world.swiped, world.said)
+
+
+@pytest.mark.parametrize("falls", [2.0, 4.0])
+def test_stays_where_it_is_while_you_fall(app, monkeypatch, falls):
+    """A match begins high above the map, and there is no path to be seen until you are down."""
+    path = [(-4, 44), (2, 30), (18, 37), (28, 20), (46, 29), (46, 17), (28, 9), (9, -1), (0, 18), (-12, 11)]
+    world = PhoneMap([path], money=600, drawn=(170, 120, 20), falls=falls)
+    play(app, monkeypatch, world, 40, lambda: world.units, christmas=True)
+    late = world.now - world.begins
+    assert not world.swiped and late < 4.5, (late, world.swiped, world.said)
+
+
+def test_does_not_turn_while_nobody_gets_through(app, monkeypatch):
+    """More units would only stand around on another side. It looks round once the base loses health."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = PhoneMap([FRONT], money=3000, income=300)
+    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 5)
+    world.blocked, world.money = [(0, 0, 300)], 20000  # from now on nothing fits anywhere
+    play(app, monkeypatch, world, 40)
+    assert world.lives == 100 and not world.swiped, (world.lives, world.swiped, world.said)
+    world.lives -= 3
+    play(app, monkeypatch, world, 40)
+    assert world.swiped, world.said
+
+
+@pytest.mark.parametrize("down, screen", [(21, "19.5 to 9"), (24, "19.5 to 9"), (24, "21 to 9")])
+def test_looks_after_the_enemies_that_the_bar_of_the_base_hides(app, monkeypatch, down, screen):
+    """One of the three ways is behind that. From another side they can be seen, but it thought that it had them in sight all the time."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = PhoneNight(known(app, "Game 1, Night 3"), -8, money=600, income=60, reach=12, begins=12, down=down, **SCREENS[screen])
+    play(app, monkeypatch, world, 72)
+    assert all(world.covered(way) for way in range(3)) and world.lives >= 80, (world.lives, world.units, world.said)
+
+
+def test_no_good_place_is_left_on_a_map_it_knows(app, monkeypatch):
+    """It had seen the path on the floor before it knew which map that is. From then on only the map counts."""
+    world = play(app, monkeypatch, PhoneNight(known(app, "Game 1, Night 1"), money=600, income=60), 14)
+    bot = world.bot
+    bot.match.side.drawn, bot.match.side.middle = {(0, 5), (1, 5)}, (1.0, 15.0)
+    slot, tried = bot._pick_slot(20000, world.now), []
+    while bot._spots([], slot)[1] and len(tried) < 400:
+        tried += bot._spots([], slot)[0][:10]
+        for spot in tried[-10:]:
+            bot.match.side.tries[slot.key].spots[spot] += 1
+    assert bot.match.view and tried and bot._spots([], slot)[1] == 0
+
+
+@pytest.mark.parametrize("knows", [True, False], ids=["known map", "unknown map"])
+def test_upgrades_while_it_waits_for_a_better_place(app, monkeypatch, knows):
+    """At first the base's bar is in front of some of the path and of the enemies there, so there can be good places soon."""
+    if not knows:
+        monkeypatch.setattr(app.bot, "MAPS", ())
+    spots = app.bot.Bot._spots
+    world = PhoneNight(known(app, "Game 1, Night 1"), money=1000, begins=12)
+    play(app, monkeypatch, world, 40, lambda: world.units and world.now > world.begins + 1)
+    before = sum(u["level"] for u in world.units)
+    monkeypatch.setattr(app.bot.Bot, "_spots", lambda self, *a: (spots(self, *a)[0], 0))
+    world.money = 2500
+    play(app, monkeypatch, world, 5)
+    after = sum(u["level"] for u in world.units)
+    assert bool(world.bot.match.view) == knows and after > before, (before, world.units, world.said)
+
+
+def test_looks_at_the_floor_once_a_second(app, monkeypatch):
+    """That takes as long as all the rest of a look, and a phone only shows three pictures a second. The first looks at it come one after
+    the other, from all three angles, so that it knows the path right away."""
+    world, path, tilt = PhoneMap([[(30, 50), (-13, 25), (-36, 52)]], begins=60, down=21, drawn=(14, 10, 30), on=(30, 21, 17)), [], []
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    monkeypatch.setattr(app.bot.Bot, "wants_hands", lambda self, now: False)
+    carpet, upright = app.bot.carpet, app.camera.upright
+    monkeypatch.setattr(app.bot, "carpet", lambda img, eye: path.append(eye.down) or carpet(img, eye))
+    monkeypatch.setattr(app.camera, "upright", lambda img: tilt.append(world.now) or upright(img))
+    play(app, monkeypatch, world, 3)
+    match = world.bot.match
+    assert match.side.middle and sorted(down - match.eye.down for down in path[-3:]) == [-1, 0, 1], (match.side, path, match.eye)
+    play(app, monkeypatch, world, 22)
+    assert 20 < len(path) <= 30 and 5 <= len(tilt) <= 12, (len(path), tilt)
 
 
 # ---- what isn't there
@@ -188,13 +592,32 @@ def test_nothing_is_ever_sold(app, monkeypatch):
     assert world.runner.hands.sell(lambda: True) is False and world.bridge.done == done
 
 
+def owned(app, img, name):
+    """What the macro reads on that picture of a card once such a name stands above it. On a phone the line is as wide as that."""
+    card = app.vision.unit_card(img)
+    _, middle, _, y, w, h = card.buttons
+    img = img.copy()
+    shapes.owner(img, name, middle + w / 2, y - 4.9 * h, min(0.41 * h, 3.61 * w / len(f"Owner: @{name}")))
+    return app.vision.owner(img, card)
+
+
+@pytest.mark.parametrize("screen", SCREENS)
+def test_learns_its_own_name_from_its_cards(app, monkeypatch, screen):
+    """No log of Roblox tells it here. The letters are small, and some of them can hardly be told apart, but nothing is ever sold."""
+    world = PhoneMap([FRONT], **SCREENS[screen])
+    play(app, monkeypatch, world, 0.1)
+    world.units = [world.selected] = [{"x": 5.0, "z": 20.0, "slot": "2", "level": 1}]
+    cards = {name: owned(app, world.frame(), name) for name in ("Blue_Fox99", "Lily_Max", "SillyNight46", "Player1234567890ab", "GoldenWolf")}
+    for name, letters in cards.items():
+        world.bot.mine, world.bot.paid = None, app.bot.Counter()
+        for _ in range(2):                               # its money went down for the button on that card
+            world.bot._is_own(letters)
+        others = [world.bot._whose(card) for other, card in cards.items() if other != name]
+        assert world.bot.mine and world.bot._whose(letters) is not False and others == [False] * 4, (name, world.bot.mine, others)
+
+
 @pytest.mark.parametrize("name", ["Blue_Fox99", "abc", "NightGuard_87"])
 def test_whose_unit_it_is(app, name):
-    """On a phone the line above the card is as wide as that."""
     for picture in "card_800", "card_1200":
-        img = phone.shot(picture)
-        card = app.vision.unit_card(img)
-        _, middle, _, y, w, h = card.buttons
-        shapes.owner(img, name, middle + w / 2, y - 4.9 * h, min(0.41 * h, 3.61 * w / len(f"Owner: @{name}")))
-        letters = app.vision.owner(img, card)
+        letters = owned(app, phone.shot(picture), name)
         assert app.vision.is_name(letters, name) and app.vision.is_name(letters, "Somebody") is False, app.vision.name_in(letters)

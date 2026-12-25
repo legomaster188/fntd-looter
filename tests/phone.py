@@ -256,7 +256,7 @@ class PhoneMap(Practice):
             part = img[y0:y + h, x0:x + w]
             part[:] = _piece(name, self._size(name))[y0 - y:y0 - y + part.shape[0], x0 - x:x0 - x + part.shape[1]]
         if self.selected and self.selected["level"] == 4:
-            self._max(img)
+            priced(img, ["MAX"], *self.box("card_1200")[:2], self._size("card_1200"))
         self._write(img, _waves(f"Wave {self.wave}/{self.waves}", 16.9 * much), 135, (255, 255, 255))
         if self.purse() is not None:
             self._write(img, _line(f"${self.purse():,}", 11.3 * much), 207, (60, 235, 40))
@@ -272,17 +272,6 @@ class PhoneMap(Practice):
 
     def _card(self):
         return "card_800" if self.selected["level"] == 1 else "card_1200"
-
-    def _max(self, img):
-        """There is no picture of a card at its highest level on a phone, so this writes over the price what stands there on a PC."""
-        x, y, _, _ = self.box("card_1200")
-        across = self._size("card_1200")
-        a, b, c, d = (round(at * across) for at in (94 - CARD[0], 510 - CARD[1], 184 - CARD[0], 556 - CARD[1]))
-        part = img[y + b:y + d, x + a:x + c]
-        part[:] = 14
-        word = shapes._written("MAX", 18 * across)
-        left, top = (part.shape[1] - word.shape[1]) // 2, (part.shape[0] - word.shape[0]) // 2
-        part[top:top + word.shape[0], left:left + word.shape[1]] = (word[..., None] * (16, 250, 16)).astype(np.uint8)
 
     # ---- what touches do
     def on_tap(self, x, y):
@@ -336,6 +325,24 @@ class PhoneMap(Practice):
         self.swiped.append((angle, x0, y0))
         if self.turns:
             self.yaw += angle * (1 + next(self.slip))
+
+
+def priced(img, lines, x=CARD[0], y=CARD[1], size=1.0, wide=0.78):
+    """Writes something else over the price on a card that begins at (x, y). There is no picture of one at its highest level on a phone, for
+    example. wide: how wide its letters are, compared with those on a PC. There they nearly touch each other."""
+    a, b, c, d = (round(at * size) for at in (94 - CARD[0], 510 - CARD[1], 184 - CARD[0], 556 - CARD[1]))
+    part = img[y + b:y + d, x + a:x + c]
+    part[:] = 14
+    large = size * min(18, 81 / max(map(len, lines)), 23.5 / len(lines))
+    for i, line in enumerate(lines):
+        for j, letter in enumerate(line):
+            one = shapes._written(letter, large)
+            one = cv2.resize(one, (max(1, round(wide * one.shape[1])), one.shape[0]), interpolation=cv2.INTER_AREA)
+            left = round(part.shape[1] / 2 + (j - len(line) / 2 + 0.5) * large - one.shape[1] / 2)
+            top = round(part.shape[0] / 2 + (i - len(lines) / 2 + 0.5) * 1.45 * large - one.shape[0] / 2)
+            there = part[top:top + one.shape[0], left:left + one.shape[1]]
+            there[:] = np.maximum(there, (one[..., None] * (16, 250, 16)).astype(np.uint8))
+    return img
 
 
 def _line(text, size):

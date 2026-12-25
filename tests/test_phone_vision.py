@@ -8,6 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import phone  # noqa: E402
 from looter import bot as B, camera, layout, picker, vision as V  # noqa: E402
 
 PHONE = {path.stem: path for path in sorted((ROOT / "tests" / "phone").glob("*.jpg"))}
@@ -91,6 +92,33 @@ def test_votes_for_it():
     assert near(first_click(one, img, hits["choose_game"]), 1082, 547)
 
 
+def behind(img, *nights):
+    """The page with something in front of these nights."""
+    for n in nights:
+        middle = round(280.5 + 30.5 * (n - 1))
+        img[middle - 15:middle + 15, 984:1181] = 90
+    return img
+
+
+@pytest.mark.parametrize("nights", [(1,), (1, 2), (2, 3), (1, 2, 4), (3, 4)], ids=str)
+@pytest.mark.parametrize("want", [1, 2, 3, 5])
+def test_some_nights_are_covered(nights, want):
+    """By a message, or the bubble of a chat. The first row that can be seen isn't Night 1 then."""
+    img = shown("choose")
+    title = B.classify(img, T)[1]["choose_game"]
+    one = picker.Picker({"game": 1, "night": want, "level": "Easy"})
+    assert near(first_click(one, behind(img, *nights), title), 1082, 280.5 + 30.5 * (want - 1))
+
+
+def test_a_covered_night_that_is_picked_already():
+    """No other one is green, and VOTE is lit. A tap on it would undo that."""
+    img = shown("choose_vote")
+    title = B.classify(img, T)[1]["choose_game"]
+    one = picker.Picker({"game": 1, "night": 1, "level": "Nightmare"})
+    one.level = "Nightmare"
+    assert near(first_click(one, behind(img, 1), title), 1082, 547)
+
+
 @pytest.mark.parametrize("name", ["votes_christmas", "votes_game1"])
 def test_votes_page(name):
     img = shown(name)
@@ -115,6 +143,17 @@ def test_the_highest_level():
     cv2.putText(img, "MAX", (107, 546), cv2.FONT_HERSHEY_SIMPLEX, 0.95, (16, 250, 16), 3)
     card = V.unit_card(img)
     assert card.most and not card.price
+
+
+@pytest.mark.parametrize("fat", [False, True], ids=["as on this phone", "fat"])
+@pytest.mark.parametrize("price", ["$ 75", "$ 300", "$ 2200", "$ 10000", "$ 42500"])
+def test_no_price_is_taken_for_the_highest_level(price, fat):
+    """All units would stay as they are, and get tapped again and again. In a window on a PC that was so for prices in one line. The letters on
+    this phone are thin. If they are fatter on another one, some of them are one, and the price seems to have fewer digits."""
+    for name in "card_800", "card_1200":
+        for lines in [price], price.split():
+            card = V.unit_card(phone.priced(shown(name), lines, wide=1.0 if fat else 0.78))
+            assert not card.most and (card.price < 10 ** (len(price) - 2) if fat else card.price == 10 ** (len(price) - 3)), (name, lines, card)
 
 
 def test_no_card_where_there_is_none():

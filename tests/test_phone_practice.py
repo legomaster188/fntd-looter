@@ -1,6 +1,10 @@
 """Whole matches on a phone, played on the small 3D map in practice.py by touch, with three pictures a second."""
+import dataclasses
+import itertools
+import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import pytest
@@ -8,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import phone  # noqa: E402
+import shapes  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
 from practice import at  # noqa: E402
 
@@ -118,6 +123,95 @@ def test_a_unit_that_something_lies_on_does_not_hold_up_the_others(app, monkeypa
     assert fine(world) and len(world.units) >= 6 and {u["slot"] for u in world.units} == {"2", "3"}, (world.units, world.wrong, world.said)
     assert max(sum("slot 5" in text for _, text in world.said), 1) == 1, world.said
     assert not [at for _, at in world.said if "waits" in at], world.said
+
+
+def test_an_enemy_that_has_walked_on_is_no_unit(app, monkeypatch):
+    """When it can't read the price it goes by what stands there afterwards. An enemy was there just before, so that looked different, too."""
+    monkeypatch.setattr(app.bot.PriceReader, "read", lambda self, img: {})
+    world, wrong = PhoneMap([NIGHT_1], money=100, income=11), []
+    play(app, monkeypatch, world, 60, lambda: wrong.extend(world.bot.match.units if world.bot.match else ()), slots=["5"], upgrade=False)
+    assert fine(world) and not world.units and not wrong, (len(wrong), world.said)
+
+
+def test_a_slot_is_free_again_once_one_of_its_units_is_down(app, monkeypatch):
+    """As long as it can't read the price it tries that slot in vain, and leaves it alone for longer each time. But once there is money
+    for all of them, the next ones mustn't wait that long."""
+    monkeypatch.setattr(app.bot.PriceReader, "read", lambda self, img: {})
+    world, when = PhoneMap([NIGHT_1], money=100, income=11), []
+    def until():
+        world.income = 400 if world.now > 74 else 11
+        when.extend([world.now] * (len(world.units) - len(when)))
+        return len(when) >= 3
+    play(app, monkeypatch, world, 130, until, slots=["5"], upgrade=False)
+    assert fine(world) and len(when) >= 3 and when[0] > 74 and when[2] - when[0] < 8, (when, world.said)
+
+
+class Shared(PhoneMap):
+    """Somebody else plays there, too, and puts a unit in front of every second one of its own, so that only a strip of that can be seen.
+    Whose a unit is stands above its card. On the other player's card the green button does nothing."""
+    MINE, THEIRS, wasted = "Blue_Fox99", "SomebodyElse", 0
+
+    def frame(self):
+        img = super().frame()
+        if self.selected:
+            x, y, w, h = self.box(self._card())
+            name, much = self.THEIRS if self.selected["slot"] == "9" else self.MINE, w / (phone.CARD[2] - phone.CARD[0])
+            shapes.owner(img, name, x + w / 2, y - 28 * much, min(25.4, 368 / len(f"Owner: @{name}")) * much)
+        return img
+
+    def on_key(self, k):
+        if k == "E" and self.selected and self.selected["slot"] == "9":
+            self.wasted += 1
+        else:
+            super().on_key(k)
+
+    def on_click(self):
+        many = len(self.units)
+        super().on_click()
+        if len(self.units) > many and sum(u["slot"] != "9" for u in self.units) % 2 == 0:
+            u, eye, turn = self.units[-1], self._camera()[0], math.radians(15)
+            x, z = eye[0] - u["x"], eye[2] - u["z"]
+            near = 2.6 / math.hypot(x, z)
+            self.units.append({**u, "slot": "9", "x": u["x"] + (x * math.cos(turn) - z * math.sin(turn)) * near,
+                               "z": u["z"] + (x * math.sin(turn) + z * math.cos(turn)) * near})
+
+
+def test_leaves_the_units_of_other_players_alone(app, monkeypatch):
+    """It learns from two upgrades what its own name is. From then on a card with another one makes it look for its own unit beside it."""
+    world = Shared([NIGHT_1], money=1500, income=170, caps=TWO)
+    play(app, monkeypatch, world, 240, lambda: levels(world) == [1] * 3 + [4] * 6)
+    assert fine(world) and levels(world) == [1] * 3 + [4] * 6, (world.wrong, world.units, world.said)
+    assert world.wasted < 10 and world.bot._whose(None) is None and world.bot.mine, (world.wasted, world.said)
+
+
+def test_goes_on_when_a_card_says_max_by_mistake(app, monkeypatch):
+    """On a PC a price was read as that once, and a match was lost with all units at level 1. These cards look different again."""
+    real = app.bot.unit_card
+    monkeypatch.setattr(app.bot, "unit_card", lambda img: real(img) and dataclasses.replace(real(img), most=True, price=0))
+    world = play(app, monkeypatch, PhoneMap([NIGHT_1], money=1500, income=180, caps=TWO), 200)
+    assert fine(world) and levels(world) == [4] * 6, (world.wrong, world.units, world.said)
+
+
+@pytest.mark.parametrize("size, point, side", [((1280, 720), 2.0, 0), ((1561, 720), 2.0, 31), ((1600, 720), 2.33, 50), ((1680, 720), 1.6, 60)],
+                         ids=["16 to 9", "19.5 to 9", "20 to 9", "21 to 9"])
+def test_no_tap_on_a_unit_hits_a_button(app, monkeypatch, size, point, side):
+    """Neither the one for the speed, near which the first units can stand, nor any other one, wherever it looks for the unit."""
+    B, taps, tapped = app.bot, [], 0
+    world = play(app, monkeypatch, PhoneMap([FRONT], size=size, point=point, side=side), 3)
+    monkeypatch.setattr(world.bot, "_click", lambda hands, x, y: taps.append((x, y)))
+    monkeypatch.setattr(world.bot, "_card", lambda wanted: (None, None))
+    monkeypatch.setattr(world.bot, "_in_the_way", lambda hands, x, y: False)
+    leans = tuple((-0.02, down) for _, down in B.AIMS)
+    for tilt in 18, 23, 28, 33, 38, 43:
+        world.bot.match.eye = eye = app.camera.Eye(float(tilt))
+        for x, y in B._free(eye.on_floor(app.layout.now.play, size[::-1], B.APART, B.LEAST)):
+            for aims, tries in itertools.product((B.AIMS, leans, tuple((-right, down) for right, down in leans)), range(18)):
+                u = B.Unit(x, y, "1", aims=aims, aim=tries, misses=tries, most=3 * (tries >= 15))
+                world.bot._upgrade(SimpleNamespace(key=lambda k: None), u, 0, 0.0)
+        hit = [tap for tap in taps for name in ("roblox", "feedback", "bar", "jump", "corner", "1x") if world.hits(name, *tap)]
+        assert not hit, (tilt, len(hit), hit[:5])
+        tapped, taps[:] = tapped + len(taps), []
+    assert tapped > 10000
 
 
 def test_puts_a_unit_back_that_can_not_be_seen_any_more(app, monkeypatch):
