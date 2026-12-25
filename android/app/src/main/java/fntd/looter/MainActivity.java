@@ -103,7 +103,8 @@ public class MainActivity extends Activity {
         head(page, "3. Play");
         add(page, text("Join Five Nights TD Legacy. A small bar is at the right edge there: press START on it and walk into an elevator. From there it does everything: "
                 + "it picks the night, places and upgrades units, and presses Play Again. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
-                + "want to go on yourself. Leave the phone on the charger, with the game in front.", 15, DIM, false), 8);
+                + "want to go on yourself. Leave the phone on the charger, with the game in front. In Roblox's own settings Movement Mode has to be Default, not Tap to Move.",
+                15, DIM, false), 8);
         add(page, button("Open Roblox", true, this::openRoblox), 8);
 
         head(page, "How it goes");

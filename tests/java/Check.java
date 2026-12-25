@@ -667,6 +667,7 @@ public final class Check {
         open();
         page();
         until("the choices", () -> see(page.root, "Units it may place") != null);
+        must(see(page.root, "not Tap to Move") != null, "with that a tap on the floor makes you walk there");
         must(see(page.root, "Game 1, Night 1 on Easy") != null || until1("how it goes", "It will play Game 1, Night 1 on Easy.\nNights won: 3, lost: 1"), "how it goes");
         press("Open Accessibility");
         press("Open App info");

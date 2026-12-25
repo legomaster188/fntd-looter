@@ -35,7 +35,8 @@ STOP. All of its code is here.
 It plays the nights and the Christmas nights. It can't play Endless yet, and it doesn't close pop-ups or reconnect: then it waits for you.
 
 It knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3, 1-5 and 2-3. There its first units are down next to the path before the
-first enemy comes. For that you have to stay where the night begins, so don't walk around on the map.
+first enemy comes. For that you have to stay where the night begins, so don't walk around on the map. In Roblox's own settings **Movement Mode** has to be Default: with
+Tap to Move you walk to every place that it taps.
 
 Better don't drag on the game while it plays: that turns the camera. On the ten nights it knows, it finds its units again most of the time, least of all on
 Game 2, Night 4. On the other nights it turns the camera back, but if you have tilted it as well, it can't tell where its units are now. Then it says so, leaves the
