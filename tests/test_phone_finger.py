@@ -27,6 +27,18 @@ class PhoneNight(Night, PhoneMap):
     """The map of a night on a phone."""
 
 
+class Walks(PhoneNight):
+    """You don't stay where the night begins."""
+    me = 0.0, 0.0
+
+    def _camera(self):
+        eye, *rest = super()._camera()
+        return eye + (self.me[0], 0.0, self.me[1]), *rest
+
+    def walk(self, x, z):
+        self.me, self.seen, self.bridge.yours = (x, z), {}, self.now
+
+
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
     with phone.on_android(tmp_path_factory.mktemp("app")) as it:
@@ -102,6 +114,32 @@ def test_turns_back_to_its_units_after_a_drag(app, monkeypatch, name, turn, tilt
     assert not [text for _, text in world.said[said:] if "can't open" in text or "somewhere else" in text], world.said[said:]
 
 
+def test_goes_on_as_soon_as_it_has_turned_back(app, monkeypatch):
+    """Units and enemies are in front of the path there, and it only allowed for a turn. So it didn't know the map again, gave that up after ten
+    seconds, and then turning back failed with an error."""
+    world = play(app, monkeypatch, PhoneNight(known(app, "Game 2, Night 2"), money=700, income=40, caps=ONE), 25)
+    there, world.income = list(world.units), 70
+    finger(world, 150, 0)
+    late = play(app, monkeypatch, world, 40, lambda: max(u["level"] for u in there) >= 2).now - world.bridge.yours
+    assert max(u["level"] for u in there) >= 2 and late < 22 and not world.wrong, (late, there, world.wrong, world.said)
+    assert not [text for _, text in world.said if "failed" in text], world.said
+
+
+def test_an_error_does_not_come_up_when_the_map_is_gone_while_it_turns_back(app, monkeypatch):
+    """Something else is in front of the path just then. It leaves its units alone until it sees that again."""
+    world = play(app, monkeypatch, PhoneNight(known(app, "Game 2, Night 1"), money=700, income=40, caps=ONE), 25)
+    there, find, world.income = list(world.units), app.maps.Map.find, 70
+    finger(world, 60, 0)
+    play(app, monkeypatch, world, 20, lambda: world.bot.match.home)
+    assert world.bot.match.home and world.bot.match.view, world.said
+    gone = world.now + 14
+    monkeypatch.setattr(app.maps.Map, "find", lambda self, *a: find(self, *a) if world.now > gone else None)
+    monkeypatch.setattr(app.maps, "find", lambda *a, real=app.maps.find: real(*a) if world.now > gone else None)
+    play(app, monkeypatch, world, 45, lambda: max(u["level"] for u in there) >= 2)
+    assert not [text for _, text in world.said if "failed" in text or "can't open" in text] and not world.wrong, (world.wrong, world.said)
+    assert max(u["level"] for u in there) >= 2 and world.now > gone, (there, world.said)
+
+
 def test_a_tap_keeps_the_view_while_units_and_enemies_hide_the_path(app, monkeypatch):
     """It has to tell a finger that has moved the camera from one that hasn't: then the old view fits less well, too, but not by as much."""
     one = known(app, "Game 1, Night 2")
@@ -112,6 +150,61 @@ def test_a_tap_keeps_the_view_while_units_and_enemies_hide_the_path(app, monkeyp
         finger(world, 0, 0)
         play(app, monkeypatch, world, 8)
     assert world.bot.match.view is view and not searched and not world.wrong, (searched, world.said)
+
+
+@pytest.mark.parametrize("name, turn", [("Game 1, Night 1", 120), ("Game 2, Night 1", -120), ("Game 2, Night 4", 180)])
+def test_looks_for_the_path_if_you_have_looked_away_before_it_knew_the_map(app, monkeypatch, name, turn):
+    """The votes have told which night it is, but the first thing in there was your finger. It gave up after a few looks, and waited for the
+    enemies as on a map that it doesn't know. So the first unit was down after 25 seconds, or far away from the path."""
+    one = known(app, name)
+    world = play(app, monkeypatch, PhoneNight(one, money=600, income=40, caps=ONE), 0.1)
+    world.bot.plays = one.nights[0][1:]
+    finger(world, turn, 3)
+    done = play(app, monkeypatch, world, 25, lambda: world.units).now - world.bridge.yours
+    assert world.units and done < 15 and world.away(world.units[0]) < 10 and not world.wrong, (done, world.units, world.swiped, world.said)
+    assert world.bot.match.map is one and world.off(world.bot.match.view) < 0.04, world.said
+
+
+def test_stays_where_it_sees_a_path_if_you_have_walked_before_it_knew_the_map(app, monkeypatch):
+    """Looking round for the one on the map would only cost time."""
+    world = play(app, monkeypatch, Walks(known(app, "Game 1, Night 1"), money=600, income=40, caps=ONE), 0.1)
+    world.bot.plays = 1, 1
+    world.walk(-10, -10)
+    play(app, monkeypatch, world, 25, lambda: world.units)
+    assert world.units and not world.swiped and world.away(world.units[0]) < 10 and not world.bot.match.view, (world.units, world.swiped, world.said)
+
+
+def test_plays_on_without_the_map_after_you_have_walked_away(app, monkeypatch):
+    """It looks all round for the path once. The map doesn't tell where the enemies walk any more, so it looks for those, as on a map that it
+    doesn't know: the next units stood 30 to 60 studs beside the path. So did one that makes others stronger, for units that aren't there."""
+    world = play(app, monkeypatch, Walks(known(app, "Game 2, Night 1"), money=700, income=40, caps={**ONE, "3": 3}), 30)
+    there, turns, look = [(u, u["level"]) for u in world.units], [], app.bot.Bot._look_around
+    monkeypatch.setattr(app.bot.Bot, "_look_around", lambda self, *a: turns.append(world.now) or look(self, *a))
+    world.yaw, world.income = world.yaw + 150, 80
+    world.walk(-14, 16)
+    play(app, monkeypatch, world, 60)
+    match, new = world.bot.match, world.units[len(there):]
+    assert match.map and match.view is None and len(turns) == len(app.bot.DRAGGED) - 1, (match.view, turns, world.said)
+    assert new and max(world.away(u) for u in new) < 12, (new, world.said)
+    assert all(u["level"] == had for u, had in there) and not {what for what, *_ in world.wrong} - {"confirm on red"}, (there, world.wrong)
+    for _ in range(2):
+        world.lives -= 6
+        play(app, monkeypatch, world, 6)
+    assert any("looks at the other sides" in text for _, text in world.said), (match.losses, world.said)
+
+
+def test_knows_its_units_again_when_you_have_walked_back(app, monkeypatch):
+    world = play(app, monkeypatch, Walks(known(app, "Game 1, Night 1"), money=700, income=0, caps=ONE), 30)
+    there = list(world.units)
+    world.walk(20, 12)
+    play(app, monkeypatch, world, 35)
+    assert world.bot.match.view is None, world.said
+    world.walk(0.5, -0.5)
+    world.income = 70
+    play(app, monkeypatch, world, 45, lambda: max(u["level"] for u in there) >= 2)
+    view = world.bot.match.view
+    assert view and world.bot.match.map.name == "Game 1, Night 1", world.said
+    assert max(u["level"] for u in there) >= 2 and not world.wrong, (there, world.wrong, world.said)
 
 
 # ---- on a map it has no plan of
@@ -144,6 +237,20 @@ def test_leaves_its_units_alone_when_it_cannot_tell_where_the_camera_looks(app, 
     play(app, monkeypatch, world, 60)
     assert [u["level"] for u in there] == [1] * len(there) and not world.wrong, (there, world.wrong, world.said)
     assert sum("you moved the camera" in text for _, text in world.said) == 1 and len(world.bridge.done) > taps, world.said
+
+
+@pytest.mark.parametrize("name, turn, tilt, calm", [("Game 1, Night 1", 100, 0, 0), ("Game 2, Night 1", -140, 5, 0), ("Game 1, Night 1", 100, 0, 25)])
+def test_the_next_units_go_to_the_path_after_you_have_turned_the_camera_away_from_it(app, monkeypatch, name, turn, tilt, calm):
+    """It can't find its units again, all the way round. New ones went down wherever it looked then, 26 studs and more beside the path. They
+    wait until it sees enemies."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=40, caps={**ONE, "3": 3}), 32)
+    many, world.income = len(world.units), 70
+    if calm:
+        world.enemies, world.born = [], world.now + calm
+    finger(world, turn, tilt)
+    play(app, monkeypatch, world, 40 + calm, lambda: len(world.units) > many)
+    assert len(world.units) > many and world.away(world.units[-1]) < 16 and not world.wrong, (world.units, world.wrong, world.said)
 
 
 @pytest.mark.parametrize("turn, tilt", [(0, 5), (0, -6), (0, 10), (2, 7)])

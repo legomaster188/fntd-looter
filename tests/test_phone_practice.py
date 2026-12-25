@@ -427,6 +427,24 @@ def test_knows_its_units_when_the_game_answers_late(app, monkeypatch):
         len(world.units), world.bot.match.units, world.wrong, world.said)
 
 
+class WaveEnds(PhoneMap):
+    """The first unit is hardly down when the wave ends, and that brings as much money as it cost."""
+    due = None
+
+    def _step(self, dt):
+        super()._step(dt)
+        if self.units and self.due is None:
+            self.due = self.now + 0.05
+        if self.units and self.now >= self.due:
+            self.money, self.due = self.money + self.PRICES[self.units[0]["slot"]], math.inf
+
+
+def test_knows_a_unit_that_was_placed_as_the_wave_ended(app, monkeypatch):
+    """The money goes up then. It took that for a unit that couldn't be placed, so that one never got a level."""
+    world = play(app, monkeypatch, WaveEnds([NIGHT_1], money=620, income=0, caps=TWO), 20)
+    assert fine(world) and len(world.bot.match.units) == len(world.units) == 2, (world.units, world.bot.match.units, world.said)
+
+
 def test_puts_a_unit_back_that_can_not_be_seen_any_more(app, monkeypatch):
     """Then it takes another one instead, and puts that back."""
     world = Sticker([NIGHT_1], money=1500, income=90)

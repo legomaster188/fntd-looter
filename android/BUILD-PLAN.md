@@ -101,7 +101,10 @@ The code has the macro of 2.1 since, for the version after 0.3. This is differen
 - It presses Reconnect and closes the pop-ups about events as on a PC, but never presses anything in the box about too little memory: there the white button leaves the game.
   Other servers and watching how you pick a night are only for a PC. Every other box of Roblox's is "Roblox asks something".
 - Your finger can turn the camera anywhere, and 60 degrees are a centimetre. So afterwards it looks all the way round for the path or the floor, and turns back to where
-  its units are (`DRAGGED`, `Match.home`, `Map.again`).
+  its units are (`DRAGGED`, `Match.home`, `Map.again`). The same if your finger was there before it found the map, when the votes tell which one it is (`_is_away`).
+- When it sees the path nowhere all the way round, you have walked. It goes on without the map then, until it sees that again (`_walked_away`). Units it can't find any
+  more count for nothing, and new ones wait until it sees where the enemies walk: it looks all round for them, twice at most (`_lost_sight`). They went down wherever it
+  looked before, up to 128 studs beside the path.
 
 ## Review Focus
 

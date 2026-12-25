@@ -98,6 +98,7 @@ STAY_S = 6.0                            # so long it stays on a side before it g
 OFF = 2.0                               # degrees it may be off when it comes back to a side
 BEFORE_S = 1.0                          # on a phone: a picture that is so much older than your touch shows the camera where it stood
 DRAGGED = (0, 40, -80, 120, -160, 200, -240, 280, -320, 160)        # the same after your finger, on a phone: that can turn it anywhere. 60 degrees are a centimetre
+ROUNDS = 2                              # so often it looks all round for enemies if it can't tell where anything is
 LITTLE = 10.0                           # so many degrees make no difference on a map that it knows. On the others so many things on the floor
 SAME_FLOOR = 60                         # have to say where that is now, if the camera was tilted as well
 ASTRAY = (0, 24, -48, 72, -96, 48)      # and when it can't tell how far it is off, it looks around for the way back. In the end
@@ -1042,7 +1043,8 @@ class Bot:
         Without that it is the chosen one most of the time, else maybe any other."""
         m = self.match
         this = self.christmas, *(self.plays or [(m.night or {}).get(part) for part in ("game", "night")])
-        tilt = camera.tilt(camera.upright(self.frame) if layout.now.touch and m.units else sum(m.upright.values())) if m.upright else None
+        moved = layout.now.touch and (m.units or m.fingered)                       # a finger can have tilted it since it has read that
+        tilt = camera.tilt(camera.upright(self.frame) if moved else sum(m.upright.values())) if m.upright else None
         first = [m.map] if m.map else [one for one in MAPS if this in one.nights]
         # on a phone a player's finger may have been on the map already, and what is in front of it hides more there
         sure = maps.SURER if layout.now.touch else maps.SAID if self.plays else maps.SURE
@@ -1084,22 +1086,26 @@ class Bot:
         if m.endless and m.map is not endless:
             m.map, m.view, m.view_at, m.missed = endless, None, 0.0, 0
         if self.looks == m.map_in or now < m.view_at:
-            return m.view is None or m.still
+            return m.view is None and not self._is_away() or m.still
         # Without the waves it could be Endless, unless the page with the votes said which night it is
         if m.map is None and (m.wave is None and not self.plays or m.units or m.missed >= MAP_TRIES):
             return True
         m.map_in = self.looks
         before = m.view
-        if before and m.fingered and m.map is not endless:
+        if before and (m.fingered or m.home) and m.map is not endless:
             view = m.map.find(self.frame, before, m.still, True)
         else:
             view = m.map.find(self.frame, before, m.still) if before or m.endless else self._which_map()
         if view is None:
             m.still, m.missed = False, m.missed + 1
             m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
-            if before and (m.around > len(DRAGGED) - 2 if m.fingered else now - m.seen_at > MAP_S):
-                m.view = None                          # you have turned the camera somewhere else, or walked away
-            return m.view is None
+            late = now - m.seen_at > MAP_S
+            if m.around == len(DRAGGED) - 1 if m.fingered else late and m.home:
+                self._walked_away(now)
+            elif before and late and not m.fingered:   # you have turned the camera somewhere else, or walked away
+                m.view = None
+            return m.view is None and not self._is_away()
+        turned = layout.now.touch and before is not None or m.fingered                         # by your finger. It can be on the map any time
         if m.fingered:
             m.fingered, m.around = False, 0
             if before and view is not before and m.units:
@@ -1109,10 +1115,12 @@ class Bot:
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
             m.view = view
-            self._set_eye(view.eye(), turned=layout.now.touch and before is not None)          # by your finger. It can be on the map any time
+            self._set_eye(view.eye(), turned)
             for u in m.units:
                 if u.stands:
                     u.fx, u.fy = (float(v) for v in view.on_screen(*u.stands, self.frame.shape)[:2])
+                    if u.again_at == math.inf:           # it had lost sight of it
+                        u.again_at = 0.0
                     if m.to_sell is None:                # it may have looked round while it couldn't see the map
                         u.side = m.at
         elif layout.now.touch:                         # the camera stands as it did, so the enemies were seen where it thought
@@ -1273,8 +1281,8 @@ class Bot:
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
         if not self._see_map(now):
-            return self._look_around if m.fingered and m.view and m.around < len(DRAGGED) - 1 else None
-        if m.home:
+            return self._look_around if self._is_away() else None
+        if m.home and m.view:
             return self._turn_back
         if self._time_to_sell(now):
             return self._sell if m.to_sell else None
@@ -1546,9 +1554,11 @@ class Bot:
             here = (now - side.since) / (1 + bool(side.new))
             if len(side.new) < SEEN and (here < WATCH_S or side.looks < WATCH and here < ENOUGH_S):
                 return None
+            lost = self._is_lost()
             side.walked = len(side.new) >= SEEN
             if side.walked:
-                self.log(self.name, "enemies come from another side as well, so units go there, too")
+                self.log(self.name, "sees enemies again, so the next units go there" if lost else
+                         "enemies come from another side as well, so units go there, too")
                 m.round, m.losses, m.look_at = None if m.all_round else m.round, 0, now + PAST_S
         down, left = Counter(u.side for u in m.units), [s for s in self._left() if not s.booster]
         with_room = [s for s, it in m.sides.items() if it.walked and it.full < NO_PLACE]
@@ -1590,10 +1600,13 @@ class Bot:
         m = self.match
         others = [s % camera.SIDES for s in range(m.at + 1, m.at + camera.SIDES)]
         others = [s for s in others if not m.walks(s)]
+        if m.rounds < ROUNDS and self._is_lost():
+            m.all_round = True
+            return others
         if m.known and m.came is not None and now - m.came > KNOWN_S:
             known, m.known, m.all_round = {round((a - m.facing) / camera.SIDE) % camera.SIDES for a in m.known}, [], False
             return [s for s in others if s in known]
-        lost = m.losses >= LOSSES and (not m.map or m.map is endless)       # on a night it knows, it knows where they walk
+        lost = m.losses >= LOSSES and (layout.now.touch or not m.map or m.map is endless)      # on a night it knows, it knows where they walk
         if now < m.look_at or not lost and (m.side.full < NO_PLACE or not m.hurt):
             return None                                # while nobody gets through, more units would only stand around
         if not lost and self._pick_upgrade(money, now + SOON_S):
@@ -1628,8 +1641,8 @@ class Bot:
         m = self.match
         if m is not None:
             m.joined = True                            # and you may have placed units yourself that it doesn't know
-        if m is not None and m.view:                   # so a view that doesn't fit any more isn't kept: the camera may stand otherwise
-            m.still, m.fingered = False, True
+        if m is not None and (m.map or self.plays) and m.view_at < math.inf:       # so a view that doesn't fit any more isn't kept
+            m.still, m.fingered, m.missed, m.around, m.view_at = False, True, 0, 0, 0.0
         if m is None or self.screen not in ("match", "none") or m.view or not m.units or m.side.astray:            # none: you press START just now
             return
         old = [picture for when, at, picture in self.lately if when < since - BEFORE_S and at == m.at]
@@ -1676,12 +1689,31 @@ class Bot:
         there = [change.place(u.fx, u.fy) for u in self.match.units if u.side == self.match.at]
         return change.floor is not None and len(change.at) >= SAME_FLOOR and 2 * sum(0.05 < x < 0.95 and 0.1 < y < 0.95 for x, y in there) >= len(there)
 
+    def _is_away(self):
+        """On a phone: whether the path of a map that it knows may only be out of sight, because your finger has turned the camera. If it hasn't
+        seen that map yet, the votes tell which one it is. But where it sees some path or enemies, it goes by those then: you may have walked."""
+        m = self.match
+        sees = m.map or m.units or m.turns or m.looked or m.side.middle or m.side.trail
+        told = self.plays and not sees and any((self.christmas, *self.plays) in one.nights for one in MAPS)
+        return m.fingered and m.around < len(DRAGGED) - 1 and bool(m.view or told)
+
     def _look_around(self, hands, now):
         """Your finger has turned the camera so far that nothing of the path is in sight. Turns it on, so that the next look can find that again."""
         m = self.match
         m.around += 1
         self._turn_by(hands, DRAGGED[m.around])
         m.view_at = 0.0
+        if not m.view:                                 # what it has seen of the floor was somewhere else
+            m.sides, m.missed = {0: Side(walked=True)}, 0
+
+    def _walked_away(self, now):
+        """Nowhere is the path where the map has it, seen from here. So it goes on like on a map that it doesn't know, on a phone."""
+        m, down = self.match, camera.tilt(camera.upright(self.frame))
+        m.view, m.view_at, m.home, m.around = None, m.view_at if m.map else math.inf, None, m.around + 1
+        m.sides[m.at] = Side(True, now)                # all of it is somewhere else now
+        self._set_eye(camera.Eye(down, m.eye.back) if down else m.eye)
+        if m.units:
+            self._lost_sight()
 
     def _turn_back(self, hands, now):
         """To where the camera looked before your finger turned it: its units are there."""
@@ -1694,11 +1726,17 @@ class Bot:
         m.still, m.view_at = False, 0.0
 
     def _lost_sight(self):
-        """It can't tell where the camera looks now, so it can't find the units it has placed here. It leaves them alone, and goes on."""
+        """It can't tell where the camera looks now, so it can't find the units it has placed so far. It leaves them alone, and goes on. More
+        units only go to where it sees enemies: first it watches this side, then the others."""
+        m = self.match
         self.say_once("turned", "you moved the camera and it can't tell how, so it can't upgrade the units it has placed so far")
-        for u in self.match.units:
-            if u.side == self.match.at:
-                u.again_at = math.inf
+        for u in m.units:
+            u.again_at = math.inf
+        m.sides, m.round, m.rounds = {s: Side(since=time.monotonic()) for s in m.sides}, None, 0
+
+    def _is_lost(self):
+        """Whether it hasn't seen any enemies since then."""
+        return not any(side.walked for side in self.match.sides.values())
 
     def _time_to_sell(self, now):
         """True once an Endless run has reached the wave you end it at. From then on nothing is placed any more. While the run
@@ -2321,8 +2359,8 @@ class Bot:
         return m.spent + sum(o.spent for o in self._allies()) + (m.money or 0) >= PAYS * price * (1 + have) * (3 if few else 1)
 
     def _hitters(self):
-        """The units that hit somebody."""
-        return [u for u in self.match.units if not self._slot(u.slot).booster]
+        """The units that hit somebody, if it hasn't lost sight of them."""
+        return [u for u in self.match.units if u.again_at < math.inf and not self._slot(u.slot).booster]
 
     def _allies(self):
         """The matches of your other accounts that are this one as well. Nothing on the screen says so, but Roblox's log does: their
@@ -2539,7 +2577,7 @@ class Bot:
         else those of your other accounts as well."""
         m = self.match
         return [(u, u.stands if m.view else self._floor(u.fx, u.fy), self._slot(u.slot)) for u in m.units
-                if (u.stands if m.view else u.side == m.at)] + (self._theirs() if m.view else [])
+                if (u.stands if m.view else u.side == m.at) and u.again_at < math.inf] + (self._theirs() if m.view else [])
 
     def _between(self, worth):
         """The same places for a unit that only makes others stronger: how much of them it reaches from there, in tenths of the most.
@@ -2775,9 +2813,10 @@ class Bot:
         there, full, went = [], [], [False]
 
         def look(img):
-            there.append(is_there(before, img, body) and not (layout.now.touch and self.money.read(img) is not None))
-            full.append(no_more(held, img))
             went.append(layout.now.touch and confirm_button(img) is None)
+            bought = went[-1] and 0 < price <= money     # the end of a wave can bring as much money in that moment as a cheap unit costs
+            there.append(is_there(before, img, body) and (bought or not (layout.now.touch and self.money.read(img) is not None)))
+            full.append(no_more(held, img))
             return full[-1]
         cost = self._paid(money, 0.8, look, price)
         if went[-1] and not cost and not any(full + there):
