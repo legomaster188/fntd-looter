@@ -57,7 +57,7 @@ android {
 // The PC version's own code goes into the app as it is.
 def python = tasks.register("pythonOfThePc", Sync) {
     from("../..") {
-        include "looter/*.py", "assets/**"
+        include "looter/*.py", "assets/**", "data/nights.json"
         exclude "looter/windows.py", "looter/mac.py", "looter/ui.py", "looter/updates.py", "looter/watch.py", "assets/icon.*"
     }
     into layout.buildDirectory.dir("python-of-the-pc")

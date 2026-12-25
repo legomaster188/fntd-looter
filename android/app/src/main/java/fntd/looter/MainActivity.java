@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Choice> choices = new ArrayList<>();
     private LinearLayout page, play;
-    private TextView allowText, restrictedText, batteryText, how, log, sent, news;
+    private TextView allowText, restrictedText, batteryText, guide, how, log, sent, news;
     private TextView allow, restricted, battery, yes, no, get;
     private JSONObject now;                                     // the settings, once Python has told them
     private boolean asked;
@@ -209,7 +209,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject s = new JSONObject(text);
             how.setText((s.getBoolean("running") ? "Playing " : "It will play ") + s.getString("night") + ".\nNights won: " + s.getInt("wins") + ", lost: " + s.getInt("losses")
-                    + " since the app was opened." + (now != null && now.isNull("reports") ? "\n\nPlease say yes or no to problem reports, see step 1." : ""));
+                    + " since the app was opened." + (s.optString("todo").isEmpty() ? "" : "\n\n" + s.optString("todo")) + (now != null && now.isNull("reports") ? "\n\nPlease say yes or no to problem reports, see step 1." : ""));
         } catch (JSONException e) {
             Notes.add("state: " + e);
         }
@@ -223,6 +223,7 @@ public class MainActivity extends Activity {
             boolean first = now == null;
             now = new JSONObject(text);
             if (first) build(now.getJSONObject("choices"));
+            guide.setText(now.optString("guide"));
             for (Choice c : choices) {
                 Object have = now.get(c.name);
                 paint(c.button, have instanceof JSONArray ? has((JSONArray) have, c.value) : have.equals(c.value));
@@ -239,6 +240,7 @@ public class MainActivity extends Activity {
         choose("Game", "game", all.getJSONArray("game"), 6);
         choose("Night", "night", all.getJSONArray("night"), 6);
         choose("Difficulty", "level", all.getJSONArray("level"), 3);
+        guide = add(play, text("", 13, DIM, false), 8);
         add(play, text("For the Christmas nights choose the same: for 1-1 Game 1 and Night 1. Then walk into the event's elevator.", 13, DIM, false), 8);
         choose("Units it may place, by their slot", "slots", all.getJSONArray("slots"), 6);
         choose("Upgrade units", "upgrade", new JSONArray().put(true).put(false), 6);

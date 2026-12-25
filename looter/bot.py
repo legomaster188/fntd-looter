@@ -2760,7 +2760,7 @@ class Bot:
                 slot.had, slot.cool_until, tries.cool_until = None, 0.0, 0.0
                 self.tints = self.tints or green
                 side.bad.update(red)                     # it could be placed, only not there
-                if chat:                                 # nor there: the chat is open, and swallowed the click
+                if chat and not layout.now.touch:        # nor there: the chat is open, and swallowed the click. A phone closes it before
                     m.chat = max(m.chat[0], chat[0]), max(m.chat[1], chat[1])
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for

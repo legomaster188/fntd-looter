@@ -320,7 +320,31 @@ def test_the_bar_says_when_everything_goes_wrong(app, monkeypatch, where, what):
 def test_state(app):
     begin(app)
     app.phone.change("night", "3")
-    assert json.loads(app.phone.state()) == {"running": False, "text": "", "wins": 0, "losses": 0, "night": "Game 1, Night 3, Easy"}
+    assert json.loads(app.phone.state()) == {"running": False, "text": "", "todo": "", "wins": 0, "losses": 0, "night": "Game 1, Night 3, Easy"}
+
+
+def test_the_page_says_what_to_do_about_what_is_wrong(app, monkeypatch):
+    """On a PC a line below the accounts says it. The bar has no room for that, and once you look at the page the game isn't in front any more."""
+    img = phone.shot("calm")
+    img[190:228, 640:920] = img[232:270, 640:920]        # something lies on the money
+    bridge = started(app, monkeypatch, img)
+    assert goes_on(app, bridge, 60) == "Can't see the money"
+    app.phone.bot.screen = "hidden"
+    app.phone.tell()
+    assert app.phone.doing() == "Open the game" and json.loads(app.phone.state())["todo"].startswith("Can't see the money. Is something")
+    app.phone.bot.screen, app.phone.bot.trouble = "match", None
+    monkeypatch.setattr(app.phone, "trouble", lambda b: None)
+    app.phone.tell()
+    assert json.loads(app.phone.state())["todo"] == ""
+
+
+def test_there_is_advice_for_all_that_needs_you(app):
+    """An elevator is in step 3 of the page."""
+    says = ("Stuck? Have a look", "Pick a night", "Disconnected", "Roblox asks something", "Can't see the money", "Can't reconnect", "Can't see it",
+            "Lost the last 5 nights")
+    for begins in app.runner.NEEDS_YOU:
+        mine = [app.phone.SAYS.get(one, one) for one in says if one.startswith(begins)]
+        assert begins == "Walk" or mine and all(one.startswith(tuple(app.phone.TO_DO)) for one in mine), (begins, mine)
 
 
 def test_counts_on_when_android_has_closed_it_in_the_middle_of_a_night(tmp_path):
@@ -380,6 +404,21 @@ def test_the_first_settings(app):
     assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "reports")] == [
         1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, None]
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
+
+
+def test_the_page_says_what_a_night_pays(app):
+    """A PC has the Night guide for that. There the nights of Christmas pay more, and they have the same numbers."""
+    begin(app)
+    for game, night, level in itertools.product(*(app.phone.CHOICES[name] for name in ("game", "night", "level"))):
+        for name, value in ("game", game), ("night", night), ("level", level):
+            have = json.loads(app.phone.change(name, json.dumps(value)))
+        assert re.match(r"Boss: [\w ]+\. A win pays \d+ tokens and takes about \d minutes", have["guide"]), have["guide"]
+        assert ("At Christmas: " in have["guide"]) == (night < 6), have["guide"]
+    for level, tokens in ("Easy", (140, 250)), ("Nightmare", (220, 350)):
+        for name, value in ("game", 1), ("night", 5), ("level", level):
+            have = json.loads(app.phone.change(name, json.dumps(value)))
+        assert re.findall(r"pays (\d+) tokens", have["guide"]) == [str(n) for n in tokens], have["guide"]
+    assert '"data/nights.json"' in (Path(__file__).resolve().parent.parent / "android/app/build.gradle").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("name, value", [("game", "3"), ("game", "true"), ("night", "0"), ("night", '"1"'), ("level", '"easy"'), ("slots", '["7"]'),

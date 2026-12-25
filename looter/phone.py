@@ -16,6 +16,7 @@ from .inputs import YOURS
 from .picker import LEVELS, NIGHTS, name_of
 from .reports import Reports, smear
 from .runner import NEEDS_YOU, Runner, trouble
+from .vision import ASSETS
 
 CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LEVELS), "slots": list("123456")}
 SWITCHES = "upgrade", "speed", "reports"
@@ -24,6 +25,15 @@ SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In 
 ENDLESS, WAITS, COVERED = "No Endless on phones yet", "Waits for you", "Waits: something is in front"
 ASKS = "A question: see the app"        # nobody has said yes or no to reports, and a night is over
 MISTAKE, BAD_S = "A mistake: see the app", 30           # every turn has ended in one for so long. What it says otherwise is from before that
+# What to do, by how the text on the bar begins. That has no room for it, so the page says it
+TO_DO = {"Can't see the money": "Is something on top of the money in the game? Move it away.",
+         "Can't see the game": "Leave the game open. If that goes on, restart the phone.",
+         "Can't pick": "Choose another night in step 2, or pick it in the game yourself, then it goes on.",
+         "Can't reconnect": "Check your internet, then join the game again.",
+         "Disconnected": "The game says why. Most often you can just join again.",
+         "Roblox": "Answer it in the game, then it goes on.",
+         "Stuck": "Have a look at the game: is something in the way? If not, press Send a report.",
+         "Lost the last": "Choose an easier night in step 2, or bring stronger units."}
 
 NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobody's vote is on
 DAY_S = 24 * 3600
@@ -37,6 +47,7 @@ STACK = 8 << 20                         # bytes for each thread. A phone gives t
 runner = bot = cfg = mail = None
 about = ""                              # the versions, and which phone this is
 told = None                             # what the bar got to know last
+todo = ""                               # what was wrong when it saw the game last, and what you can do about it
 wake = threading.Event()                # you have pressed START
 
 
@@ -309,8 +320,10 @@ def doing():
 
 def tell():
     """Tells the bar, if there is something new."""
-    global told
+    global told, todo
     now = doing(), runner.running
+    if runner.running and bot.screen != "hidden" and not runner.hands.waits():           # else you may have opened the page to read this
+        todo = next((f"{now[0]}. {what}" for begins, what in TO_DO.items() if now[0].startswith(begins)), "")
     if now != told:
         told = now
         android.bridge.show(*now)
@@ -318,12 +331,34 @@ def tell():
 
 # ---- the page
 def state():
-    return json.dumps({"running": runner.running, "text": doing(), "wins": bot.stats["wins"], "losses": bot.stats["losses"],
+    return json.dumps({"running": runner.running, "text": doing(), "todo": todo, "wins": bot.stats["wins"], "losses": bot.stats["losses"],
                        "night": name_of(config.night_of(cfg))})
 
 
+def guide(want):
+    """What is known about the night that was chosen, or "". On a PC all of them are in the Night guide."""
+    try:
+        nights = {(n["game"], n["night"]): n for n in json.loads((ASSETS.parent / "data" / "nights.json").read_text(encoding="utf-8"))["nights"]}
+    except (OSError, ValueError):
+        return ""
+    says, n = [], nights.get((want["game"], want["night"]))
+    if n:
+        win, hour, setups = n.get("secs_fast"), (n.get("tokens_per_hour") or {}).get("fast"), n.get("setups") or []
+        says.append(f"Boss: {n['boss']}. A win pays {n['tokens'][want['level']]} tokens" + (f" and takes about {win / 60:.0f} minutes at 1.5x speed." if win else "."))
+        if hour:
+            says[-1] += f" On Easy that is about {hour:,} tokens an hour."
+        if setups:
+            units = ", ".join(f"{u['count']} {u['name']}" for u in max(setups, key=lambda one: one["wins"])["units"])
+            says[-1] += f" Won most often with {units}. You don't need those units."
+    n = nights.get((799 + want["game"], want["night"]))       # those of Christmas have the same numbers
+    if n:
+        says.append(f"At Christmas: the boss is {n['boss']}, and a win pays {n['tokens'][want['level']]} tokens.")
+    return "\n".join(says)
+
+
 def settings():
-    return json.dumps({**config.night_of(cfg), **{name: cfg[name] for name in ("slots", *SWITCHES)}, "choices": CHOICES})
+    night = config.night_of(cfg)
+    return json.dumps({**night, **{name: cfg[name] for name in ("slots", *SWITCHES)}, "choices": CHOICES, "guide": guide(night)})
 
 
 def change(name, value):

@@ -51,7 +51,7 @@ public class LooterService extends AccessibilityService {
     static long first = 20_000;                                 // and the first time only so long: behind another app Roblox loses a match soon
     static long hour = 3_600_000;                               // so often it writes down how the phone is, while it plays
     // An alert, an alarm, a call, the time that parents allow: it never covers those
-    private static final String FOR_YOU = "(?i).*(cellbroadcast|cmas|clock|alarm|sleep|incall|dialer|telecom|truecaller"
+    private static final String FOR_YOU = "(?i).*(cellbroadcast|cmas|clock|alarm|sleep|incall|dialer|telecom"
             + "|family|kids|parental|supervis|wellbeing|forest).*";
     private static final int BACKS = 10;                        // so often it opens the game again then. The box of an app that has crashed goes away after five minutes
 
@@ -217,7 +217,7 @@ public class LooterService extends AccessibilityService {
                 long at = SystemClock.uptimeMillis();           // what has just opened can need seconds until it says whose window it is
                 Screen now = look();
                 if (now.there()) forYou = false;
-                String instead = !now.there() && (there || Brain.playing) ? instead() : "";                     // again and again: a call can come later
+                String instead = !now.there() && (there || Brain.playing && byItself()) ? instead() : "";       // again and again: a call can come later
                 main.post(() -> found(now, instead, at));
             });
             main.postDelayed(this, LOOK_MS);

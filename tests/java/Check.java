@@ -75,7 +75,7 @@ public final class Check {
         switch (what) {
             case "play" -> bridge.show((Boolean) with[0] ? "Wave 1 of 15" : "", (Boolean) with[0]);
             case "state" -> {
-                return "{\"running\": false, \"text\": \"\", \"wins\": 3, \"losses\": 1, \"night\": \"Game 1, Night 1 on Easy\"}";
+                return "{\"running\": false, \"text\": \"\", \"todo\": \"Can't see the money. Move it away.\", \"wins\": 3, \"losses\": 1, \"night\": \"Game 1, Night 1 on Easy\"}";
             }
             case "change" -> settings.put((String) with[0], new JSONTokener((String) with[1]).nextValue());
             case "report" -> {
@@ -606,11 +606,40 @@ public final class Check {
         until("it opens the game again", () -> !Phone.opened.isEmpty());
     }
 
+    /** The page about it that Truecaller leaves there isn't for anybody: at night it would end the game. While it rings the sound tells. */
+    static void afterAMissedCall() {
+        leftAlone();
+        Phone.sounds.add(6);
+        Phone.front("com.truecaller");
+        Phone.sleep(5000);
+        must(Phone.opened.isEmpty(), "it opens the game while the phone rings, " + Phone.opened.size() + " times");
+        Phone.sounds.remove((Integer) 6);
+        until("it opens the game again", () -> !Phone.opened.isEmpty());
+    }
+
+    /** You have opened something yourself and not pressed STOP: that can stay so for the whole day. */
+    static void letsYourAppsAlone() {
+        LooterService.opens = 3000;
+        ready();
+        Brain.play(true);
+        bridge.awake(true);
+        until("it plays, and the screen stays on", () -> !Fingers.stopped && staysOn());
+        Phone.finger(1100, 1075);
+        Phone.sleep(300);
+        Phone.front(OTHER);
+        until("it knows", () -> log().contains("something else is in front"));
+        Phone.sleep(300);
+        int before = android.view.accessibility.AccessibilityWindowInfo.asked.get();
+        Phone.sleep(5000);
+        int often = android.view.accessibility.AccessibilityWindowInfo.asked.get() - before;
+        must(often <= 6, "it asks your app " + often + " times in 5 seconds what it is");
+    }
+
     static void othersThatAreForYou() {
-        for (String app : List.of("droom.sleepIfUCan", "com.urbandroid.sleep", "com.truecaller", "com.google.android.gms.supervision", "com.microsoft.familysafety",
+        for (String app : List.of("droom.sleepIfUCan", "com.urbandroid.sleep", "com.google.android.gms.supervision", "com.microsoft.familysafety",
                 "com.kaspersky.safekids", "com.google.android.apps.kids.familylinkhelper", "com.samsung.android.incallui", "com.android.BBKClock"))
             must(LooterService.isForYou(app), "it opens the game over " + app);
-        for (String app : List.of("com.sec.android.app.launcher", "com.google.android.youtube", "com.discord", "com.whatsapp", "com.android.vending", "android",
+        for (String app : List.of("com.sec.android.app.launcher", "com.google.android.youtube", "com.discord", "com.whatsapp", "com.truecaller", "com.android.vending", "android",
                 "com.google.android.googlequicksearchbox", "com.samsung.android.game.gametools", "com.google.android.permissioncontroller"))
             must(!LooterService.isForYou(app), "it never comes back from " + app);
     }
@@ -1291,6 +1320,8 @@ public final class Check {
         must(see(page.root, "not Tap to Move") != null, "with that a tap on the floor makes you walk there");
         must(see(page.root, "screen timeout to 10 minutes") != null, "in the dark it can't go on after the phone has closed it");
         must(see(page.root, "Game 1, Night 1 on Easy") != null || until1("how it goes", "It will play Game 1, Night 1 on Easy.\nNights won: 3, lost: 1"), "how it goes");
+        must(see(page.root, "Can't see the money. Move it away.") != null, "what was wrong, and what to do about it");
+        must(see(page.root, "A win pays 100 tokens") != null, "what that night pays");
         press("Open Accessibility");
         press("Open App info");
         press("Let it run");

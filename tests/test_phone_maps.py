@@ -48,6 +48,37 @@ def look(app, img, among=None):
     return app.maps.find(img, among or app.plans.MAPS, app.camera.tilt(app.camera.upright(img)), app.maps.SURER)
 
 
+# ---- a touch that gets lost
+class LosesOne(PhoneNight):
+    """The first touch on the map at the upper left gets lost, with a unit in hand. Or what Confirm has bought there."""
+    what, lost = "touch", None
+
+    def on_tap(self, x, y):
+        if self.what == "touch" and self.lost is None and self.holding and x < 0.42 * self.w and 0.2 * self.h < y < 0.65 * self.h:
+            self.lost = x / self.w, y / self.h
+        else:
+            super().on_tap(x, y)
+
+    def on_click(self):
+        if self.what == "Confirm" and self.lost is None and self.holding:
+            self.lost, self.holding = self.cursor, None
+        else:
+            super().on_click()
+
+
+@pytest.mark.parametrize("what", ["touch", "Confirm"])
+@pytest.mark.parametrize("name", ["Game 1, Night 1", "Game 1, Night 3"])
+def test_what_gets_lost_once_takes_no_places_away(app, monkeypatch, name, what):
+    """On a PC that can be the chat, which is open and swallows the click. So it placed nothing more on that part of the map, for the whole match, and
+    with that at up to half as much of the path."""
+    one = known(app, name)
+    world = LosesOne(one, money=7000, income=0, caps=dict.fromkeys(PhoneMap.PRICES, 20))
+    world.what = what
+    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 11, slots=["2", "3"], upgrade=False)
+    have = reached(one, [(u["x"], -u["z"]) for u in world.units])
+    assert world.lost and len(world.units) >= 11 and have.min() > 6.4 and not world.wrong, (have, world.lost, world.said)
+
+
 # ---- Confirm
 @pytest.mark.parametrize("name", ["Christmas 1-1", "Game 1, Night 1"])
 def test_places_units_while_robloxs_thumbstick_lies_on_confirm(app, monkeypatch, name):

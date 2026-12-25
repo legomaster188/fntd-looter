@@ -87,8 +87,8 @@ def look():
     asked = {n for m in modules for n in re.findall(r"\bcv2\.([A-Za-z_]\w*)", (ROOT / "looter" / f"{m}.py").read_text(encoding="utf-8"))}
     opencv = libraries.read("cv2/cv2.so")
     must("the app's OpenCV has all that it asks for", not [n for n in asked if b"\0" + n.encode() + b"\0" not in opencv])
-    pictures = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT / "assets").rglob("*") if p.is_file() and p.stem != "icon"}
-    must("and all that it reads with", pictures == {n: parts.read(n) for n in parts.namelist() if n.startswith("assets/") and not n.endswith("/")})
+    reads = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in [*(ROOT / "assets").rglob("*"), ROOT / "data/nights.json"] if p.is_file() and p.stem != "icon"}
+    must("and all that it reads with", reads == {n: parts.read(n) for n in parts.namelist() if n.startswith(("assets/", "data/")) and not n.endswith("/")})
     names = [n.encode() for n in {Path.home().name, os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")} if len(n) > 3]
     told = [n for n in parts.namelist() if any(re.search(rb"(?<!\w)" + re.escape(name) + rb"(?!\w)", parts.read(n), re.I) for name in names)]
     must("nothing of this PC is in it", not told)
@@ -122,7 +122,7 @@ def publish():
 
 
 def main(news):
-    must("everything is committed", not run("git", "status", "--porcelain", "--", ".", "../looter", "../assets", "../tests"))
+    must("everything is committed", not run("git", "status", "--porcelain", "--", ".", "../looter", "../assets", "../data", "../tests"))
     commit = run("git", "rev-parse", "HEAD").strip()
     test()
     build()
