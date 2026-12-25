@@ -54,7 +54,7 @@ public class LooterService extends AccessibilityService {
     Fingers fingers;
     Bar bar;
 
-    private final Set<Integer> told = ConcurrentHashMap.newKeySet();                     // the windows on top of the game that are in the log
+    private final Set<Integer> told = ConcurrentHashMap.newKeySet();                     // the windows on top of the game that are in the log, and its own places
     private volatile int known = -1;                            // a window that is the game's
     private volatile boolean there;                             // the game is in front, and since when
     private volatile long cameAt, tick, woke;                   // woke: when it noticed that the phone had held it up
@@ -204,7 +204,8 @@ public class LooterService extends AccessibilityService {
         if (now != there) {
             cameAt = SystemClock.uptimeMillis();
             there = now;
-            if (now && (Brain.playing || told.add(s.game))) Notes.add("Roblox is in front, " + s.at.toShortString());
+            String at = s.at.toShortString();                   // Roblox's own pages can have another place than the game
+            if (now && (told.add(at.hashCode()) || Brain.playing)) Notes.add("Roblox is in front, " + at);
             if (!now && Brain.playing) Notes.add((byItself() ? "something else has come to the front by itself: " : "something else is in front: ") + instead);
         }
         long time = SystemClock.uptimeMillis();
@@ -213,7 +214,7 @@ public class LooterService extends AccessibilityService {
             Notes.add("nobody types, so it closes the keyboard");
             performGlobalAction(GLOBAL_ACTION_BACK);
         }
-        bar.there(now, Brain.playing && byItself() && backs < BACKS && !locked());
+        bar.there(now, s.at, Brain.playing && byItself() && backs < BACKS && !locked());
     }
 
     /** Whether nobody had touched the phone when the game went away: an alert has come up then, or the box of an app that has crashed. */

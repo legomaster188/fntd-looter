@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 public final class Phone {
     public static int wide = 2340, high = 1080, sdk = Integer.getInteger("sdk", 36);
     public static float density = 2.8125f;                                      // an A55
+    public static Point told;                                                   // the size of the screen that the app is told, if that isn't the right one
     public static java.io.File files;
     public static final Map<String, Object> prefs = new ConcurrentHashMap<>();
     public static final List<android.app.ApplicationExitInfo> ends = new ArrayList<>();
@@ -38,6 +39,17 @@ public final class Phone {
         public Rect touches;                                                    // the part of it that takes touches, if that isn't all
     }
     public static final List<Window> windows = new CopyOnWriteArrayList<>();
+    record Change(long from, Window w, WindowManager.LayoutParams now) {}
+    private static final Queue<Change> changes = new ConcurrentLinkedQueue<>();
+    /** What the app has changed on its window. The rest of the phone knows it a moment later, however busy this PC is. */
+    public static void change(Window w, WindowManager.LayoutParams now) {
+        changes.add(new Change(now() + 25, w, now));
+        new Handler(Looper.getMainLooper()).postDelayed(Phone::known, 25);
+    }
+    static void known() {
+        synchronized (changes) { while (!changes.isEmpty() && changes.peek().from <= now()) { Change c = changes.poll(); c.w.now = c.now; } }
+    }
+    public static volatile int slow;                                            // so many ms the main thread needs to put something off: others are quicker
 
     public static long now() { return SystemClock.uptimeMillis(); }
     public static void sleep(long ms) { try { Thread.sleep(ms); } catch (InterruptedException e) { throw new RuntimeException(e); } }
@@ -66,6 +78,12 @@ public final class Phone {
         tell(android.view.accessibility.AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, -1);
         return w;
     }
+    /** Roblox opens upright, and the game is sideways. */
+    public static void turn() {
+        int w = wide; wide = high; high = w;
+        for (Window one : windows) if (one.type == 1) one.at = new Rect(0, 0, wide, high);
+        Looper.getMainLooper().run(() -> service.onConfigurationChanged(null));
+    }
     public static void gone(Window w) { windows.remove(w); tell(android.view.accessibility.AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, -1); }
     public static void tell(int type, String app, int window) {
         if (service != null) new Handler(Looper.getMainLooper()).post(() -> { AccessibilityService.clearCache12(); service.onAccessibilityEvent(new android.view.accessibility.AccessibilityEvent(type, app, window)); });
@@ -74,23 +92,28 @@ public final class Phone {
     // ---- pictures: 10 lines of the screen, where each pixel says where it is. `scene` is in the fourth byte
     public static volatile int scene;
     public static volatile int failWith;                                        // an error instead of a picture
+    public static volatile int soon;                                            // so many of the next ones it refuses, because they are asked for too soon
     public static volatile boolean silent;                                      // no answer at all
     public static java.util.function.Supplier<byte[]> screen;                   // a real one instead, high * wide * 4
     public static ColorSpace colours = ColorSpace.get(ColorSpace.Named.SRGB);
     public static final List<Long> pictures = new CopyOnWriteArrayList<>();
     static long last = -1000;
     public static synchronized void takeScreenshot(Executor ex, AccessibilityService.TakeScreenshotCallback cb) {
+        if (soon-- > 0) last = now();
         long t = now();
         boolean ok = t - last >= 333 && failWith == 0;
         if (ok) { last = t; pictures.add(t); }
         if (silent) return;
         byte[] seen = ok ? screen != null ? screen.get() : Bitmap.drawn(wide, high, scene) : null;
-        new Thread(() -> {
+        start("binder", () -> {
             sleep(ok ? 25 : 2);
-            ex.execute(() -> { if (ok) cb.onSuccess(new AccessibilityService.ScreenshotResult(new android.hardware.HardwareBuffer(seen, wide, high), t));
+            try { ex.execute(() -> { if (ok) cb.onSuccess(new AccessibilityService.ScreenshotResult(new android.hardware.HardwareBuffer(seen, wide, high), t));
                 else cb.onFailure(failWith != 0 ? failWith : AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT); });
-        }, "binder").start();
+            } catch (RejectedExecutionException e) { }                          // switched off meanwhile: Android only writes that into its own log
+        });
     }
+    /** The rest of the phone goes on at once, also when this PC is busy: the app doesn't wait for long. */
+    private static void start(String name, Runnable what) { Thread t = new Thread(what, name); t.setPriority(Thread.MAX_PRIORITY); t.start(); }
 
     // ---- touches
     public static volatile int cancel;                                          // the player's finger gets in the way of so many of the next ones
@@ -101,12 +124,12 @@ public final class Phone {
         float[] a = g.stroke.path.points.get(0), b = g.stroke.path.points.get(g.stroke.path.points.size() - 1);
         boolean cancelled = cancel-- > 0;
         long t = now();
-        new Thread(() -> {
+        start("gesture", () -> {
             sleep(5);
             if (!cancelled) { takeAway(); down(a, b, t, true); }
             sleep(cancelled ? 10 : g.stroke.ms);
             h.post(() -> { if (cancelled) cb.onCancelled(g); else cb.onCompleted(g); });
-        }, "gesture").start();
+        });
         return true;
     }
     // ---- a finger that stays down for a while
@@ -129,6 +152,7 @@ public final class Phone {
     public static void finger(float x, float y) { down(new float[] {x, y}, new float[] {x, y}, now(), false); }
     public static void drag(float x, float y, float x1, float y1) { down(new float[] {x, y}, new float[] {x1, y1}, now(), false); }
     static void down(float[] a, float[] b, long t, boolean app) {
+        known();
         Window hit = null;
         for (Window w : windows) if (w.touchable() && (w.touches == null ? w.place() : w.touches).contains((int) a[0], (int) a[1]) && (hit == null || w.layer > hit.layer)) hit = w;
         for (Window w : windows) if (w.root != null && w != hit && (w.now.flags & WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) != 0)
@@ -140,6 +164,7 @@ public final class Phone {
         View root = hit.root; Rect at = hit.place();
         int[][] steps = {{MotionEvent.ACTION_DOWN, 0}, {MotionEvent.ACTION_MOVE, 1}, {MotionEvent.ACTION_MOVE, 2}, {MotionEvent.ACTION_UP, 2}};
         for (int[] s : steps) {
+            if (a[0] != b[0] || a[1] != b[1]) { sleep(40); known(); at.top = hit.place().top; }              // what it drags goes along with it
             float x = a[0] + (b[0] - a[0]) * s[1] / 2, y = a[1] + (b[1] - a[1]) * s[1] / 2;
             Looper.getMainLooper().run(() -> root.dispatch(new MotionEvent(s[0], x, y, x - at.left, y - at.top, t, app ? -1 : 4)));
         }
@@ -153,7 +178,7 @@ import java.util.*;
 public final class Looper {
     record Message(Object handler, Runnable what, long when, long number) {}
     private final PriorityQueue<Message> waiting = new PriorityQueue<>(Comparator.comparingLong(Message::when).thenComparingLong(Message::number));
-    private long count; private volatile boolean quit; public final Thread thread;
+    private long count; private volatile boolean quit; private boolean busy; public final Thread thread;
     private static final Looper MAIN = new Looper("main");
     public static Looper getMainLooper() { return MAIN; }
     public Looper(String name) { thread = new Thread(this::loop, name); thread.setDaemon(true); thread.start(); }
@@ -167,7 +192,7 @@ public final class Looper {
                 while (true) {
                     m = waiting.peek();
                     long left = m == null ? 1000 : m.when - SystemClock.uptimeMillis();
-                    if (m != null && left <= 0) { waiting.poll(); break; }
+                    if (m != null && left <= 0) { waiting.poll(); busy = true; break; }
                     if (quit) return;
                     try { wait(left); } catch (InterruptedException e) { return; }
                 }
@@ -179,8 +204,11 @@ public final class Looper {
                 if (last != null) last.uncaughtException(Thread.currentThread(), e);
                 return;
             }
+            synchronized (this) { busy = false; }
         }
     }
+    /** Whether it does nothing now, and has only put off things for later than the next moment. */
+    public synchronized boolean idle() { return !busy && (waiting.isEmpty() || waiting.peek().when - SystemClock.uptimeMillis() > 50); }
     /** Runs that there, and waits for it. */
     public void run(Runnable r) {
         if (Thread.currentThread() == thread) { r.run(); return; }
@@ -196,7 +224,11 @@ package android.os;
 public class Handler {
     private final Looper looper;
     public Handler(Looper l) { looper = java.util.Objects.requireNonNull(l); }
-    public final boolean post(Runnable r) { looper.add(this, r, 0); return true; }
+    public final boolean post(Runnable r) {
+        if (Thread.currentThread() == Looper.getMainLooper().thread) sim.Phone.sleep(sim.Phone.slow);
+        looper.add(this, r, 0);
+        return true;
+    }
     public final boolean postDelayed(Runnable r, long ms) { looper.add(this, r, ms); return true; }
     public final void removeCallbacks(Runnable r) { looper.remove(this, r); }
     public final void removeCallbacksAndMessages(Object o) { looper.remove(this, null); }
@@ -365,7 +397,7 @@ public final class Settings { public static final String ACTION_SETTINGS = "SETT
 
 //// android/view/Display.java
 package android.view;
-public final class Display { public static final int DEFAULT_DISPLAY = 0; public void getRealSize(android.graphics.Point p) { p.x = sim.Phone.wide; p.y = sim.Phone.high; } }
+public final class Display { public static final int DEFAULT_DISPLAY = 0; public void getRealSize(android.graphics.Point p) { p.x = sim.Phone.told == null ? sim.Phone.wide : sim.Phone.told.x; p.y = sim.Phone.told == null ? sim.Phone.high : sim.Phone.told.y; } }
 
 //// android/view/Gravity.java
 package android.view;
@@ -512,7 +544,7 @@ public final class WindowManager {
         sim.Phone.Window w = new sim.Phone.Window(4, 100, "fntd.looter", l.title, new android.graphics.Rect()); w.root = v; w.now = l; w.focused = false; sim.Phone.windows.add(w); v.changed("addView"); }
     /** What touches a window takes is only known to the rest of the phone a moment later. */
     public void updateViewLayout(View v, ViewGroup.LayoutParams p) { android.os.Looper.mustBeMain("updateViewLayout"); sim.Phone.Window w = of(v); LayoutParams l = ((LayoutParams) p).copy(); v.params = l; v.changed("updateViewLayout");
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> w.now = l, 25); }
+        sim.Phone.change(w, l); }
     public void removeView(View v) { android.os.Looper.mustBeMain("removeView"); sim.Phone.windows.remove(of(v)); v.isRoot = false; }
 }
 

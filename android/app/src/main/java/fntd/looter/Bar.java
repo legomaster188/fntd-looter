@@ -2,15 +2,12 @@ package fntd.looter;
 
 import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
-import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -20,6 +17,9 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 /**
  * The small bar over the game, with START or STOP and what the macro is doing. It stays where the macro has nothing to read: at the right edge, between
  * the game's buttons there. While something else is in front only a dot of it is left, because phones pause apps that show nothing at all.
@@ -27,6 +27,7 @@ import android.widget.TextView;
 final class Bar {
     static final String NAME = "FNTD Looter bar";
     private static final double TOP = 0.12, LOW = 0.74, WIDE = 0.105;                  // see PHONE in looter/layout.py
+    private static final long BUSY_MS = 1000;                                          // so late the main thread may be
     private static final int BACK = 0xE61B1D20, GO = 0xFF1677E6, END = 0xFF3A3F45, DIM = 0xFFB4BAC0;       // no red: a path can be red
 
     private final LooterService service;
@@ -38,10 +39,12 @@ final class Bar {
     private final TextView press, says;
     private final int slop;
     private volatile Rect covers = new Rect();
+    private Rect game = new Rect();                             // where its window is
     volatile boolean held;                                      // the player's finger is on it: up to Android 14 a tap would take that away
     private boolean there, stays, playing, awake, dragged, gone;
     private String text = "";
     private float height, touchY, touchAt;                      // height: how far down it is, as a part of the way it can go
+    private boolean through;                                    // taps go through it to the game
 
     Bar(LooterService service) {
         this.service = service;
@@ -105,26 +108,25 @@ final class Bar {
      *  OPPO and realme phones take one that covers 95 % of it for a fraud, and switch the service off 2 seconds later. */
     void place() {
         if (gone) return;
-        Point s = new Point();
-        service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(s);
         box.setVisibility(there ? View.VISIBLE : View.GONE);
         held &= there;                                          // nobody may say when the finger leaves the screen then
-        at.width = there ? (int) Math.min(dp(84), WIDE * Math.max(s.x, s.y)) : 1;
+        at.width = there ? (int) Math.min(dp(84), WIDE * Math.max(game.width(), game.height())) : 1;
         at.height = there ? WindowManager.LayoutParams.WRAP_CONTENT : 1;
-        at.x = there ? s.x - at.width : 0;
-        at.y = there ? (int) (s.y * TOP + height * room(s.y)) : 0;
+        at.x = there ? game.right - at.width : 0;
+        at.y = there ? game.top + (int) (game.height() * TOP + height * room()) : 0;
         at.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | ((there || stays) && awake && Brain.broken == null ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0)
                 | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH            // else it gets no finger while another one is on the game, up to Android 15
                 | (there ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        if (through) at.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         windows.updateViewLayout(root, at);
         moved();
     }
 
     /** How far down it can go. */
-    private float room(int high) {
-        return Math.max(0, (float) (high * (LOW - TOP)) - Math.max(root.getHeight(), dp(70)));
+    private float room() {
+        return Math.max(0, (float) (game.height() * (LOW - TOP)) - Math.max(root.getHeight(), dp(70)));
     }
 
     private void moved() {
@@ -136,14 +138,20 @@ final class Bar {
         return covers.contains(x, y);
     }
 
-    /** Lets taps go through to what is below it. */
-    void letThrough(boolean on) {
+    /** Lets taps go through to what is below it, or no longer. False if the main thread was too busy for that: then a tap would press STOP. */
+    boolean letThrough(boolean on) {
+        CountDownLatch done = new CountDownLatch(1);
         main.post(() -> {
-            if (gone) return;
-            int flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            at.flags = on || !there ? at.flags | flag : at.flags & ~flag;
-            windows.updateViewLayout(root, at);
+            through = on;
+            place();
+            main.post(done::countDown);                         // its turn comes after Android has passed that on
         });
+        try {
+            return !on || done.await(BUSY_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     /** The player's finger. On the bar it presses the button, or moves the bar up and down, wherever it takes hold of it. */
@@ -159,11 +167,9 @@ final class Bar {
                 touchAt = height;
                 return true;
             case MotionEvent.ACTION_MOVE:
-                Point s = new Point();
-                service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(s);
                 dragged |= Math.abs(e.getRawY() - touchY) > slop;
-                if (dragged && room(s.y) > 0) {
-                    height = Math.max(0, Math.min(1, touchAt + (e.getRawY() - touchY) / room(s.y)));
+                if (dragged && room() > 0) {
+                    height = Math.max(0, Math.min(1, touchAt + (e.getRawY() - touchY) / room()));
                     place();
                 }
                 return true;
@@ -179,11 +185,13 @@ final class Bar {
     }
 
     // ---- what it shows
-    /** Whether the game is in front. stays: whether the screen stays on all the same, because it is about to open that again. */
-    void there(boolean now, boolean stays) {
-        if (now == there && stays == this.stays) return;
+    /** Whether the game is in front, and where its window is. The size of the screen won't do for that: Android 12 can go on telling an app the one from
+     *  before the phone was turned. stays: whether the screen stays on all the same, because it is about to open the game again. */
+    void there(boolean now, Rect at, boolean stays) {
+        if (now == there && stays == this.stays && (!now || at.equals(game))) return;
         there = now;
         this.stays = stays;
+        if (now) game = at;
         place();
     }
 
@@ -216,8 +224,8 @@ final class Bar {
 
     private void pressed() {
         if (!Brain.ready) return;
+        show("", !playing);                                     // the finger is there now. First this: Python says only once what it does
         Brain.play(!playing);
-        show("", !playing);                                     // Python says so, too, but the finger is there now
     }
 
     void gone() {

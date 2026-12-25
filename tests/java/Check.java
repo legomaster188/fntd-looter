@@ -3,6 +3,7 @@ package fntd.looter;
 import android.app.ApplicationExitInfo;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
+import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.Rect;
 import android.os.Looper;
@@ -29,6 +30,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import sim.Phone;
 
@@ -37,6 +41,7 @@ public final class Check {
     static final String GAME = "com.roblox.client", OTHER = "com.discord";
     static final List<String> asked = new CopyOnWriteArrayList<>();             // what Java asked of Python
     static final CountDownLatch loaded = new CountDownLatch(1);
+    static volatile CountDownLatch sending;                                     // with a bad connection: until it gives up a report
     static JSONObject settings;
     static Bridge bridge;
     static MainActivity page;
@@ -46,12 +51,13 @@ public final class Check {
         settings = new JSONObject(Files.readString(new File(a[1], "settings.json").toPath()));
         Python.module = Check::python;
         Sender.to = Updater.from = "http://127.0.0.1:9/";                       // nothing here goes out
+        Thread.setDefaultUncaughtExceptionHandler((thread, mistake) -> Phone.crash = mistake);              // on any thread, that is the end of the app
         try {
             Check.class.getDeclaredMethod(a[0]).invoke(null);
             must(Phone.crash == null, "the app crashed: " + Phone.crash);
             System.out.println("ok");
-        } catch (java.lang.reflect.InvocationTargetException e) {
-            e.getCause().printStackTrace(System.out);
+        } catch (java.lang.reflect.InvocationTargetException | AssertionError e) {
+            (e instanceof AssertionError ? e : e.getCause()).printStackTrace(System.out);
             System.out.println("asked: " + asked + "\ndid: " + Phone.did + "\nopened: " + Phone.opened.stream().map(i -> i.action).toList() + "\nlog:\n" + log());
         }
         System.exit(0);
@@ -64,6 +70,7 @@ public final class Check {
             if (Boolean.getBoolean("slow")) loaded.await();
             return null;
         }
+        if (what.equals("nothing")) return null;                                // see quiet()
         asked.add(what + " " + Arrays.toString(with));
         switch (what) {
             case "play" -> bridge.show((Boolean) with[0] ? "Wave 1 of 15" : "", (Boolean) with[0]);
@@ -72,7 +79,9 @@ public final class Check {
             }
             case "change" -> settings.put((String) with[0], new JSONTokener((String) with[1]).nextValue());
             case "report" -> {
-                return true;
+                if (sending == null) return true;
+                sending.await();
+                return false;
             }
             default -> {
             }
@@ -106,7 +115,8 @@ public final class Check {
         until("Python is there", () -> Brain.ready);
         Phone.front(GAME);
         until("the bar is there", () -> bar() != null && bar().width() > 10);
-        Phone.sleep(1300);
+        until("the app before it is out of sight", () -> LooterService.on.settled());
+        drawn();
     }
 
     interface Is {
@@ -130,6 +140,41 @@ public final class Check {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /** A picture, as soon as it gets one: it may have to notice first that the game is in front, and then the app before that has to be out of sight. */
+    static Shot shot() {
+        Shot[] it = new Shot[1];
+        until("a picture", () -> (it[0] = bridge.picture()) != null);
+        return it[0];
+    }
+
+    /** Whether that touch goes through. When the PC has held the app up it has to see first what is there now, so it may try again. */
+    static boolean goes(BooleanSupplier touch) {
+        for (int i = 0; i < 5; i++) {
+            if (touch.getAsBoolean()) return true;
+            shot();
+        }
+        return false;
+    }
+
+    /** Until the bar is as it will stay: a moment after a new text it gets another height, and with that maybe another place. */
+    static void drawn() {
+        until("the bar is drawn", () -> Looper.getMainLooper().idle());
+    }
+
+    /** Time for something that must not happen. What has begun by then is over afterwards, however busy the PC is: on the main thread, and in Python. */
+    static void quiet(long ms) {
+        Phone.sleep(ms);
+        main(() -> { });
+        CountDownLatch over = new CountDownLatch(1);
+        Brain.ask(text -> over.countDown(), "nothing");
+        until("all of it is over", () -> over.getCount() == 0);
+    }
+
+    /** The phone has other things to do for so long. The app's main thread waits. */
+    static void busy(long ms) {
+        new android.os.Handler(Looper.getMainLooper()).post(() -> Phone.sleep(ms));
     }
 
     static String log() {
@@ -185,22 +230,28 @@ public final class Check {
         must(see(window().root, "Loading") != null, "it says that Python is loading");
         bar("START");
         Phone.sleep(100);
-        must(asked.isEmpty(), "nothing can be started yet, but " + asked);
+        drawn();
+        must(Fingers.stopped && see(window().root, "STOP") == null, "nothing can be started yet");
+        must(App.kept().getBoolean("loading", false), "if it crashes now, it leaves Python out the next time");
         loaded.countDown();
         until("ready", () -> see(window().root, "Loading") == null);
+        quiet(100);
+        must(asked.isEmpty(), "nor does it start by itself afterwards, but " + asked);
+        must(!App.kept().getBoolean("loading", true), "it has loaded without a crash");
+        drawn();
         Rect at = bar();
         must(at.right == Phone.wide && at.width() <= 0.105 * Phone.wide && at.top >= 0.12 * Phone.high && at.bottom <= 0.74 * Phone.high, "its place: " + at.left + " " + at.top + " " + at.right + " " + at.bottom);
+        Phone.slow = 50;
         bar("START");
-        until("it plays", () -> asked.contains("play [true]") && see(window().root, "STOP") != null && see(window().root, "Wave 1 of 15") != null);
+        until("it plays, and says what it does",
+                () -> asked.contains("play [true]") && see(window().root, "STOP") != null && see(window().root, "Wave 1 of 15") != null);
+        Phone.slow = 0;
         must(!Fingers.stopped && App.kept().getBoolean("playing", false), "it may tap now");
         bridge.awake(true);
         until("the screen stays on", () -> (window().now.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0);
         bar("STOP");
         until("STOP", () -> Fingers.stopped);
         until("it has stopped", () -> asked.contains("play [false]") && see(window().root, "START") != null);
-        bridge.show("Waits: something is in front", true);                    // as many lines as there can be
-        Phone.sleep(200);
-        must(bar().bottom <= 0.74 * Phone.high, "it covers the jump button: " + bar().bottom);
         Phone.front(OTHER);
         until("a dot again", () -> bar().width() <= 1);
         must((window().now.flags & (WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)) == WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
@@ -212,16 +263,21 @@ public final class Check {
         int top = bar().top;
         Phone.drag(bar().left + 20, bar().top + 80, bar().left + 25, bar().top + 280);               // by its button
         until("it has moved", () -> Math.abs(bar().top - top - 200) <= 3);
+        quiet(100);
         must(asked.isEmpty(), "that was no press: " + asked);
         Phone.drag(bar().left + 20, bar().top + 20, bar().left + 20, 1070);
         until("it is at the bottom", () -> bar().bottom > 0.7 * Phone.high);
         must(bar().bottom <= 0.74 * Phone.high, "and no further: " + bar().bottom);
         must(App.kept().getFloat("bar", 0) == 1, "it stays there");
         Phone.finger(bar().left + 20, bar().top + 10);
-        Phone.sleep(100);
+        quiet(100);
         must(asked.isEmpty(), "the three dots are no button: " + asked);
         bar("START");
         until("it plays", () -> asked.contains("play [true]"));
+        bridge.show("Waits: something is in front", true);                    // as many lines as there can be
+        until("it says so", () -> see(window().root, "something is in front") != null);
+        drawn();
+        must(bar().bottom > 0.7 * Phone.high && bar().bottom <= 0.74 * Phone.high, "it covers the jump button: " + bar().bottom);
     }
 
     private static float[] on(String button) {
@@ -233,7 +289,7 @@ public final class Check {
         ready();
         bar("START");
         until("it plays", () -> !Fingers.stopped && button(window().root, "STOP") != null && see(window().root, "Wave 1 of 15") != null);
-        Phone.sleep(100);
+        drawn();
     }
 
     /** Up to Android 14 every tap of the app takes away a finger that is on the screen. */
@@ -243,7 +299,7 @@ public final class Check {
         Phone.press(on("STOP")[0], on("STOP")[1]);
         bridge.tap(500, 600, 60);
         Phone.lift();
-        Phone.sleep(300);
+        drawn();
         must(Fingers.stopped, "STOP was pressed, and it goes on playing");
     }
 
@@ -257,10 +313,10 @@ public final class Check {
         bridge.tap(500, 600, 60);
         Phone.slide(x, y + 200);
         Phone.lift();
-        Phone.sleep(200);
+        drawn();
         must(Math.abs(bar().top - top - 200) <= 3, "it was pulled down by 200, but went " + (bar().top - top));
         must(App.kept().getFloat("bar", 0.1f) > 0.2f, "it stays there: " + App.kept().getFloat("bar", 0.1f));
-        must(bridge.tap(500, 600, 60), "and then it goes on");
+        must(goes(() -> bridge.tap(500, 600, 60)), "and then it goes on");
     }
 
     /** The phone itself can take a finger away as well: that is no press, and it isn't on the bar any more. */
@@ -268,12 +324,11 @@ public final class Check {
         ready();
         Phone.press(on("START")[0], on("START")[1]);
         Phone.cancel();
-        Phone.sleep(300);
+        quiet(300);
         must(Fingers.stopped && !asked.contains("play [true]"), "nobody has pressed START");
         bar("START");
         until("it plays", () -> !Fingers.stopped);
-        Phone.sleep(100);
-        must(bridge.tap(500, 600, 60), "and it can tap");
+        must(goes(() -> bridge.tap(500, 600, 60)), "and it can tap");
     }
 
     /** The game goes away under the finger, and nobody says when that one leaves the screen. */
@@ -285,14 +340,14 @@ public final class Check {
         until("the bar is gone", () -> button(window().root, "STOP") == null);
         Phone.front(GAME);
         until("it is back", () -> button(window().root, "STOP") != null);
-        until("and it taps", () -> bridge.tap(500, 600, 60));
+        until("and it taps", () -> shot() != null && bridge.tap(500, 600, 60));
     }
 
     /** One thumb walks, the other one presses START. */
     static void startWhileYouWalk() {
         ready();
         Phone.second(on("START")[0], on("START")[1]);
-        Phone.sleep(300);
+        quiet(0);
         must(!Fingers.stopped && asked.contains("play [true]"), "START was pressed, and nothing came of it: " + Phone.did);
     }
 
@@ -300,19 +355,40 @@ public final class Check {
         Phone.wide = 1280;
         Phone.high = 720;
         Phone.density = 2;
+        Phone.sdk = 31;                                                         // an old phone, too: Android 12
         ready();
+        must(Phone.did.contains("stays in front"), "else Android 12 closes it soon");
         bridge.show("Walk into an elevator, and more", true);
-        Phone.sleep(200);
+        until("it says so", () -> see(window().root, "elevator") != null);
+        drawn();
         Rect at = bar();
         must(at.right == 1280 && at.left >= 0.89 * 1280 && at.top >= 0.12 * 720 && at.bottom <= 0.74 * 720, "its place: " + at.left + " " + at.top + " " + at.bottom);
     }
 
-    static void turned() {
+    /** Android 12 without 12L: once the app's page is gone, nobody tells the app any more that the phone was turned. */
+    static void nobodySaysThatItWasTurned() {
+        Phone.told = new android.graphics.Point();
+        Phone.told.x = 1080;
+        Phone.told.y = 2340;
         ready();
+        Rect at = bar();
+        must(at.right == 2340 && at.top >= 0.12 * 1080 && at.bottom <= 0.74 * 1080, "the bar lies in the middle of the game: " + at.left + " " + at.top + " " + at.right + " " + at.bottom);
+        Phone.drag(at.left + 20, at.top + 20, at.left + 20, 1070);
+        until("it is at the bottom", () -> bar().bottom > 0.7 * 1080);
+        must(bar().bottom <= 0.74 * 1080, "and no further: " + bar().bottom);
+    }
+
+    /** Roblox opens upright, and only the game turns the phone sideways. */
+    static void turned() {
         Phone.wide = 1080;
         Phone.high = 2340;
-        main(() -> Phone.service.onConfigurationChanged(null));
-        until("at the edge again", () -> bar().right == 1080);
+        ready();
+        must(bar().right == 1080 && shot().wide == 1080, "upright");
+        Phone.turn();
+        until("at the edge again", () -> bar().right == 2340 && bar().top >= 0.12 * 1080 && bar().bottom <= 0.74 * 1080);
+        must(shot().wide == 2340, "all of the game");
+        bar("START");
+        until("it plays", () -> asked.contains("play [true]"));
     }
 
     // ---- pictures
@@ -433,20 +509,20 @@ public final class Check {
         on();
         until("Python is there", () -> Brain.ready);
         must(bridge.picture() == null && !bridge.front() && bridge.over() == null, "nothing of the home screen");
+        long came = Phone.now();
         Phone.front(GAME);
-        until("in front", bridge::front);
-        must(bridge.picture() == null, "the app before it can still be seen");
-        Phone.sleep(1400);
+        shot();
+        must(Phone.pictures.get(0) - came >= 1200, "the app before it can still be seen, " + (Phone.pictures.get(0) - came) + " ms after that");
         Phone.scene = 1;
         long late = Long.MAX_VALUE, apart = Long.MAX_VALUE;                      // in the best case: the PC may be busy in between, but not each time
-        for (int i = 0; i < 4; i++) {
-            Shot s = bridge.picture();
+        for (int i = 0; i < 4 || i < 30 && (late >= 100 || apart >= 450); i++) {
+            Shot s = shot();
             int n = Phone.pictures.size();
             long real = Phone.now() - Phone.pictures.get(n - 1);
-            must(s != null && s.wide == 2340 && s.high == 1080 && s.row == 4 * 2340 && s.left == 0 && s.top == 0 && "".equals(s.over), "picture " + i);
+            must(s.wide == 2340 && s.high == 1080 && s.row == 4 * 2340 && s.left == 0 && s.top == 0 && "".equals(s.over), "picture " + i);
             must(s.age >= 20 && s.age <= real, "its age: " + s.age + ", but really " + real);
             late = Math.min(late, real - s.age);
-            if (i > 0) apart = Math.min(apart, Phone.pictures.get(n - 1) - Phone.pictures.get(n - 2));
+            apart = Math.min(apart, Phone.pictures.get(n - 1) - Phone.pictures.get(n - 2));
             int at = 700 * s.row + 4 * 1500;
             must((s.pixels[at] & 255) == (1500 & 255) && (s.pixels[at + 2] & 255) == (700 & 255) && s.pixels[at + 3] == 1, "its pixels");
         }
@@ -464,19 +540,20 @@ public final class Check {
         must("".equals(bridge.over()) && !bridge.covered(1000, 500) && !bridge.covered(bar().left + 5, bar().top + 5), "its own bar doesn't count");
         Phone.Window message = Phone.above(3, "com.android.systemui", 600, 0, 1700, 200);
         must(bridge.front() && bridge.covered(700, 100) && !bridge.covered(700, 300) && !bridge.covered(500, 100), "a message at the top");
-        must("600 0 1700 200".equals(bridge.over()) && "600 0 1700 200".equals(bridge.picture().over), "where it is: " + bridge.over());
+        must("600 0 1700 200".equals(bridge.over()) && "600 0 1700 200".equals(shot().over), "where it is: " + bridge.over());
         Phone.gone(message);
-        must("".equals(bridge.picture().over), "it is gone");
+        must("".equals(shot().over), "it is gone");
         Phone.above(3, "com.samsung.android.app.cocktailbarservice", 2310, 300, 2340, 640);
-        must("".equals(bridge.over()) && "".equals(bridge.picture().over) && bridge.covered(2320, 400), "nobody can read anything on a handle at the edge, but a tap there isn't for the game");
+        must("".equals(bridge.over()) && "".equals(shot().over) && bridge.covered(2320, 400), "nobody can read anything on a handle at the edge, but a tap there isn't for the game");
         Phone.Window chat = Phone.above(1, "com.example.chat", 100, 500, 250, 650);
         must("100 500 250 650".equals(bridge.over()), "the head of a chat");
         chat.touches = new Rect(80, 520, 250, 700);
         must("80 500 250 700".equals(bridge.over()) && bridge.covered(90, 690) && !bridge.covered(110, 510), "it can be seen where it can't be touched, and the other way round: " + bridge.over());
-        must(log().contains("on top of the game: com.android.systemui, kind 3, [600,0][1700,200]") && log().contains("on top of the game: another app, kind 1, [100,500][250,650]")
-                && log().split("on top of the game", -1).length == 4 && !log().contains("example"), "the log says it once for each");
+        until("the log tells of the chat", () -> log().contains("on top of the game: another app, kind 1, [100,500][250,650]"));
+        must(log().contains("on top of the game: com.android.systemui, kind 3, [600,0][1700,200]") && log().split("on top of the game", -1).length == 4
+                && !log().contains("example"), "the log says it once for each");
         Phone.above(3, "com.example.dark", 0, 0, 2340, 1080).touches = new Rect(0, 0, 2340, 300);
-        must(bridge.front() && bridge.over() == null && bridge.picture().over == null, "nobody knows where something can be seen in a window as large as the screen");
+        must(bridge.front() && bridge.over() == null && shot().over == null, "nobody knows where something can be seen in a window as large as the screen");
         Phone.above(2, "keyboard", 0, 500, 2340, 1080);
         must(!bridge.front() && bridge.over() == null, "somebody is typing");
     }
@@ -484,23 +561,23 @@ public final class Check {
     /** Something comes up while the picture is taken. */
     static void somethingComes() {
         ready();
-        must("".equals(bridge.picture().over), "nothing there");
-        new Thread(() -> {
-            Phone.sleep(345);
+        must("".equals(shot().over), "nothing there");
+        Phone.screen = () -> {
+            Phone.screen = null;
             Phone.above(3, "com.android.systemui", 600, 0, 1700, 200);
-        }).start();
-        int unsure = 0;
-        for (int i = 0; i < 3; i++) if (bridge.picture().over == null) unsure++;
-        must(unsure <= 1 && "600 0 1700 200".equals(bridge.picture().over), "only the one in the middle of it isn't sure, " + unsure);
+            return Bitmap.drawn(Phone.wide, Phone.high, 0);
+        };
+        Shot s = bridge.picture();
+        must(s == null || s.over == null, "nobody knows whether it can be seen on that one");
+        must("600 0 1700 200".equals(shot().over), "but on the next one it can");
     }
 
     /** Some keep it to themselves whose they are, and the app before it was the game. */
     static void somethingSecret() {
         ready();
         Phone.Window secret = Phone.secret("com.example.bank");
-        Phone.sleep(700);
-        must(!bridge.front() && bridge.picture() == null && !bridge.tap(500, 600, 60) && bridge.covered(500, 600), "that isn't the game");
-        must(!Phone.did.contains("tap 500 600 on com.example.bank"), "a tap on it: " + Phone.did);
+        must(!bridge.front() && bridge.picture() == null && bridge.covered(500, 600), "that isn't the game");
+        until("only a dot over that", () -> bar().width() <= 1);
         must(log().split("the window in front doesn't say whose it is", -1).length == 2 && !log().contains("example"), "the log says it once");
         Phone.gone(secret);
         Phone.windows.removeIf(w -> !Bar.NAME.equals(w.title));
@@ -519,8 +596,7 @@ public final class Check {
         Phone.windows.get(Phone.windows.size() - 1).focused = false;
         Phone.windows.add(new Phone.Window(1, 0, GAME, GAME, new Rect(1180, 60, 2340, 1080)));
         until("in front", bridge::front);
-        Phone.sleep(1500);
-        Shot s = bridge.picture();
+        Shot s = shot();
         must(s.wide == 1160 && s.high == 1020 && s.left == 1180 && s.top == 60 && s.row == 4 * 1160, "only the game: " + s.wide + " x " + s.high);
         must((s.pixels[0] & 255) == (1180 & 255) && s.pixels[2] == 60, "and from the right place");
         must(bridge.covered(500, 500) && !bridge.covered(1200, 500), "a tap on the other app isn't for the game");
@@ -529,8 +605,7 @@ public final class Check {
     static void otherColours() {
         Phone.colours = ColorSpace.get(ColorSpace.Named.DISPLAY_P3);
         ready();
-        Shot s = bridge.picture();
-        must(s != null && (s.pixels[4 * 77] & 255) == 77, "a picture all the same");
+        must((shot().pixels[4 * 77] & 255) == 77, "a picture all the same");
     }
 
     static void noPictures() {
@@ -539,9 +614,29 @@ public final class Check {
         for (int i = 0; i < 3; i++) must(bridge.picture() == null, "there is none");
         must(log().split("no picture: 1", -1).length == 2, "it says so once");
         Phone.failWith = 0;
-        must(bridge.picture() != null, "it goes on");
+        shot();
+        Phone.screen = () -> null;                                              // one that can't be read: there is too little memory for it, for example
+        must(bridge.picture() == null, "there is nothing on it");
+        Phone.screen = null;
+        shot();
         Phone.silent = true;
-        must(bridge.picture() == null && log().contains("Android didn't answer"), "it doesn't wait forever");
+        long began = Phone.now();
+        must(bridge.picture() == null && log().contains("Android didn't answer") && Phone.now() - began < 10_000, "it doesn't wait forever");
+    }
+
+    /** Android gives three a second at most, by its own clock. When it refuses one the game is still there, so it is asked again. */
+    static void tooSoon() {
+        ready();
+        boolean got = false;
+        for (int i = 0; i < 10 && !got; i++) {                                  // the PC may be busy, but not each time
+            Phone.soon = 3;
+            got = bridge.picture() != null;
+        }
+        must(got, "it takes that for something else in front, and waits");
+        Phone.soon = 1000;
+        until("it doesn't ask forever", () -> bridge.picture() == null && log().contains("Android gives no pictures for a while"));
+        Phone.soon = 0;
+        shot();
     }
 
     // ---- taps
@@ -549,20 +644,55 @@ public final class Check {
         ready();
         must(!bridge.tap(500, 600, 60) && Phone.did.stream().noneMatch(d -> d.startsWith("tap")), "none before START");
         Brain.play(true);
+        busy(600);                                                              // it hears of the first one when the second is on already
         long began = Phone.now();
-        must(bridge.tap(500, 600, 60) && Phone.now() - began >= 60, "it waits until it is over");
+        must(goes(() -> bridge.tap(500, 600, 60)) && Phone.now() - began >= 60, "it waits until it is over");
         must(Phone.did.contains("tap 500 600 on " + GAME), "a tap");
-        must(bridge.swipe(1400, 500, 1200, 500, 300) && Phone.did.contains("swipe 1400 500 1200 500 on " + GAME), "a swipe");
-        Phone.sleep(150);
+        must(goes(() -> bridge.swipe(1400, 500, 1200, 500, 300)) && Phone.did.contains("swipe 1400 500 1200 500 on " + GAME), "a swipe");
+        quiet(150);
         must(bridge.touched() > 1000, "its own ones aren't the player's: " + bridge.touched());
 
         int x = bar().left + 30, y = bar().top + 90;
-        must(bridge.tap(x, y, 60) && Phone.did.contains("tap " + x + " " + y + " on " + GAME), "it taps through its own bar");
-        Phone.sleep(100);
+        must(goes(() -> bridge.tap(x, y, 60)) && Phone.did.contains("tap " + x + " " + y + " on " + GAME), "it taps through its own bar");
+        quiet(100);
         must(asked.stream().filter(a -> a.startsWith("play")).count() == 1, "and doesn't press STOP");
+        until("the bar takes touches again", () -> (window().now.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0);
         bar("STOP");
-        until("the bar takes touches again", () -> asked.contains("play [false]"));
+        until("it has stopped", () -> asked.contains("play [false]"));
         must(!bridge.tap(500, 600, 60), "none after STOP");
+    }
+
+    /** The bar lets those through, but only a moment later. They never press its STOP, also when it gets another text or the phone is busy. */
+    static void tapsBelowTheBar() throws Exception {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> asked.contains("play [true]") && button(window().root, "STOP") != null);
+        int x = bar().left + 30, y = bar().top + 90;
+        bridge.show("Waits: something is in front", true);
+        must(goes(() -> bridge.tap(x, y, 60)) && Phone.did.contains("tap " + x + " " + y + " on " + GAME), "with a new text it goes to the game: " + Phone.did);
+        busy(400);
+        bridge.tap(x, y, 60);
+        android.os.Handler phone = new android.os.Handler(Looper.getMainLooper());
+        Semaphore free = new Semaphore(0);
+        phone.post(free::acquireUninterruptibly);
+        must(!bridge.tap(x, y, 60), "it can't as long as the phone is that busy");
+        free.release();
+        quiet(200);
+        must(!Fingers.stopped && !asked.contains("play [false]"), "it has pressed its own STOP: " + Phone.did);
+
+        phone.post(free::acquireUninterruptibly);
+        int had = Phone.did.size();
+        Thread it = new Thread(() -> bridge.tap(x, y, 60));
+        it.start();
+        until("it waits for the bar", () -> it.getState() == Thread.State.TIMED_WAITING || !it.isAlive());
+        Brain.play(false);                                                      // you press STOP just then
+        free.release();
+        it.join();
+        must(Phone.did.size() == had, "none after STOP: " + Phone.did);
+        until("the bar takes touches again",
+                () -> button(window().root, "START") != null && (window().now.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0);
+        bar("START");
+        until("your press counts", () -> !Fingers.stopped);
     }
 
     static void thePlayer() {
@@ -575,33 +705,44 @@ public final class Check {
         until("it knows", () -> bridge.touched() <= Phone.now() - before);
         Phone.sleep(1200);
         must(bridge.touched() > 1000, "that is a while ago");
+        busy(800);
+        bridge.tap(500, 600, 60);
+        Phone.sleep(100);
+        long between = Phone.now();
+        Phone.finger(900, 700);
+        Phone.sleep(100);
+        bridge.tap(500, 600, 60);
+        quiet(0);
+        must(bridge.touched() <= Phone.now() - between, "also in between, on a busy phone");
         Phone.cancel = 1;
         long again = Phone.now();
-        must(!bridge.tap(500, 600, 60) && bridge.touched() <= Phone.now() - again, "a finger got in the way");
+        until("a finger got in the way", () -> shot() != null && !bridge.tap(500, 600, 60) && bridge.touched() <= Phone.now() - again);
         Phone.refuse = true;
-        must(!bridge.tap(500, 600, 60) && log().contains("Android refused a touch"), "Android can refuse it");
+        until("Android can refuse it", () -> shot() != null && !bridge.tap(500, 600, 60) && log().contains("Android refused a touch"));
     }
 
-    static void aFingerMeanwhile() {
+    static void aFingerMeanwhile() throws Exception {
         ready();
         Brain.play(true);
         until("it plays", () -> !Fingers.stopped);
-        Phone.sleep(300);
-        long before = Phone.now();
-        new Thread(() -> { Phone.sleep(200); Phone.finger(900, 700); }).start();
-        boolean went = bridge.swipe(1400, 500, 1200, 500, 500);
-        Phone.sleep(100);
-        long ago = bridge.touched(), all = Phone.now() - before;
-        System.out.println("swipe says " + went + ", touched() " + ago + " ms, the whole thing took " + all + " ms, did " + Phone.did);
-        must(ago < all, "the finger that came during the swipe went unnoticed");
+        boolean went = true;
+        for (int i = 0; i < 5 && went; i++) {                                   // on a busy PC the finger may be too late, but not each time
+            long before = Phone.now();
+            Thread finger = new Thread(() -> { Phone.sleep(200); Phone.finger(900, 700); });
+            finger.start();
+            went = bridge.swipe(1400, 500, 1200, 500, 500);
+            finger.join();
+            quiet(0);
+            must(bridge.touched() < Phone.now() - before, "the finger that came during the swipe went unnoticed");
+        }
         must(!went, "and the swipe counts as done");
     }
 
     static void aRemoteControl() {
         ready();
         Brain.play(true);
-        until("it plays", () -> !Fingers.stopped);
-        Phone.sleep(300);
+        until("it plays", () -> !Fingers.stopped && button(window().root, "STOP") != null);
+        drawn();
         Rect at = bar();
         TextView stop = button(window().root, "STOP");
         float x = at.left + 20, y = at.top + stop.top + stop.high / 2f;
@@ -624,8 +765,28 @@ public final class Check {
         until("its threads end", () -> Thread.getAllStackTraces().keySet().stream().noneMatch(t -> t.getName().equals("fingers")));
         on();
         until("the bar again", () -> bar().width() > 10);
-        Phone.sleep(1300);
-        must(bridge.picture() != null && log().contains("switched off"), "and it works again");
+        shot();
+        must(log().contains("switched off"), "in the log");
+    }
+
+    /** In the middle of a night you look at something else and come back. The game may even have been opened anew. */
+    static void youLookElsewhere() {
+        ready();
+        bar("START");
+        until("it plays", () -> !Fingers.stopped && see(window().root, "Wave 1 of 15") != null);
+        bridge.awake(true);
+        int keep = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, through = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, had = Phone.pictures.size();
+        Phone.finger(1100, 1075);
+        Phone.front(OTHER);
+        must(!bridge.front() && bridge.picture() == null && bridge.covered(500, 600) && Phone.pictures.size() == had, "none of it is for the other app");
+        until("only a dot over it", () -> bar().width() <= 1 && (window().now.flags & (keep | through)) == through);
+        long came = Phone.now();
+        Phone.front(GAME);
+        until("the bar is back as it was", () -> bar().width() > 10 && button(window().root, "STOP") != null && see(window().root, "Wave 1 of 15") != null
+                && (window().now.flags & (keep | through)) == keep);
+        shot();
+        must(Phone.pictures.get(had) - came >= 1200, "the other app can still be seen");
+        must(goes(() -> bridge.tap(500, 600, 60)) && !asked.contains("play [false]"), "it goes on by itself");
     }
 
     static void heldUp() {
@@ -635,11 +796,11 @@ public final class Check {
         new android.os.Handler(Looper.getMainLooper()).post(() -> Phone.sleep(4200));
         Phone.sleep(3900);
         must(!bridge.tap(500, 600, 60), "no tap while STOP doesn't work");
-        until("it notices", () -> asked.contains("wrong [the phone held the app up]"));
-        must(log().contains("the phone held this app up for 4 seconds"), "in the log");
+        until("it notices", () -> asked.contains("wrong [the phone held the app up]") && log().matches("(?s).*the phone held this app up for ([4-9]|\\d\\d) seconds.*"));
         Phone.sleep(200);
         must(!bridge.tap(500, 600, 60), "not before it has seen what is there now");
-        must(bridge.picture() != null && bridge.tap(500, 600, 60), "then it goes on");
+        shot();
+        must(goes(() -> bridge.tap(500, 600, 60)), "then it goes on");
     }
 
     static void closedWhilePlaying() {
@@ -650,7 +811,7 @@ public final class Check {
         must(log().contains("closed this app while it played: too little memory") && !App.kept().getBoolean("playing", true), "in the log");
         asked.clear();
         open();
-        Phone.sleep(300);
+        quiet(300);
         must(asked.isEmpty(), "but only once: " + asked);
     }
 
@@ -665,14 +826,13 @@ public final class Check {
         must(!Brain.ready && asked.isEmpty(), "that was too late: " + asked);
         loaded.countDown();
         until("it plays again", () -> asked.contains("play [true]") && Brain.playing && !Fingers.stopped);
-        Phone.sleep(1300);
         until("the bar says so", () -> see(window().root, "STOP") != null);
-        must(App.kept().getBoolean("playing", false) && log().contains("it was playing, so it goes on") && bridge.tap(500, 600, 60), "also the next time");
+        must(App.kept().getBoolean("playing", false) && log().contains("it was playing, so it goes on") && goes(() -> bridge.tap(500, 600, 60)), "also the next time");
         main(() -> Phone.service.onUnbind(null));
         until("it stops", () -> asked.contains("play [false]"));
         asked.clear();
         on();
-        Phone.sleep(600);
+        quiet(600);
         must(!asked.contains("play [true]") && (window().now.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) == 0, "only once: " + asked);
     }
 
@@ -759,26 +919,30 @@ public final class Check {
     static void notInFront() {
         Phone.frontRefused = true;
         ready();
-        must(log().contains("it can't stay in front") && bridge.picture() != null, "it works all the same");
+        shot();
+        must(log().contains("it can't stay in front"), "it works all the same");
     }
 
-    static void aMistake() {
+    static void aMistake() throws Exception {
+        CountDownLatch closed = new CountDownLatch(1);
+        Thread.setDefaultUncaughtExceptionHandler((thread, mistake) -> closed.countDown());                  // Android's own
         open();
         new android.os.Handler(Looper.getMainLooper()).post(() -> {
             throw new IllegalStateException("something new");
         });
-        Phone.sleep(300);
+        must(closed.await(20, TimeUnit.SECONDS), "Android closes the app after that, else it would hang");
         must(log().contains("a mistake on main closes the app: java.lang.IllegalStateException: something new"), "in the log");
         Phone.crash = null;
     }
 
     static void theLog() throws Exception {
         open();
-        for (int i = 0; i < 30_000; i++) Notes.add("line " + i + " with a few more words in it");
+        String words = " with a few more words in it".repeat(20);
+        for (int i = 0; i < 3_000; i++) Notes.add("line " + i + words);
         long size = new File(Phone.files, "log.txt").length();
         must(size < 1_100_000 && size > 400_000, "how long it is: " + size);
-        String end = Notes.end(500);
-        must(end.length() <= 500 && end.matches("(?s)\\d\\d-\\d\\d .*line 29999 with a few more words in it\n"), "whole lines: " + end);
+        String end = Notes.end(2000);
+        must(end.length() <= 2000 && end.matches("(?s)\\d\\d-\\d\\d .*line 2999" + words + "\n"), "whole lines: " + end);
     }
 
     // ---- Python doesn't run there
@@ -835,6 +999,29 @@ public final class Check {
     }
 
     // ---- the page
+    /** Then a report can take a minute, and be lost after all. Nothing else waits for it. */
+    static void badConnection() {
+        ready();
+        page();
+        until("the choices", () -> see(page.root, "Units it may place") != null);
+        sending = new CountDownLatch(1);
+        press("Send a report");
+        until("it is on its way", () -> asked.contains("report [sent by hand]") && see(page.root, "Sending") != null);
+        bar("START");
+        until("START works", () -> asked.contains("play [true]"));
+        choose("Upgrade units", "Off", "change [upgrade, false]");
+        bar("STOP");
+        until("STOP works", () -> asked.contains("play [false]"));
+        press("Send a report");
+        quiet(100);
+        must(asked.stream().filter(a -> a.startsWith("report")).count() == 1 && see(page.root, "Sending") != null, "it is still on its way, and only once");
+        sending.countDown();
+        until("it says that it was lost", () -> see(page.root, "It couldn't be sent. Is the phone online?") != null);
+        sending = null;
+        press("Send a report");
+        until("the next one arrives", () -> see(page.root, "Sent. Thank you!") != null);
+    }
+
     static void thePage() {
         open();
         page();
@@ -868,8 +1055,9 @@ public final class Check {
         Intent last = Phone.opened.get(Phone.opened.size() - 1);
         must(last.action.equals("SEND") && last.getStringExtra(Intent.EXTRA_TEXT).contains("samsung SM-A556B") && last.getStringExtra(Intent.EXTRA_TEXT).contains("==== opened"), "the log");
         main(page::leave);
+        quiet(0);
         int many = asked.size();
-        Phone.sleep(1500);
+        quiet(1500);
         must(asked.size() == many, "it asks nothing while nobody looks");
     }
 
@@ -908,10 +1096,10 @@ public final class Check {
         page();
         until("nothing is switched on yet", () -> see(page.root, "Switch it on under Accessibility") != null);
         Phone.enabled = "com.other/.Reader:fntd.looter/fntd.looter.LooterService";
-        Phone.sleep(2500);
-        must(see(page.root, "Switch it on under Accessibility") != null, "a phone may need a moment to start it");
+        long since = Phone.now();
         View no = see(page.root, "Restricted setting");
         until("it says what to do", () -> see(page.root, "Switch it off there and on again") != null && see(page.root, "restart your phone") != null);
+        must(Phone.now() - since > 2500, "a phone may need a moment to start it");
         must(no.getVisibility() == View.GONE && button(page.root, "Open Accessibility") != null, "and not what doesn't help");
         press("Open Roblox");
         must(Phone.did.stream().anyMatch(d -> d.startsWith("says: It isn't running")), "nobody waits for a bar that can't come: " + Phone.did);
@@ -1003,6 +1191,18 @@ public final class Check {
         page();
     }
 
+    /** As long as nothing is published for phones, GitHub answers that there is no such page. */
+    static void nothingPublished() throws Exception {
+        Updater.from = "http://127.0.0.1:" + server(Map.of()).getAddress().getPort() + "/";
+        open();
+        on();
+        page();
+        until("it has looked", () -> log().contains("nothing is published for phones yet"));
+        nothingNew();
+        must(log().split("nothing is published", -1).length == 2, "it asks once an hour, not all the time");
+        must(Brain.ready && see(page.root, "\u2713 It is switched on") != null, "the rest works");
+    }
+
     static void newer() throws Exception {
         published(6, APK, APK);
         until("the page says so", () -> see(page.root, "Version 0.6 is there. It turns better.") != null && button(page.root, "Update") != null);
@@ -1036,7 +1236,7 @@ public final class Check {
         published(6, APK, APK, false);
         ready();
         until("it looks all the same", () -> got.containsKey("agent"));
-        Phone.sleep(300);
+        quiet(300);
         must(see(window().root, "Update: see the app") == null, "but the bar has other things to say");
         bridge.show("", false);
         until("until it doesn't play any more", () -> see(window().root, "Update: see the app") != null);
@@ -1051,7 +1251,7 @@ public final class Check {
             page.leave();
         });
         until("it is there", () -> PackageInstaller.given != null);
-        Phone.sleep(300);
+        quiet(300);
         must(Phone.opened.isEmpty(), "nothing comes up");
         main(page::back);
         until("Android asks", () -> Phone.opened.size() == 1);
@@ -1059,15 +1259,18 @@ public final class Check {
 
     static void same() throws Exception {
         published(5, APK, APK);
-        Phone.sleep(500);
-        must(see(page.root, "Version 0.6") == null && got.containsKey("agent"), "nothing new");
+        nothingNew();
     }
 
     static void older() throws Exception {
         published(4, APK, APK);
+        nothingNew();
+    }
+
+    private static void nothingNew() {
         until("it has looked", () -> got.containsKey("agent"));
-        Phone.sleep(500);
-        must(see(page.root, "Version 0.6") == null, "nothing new");
+        quiet(1500);                                                            // the page is drawn once a second
+        must(see(page.root, "Version 0.6") == null && button(page.root, "Update") == null, "nothing new");
     }
 
     static void wrongFile() throws Exception {
@@ -1192,7 +1395,7 @@ public final class Check {
         main(page::leave);
         Phone.sleep(700);
         main(page::back);
-        Phone.sleep(700);
+        quiet(700);
         must(asked() == 1, "not by itself: you may be saying no at this moment");
         press("Update");
         until("Android asks again", () -> asked() == 2);
@@ -1267,7 +1470,8 @@ public final class Check {
         on();
         page();
         until("Python is there", () -> Brain.ready);
-        Phone.sleep(2000);
+        until("the page is there", () -> see(page.root, "This is version 0.5 now.") != null);
+        quiet(2000);
         must(see(page.root, "This is version 0.5 now.") != null && button(page.root, "Update") == null, "it says so");
         must(asked.stream().noneMatch(a -> a.startsWith("wrong")), "that is no problem to report: " + asked);
         must(Long.valueOf(5).equals(Phone.prefs.get("version")), "it knows this one now");

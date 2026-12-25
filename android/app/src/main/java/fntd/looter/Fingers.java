@@ -9,8 +9,10 @@ import android.os.SystemClock;
 import android.view.KeyCharacterMap;
 import android.view.MotionEvent;
 
+import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 
 /** Taps and swipes, one after the other. Knows which touches of the screen weren't its own: those are the player's. */
@@ -20,11 +22,17 @@ final class Fingers {
     private static final long LATE_MS = 2000;                   // so much later than it should be over Android may say so
     private static final long MINE_MS = 60;                     // a touch so shortly before or after its own is its own
     private static final long AWAY_MS = 80;                     // so long it takes until taps go through the bar
+    private static final long OLD_MS = 10_000;                  // so long it remembers its own touches: a busy phone tells late of them
+
+    private static final class Mine {
+        final long from = SystemClock.uptimeMillis();
+        volatile long to = Long.MAX_VALUE;                      // when it was over
+    }
 
     private final LooterService service;
     private final HandlerThread thread = new HandlerThread("fingers");
     private final Handler answers;
-    private volatile long from, to;                             // when its own last touch began, and when it was over
+    private final Queue<Mine> mine = new ConcurrentLinkedQueue<>();
     volatile long yours = SystemClock.uptimeMillis();           // when the player has touched the screen last
 
     Fingers(LooterService service) {
@@ -50,13 +58,18 @@ final class Fingers {
         if (stopped || service.isHeldUp() || service.bar.held) return false;
         boolean under = service.bar.covers(x, y);
         if (under) {
-            service.bar.letThrough(true);
+            boolean away = service.bar.letThrough(true);
             pause(AWAY_MS);
+            if (!away || stopped) {                             // stopped: you have pressed STOP just now
+                service.bar.letThrough(false);
+                return false;
+            }
         }
         BlockingQueue<Boolean> over = new ArrayBlockingQueue<>(1);
         GestureDescription what = new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(way, 0, ms)).build();
-        from = SystemClock.uptimeMillis();
-        to = Long.MAX_VALUE;
+        Mine now = new Mine();
+        mine.removeIf(one -> one.to < now.from - OLD_MS);
+        mine.add(now);
         try {
             if (!service.dispatchGesture(what, new AccessibilityService.GestureResultCallback() {
                 @Override
@@ -75,12 +88,12 @@ final class Fingers {
             Boolean went = over.poll(ms + LATE_MS, TimeUnit.MILLISECONDS);
             if (went == null) Notes.add("Android doesn't say what came of a touch");
             else if (!went) yours = SystemClock.uptimeMillis();                         // a finger of the player got in the way
-            return went != null && went && yours < from;         // from Android 16 on it is "completed" also when a finger has cut it short
+            return went != null && went && yours < now.from;         // from Android 16 on it is "completed" also when a finger has cut it short
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
         } finally {
-            to = SystemClock.uptimeMillis();
+            now.to = SystemClock.uptimeMillis();
             if (under) service.bar.letThrough(false);
         }
     }
@@ -88,7 +101,8 @@ final class Fingers {
     /** Somebody has touched the screen. A finger always comes from a real device, and its own touches never do. */
     void touched(MotionEvent e) {
         long at = e.getEventTime();
-        if (e.getDeviceId() != KeyCharacterMap.VIRTUAL_KEYBOARD || at + MINE_MS < from || at - MINE_MS > to) yours = Math.max(yours, at);
+        if (e.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) for (Mine one : mine) if (at + MINE_MS >= one.from && at - MINE_MS <= one.to) return;
+        yours = Math.max(yours, at);
     }
 
     static void pause(long ms) {
