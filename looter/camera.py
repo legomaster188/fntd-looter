@@ -13,6 +13,10 @@ DEGREES_S, LATE_S = 120.0, 0.026        # how fast an arrow key turns it, and ho
 HALF_HIGH = np.tan(np.radians(35))      # the picture shows 70 degrees from top to bottom
 WIDE = 640                              # pictures are compared at this width
 ENOUGH = 20                             # so many things have to agree. By chance up to 14 did, on two different maps
+MOST, LOWER = 0.6, 0.38                 # on a phone: so much of what has moved lies on one plane, if that is the floor. It is looked for below
+#                                         this part of the picture's height
+TURNED = 0.55                           # after a finger a turn is one if so much of what has moved fits it. A tilt looks like a small turn, too, but to
+#                                         0.48 of it at most. Of 13 real turns by a finger the least was 0.59
 NEAR = 8                                # and so many around a place tell where it is now
 HEAD = 4.5                              # it looks at your head, so many studs above the floor
 FAR = 0.08                              # so little below the horizon a place is as far away as it gets
@@ -256,6 +260,8 @@ class Change:
 
     def __init__(self, a, b):
         self.angle, self.size, self.at = None, (a.shape[1], a.shape[0]), np.zeros((0, 2))
+        self.floor, self.share = None, 0.0             # on a phone: how what lies on the floor has moved. And how much of all that has
+        #                                                moved fits the turn
         (ka, da), (kb, db) = _things(a), _things(b)
         if a.shape != b.shape or da is None or db is None or len(kb) < 2:
             return
@@ -273,13 +279,14 @@ class Change:
         w, h = self.size
         f = h / 2 / HALF_HIGH
         lens = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
+        if layout.now.touch:                           # a finger tilts the camera as well. That is no turn around you, but the floor
+            self._on_the_floor(at, to)                 # is still there
         found = _on_a_phone(at, to, lens) if layout.now.touch else self._found(at, to, lens)
         self.angle = found and _angle(found[0])
         if self.angle is None:
-            if layout.now.touch:                       # a finger tilts the camera as well: no turn around you, but the floor is still there
-                self._on_the_floor(at, to)
             return
         fits = found[1].ravel() > 0
+        self.share = float(fits.mean())
         self.at, self.moved = at[fits], (to - at)[fits]
 
     @staticmethod
@@ -294,11 +301,16 @@ class Change:
         return cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())[1], fits
 
     def _on_the_floor(self, at, to):
-        """Keeps the things that have moved together as what lies on one plane does. That says where a place on the floor is now, however
-        the camera was moved, but not how far it has turned."""
+        """Keeps how the things have moved that lie on one plane, if most of them do: that is the floor. It says where a place on the floor
+        is now, however the camera was moved, to within a few pixels. A turn alone, measured by what is near a place, was off by up to a
+        fifth of the picture's height after 25 degrees."""
+        low = at[:, 1] > LOWER * self.size[1]           # further up there are walls, and those are other planes
+        if low.sum() < ENOUGH:
+            return
+        at, to = at[low], to[low]
         how, fits = cv2.findHomography(at, to, cv2.RANSAC, 3.0)
-        if how is not None and fits is not None and fits.sum() >= ENOUGH:
-            self.at, self.moved = at[fits.ravel() > 0], (to - at)[fits.ravel() > 0]
+        if how is not None and fits is not None and fits.sum() >= max(ENOUGH, MOST * len(at)):
+            self.floor, self.at, self.moved = how, at[fits.ravel() > 0], (to - at)[fits.ravel() > 0]
 
     def _spread(self, places):
         """In how many parts of the picture there are some of these places."""
@@ -306,6 +318,9 @@ class Change:
 
     def place(self, x, y):
         """Where a place is on the second picture that was at (x, y) on the first one, as fractions."""
+        if self.floor is not None:
+            to = self.floor @ (x * self.size[0], y * self.size[1], 1.0)
+            return float(to[0] / to[2] / self.size[0]), float(to[1] / to[2] / self.size[1])
         if not len(self.at):
             return x, y
         far = np.linalg.norm(self.at - (x * self.size[0], y * self.size[1]), axis=1)

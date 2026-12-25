@@ -1338,13 +1338,20 @@ class Bot:
 
     def _find_back(self, hands, side, img):
         """It never comes back to exactly the same direction. Gets closer, and finds out where the units are now. After your finger has
-        moved the camera, on a phone, it doesn't look around for the way back: either the picture tells, or it leaves those units alone."""
+        moved the camera, on a phone, it doesn't look around for the way back: either the picture tells, or it leaves those units alone.
+        And a tilt alone is no turn, although some of the picture moves as if it were one."""
         finger = side.finger
+
+        def since(img):
+            change = camera.Change(side.picture, camera.small(img))
+            if finger and change.angle and change.share < camera.TURNED:
+                change.angle = None
+            return change
         for angle in ASTRAY[:1] if finger else ASTRAY:
             img = self._turn_by(hands, angle) if angle else img
             if img is None or self._is_over(img):      # without a picture it goes on here the next time
                 return
-            change = camera.Change(side.picture, camera.small(img))
+            change = since(img)
             if change.angle is not None:
                 break
         for _ in range(2):
@@ -1353,8 +1360,8 @@ class Bot:
             img = self._turn_by(hands, -change.angle)
             if img is None:
                 return
-            change = camera.Change(side.picture, camera.small(img))
-        if finger and change.angle is None and not len(change.at):
+            change = since(img)
+        if finger and change.angle is None and change.floor is None:
             self._lost_sight()
         else:
             self._moved(change, self.match.at)

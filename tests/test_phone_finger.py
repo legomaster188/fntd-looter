@@ -107,7 +107,7 @@ def test_finds_its_units_again_after_your_finger_has_moved_the_camera(app, monke
     finger(world, turn, tilt)
     play(app, monkeypatch, world, 70)
     assert len(there) == 3 and sum(u["level"] for u in there) >= 5 and not world.wrong, (there, world.wrong, world.said)
-    assert abs(world.yaw) < 8, world.yaw                 # a tilt looks a little like a turn to it
+    assert abs(world.yaw) < 4 and (turn or not world.swiped), (world.yaw, world.swiped)          # a tilt alone is no reason to turn
 
 
 def test_a_touch_that_moves_nothing_changes_nothing(app, monkeypatch):
@@ -122,7 +122,7 @@ def test_leaves_its_units_alone_when_it_cannot_tell_where_the_camera_looks(app, 
     """Rather than tapping where they were. It says so once, and goes on with new units."""
     world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=40, caps={**ONE, "3": 2}), 45)
     there, world.income, taps = list(world.units), 70, len(world.bridge.done)
-    monkeypatch.setattr(app.camera, "Change", lambda a, b: SimpleNamespace(angle=None, at=(), place=lambda x, y: (x, y)))
+    monkeypatch.setattr(app.camera, "Change", lambda a, b: SimpleNamespace(angle=None, share=0.0, floor=None, at=(), place=lambda x, y: (x, y)))
     finger(world, 100, 0)
     play(app, monkeypatch, world, 60)
     assert [u["level"] for u in there] == [1] * len(there) and not world.wrong, (there, world.wrong, world.said)

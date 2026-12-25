@@ -67,8 +67,11 @@ Version 0.3 is about what a phone has and a PC doesn't: a finger on the game, an
 - **The runner tells the window that you touch the game** (`Bot.touched_by_you`). A view that doesn't fit any more isn't kept then. And whether the enemies walk on the
   map is checked after the camera (`_check_map` from `_see_map`): one look through the old view was enough to give up a map that was right.
 - **Without a map** it keeps the last pictures (`Bot.lately`), takes one from before your touch, measures the turn and turns back (`_find_back`, without looking around).
-  What is left of a tilt, `camera.Change` gets from what lies on the floor (`_on_the_floor`, a homography), and reads the tilt again. If nothing can be measured,
-  `_lost_sight` says so once and never taps those units again.
+  A tilt looks like a small turn to `camera.Change`, but only to a part of the picture: after a finger a turn counts if 0.55 of what has moved fits it (`TURNED`; tilts
+  came to 0.48 at most, 13 real turns by the tester's finger to 0.59 at least). Where a place on the floor is after a tilt, the floor itself tells (`_on_the_floor`, a
+  homography of what moved in the lower part of the picture, if most of that lies on one plane). On the drawn floor that is right to within a hundredth of the picture's
+  height. On the tester's real pictures the floor had enough to go by in only 2 of 13 pairs, so on a real phone a tilt will mostly end in `_lost_sight`: it says so
+  once and never taps those units again. Then it reads the tilt again.
 - **The bar at the top hides the path where it is far away.** The bars of the enemies are behind it, so `_moves_on` counts what moves on a seen carpet as enemies
   (`WALKED`). And when no place reaches the path (`_out_of_reach`), `_beside_the_buttons` turns the camera to where more of it is clear of the buttons. Turning before
   anybody is out, or whenever more could be seen, cost time and lives on the real layouts, so it doesn't.
