@@ -30,6 +30,7 @@ START = "Move the mouse yourself and it waits 5 seconds." + ("" if ui.MAC else "
 FLASHES = "For computers where Roblox flashes white while this is open. There it switches itself on."
 NO_GAME = "Open Five Nights TD Legacy in Roblox. It shows up here by itself."
 FIRST_STEPS = "Choose the night above and press Start. Then walk into an elevator in the game."
+STOPPED = "It is stopped, so it picks no night. Press Start, then it goes on here."
 SWITCH_ON = "Switch on the accounts that should play, then press Start."
 OWN_NIGHT = "To give an account its own night, click its name."
 OWN = "Switch this on to give this account its own night, slots and Endless wave. Until then it plays like the others."
@@ -153,7 +154,8 @@ def next_step(bots, chosen, running, needs):
     if running:                                          # that no account is switched on is at the bottom then
         return ""
     ready = [b for b in bots if b.win.hwnd in chosen]
-    step = SWITCH_ON if not ready else FIRST_STEPS if any(b.screen == "lobby" for b in ready) else ""
+    screens = {b.screen for b in ready}
+    step = SWITCH_ON if not ready else FIRST_STEPS if "lobby" in screens else STOPPED if "choose" in screens else ""
     return "\n\n".join(filter(None, (step, OWN_NIGHT if len(bots) > 1 else "")))
 
 
