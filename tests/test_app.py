@@ -414,7 +414,7 @@ def test_the_first_page_is_only_start_the_night_accounts_and_the_menu(desk):
                     yield child.text
                 yield from shown(child)
     assert sorted(shown(w)) == sorted(["Start", "Night to play", *(row.text for row in w.accounts.values()), "Settings", "Night guide", "Log",
-                                       "Help"])
+                                       "Help", "What it sees"])
     w.menu["Settings"].press()
     assert w.page == "Settings" and "Upgrade units" in list(shown(w)) and not {"Night guide", "Night to play"} & set(shown(w))
     w.back.press()

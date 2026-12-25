@@ -37,6 +37,7 @@ from .config import night_of
 from .inputs import YOURS
 from .picker import NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import MAPS
+from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
                      is_name, is_there, name_in, no_more, only_boosts, owner, roblox_box, ui_scale, unit_card, yes_button, yes_place, yes_state)
@@ -486,6 +487,7 @@ class Bot:
         self.bare_at = None                        # since when the match has had neither waves, nor money, nor cards
         self.trouble = None                        # what was wrong at the last look
         self.played = None                         # the last picture that it took for a match
+        self.seen = Seen()                         # for the window that shows what it sees
 
     def _in_lobby(self):
         """What to do there, and after a night also why it wasn't played again."""
@@ -1129,6 +1131,7 @@ class Bot:
             m.side.tries[slot.key].cool_until, slot = now + 20, None
         ups = self.cfg.get("upgrade", True)
         up = self._pick_upgrade(self._spare(money, now, {slot.key: good} if slot else {}), now) if ups else None
+        self.seen.weighed(self, slot, spots, good, up)
         first = slot and not slot.price and not slot.refused and not m.side.tries[slot.key].vain         # to learn its price
         if slot and good and (not up or first or m.turn == "place"):
             return lambda hands, now: self._place(hands, slot, spots, money, now, good)
@@ -1368,6 +1371,7 @@ class Bot:
     def _click(self, hands, x, y):
         cx, cy, _, _ = self.win.client_rect()
         hands.click(cx + x, cy + y)
+        self.seen.click(self, x, y)
 
     def _move(self, hands, x, y):
         cx, cy, _, _ = self.win.client_rect()
@@ -1835,6 +1839,7 @@ class Bot:
             looks, before = looks - 1, card
         if card is not None:
             self.cards, self.aside = True, card.aside
+        self.seen.card(self, img, card)
         return card, img
 
     # ---- the match
@@ -2219,6 +2224,7 @@ class Bot:
                     colour, body = in_hand(before, after, x, y, s)
                 if len(body) or not self.tints and colour:
                     break
+            self.seen.hold(self, after, slot, p, colour)
             fresh = self.money.read(after) if after is not None else None
             if after is not None and (fresh is None or colour != "red") and self._is_over(after):
                 return hands.key("Q")
@@ -2238,6 +2244,7 @@ class Bot:
             green = colour == "green"
             money = money if fresh is None else fresh
             hands.click()
+            self.seen.click(self, x, y)
             cost, down, full = self._placed(money, before, after, body)
             if down:
                 slot.price = max(slot.price, cost)

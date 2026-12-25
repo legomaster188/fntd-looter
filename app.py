@@ -13,7 +13,7 @@ import webbrowser
 
 import cv2
 
-from looter import __version__, config, reports, system, ui, updates
+from looter import __version__, config, reports, system, ui, updates, watch
 from looter.bot import Bot, classify
 from looter.picker import LEVELS, NIGHTS, name_of
 from looter.runner import LOCKED, Runner
@@ -426,6 +426,9 @@ class App(tk.Tk):
             self.menu[name] = ui.Button(self.nav, name, lambda name=name: self.show(name), WIDE + 16, 34, "quiet", left=8,
                                         after="send it here" if name == "Log" and reports.ADDRESS else "")
             self.menu[name].pack()
+        self.controls["watch"] = ui.Button(self.nav, watch.NAME, self._watch, WIDE + 16, 34, "quiet", left=8, tell=self.tell,
+                                           note="Opens a window with the game and what this makes out of it.")
+        self.controls["watch"].pack()
         self.foot = tk.Frame(self, bg=ui.BG)
         self.foot.pack(side="bottom", fill="x", padx=(px(EDGE) - 1, px(EDGE)), pady=px(10))
         self.line = ui.label(self.foot, size=12, wraplength=px(WIDE), justify="left", anchor="w")
@@ -443,6 +446,14 @@ class App(tk.Tk):
             options.field.entry.bind("<Key>", lambda e: e.char and self.runner.hands.yours())       # F1 has none
         self.bind("<MouseWheel>", lambda e: self.page in self.columns and
                   self.columns[self.page].wheel(e.delta / (6 if ui.MAC else 120)))
+
+    watching = None                                      # the window that shows what it sees, once it was opened
+
+    def _watch(self):
+        if self.watching is None or not self.watching.winfo_exists():
+            self.watching = watch.Watch(self, self.runner)
+            self.watching.come()
+        self.watching.lift()
 
     def _key(self, does):
         """What an F key does. That comes from another thread, and a mistake would be the end of it."""

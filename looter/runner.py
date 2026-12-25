@@ -230,6 +230,7 @@ class Runner(threading.Thread):
         began = time.monotonic()
         try:
             b.observe()
+            b.seen.look(b)
             if b.win.hwnd in self.chosen:
                 self._remember(b)
             self._check(b)
