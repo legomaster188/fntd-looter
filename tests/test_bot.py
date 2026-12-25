@@ -1459,6 +1459,51 @@ def test_a_unit_that_does_not_open_is_clicked_on_its_body_before_a_pause(sim):
     assert line.count("no card") == 3 and "clicks: +0.0 " in line                          # a report says what each of them did
 
 
+class Neighbours(Carded):
+    """Two units 77 pixels beside each other and 31 above. A click opens one up to 22 pixels beside its place, the lower one first."""
+
+    def on_click(self):
+        x, y = self.cursor
+        on = [i for i, (left, top) in enumerate(self.bodies) if abs(x - left) <= 22 and -80 <= y - top <= 20]
+        self.open = max(on, key=lambda i: self.bodies[i][1], default=None)
+        self.opened = getattr(self, "opened", []) + [self.open]
+
+
+@pytest.mark.parametrize("lean", [-28, 0, 28])
+@pytest.mark.parametrize("aside", [False, True], ids=["", "after another one had opened"])
+def test_two_units_side_by_side_get_their_own_levels(monkeypatch, lean, aside):
+    """3 studs to the left of one of them is the body of the other one. That one went up two levels, and the first one was believed to be
+    at its highest. lean: how far beside its place most of its body was seen."""
+    size, bodies = (1024, 768), [(512, 309), (589, 278)]              # as in a full screen of that size
+    world, bot, hands = _upgrade_run(monkeypatch, bodies, plays=0, world=Neighbours, places=[(x / 1024, y / 768) for x, y in bodies])
+    world.base = np.full((768, 1024, 3), 70, np.uint8)
+    for u, (x, y) in zip(bot.match.units, bodies):
+        body = np.argwhere(np.ones((60, 30))) + (y - 70, x + lean - 15)
+        stud = float(bot.match.eye.stud(y / 768)) * 768
+        u.aims, u.body, u.aim = B._aims(body, x, y, *size, stud), B._on_body(body, x, y, *size, stud), int(aside)
+    levels = []
+    for i in range(12):
+        bot.frame = world.frame()
+        turn(bot, hands, 2.0 * i)
+        levels.append(([u.level for u in bot.match.units], list(world.levels)))
+    assert levels[-1] == ([4, 4], [4, 4]) and all(thinks == real for thinks, real in levels)
+
+
+def test_a_place_beside_a_unit_is_left_out_when_another_one_is_nearer(sim):
+    bot, _, _ = sim
+    stud = float(bot.match.eye.stud(.5)) * 720 / 1280
+    aims, body = ((0, -.05), (-3 * stud, -.05), (3 * stud, -.05)), ((0, -.05), (.002, -.03), (0, -.01))
+    u = B.Unit(.5, .5, "1", aims=aims, body=body)
+    bot.match.units = [u, B.Unit(.5 - 4 * stud, .5, "1")]
+    asked = []
+    for u.aim in range(3):
+        asked.append(bot._own_place(u, 0))
+    assert asked == [pytest.approx(aims[0]), pytest.approx(body[1]), pytest.approx(aims[2])]              # not to the left
+    bot.match.units[1].side = 1                          # that one isn't in the picture
+    u.aim = 1
+    assert bot._own_place(u, 0) == pytest.approx(aims[1])
+
+
 def test_a_unit_behind_another_one_is_clicked_beside_its_head(sim):
     unit = B.Unit(0.5, 0.5, "1", aims=((0, -.2), (-.04, -.2), (.04, -.2)), body=((0, -.2), (0, -.1), (0, -.02)))
     assert [unit.aimed(i, 0, 0.02)[0] for i in range(3)] == pytest.approx([0, -.04, .04])

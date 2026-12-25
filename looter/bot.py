@@ -145,6 +145,7 @@ HEAD, ASIDE_OF = 0.12, 3.0              # else so far down its body, and there s
 #                                         others only the head and the sides can be reached
 BODY = HEAD, 0.5, 0.88                  # and where to click its body when nothing opened there: near its head, in the middle, at its feet
 UPMOST = 6.0                            # studs above its spot at most: of one far away that row can be out of reach
+LEANS = 1.0                             # and so far beside it at most
 HALF = 0.8                              # and then the same places turned round, the usual ones, and so many studs to the left and to the
 #                                         right: that may stick out behind another one
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
@@ -2445,7 +2446,7 @@ class Bot:
         self.match.turn = "place"
         h, w = self.frame.shape[:2]
         first = u.ways.index(2) if u.most >= len(AIMS) and 2 in u.ways else 0
-        aimed = u.aimed(0, u.ways[(first + u.misses // len(AIMS)) % len(u.ways)], self._stud(u))
+        aimed = self._own_place(u, u.ways[(first + u.misses // len(AIMS)) % len(u.ways)])
         at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
         if self._in_the_way(hands, *at):
             u.again_at = now + MISSED_COOL_S             # the others don't wait for that, and it may lie there for the whole match
@@ -2531,6 +2532,21 @@ class Bot:
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
+
+    def _own_place(self, u, way):
+        """Where to click a unit next, as Unit.aimed tells it. A place beside it can be on another one of its units, and then that one
+        gets the levels, and this one the credit for them. So where another one is nearer it clicks this one's own body instead."""
+        stud, tries = self._stud(u), [(u, way), (replace(u, blind=True), 0), (replace(u, aims=AIMS, body=()), 0)]
+        places = [one.aimed(0, how, stud) for one, how in tries]
+        return next((place for place in places if not self._is_nearer(u, place)), places[-1])
+
+    def _is_nearer(self, u, place):
+        """Whether a click there is at the height of another one of its units, and in the picture closer to that one's middle than to its
+        own. When they stand right behind each other it is as close to both: then its left and its right are all there is to click."""
+        (h, w), (below, above) = self.frame.shape[:2], OPENS[1]
+        x, y, beside = u.fx + place[0], u.fy + place[1], abs(place[0]) - 1 / w
+        return any(o is not u and o.side == u.side and abs(x - o.fx) < beside and below <= (o.fy - y) * h / w / stud <= above
+                   for o in self.match.units for stud in [max(1e-6, self._stud(o))])
 
     def _note_odd(self, card, img):
         """A price that it can't read, or that this unit can't have. It holds nothing up, but a report has to tell why."""
@@ -2674,14 +2690,13 @@ def _aims(body, x, y, w, h, stud):
 
 
 def _on_body(body, x, y, w, h, stud):
-    """The same three on that body itself."""
-    out, stud = [], max(stud, 0)
-    for row in np.quantile(body[:, 0], BODY) if len(body) else ():
-        row = max(row, y - UPMOST * stud)
-        near = body[np.argsort(abs(body[:, 0] - row), kind="stable")]                                # it can have a hole there
-        right = float(np.median(near[abs(near[:, 0] - near[0, 0]) <= h / 180, 1])) - x
-        out.append((min(max(right, -2 * stud), 2 * stud) / w, float(row - y) / h))
-    return tuple(out)
+    """The same three on that body itself, all of them above each other. In a single row a part of it can be missing, or a gun is
+    there. And the game goes by where it was placed, so it is never far beside that."""
+    if not len(body):
+        return ()
+    stud = max(stud, 0)
+    right = min(max(float(np.median(body[:, 1])) - x, -LEANS * stud), LEANS * stud) / w
+    return tuple((right, (max(row, y - UPMOST * stud) - y) / h) for row in np.quantile(body[:, 0], BODY).tolist())
 
 
 def _in_reach(u):
