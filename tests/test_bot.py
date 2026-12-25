@@ -2061,6 +2061,23 @@ def test_money_below_zero_is_no_money_it_cannot_read(thinks, monkeypatch):
     assert thinks._next_in_match(110.0) is None and m.blind is None and thinks._went(m).endswith("$0 left")
 
 
+@pytest.mark.parametrize("wave, prices, boosts, start, says", [
+    (0, (700, 900), (), 300, "costs $700, and it starts with $300"), (1, (700, 100), "2", 300, "costs $700, and it starts with $300"),
+    (0, (700, 300), (), 300, None), (0, (700, 0), (), 300, None), (7, (700, 900), (), 300, None)],
+    ids=["too dear", "only a booster isn't", "one fits", "a price it can't read", "Start in the middle of a night"])
+def test_says_when_the_night_starts_with_too_little_money(thinks, wave, prices, boosts, start, says):
+    """Enemies walked by and nothing happened, without a word about why."""
+    said, m = [], thinks.match
+    thinks.log, thinks.cfg["slots"] = lambda who, text: said.append(text), ["1", "2"]
+    m.wave, m.cards = wave, {"1", "2"}
+    for key, price in zip("12", prices):
+        m.slots[key] = B.Slot(key, price=price, booster=key in boosts)
+    for now in range(5):
+        thinks.does(start + 20 * now, now=float(now))
+    told = [text for text in said if "cheapest" in text]
+    assert len(told) == bool(says) and (not says or says in told[0])
+
+
 def test_marked_spots_come_in_the_order_you_marked_them(thinks):
     marks, slot = [(.3, .7), (.3, .6), (.3, .5), (.62, .45)], thinks.match.slots["1"]
     assert thinks._spots(marks, slot)[0][:4] == marks

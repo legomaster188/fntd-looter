@@ -1131,6 +1131,7 @@ class Bot:
             if angle != 0:                             # watching where the enemies walk
                 return angle and (lambda hands, now: self._turn(hands, angle, now))
         self._read_prices(now)
+        self._tell_too_dear()
         if not m.units and not (m.view and m.map is endless) and sum(s.refused + m.side.tries[k].vain for k, s in m.slots.items()
                                                                      if 0 < s.price <= money) >= NO_PLACE:
             if m.view:
@@ -1992,6 +1993,16 @@ class Bot:
             m.cards |= set(cards)
             self.log(self.name, "the units cost " + ", ".join(f"${p:,}" if p else "?" for p in cards.values()))
         m.looks += bool(cards)
+
+    def _tell_too_dear(self):
+        """Says why nothing happens while the first enemies walk by: there isn't enough money for any unit yet. Once for the same prices."""
+        m, slots = self.match, [s for s in self._slots() if s.key in self.match.cards and not s.booster]
+        if m.units or m.wave is None or m.wave > 1 or not slots or not all(s.price for s in slots):
+            return
+        least, start = min(s.price for s in slots), m.cash[0][1]
+        if least > max(start, m.money):
+            self.say_once(f"dear {least} {start}", f"the cheapest unit in your slots costs ${least:,}, and it starts with ${start:,}. So it has to "
+                                                   "wait for more money first. A cheaper unit in one of the slots would help")
 
     def _tell_booster(self, s):
         self.log(self.name, f"slot {s.key} only makes others stronger, so it goes between them")
