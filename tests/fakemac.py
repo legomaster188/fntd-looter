@@ -13,6 +13,16 @@ import cv2
 import numpy as np
 
 SHADOW = 40
+TO_P3 = np.array([[0.8224621, 0.1775380, 0.0], [0.0331941, 0.9668058, 0.0], [0.0170827, 0.0723974, 0.9105199]])
+
+
+def on_a_wide_screen(img):
+    """The same picture in the numbers of a screen that shows more colours than the standard ones (Display P3), as the own
+    screen of every MacBook and iMac of the last years: pure green, 0 255 0, is 117 251 76 there."""
+    part = img[:, :, ::-1] / 255.0
+    light = np.where(part <= 0.04045, part / 12.92, ((part + 0.055) / 1.055) ** 2.4) @ TO_P3.T
+    part = np.where(light <= 0.0031308, 12.92 * light, 1.055 * np.clip(light, 0, 1) ** (1 / 2.4) - 0.055)
+    return np.round(255 * np.clip(part, 0, 1)).astype(np.uint8)[:, :, ::-1]
 
 
 def _rect(x, y, w, h):
@@ -53,6 +63,7 @@ class FakeMac:
         self.on_event = lambda event: None
         self.screen_ok = self.access_ok = True
         self.this_desktop_only = False          # macOS 26+: ScreenCaptureKit refuses windows on another desktop
+        self.wide = False                       # its screen shows more colours than the standard ones
         self.asked = []
         self.keeps_focus = False                # macOS 14+: the app in front doesn't give way
         self.looter_in_front = False
@@ -230,6 +241,7 @@ class FakeMac:
         class Settings:
             shadow = True
             w, h = 1920, 1080
+            space = None
 
             @classmethod
             def alloc(cls):
@@ -250,6 +262,9 @@ class FakeMac:
             def setIgnoreShadowsSingleWindow_(self, on):
                 self.shadow = not on
 
+            def setColorSpaceName_(self, name):
+                self.space = name
+
         def content(_no_desktop, _onscreen_only, answer):
             if not mac.screen_ok:
                 return later(answer, None, "not allowed")
@@ -262,7 +277,10 @@ class FakeMac:
                 return later(answer, None, "no such window")
             if mac.put_away(w):
                 return None                     # the real one never answers then
-            later(answer, cv2.resize(w.pixels(settings.shadow), (settings.w, settings.h), interpolation=cv2.INTER_AREA), None)
+            picture = cv2.resize(w.pixels(settings.shadow), (settings.w, settings.h), interpolation=cv2.INTER_AREA)
+            if mac.wide and settings.space != "kCGColorSpaceSRGB":           # "the output buffer uses the same color space as the display"
+                picture = on_a_wide_screen(picture)
+            later(answer, picture, None)
 
         return dict(
             SCShareableContent=types.SimpleNamespace(

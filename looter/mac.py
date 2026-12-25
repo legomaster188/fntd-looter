@@ -276,6 +276,9 @@ def _new_picture(win, w, h):
     look.setHeight_(h)
     look.setShowsCursor_(False)
     look.setIgnoreShadowsSingleWindow_(True)
+    # Without this the picture comes in the numbers of the screen. A MacBook's own shows more colours than the standard ones, and
+    # there the green of a picked night is 117 251 76 and no difficulty has a colour that the night picker knows
+    look.setColorSpaceName_(Q.kCGColorSpaceSRGB)
     image = _answer(SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_, win.source, look)
     if image is None:
         win.source = None               # look the window up again next time
