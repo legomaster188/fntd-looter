@@ -3,8 +3,8 @@
 Written 2026-12-24, after the first test on a real phone. The owner said yes the same day, with one change: it is built without the emulated phone.
 How it gets built is in [BUILD-PLAN.md](BUILD-PLAN.md).
 
-**Where it stands:** version 0.3 is built, steps 1 to 5 below, with the macro of 2.0.9. On the PC the whole app has played nights on a pretend phone, from the page with the
-nights to Play Again, but nobody has opened it on a real phone yet. Step 6 is next.
+**Where it stands:** version 0.3 is built, steps 1 to 5 below, with the macro of 2.0.9. The code has that of 2.1 since, for the next version. On the PC the whole app has
+played nights on a pretend phone, from the page with the nights to Play Again, but nobody has opened it on a real phone yet. Step 6 is next.
 
 ## In short
 
@@ -110,7 +110,9 @@ Since 0.1 it reads the health bar, the boxes and the votes as well. What 2.0.9 h
 | Q as a sign of life after 10 minutes | a tiny swipe |
 | Arrow keys turn the camera | swipe over a free part of the screen. The first time it makes a small swipe, measures how far that turned the camera by what both pictures have in common, and keeps the result for this phone. On a map it knows, the map tells the same for every later turn, so a wrong result doesn't stay |
 | On a map it knows, it turns the camera so that the best places are in the picture | it takes the direction in which the buttons hide the fewest of them, and turns once |
-| Another window is in front | Roblox isn't in front, so it waits |
+| Another window is in front | Roblox isn't in front, so it waits. Also while Roblox shows its own pages: those are upright, the game never is |
+| A window gives no picture: something may lie over it | Android gives none, although the game is in front. The bar says so after 20 seconds, and that gets reported |
+| It goes on looking while it is stopped | it takes no pictures until START. For how long anything has been so counts from there |
 
 It only presses Confirm on a spot where the unit is green.
 

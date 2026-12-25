@@ -515,7 +515,8 @@ class Bot:
         why = ("Play Again was pressed, but the game went back anyway" if m.yes == "pressed" else
                f"Play Again didn't react to {m.asked} click" + "s" * (m.asked != 1) if m.asked else
                ("you touched the game" if layout.now.touch else "you used the mouse") + " while Play Again was there" if m.held == YOURS else
-               "another window was in front of Play Again" if m.held else "it was too late for Play Again")
+               ("something else" if layout.now.touch else "another window") + " was in front of Play Again" if m.held else
+               "it was too late for Play Again")
         return f"back in the lobby: {why}. Walk into an elevator"
 
     def say_once(self, key, text):
@@ -602,6 +603,10 @@ class Bot:
     def problem(self):
         """What is wrong with a window that is played, or None."""
         now = time.monotonic()
+        # A phone doesn't look while it is stopped or something else is in front, so what was before that says nothing about now
+        looks = (now if self.screen == "hidden" else self.since) if layout.now.touch else 0
+        if layout.now.touch and self.dark is not None and now - self.dark > DARK_S:       # on a PC that is something of yours: another window, or a setting
+            return "Android gives no pictures of the game"
         if self.screen == "question" and now - self.since > ASKED_S:
             return "Roblox asks something in front of the game"
         if self.closes >= CLOSES and now >= self.next_at:
@@ -621,11 +626,9 @@ class Bot:
                 return "the game doesn't react to clicks"
             if self.hits.get("you_lost") and self.last is not None and not self.last.endless:
                 return "lost the night" + ("" if self.last.units else " without placing a unit")
-        if self.match is not None and self.match.blind is not None and now - self.match.blind > BLIND_S:
+        if self.match is not None and self.match.blind is not None and now - max(looks, self.match.blind) > BLIND_S:
             return "can't read the money"
-        if layout.now.touch and self.dark is not None and now - self.dark > DARK_S:
-            return "the phone gives no pictures of the game"
-        if self.screen == "match" and self.match is not None and self.match.wave_at and now - self.match.wave_at > STILL_S:
+        if self.screen == "match" and self.match is not None and self.match.wave_at and now - max(looks, self.match.wave_at) > STILL_S:
             return "the wave hasn't changed for 5 minutes"
         if self.waits is not None and now - self.waits > STUCK_S and self.screen in ("choose", "loading") and (
                 self.endless or self._on_endless()):
@@ -660,7 +663,8 @@ class Bot:
                 return
             self.dark = time.monotonic() if self.dark is None else self.dark
             if self._unseen():
-                self.say_once("unseen", "can't see this window" + (
+                self.say_once("unseen", "can't see the game: Android gives no pictures of it. If that goes on, restart the phone"
+                              if layout.now.touch else "can't see this window" + (
                     '. With "Stop white flashes" on, no other window may lie over it' if self.cfg.get("from_screen") else
                     ": it gives no picture"))
             return
@@ -685,7 +689,8 @@ class Bot:
             self.closes, self.close_at = 0, 0.0
             self.said.discard("popup")
         if screen == "question" and time.monotonic() - self.since > 2:         # sooner it could be an error that is just opening
-            self.say_once("question", "Roblox asks something in this window, so it waits until you have answered")
+            self.say_once("question", "Roblox asks something" + ("" if layout.now.touch else " in this window")
+                          + ", so it waits until you have answered")
         if screen in ("end", "choose", "votes", "lobby"):
             self.last, self.match = None if self.unseen and screen == "lobby" else self.match or self.last, None      # you have gone there yourself
             self.unseen = 0.0

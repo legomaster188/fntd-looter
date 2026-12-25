@@ -17,6 +17,7 @@ NEVER = 1e9
 
 bridge = None                           # what the app handed over, see Bridge.java
 last, last_at = None, -NEVER            # the last picture, and when it was taken
+upright = False                         # whether that was one of Roblox's own pages: the game is never held upright
 newest = None                           # the same, but kept when there is none any more
 over, changed_at = None, -NEVER         # where something of other apps lies on top of the game, as the app says it, and when that was somewhere else
 known = []                              # where that is on the pictures that are still in use: (a weak link to one, the areas). Only on those where it is sure
@@ -38,8 +39,8 @@ class Window:
         return 0, 0, *self.size
 
     def minimized(self) -> bool:
-        """Whether another app is in front, or the screen is off."""
-        return not bridge.front()
+        """Whether something else is there: another app, one of Roblox's own pages, or nothing because the screen is off."""
+        return upright or not bridge.front()
 
 
 GAME = Window()
@@ -47,8 +48,8 @@ GAME = Window()
 
 def begin(b):
     """The app has started, and this is what it hands over."""
-    global bridge, last, last_at, touch_at, newest, over, changed_at
-    bridge, last, last_at, touch_at, newest, over, changed_at = b, None, -NEVER, -NEVER, None, None, -NEVER
+    global bridge, last, last_at, upright, touch_at, newest, over, changed_at
+    bridge, last, last_at, upright, touch_at, newest, over, changed_at = b, None, -NEVER, False, -NEVER, None, None, -NEVER
 
 
 def roblox_windows():
@@ -58,7 +59,7 @@ def roblox_windows():
 def grab(win=GAME):
     """A new picture of the game, or None: there is none while something else is in front, and now and then Android gives none.
     It allows three a second, so this can take a moment."""
-    global last, last_at, waiting, newest
+    global last, last_at, upright, waiting, newest
     began = time.monotonic()
     shot = bridge.picture()
     waiting += time.monotonic() - began
@@ -66,7 +67,8 @@ def grab(win=GAME):
     if shot is not None:
         pace.append((time.monotonic() - began, shot.age / 1000))
     _compare(shot.over if shot is not None else None, at)
-    if shot is None or shot.high > shot.wide:            # the game is never held upright
+    upright = shot is not None and shot.high > shot.wide
+    if shot is None or upright:
         last, last_at = None, -NEVER
         return None
     lines = np.frombuffer(shot.pixels, np.uint8, shot.high * shot.row).reshape(shot.high, shot.row)

@@ -19,7 +19,8 @@ from .runner import NEEDS_YOU, Runner, trouble
 
 CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LEVELS), "slots": list("123456")}
 SWITCHES = "upgrade", "speed", "reports"
-SAYS = {"Minimized": "Open Roblox", "In the lobby": "Walk into an elevator", "Pick a night": "Can't pick that night"}
+SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In the lobby": "Walk into an elevator",
+        "Pick a night": "Can't pick that night"}
 ENDLESS, WAITS, COVERED = "No Endless on phones yet", "Waits for you", "Waits: something is in front"
 ASKS = "A question: see the app"        # nobody has said yes or no to reports, and a night is over
 
@@ -43,6 +44,7 @@ class Player(Runner):
         self.times = []                 # how long the first looks at a match took
         self.on = None                  # the screen that the log says it is on
         self.seen, self.last_at = deque(maxlen=3), 0.0          # its last pictures for a report that is sent from the app's page: (when, it, which screen)
+        self.saw = False                # whether it has seen a match, or the end of one, since START
 
     def _look(self, b):
         super()._look(b)
@@ -64,6 +66,13 @@ class Player(Runner):
         super().failed(what, ex, b)
         if len(self.failures) > many:
             log("", "".join(traceback.format_exception(ex)).rstrip())
+
+    def _check(self, b):
+        """When it has seen nothing more of a match since START, you have left that yourself, and then the lobby is no problem."""
+        self.saw = self.saw or b.screen in ("match", "end")
+        if b.screen == "lobby" and not self.saw:
+            b.last = None
+        super()._check(b)
 
     def turn(self):
         if self.running:
@@ -214,6 +223,7 @@ def play(on):
     if runner.running != on:
         if on:
             runner.refresh()
+            runner.saw, bot.screen, bot.page, bot.dark = False, "none", None, None       # it hasn't looked since STOP
         runner.toggle()
         wake.set()
         tell()

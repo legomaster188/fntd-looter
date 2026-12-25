@@ -377,6 +377,19 @@ def test_where_other_apps_are_on_the_picture(app, holds):
     assert app.android.others_on(img.copy()) is None                    # nobody knows anything about that one
 
 
+def test_what_another_app_has_in_front_of_a_card_is_not_learned(app, holds, tmp_path):
+    """It would be kept as the picture of that unit, also after a restart. When nobody can tell where something is, that is no reason not to."""
+    hands, bridge = holds(phone.Shown("full"))
+    prices, (x, y) = app.vision.PriceReader(tmp_path), SLOTS["1"]
+    for above, unsure, learns in ([(x, y - 60, x + 200, y)], False, False), ([(x, y - 200, x + 200, y - 60)], False, True), ([], True, True):
+        bridge.above, bridge.unsure = [tuple(round(1.5 * at) for at in one) for one in above], unsure
+        app.android.grab()                               # it has just come up
+        bridge.world.advance(1)
+        img = app.android.grab()
+        assert prices.learn(img, "1") == learns == bool(list(tmp_path.iterdir())), above
+        assert prices.forget(img, "1") == learns
+
+
 def test_a_phone_held_upright_shows_no_game(app, holds):
     holds(phone.Shown(np.zeros((1561, 720, 3), np.uint8)), ready=False)
     assert app.android.grab() is None
@@ -467,6 +480,29 @@ def test_what_shows_behind_the_end_screen_does_not_matter(app, holds, piece, lig
     bot.cut_short = cut_short
     looks(bot, hands, bridge, 2)
     assert near(taps(bridge)[:1], (672, 614)), (bridge.done, said)
+
+
+# ---- what it says: the page of the app shows the log, and there is no window and no mouse
+def test_it_waits_until_you_have_answered_roblox(app, holds):
+    bot, hands, bridge, said = bot_with(app, holds, boxed())
+    looks(bot, hands, bridge, 60)
+    assert said == ["Roblox asks something, so it waits until you have answered"] and bot.state() == "Roblox asks something"
+
+
+@pytest.mark.parametrize("comes, why", [("your finger", "you touched the game while Play Again was there"),
+                                        ("a message", "something else was in front of Play Again")])
+def test_why_you_are_in_the_lobby_again(app, monkeypatch, comes, why):
+    """The end screen goes away by itself."""
+    world = phone.play(app, monkeypatch, phone.Shown("calm"), 2)
+    world.all, done = [phone.shot("end_lost")], len(world.bridge.done)
+    if comes == "a message":
+        world.bridge.above = [(500, 570, 780, 670)]
+    for _ in range(8):
+        world.bridge.yours = world.now if comes == "your finger" else world.bridge.yours
+        phone.play(app, monkeypatch, world, 0.5)
+    monkeypatch.setattr(app.bot, "classify", lambda *_: ("lobby", {}))                   # there is no picture of it from a phone yet
+    phone.play(app, monkeypatch, world, 2)
+    assert len(world.bridge.done) == done and world.said[-1][1] == f"back in the lobby: {why}. Walk into an elevator", world.said
 
 
 # ---- what the app has

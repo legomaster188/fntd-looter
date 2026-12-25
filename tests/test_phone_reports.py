@@ -205,6 +205,17 @@ def test_what_the_phone_did_to_the_app_is_reported(app, begin, receiver):
     assert got(receiver)["what"] == b"the phone held the app up"
 
 
+def test_a_phone_that_gives_no_pictures_is_reported(app, begin, receiver):
+    """Nothing can be played on such a one, and what Android has answered is in the log."""
+    bridge = begin()
+    bridge.said.append("no picture: 4")
+    app.phone.play(True)
+    bridge.picture, app.phone.bot.dark = lambda: None, time.monotonic() - app.bot.DARK_S - 1
+    app.phone.runner.turn()
+    report = got(receiver)
+    assert report["what"] == b"Android gives no pictures of the game" and b"no picture: 4" in report["log"] and "picture" not in report
+
+
 def test_the_first_night_of_each_version(app, begin, receiver, monkeypatch):
     """Good nights are worth knowing, too."""
     begin()

@@ -89,6 +89,17 @@ Version 0.3 is about what a phone has and a PC doesn't: a finger on the game, an
   anybody is out, or whenever more could be seen, cost time and lives on the real layouts, so it doesn't.
 - `tests/test_phone_finger.py` has a test for each of these.
 
+The code has the macro of 2.1 since, for the version after 0.3. This is different there on a phone:
+
+- The card of a unit is at the side of the screen, so it can't tell that a unit in front of the one it wanted has opened (`_is_in_front`). The taps for an upgrade go to a
+  unit's head and to both sides of it as on a PC, but never behind a button (`layout.now.hud`).
+- `Bot._unseen` is only so when Android gives no pictures although the game is in front. The bar says "Can't see the game" then, the log what to do, and it is reported,
+  because such a phone can't play at all. A black picture isn't that: with one it is stuck on a page it doesn't know.
+- Roblox's own pages are upright (`android.upright`). They count as if another app was in front, and the bar says "Open the game".
+- It doesn't look while it is stopped or another app is in front. So a page, a wave, or money it couldn't read before that say nothing about now (`phone.play`,
+  `Bot.problem`), and when you have left a match meanwhile, it doesn't report that it is back in the lobby (`Player._check`).
+- Reconnect, the messages with the number of an error, other servers and watching how you pick a night are only for a PC. A box of Roblox's is always "Roblox asks something".
+
 ## Review Focus
 
 1. Another window comes to the front in the middle of a step (a call, the notification shade, the keyboard, Roblox closed): not one more tap, and it goes

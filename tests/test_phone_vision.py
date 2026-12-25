@@ -1,7 +1,9 @@
 """What the game looks like on a phone: pictures from a Galaxy A55, made 720 high, without anybody's name and chat."""
 import dataclasses
+import itertools
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -130,6 +132,27 @@ def test_votes_for_it():
     assert near(first_click(one, img, hits["choose_game"]), 1082, 547)
 
 
+@pytest.mark.parametrize("name", ["choose", "choose_vote"])
+def test_no_tap_on_what_is_picked_already(monkeypatch, name):
+    """That would undo it. Whichever night you want, and whatever is picked on the page when it comes."""
+    img, (h, w) = shown(name), shown(name).shape[:2]
+    title = B.classify(img, T)[1]["choose_game"]
+    page = picker.read(img, title)
+    window = SimpleNamespace(frame=img, _picks=lambda: page)
+    for box in page.games + page.nights:
+        x, y = box.center
+        assert B.Bot._is_picked(window, [x / w, y / h]) == (box.colour == "green"), box
+    monkeypatch.setattr(picker, "read", lambda *_: page)
+    for game, night, level in itertools.product((1, 2), range(1, 6), picker.LEVELS):
+        one, taps = picker.Picker({"game": game, "night": night, "level": level}), []
+        for now in np.arange(10, 30, 0.4):
+            at = one.next(img, title, now)
+            if at:
+                taps.append(at)
+                one.clicked(now)
+        assert taps and not [box for box in page.games + page.nights for at in taps if box.colour == "green" and box.has(*at)], (one.want, taps)
+
+
 def behind(img, *nights):
     """The page with something in front of these nights."""
     for n in nights:
@@ -227,6 +250,50 @@ def test_slots():
         places = V.PriceReader().places(made_smaller(shown(name)))
         for slot, x in zip("12345", (611, 695, 780, 865, 949)):
             assert near(places[slot], x, 653, 8)
+
+
+def test_tells_by_the_picture_on_its_card_who_only_makes_others_stronger():
+    """The one for $1,000 is an Endo, and looks like one to 0.96: its card is cut out in the same place as on a PC. Two pixels beside that it's 0.7."""
+    prices = V.PriceReader()
+    for name in "full", *MATCHES:
+        assert prices.boosters(made_smaller(shown(name))) == {"1": False, "2": False, "3": False, "4": False, "5": True}, name
+    low, row = prices.cards(made_smaller(shown("full")))
+    assert prices._alike(prices._plain(prices.picture(low, row["5"])), prices.known, 0.9)
+
+
+def test_a_card_under_your_finger_is_not_taken_for_another_unit():
+    """It gets a little larger, and the lower edge of its price is cut off. While it can't tell because of that, it learns nothing, either."""
+    calm, right = made_smaller(shown("full")), {"1": False, "2": False, "3": False, "4": False, "5": True}
+    for slot in right:
+        img, prices, x = calm.copy(), V.PriceReader(), round(484 + 84.5 * int(slot))
+        img[606:706, x:x + 84] = cv2.resize(calm[606:712, x:x + 84], None, fx=1.05, fy=1.05, interpolation=cv2.INTER_CUBIC)[:100, 2:86]
+        got = prices.boosters(img)
+        assert got in (right, {**right, slot: None}) and prices.learn(img, slot) == (got[slot] is not None), (slot, got)
+
+
+def with_hotbar(bar, size, lines, beside):
+    """That hotbar of a PC on a phone with so many lines, as the app gets to see it. size: how large it is there, compared with an A55's. beside: by
+    which part of a pixel it is moved."""
+    img, more = np.full((lines // 4, lines * 13 // 6, 3), 90, np.uint8), lines / 720           # the lowest quarter of the screen
+    much, (h, w) = size * 0.928 * more, bar.shape[:2]
+    where = np.float32([[much, 0, (img.shape[1] - much * w) / 2 + beside * more], [0, much, len(img) - much * h - (2 - beside) * more]])
+    cv2.warpAffine(bar, where, img.shape[1::-1], img, cv2.INTER_CUBIC, cv2.BORDER_TRANSPARENT)
+    return np.vstack([np.full((540, 1560, 3), 90, np.uint8), cv2.resize(img, (1560, 180), interpolation=cv2.INTER_AREA)])
+
+
+def test_knows_them_on_other_phones():
+    """By the real cards of a PC, with other words on them, and some with sparks. A Toy Bonnie and a Nutcracker Chica cost what two of them do."""
+    prices = V.PriceReader()
+    for i, path in enumerate(sorted((ROOT / "tests" / "frames").glob("match_*.png"))):
+        img = cv2.imread(str(path))
+        if len(img) != 720:                              # a small window
+            continue
+        who = {slot: cost == 1000 for slot, cost in prices.read(img).items()}
+        for x, other in ((457, "toy_bonnie"), (640, "nutcracker_chica")) if path.stem == "match_5f0708" else ():
+            img[607:705, x - 42:x + 42] = cv2.imread(str(ROOT / "tests" / "cards" / f"{other}.png"))
+        for j, size in enumerate((0.8, 0.9, 1.0, 1.1, 1.2)):
+            lines, beside = (1080, 1440)[(i + j) % 2], (i + 2 * j) % 5 / 5
+            assert prices.boosters(with_hotbar(img[590:, 390:890], size, lines, beside)) == who, (path.stem, size, lines, beside)
 
 
 def test_end_screen_lost():

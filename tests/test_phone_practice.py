@@ -116,14 +116,36 @@ class Sticker(PhoneMap):
 
 @pytest.mark.parametrize("seen", [False, True], ids=["price hidden", "nothing to be seen"])
 def test_a_unit_that_something_lies_on_does_not_hold_up_the_others(app, monkeypatch, seen):
-    """The bubble of a chat, for example. That unit is the dearest one there is money for."""
-    world = (PhoneMap if seen else Sticker)([NIGHT_1], money=1500, income=90)
+    """The bubble of a chat, for example. That unit is the one it would begin with: its price isn't known, or it is the dearest it has money for."""
+    world, on = (PhoneMap if seen else Sticker)([NIGHT_1], money=1500, income=90), "2" if seen else "5"
     def until():
-        world.bridge.above = [(920, 620, 1000, 700)] if seen else []
+        world.bridge.above = [(655, 620, 735, 700)] if seen else []
     play(app, monkeypatch, world, 40, until)
-    assert fine(world) and len(world.units) >= 6 and {u["slot"] for u in world.units} == {"2", "3"}, (world.units, world.wrong, world.said)
-    assert max(sum("slot 5" in text for _, text in world.said), 1) == 1, world.said
+    placed = {u["slot"] for u in world.units}
+    assert fine(world) and len(world.units) >= 6 and on not in placed and placed - {"5"} == {"2", "3"} - {on}, (world.units, world.wrong, world.said)
+    assert sum(f"the unit in slot {on}" in text for _, text in world.said) == 1, world.said
     assert not [at for _, at in world.said if "waits" in at], world.said
+
+
+class Late(PhoneMap):
+    """The Endo in slot 5 hits nobody here as well. What is on the cards comes up that much later than the prices."""
+    BOOSTERS, pictures = ("5",), 32.0
+
+    def frame(self):
+        img = super().frame()
+        if self.now < self.pictures:
+            x, y, w, h = self.box("bar")
+            img[y + h // 4:y + h * 7 // 10, x + w // 25:x + w * 24 // 25] = 4
+        return img
+
+
+def test_a_unit_waits_for_its_picture(app, monkeypatch):
+    """It is the dearest one there is money for, and may be one that only makes others stronger. Three pictures a second are enough to see that in
+    time."""
+    world = Late([NIGHT_1], money=1500, income=300, caps={**TWO, "2": 9, "5": 1})
+    play(app, monkeypatch, world, 60, lambda: any(u["slot"] == "5" for u in world.units))
+    assert fine(world) and [u["slot"] == "5" for u in world.units].index(True) >= 3, (world.units, world.said)
+    assert world.now > world.pictures and world.between() > 0.5, (world.now, world.between(), world.said)
 
 
 def test_an_enemy_that_has_walked_on_is_no_unit(app, monkeypatch):
@@ -396,4 +418,4 @@ def test_a_phone_that_gives_no_pictures_is_reported(app, monkeypatch):
     play(app, monkeypatch, world, 50)
     assert not wrong
     play(app, monkeypatch, world, 60)
-    assert wrong == ["the phone gives no pictures of the game"]
+    assert wrong == ["Android gives no pictures of the game"]

@@ -6,6 +6,7 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import phone
@@ -29,8 +30,8 @@ class Slow(phone.Shown):
         time.sleep(min(seconds, 0.02))
 
 
-def begin(app, thread=True):
-    bridge = phone.Bridge(Slow("calm"))
+def begin(app, thread=True, world=None):
+    bridge = phone.Bridge(world or Slow("calm"))
     app.phone.begin(bridge, "0.1, a phone", thread)
     return bridge
 
@@ -41,6 +42,26 @@ def until(what, seconds=5):
         assert time.monotonic() < end, "that never came"
         time.sleep(0.01)
     return True
+
+
+def started(app, monkeypatch, *pictures):
+    """START was pressed on a phone that shows this. Everything goes by the clock of its world, and what goes wrong is in `wrong`."""
+    world = phone.Shown(*pictures)
+    monkeypatch.setattr(time, "sleep", lambda s: world.advance(max(0.001, s)))         # one that is too short to count would never end
+    monkeypatch.setattr(time, "monotonic", lambda: world.now)
+    bridge = begin(app, False, world)
+    bridge.wrong, app.phone.runner.wrong = [], lambda what, *_: bridge.wrong.append(what)
+    app.phone.play(True)
+    return bridge
+
+
+def goes_on(app, bridge, seconds):
+    """What the bar says after so long."""
+    end = bridge.world.now + seconds
+    while bridge.world.now < end:
+        app.phone.runner.turn()
+        app.phone.runner._rest()
+    return shown(bridge)[-1][0]
 
 
 def shown(bridge):
@@ -111,7 +132,7 @@ def test_the_bar_says_when_it_waits_for_you(app):
     until(lambda: shown(bridge)[-1] == ("Waits for you", True))
 
 
-@pytest.mark.parametrize("screen, says", [("lobby", "Walk into an elevator"), ("hidden", "Open Roblox"), ("choose", "Picking a night"),
+@pytest.mark.parametrize("screen, says", [("lobby", "Walk into an elevator"), ("hidden", "Open the game"), ("choose", "Picking a night"),
                                           ("question", "Roblox asks something")])
 def test_the_bar_says_what_to_do(app, screen, says):
     begin(app, thread=False)
@@ -147,9 +168,120 @@ def test_the_bar_says_that_it_does_not_play_endless(app, monkeypatch):
     assert app.phone.doing() == "No Endless on phones yet"
 
 
+def test_robloxs_own_pages_are_not_the_game(app, monkeypatch):
+    """They are upright, and its bar is there as well. There is nothing wrong then: you only have to open the game. The same when Roblox
+    has closed that."""
+    pages = np.full((1561, 720, 3), 30, np.uint8)
+    bridge = started(app, monkeypatch, pages)
+    assert goes_on(app, bridge, 2) == "Open the game" == goes_on(app, bridge, 60) and not bridge.done
+    bridge.world.all = [phone.shot("calm")]
+    assert goes_on(app, bridge, 5) == "Wave 1 of 15"
+    bridge.world.all, taps = [pages], len(bridge.done)
+    assert goes_on(app, bridge, 2) == "Open the game" == goes_on(app, bridge, 60) and len(bridge.done) == taps
+    assert not [line for line in notes(bridge) if "picture" in line] and not bridge.wrong, (notes(bridge), bridge.wrong)
+
+
+def test_it_says_when_android_gives_no_pictures(app, monkeypatch):
+    """The game is there, but it can't see it. That can be so on some kind of phone from the start, so the maker of this has to know, too."""
+    bridge = started(app, monkeypatch, "calm")
+    assert goes_on(app, bridge, 5) == "Wave 1 of 15"
+    takes, bridge.picture = bridge.picture, lambda: None
+    assert goes_on(app, bridge, 15) == "Wave 1 of 15" and not bridge.wrong                # a moment without one is nothing
+    assert goes_on(app, bridge, 60) == "Can't see the game" and bridge.wrong == ["Android gives no pictures of the game"], bridge.wrong
+    line, = [line for line in notes(bridge) if "pictures" in line]
+    assert "Android" in line and "restart" in line and "window" not in line
+    bridge.picture = takes
+    assert goes_on(app, bridge, 5) == "Wave 1 of 15"
+
+
+UNKNOWN, NO_MONEY = np.full((720, 1561, 3), (180, 140, 90), np.uint8), phone.shot("calm").copy()
+NO_MONEY[196:226, 640:920] = 40
+
+
+@pytest.mark.parametrize("before, away, after", [(None, 200, None), (UNKNOWN, 200, UNKNOWN), ("calm", 400, "calm"), (NO_MONEY, 200, "calm")],
+                         ids=["no picture", "a page it doesn't know", "the same wave", "no money"])
+def test_what_was_before_stop_does_not_count(app, monkeypatch, before, away, after):
+    """It doesn't look until START, so it can't say for how long anything has been so. A PC goes on looking meanwhile."""
+    bridge = started(app, monkeypatch, "calm")
+    takes = bridge.picture
+
+    def shows(what, seconds):
+        bridge.picture = (lambda: None) if what is None else takes
+        bridge.world.all = [phone.shot(what) if isinstance(what, str) else what]
+        return goes_on(app, bridge, seconds)
+
+    shows("calm", 5)
+    shows(before, 3)
+    app.phone.play(False)
+    bridge.world.advance(away)
+    app.phone.play(True)
+    assert shows(after, 1) not in ("Can't see the game", "Can't see it", "Stuck? Have a look") and not bridge.wrong, bridge.wrong
+
+
+def test_a_long_call_in_a_match_is_no_problem(app, monkeypatch):
+    """The game goes on meanwhile. When it is back, a wave from before that says nothing, nor does money that couldn't be read then."""
+    bridge = started(app, monkeypatch, "calm")
+    goes_on(app, bridge, 5)
+    for before, seconds in (phone.shot("calm"), 400), (NO_MONEY, 200):
+        bridge.world.all = [before]
+        goes_on(app, bridge, 3)
+        bridge.there = False
+        assert goes_on(app, bridge, seconds) == app.phone.SAYS["Minimized"]
+        bridge.there, bridge.world.all = True, [phone.shot("enemies")]
+        assert goes_on(app, bridge, 1).startswith("Wave") and not bridge.wrong, bridge.wrong
+
+
+@pytest.mark.parametrize("comes", ["the lobby", "one of Roblox's pages", "the match"])
+def test_the_lobby_after_a_match_you_have_left_yourself(app, monkeypatch, comes):
+    """After STOP that is no problem of the macro's. When it has seen that match again since, it is one."""
+    bridge = started(app, monkeypatch, "calm")
+    goes_on(app, bridge, 5)
+    app.phone.play(False)
+    bridge.world.advance(60)
+    app.phone.play(True)
+    lobby = lambda: monkeypatch.setattr(app.bot, "classify", lambda *_: ("lobby", {}))        # there is no picture of it from a phone yet
+    if comes == "the lobby":
+        lobby()
+    elif comes == "one of Roblox's pages":
+        bridge.world.all = [np.full((1561, 720, 3), 30, np.uint8)]
+    goes_on(app, bridge, 5)
+    lobby()
+    bridge.world.all = [phone.shot("calm")]
+    assert goes_on(app, bridge, 5) == "Walk into an elevator"
+    assert bridge.wrong == (["back in the lobby after a match"] if comes == "the match" else []), bridge.wrong
+
+
+def test_what_a_report_tells_of_a_match_is_so_on_a_phone(app, monkeypatch):
+    """There is no mouse, no other window and no other account."""
+    bridge = started(app, monkeypatch, "calm")
+    goes_on(app, bridge, 3)
+    bridge.yours = bridge.world.now
+    goes_on(app, bridge, 3)
+    bridge.above = [(0, 0, 1561, 720)]
+    goes_on(app, bridge, 6)
+    story = app.phone.bot.story()[0]
+    assert re.search(r"the last wave it saw: 1, 1\d s ago\n", story) and not re.search("mouse|window|account", story), story
+    assert re.search(r"\d s lost while you played yourself\n\d s lost while something else was in front\n", story), story
+
+
+def test_a_night_that_can_not_be_picked(app, monkeypatch):
+    """The bar says so, and the log why and what to do. It doesn't go on tapping then, until another one is chosen on the app's page."""
+    bridge = started(app, monkeypatch, "choose")
+    app.phone.change("night", "6")                       # that page has five
+    assert goes_on(app, bridge, 5) == "Picking a night"
+    assert goes_on(app, bridge, 40) == "Can't pick that night" and not bridge.done
+    assert [line for line in notes(bridge) if "Night" in line] == ["This game has no Night 6. Choose another night in the app"]
+    app.phone.change("night", "2")
+    goes_on(app, bridge, 2)
+    assert [(round(x, -1), round(y, -1)) for _, x, y in bridge.done] == [(1080, 310)], bridge.done
+
+
 def test_every_text_fits_in_the_bar(app):
     """That is about 13 letters wide and has room for three lines."""
-    for text in [*app.phone.SAYS.values(), "Wave 15 of 15", "Picking a night", "Roblox asks something", "Stuck? Have a look"]:
+    states = re.findall(r'"([A-Z][^"]+)"', inspect.getsource(app.bot.Bot.state).split('"""')[2])
+    assert {"Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading"} <= set(states) and set(app.phone.SAYS) <= set(states), states
+    says = [app.phone.SAYS.get(it, it) for it in states if not it.startswith("Endless")]                     # there it says something else
+    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED]:
         lines, line = 1, 0
         for word in text.split():
             lines, line = (lines, line + 1 + len(word)) if line and line + 1 + len(word) <= 13 else (lines + bool(line), len(word))
@@ -185,6 +317,17 @@ def test_settings_stay_after_a_restart(tmp_path):
             have = json.loads(app.phone.settings())
             assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed")} == {
                 "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False}
+
+
+def test_what_a_card_said_about_a_unit_stays_after_a_restart(tmp_path):
+    """That it only makes others stronger. The picture of it is in the app's own folder, which an update leaves alone."""
+    for again in False, True:
+        with phone.on_android(tmp_path) as app:
+            begin(app, thread=False)
+            prices, img = app.phone.bot.prices, phone.shot("calm")
+            assert prices.boosters(img) == {"1": again, "2": False, "3": False, "4": False, "5": True}
+            assert prices.learn(img, "1") and prices.boosters(img)["1"]
+            assert [path.parent for path in tmp_path.rglob("*.png")] == [app.config.FILE.parent / "boosters"]
 
 
 def test_the_first_settings(app):

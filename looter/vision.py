@@ -291,6 +291,13 @@ class PriceReader:
         part = low[max(0, y - round(0.68 * w)):max(0, y - round(0.04 * w)), x + round(0.02 * w):x + round(0.98 * w)]
         return cv2.resize(part, CARD, interpolation=cv2.INTER_AREA).astype(np.float32) if part.size else None
 
+    @staticmethod
+    def _covered(img, low, box):
+        """Whether another app is known to be in front of that picture. On a phone one can be: a message, or the bubble of a chat."""
+        x, y, w, _ = box
+        y += len(img) - len(low)
+        return any(x0 < x + w and x < x1 and y0 < y and y - 0.68 * w < y1 for x0, y0, x1, y1 in layout.others_on(img) or ())
+
     def plain(self, img, slot):
         """The picture on that slot's card as it gets compared, or None while there is none: no card, or it hasn't come up yet."""
         low, row = self.cards(img)
@@ -327,7 +334,7 @@ class PriceReader:
         if self._boosts(picture):
             return True
         plain, path = self._plain(picture), None
-        if self._alike(plain, [self._plain(other) for other in pictures.values() if other is not None]):
+        if self._alike(plain, [self._plain(other) for other in pictures.values() if other is not None]) or self._covered(img, low, row[slot]):
             return False
         try:
             if self.folder and len(list(self.folder.glob("*.png"))) < KEPT:
