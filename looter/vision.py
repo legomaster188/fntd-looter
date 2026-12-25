@@ -6,7 +6,9 @@ The game's UI scales with the window: at 1280x720 it is 1.0. In a window of anot
 a text or an icon keeps its proportions and gets as big as one side allows: at 800x600 anything from 0.62 to 0.83."""
 import functools
 import json
+import os
 import re
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -197,33 +199,175 @@ DIGITS = {0: (56, 76, 198, 198, 198, 100, 56, 0), 1: (24, 56, 24, 24, 24, 24, 12
           8: (120, 196, 228, 120, 158, 134, 124, 0), 9: (124, 198, 198, 126, 6, 12, 120, 0)}
 DOLLAR = (16, 124, 208, 124, 22, 252, 16, 0)
 SLOT = 1.475                # from one unit's price box to the next one, in widths of it
+CARD, BLANK, SAME = (36, 24), 10, 0.55       # (w, h) the picture on a card is compared at, how bright one that hasn't come up yet
+#                                              is at most, and from where on two of them show the same unit: it's 0.76 and more, else up to 0.28
+UNSURE = 0.3                # from here on it may be one that came with the app all the same: half of it covered it's 0.3 to 0.46, and in a
+#                             window 640 wide 0.42 and more. Two units it learned about can be this much alike (up to 0.48), so not for those
+KEPT = 12                   # so many pictures of units that it has learned about are kept at most
 
 
 class PriceReader:
     """Reads the price at the bottom of every unit card. In a small window its letters are only 5 pixels wide, so it compares
-    them with the dots they are made of, and not with pictures of them."""
+    them with the dots they are made of, and not with pictures of them. And it knows some units by the picture above that."""
+    stuck = set()               # files with a wrong picture that couldn't be deleted. No window looks at them any more
 
-    def __init__(self):
+    def __init__(self, folder=None):
         self.letters = {}                   # how blurred -> what $ and the digits look like then, a dot being 2 pixels wide
+        self.known = [self._plain(load(p).astype(np.float32)) for p in sorted((ASSETS / "boosters").glob("*.png"))]
+        self.folder, self.learned = folder, []                 # where it keeps the pictures it learns, and those: (as in known, its file)
+        self.seen, self.past = {}, []       # the files as they were when it looked last, and what it had learned until another window forgot it
+        self._look()
+
+    def _look(self):
+        """The other windows save and delete pictures in that folder as well, so it opens them again when something has changed there."""
+        if not self.folder:
+            return
+        try:
+            with os.scandir(self.folder) as files:
+                now = {Path(f.path): (f.stat().st_mtime_ns, f.stat().st_size) for f in files if f.name.endswith(".png")}
+        except OSError:
+            if os.path.exists(self.folder):              # it's there, but can't be opened right now
+                return
+            now = {}
+        now = {path: now[path] for path in sorted(now.keys() - self.stuck)[:KEPT]}
+        if now == self.seen:
+            return
+        self.past += [plain for plain, path in self.learned if path and path not in now]
+        before = {path: plain for plain, path in self.learned if path}
+        self.learned = [one for one in self.learned if not one[1]]
+        for path in now:
+            try:
+                plain = self._saved(path)
+            except OSError:                              # another one is writing it, say: the next time, then. Until then
+                now[path] = None                         # what it knew of it holds
+                if path in before:
+                    self.learned.append((before[path], path))
+                continue
+            if plain is not None and not self._alike(plain, self.known):
+                self.learned.append((plain, path))
+        self.seen = now
+
+    def _saved(self, path):
+        """The picture in that file, as in known, or None if it is none of those."""
+        try:
+            picture = load(path)
+        except cv2.error:
+            return None
+        if picture is None or picture.shape != (*CARD[::-1], 3) or picture.max(axis=2).mean() < BLANK:
+            return None
+        return self._plain(picture.astype(np.float32))
 
     def read(self, img):
         """{"1": 600, "2": 1000, ...}, one for every unit in the hotbar, with None where the number can't be read. A slot
         without a unit is left out. Empty when the hotbar isn't there."""
-        low, row = self._hotbar(img)
+        low, row = self.cards(img)
         cost = {slot: box and self._price(low[box[1]:box[1] + box[3], box[0]:box[0] + box[2]]) for slot, box in row.items()}
         return cost if any(cost.values()) else {}
+
+    def boosters(self, img):
+        """{"1": False, "2": True, ...}: whether the unit on that card hits nobody, and only makes those around it stronger. None
+        as long as its picture isn't there: that comes up some seconds after the price. And None if it can't tell, because something
+        covers a part of it or the window is very small."""
+        self._look()
+        low, row = self.cards(img)
+        return {slot: box and self._boosts(self.picture(low, box)) for slot, box in row.items()}
+
+    def cards(self, img):
+        """The part of the picture with the hotbar, and where the price box of every unit is in it."""
+        low = img[int(0.65 * img.shape[0]):]
+        return low, self._row(self._boxes(green_text(low)), low, ui_scale(img))
 
     def places(self, img):
         """{"1": (x, y), ...}: where to tap for the unit in a slot, on its picture above the price. Only for those whose price can be
         seen."""
-        low, row = self._hotbar(img)
+        low, row = self.cards(img)
         above = img.shape[0] - low.shape[0]
         return {slot: (box[0] + box[2] // 2, above + box[1] - round(1.6 * box[3])) for slot, box in row.items() if box}
 
-    def _hotbar(self, img):
-        """(the lower part of the picture, {"1": its price box there, ...})"""
-        low = img[int(0.65 * img.shape[0]):]
-        return low, self._row(self._boxes(green_text(low)), low, ui_scale(img))
+    @staticmethod
+    def picture(low, box):
+        """What is on the card above its price box, or None if there is nothing above it."""
+        x, y, w, _ = box
+        part = low[max(0, y - round(0.68 * w)):max(0, y - round(0.04 * w)), x + round(0.02 * w):x + round(0.98 * w)]
+        return cv2.resize(part, CARD, interpolation=cv2.INTER_AREA).astype(np.float32) if part.size else None
+
+    def plain(self, img, slot):
+        """The picture on that slot's card as it gets compared, or None while there is none: no card, or it hasn't come up yet."""
+        low, row = self.cards(img)
+        picture = self.picture(low, row[slot]) if row.get(slot) else None
+        return None if picture is None or picture.max(axis=2).mean() < BLANK else self._plain(picture)
+
+    @staticmethod
+    def _plain(picture):
+        """The same, however bright it is and however strong its colours are."""
+        out = picture - picture.mean(axis=(0, 1))
+        return out / max(1e-6, float(np.linalg.norm(out)))
+
+    @staticmethod
+    def _alike(plain, others, limit=SAME):
+        return any(float((plain * it).sum()) > limit for it in others)
+
+    def _boosts(self, picture):
+        if picture is None or picture.max(axis=2).mean() < BLANK:
+            return None
+        plain = self._plain(picture)
+        if self._alike(plain, [*self.known, *(it for it, _ in self.learned)]):
+            return True
+        return None if self._alike(plain, self.known, UNSURE) else False
+
+    def learn(self, img, slot):
+        """The unit in that slot only makes others stronger, so its picture is one to know from now on, also after a restart. Whether it
+        could be seen. When the others look the same, something is in front of all of them."""
+        self._look()
+        low, row = self.cards(img)
+        pictures = {key: self.picture(low, box) for key, box in row.items() if box}
+        picture = pictures.pop(slot, None)
+        if picture is None or picture.max(axis=2).mean() < BLANK:
+            return False
+        if self._boosts(picture):
+            return True
+        plain, path = self._plain(picture), None
+        if self._alike(plain, [self._plain(other) for other in pictures.values() if other is not None]):
+            return False
+        try:
+            if self.folder and len(list(self.folder.glob("*.png"))) < KEPT:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                data = cv2.imencode(".png", picture.round().astype(np.uint8))[1].tobytes()
+                file = self.folder / f"{zlib.crc32(data):08x}.png"
+                file.write_bytes(data)
+                path, self.seen[file] = file, None       # so it notices when another window deletes it
+                self.stuck.discard(file)
+        except OSError:                                  # a full disk, say: then it knows that one until it is closed
+            pass
+        self.learned.append((plain, path))
+        return True
+
+    def forget(self, img, slot):
+        """The unit in that slot is none of those after all, so every picture of it in the folder was wrong, whichever window saved it.
+        Whether there was one, also if another window has forgotten it before."""
+        low, row = self.cards(img)
+        picture = self.picture(low, row[slot]) if row.get(slot) else None
+        if picture is None:
+            return False
+        self._look()
+        plain = self._plain(picture)
+        was = self._alike(plain, [*self.past, *(it for it, _ in self.learned)])
+        self.learned = [one for one in self.learned if not self._alike(plain, [one[0]])]
+        try:
+            files = list(self.folder.glob("*.png")) if self.folder else []
+        except OSError:
+            files = []
+        for path in files:
+            try:
+                saved = self._saved(path)
+            except OSError:
+                continue
+            if saved is not None and self._alike(plain, [saved]):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    self.stuck.add(path)
+        return was
 
     @staticmethod
     def _boxes(mask):
@@ -1119,6 +1263,102 @@ def phone_box(img):
     return False
 
 
+# ---------------------------------------------------------------- what an open card says the unit does
+
+# The letters of the lines on a card, 5 rows of dots each. They aren't those of the names above it: these are lower, and not all as wide
+SMALL = {c: np.array([[dot == "1" for dot in row] for row in rows.split()], np.float32) for c, rows in {
+    "A": "0110 1001 1111 1001 1001", "B": "1110 1001 1110 1001 1110", "C": "0110 1001 1000 1001 0110", "D": "1110 1001 1001 1001 1110",
+    "E": "111 100 111 100 111", "G": "0111 1000 1011 1001 0110", "L": "100 100 100 100 111", "M": "10001 11011 10101 10001 10001",
+    "N": "10001 11001 10101 10011 10001", "O": "0110 1001 1001 1001 0110", "P": "1110 1001 1110 1000 1000", "R": "1110 1001 1110 1001 1001",
+    "S": "0111 1000 0110 0001 1110", "T": "111 010 010 010 010", "U": "1001 1001 1001 1001 0110", "W": "10101 10101 10101 10101 01010",
+    "Y": "10001 01010 00100 00100 00100", ":": "0 1 0 1 0", " ": "000 000 000 000 000"}.items()}
+STATS = "DAMAGE", "RANGE", "COOLDOWN"   # what a card tells of every unit, and what can be boosted. TYPE is the line below those
+FINE = 4                                # a dot is compared at so many pixels
+READS, MAYBE = 0.8, 0.75                # a line begins with some words if it looks that much like them. Below the second it surely doesn't:
+#                                         the right ones reach 0.85 and more, others up to 0.7
+ALIKE = 0.09                            # another letter may look so much more like one of BOOST: it's 0.04 at most, and 0.14 if it is one
+THIN, LIT = 0.75, 80                    # a line can't be read when its dots are lower than so many pixels. And a letter is that bright
+
+
+@functools.lru_cache(500)
+def _words(text, wide, high):
+    """What that looks like on a card where a dot is so many pixels wide and high."""
+    dots = np.pad(np.hstack([np.pad(SMALL[c], ((0, 0), (0, 1))) for c in text])[:, :-1], 1)
+    return cv2.GaussianBlur(np.kron(dots, np.ones((FINE, FINE), np.float32)), (0, 0), sigmaX=0.65 * FINE / wide, sigmaY=0.65 * FINE / high)
+
+
+def _begins(line, high, text):
+    """How much a line on a card, 0 to 255, looks like it begins with that. Its letters are about `high` pixels high. The first letters
+    tell how wide its dots are, and only when those fit it looks at all of it: the longer that is, the more exact it has to be."""
+    return _fits(line, high, text)[0]
+
+
+def _fits(line, high, text):
+    """The same, with (the width and the height of a dot, and where those words are on it)."""
+    head, best = text.split()[0], (0.0, 0.0)
+    for words, sizes in (head, high / 5 * np.linspace(0.95, 1.45, 17)), (text, None):
+        if sizes is None:
+            if words == head or best[0] < MAYBE:
+                break
+            sizes, best = best[1] * np.linspace(0.95, 1.05, 11), (0.0, 0.0)
+        room = sum(SMALL[c].shape[1] + 1 for c in words) + 2
+        for wide in np.round(sizes, 2).tolist():
+            for tall in (round(wide * f, 2) for f in (0.77, 0.86, 0.95)):
+                like = _words(words, wide, tall)
+                big = cv2.resize(line[:, :round(room * wide) + 6], None, fx=FINE / wide, fy=FINE / tall, interpolation=cv2.INTER_LINEAR)
+                if big.shape[0] >= like.shape[0] and big.shape[1] >= like.shape[1]:
+                    _, much, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(big, like, cv2.TM_CCOEFF_NORMED))
+                    if big[y:y + like.shape[0], x:x + like.shape[1]].max() > LIT:                # what is empty looks like everything
+                        best = max(best, (much, wide, tall, (x, y)))
+    return best
+
+
+def _says_boost(line, high, stat):
+    """How much it looks like a line that begins with DAMAGE BOOST, say. Another word like BURST or BONUS looks nearly the same as a
+    whole. So with any of its letters changed into another one it has to look less like it."""
+    text = f"{stat} BOOST"
+    like, *fit = _fits(line, high, text)
+    if like < READS:
+        return like
+    wide, tall, (x, y) = fit
+    big = cv2.resize(line, None, fx=FINE / wide, fy=FINE / tall, interpolation=cv2.INTER_LINEAR)
+    for i in range(len(stat) + 1, len(text)):
+        left = FINE * sum(SMALL[c].shape[1] + 1 for c in text[:i])
+        right = left + FINE * (SMALL[text[i]].shape[1] + 2)
+        part = big[max(0, y - 1):y + 7 * FINE + 1, max(0, x + left - 3):x + right + 3]              # it can be a bit beside its place
+        same = {c: cv2.matchTemplate(part, _words(text[:i] + c + text[i + 1:], wide, tall)[:, left:right], cv2.TM_CCOEFF_NORMED).max()
+                for c in SMALL if c.isalpha() and SMALL[c].shape == SMALL[text[i]].shape}
+        if max(same.values()) > same[text[i]] + ALIKE:
+            return MAYBE
+    return like
+
+
+def only_boosts(img, card):
+    """Whether the unit with that open card makes others stronger: True, False, or None if it can't tell. For one that does there is a
+    line like "DAMAGE BOOST: +12%". For any other one there are DAMAGE, RANGE, COOLDOWN and TYPE, and it takes all four to be sure: some
+    of them can come up late, or have something in front of them."""
+    if not card.buttons or card.buttons[0] < 0:
+        return None
+    upgrade, _, sell, y, w, h = card.buttons
+    top, right = round(y - 3.05 * h), round(sell + 0.8 * w)
+    text = img[max(0, top):round(y - 0.42 * h), round(upgrade + 0.2 * w):right].max(axis=2).astype(np.float32)
+    if top < 0 or min(text.shape) < 5:
+        return None
+    rows = np.flatnonzero(np.diff(np.pad(text.max(axis=1) > LIT, 1).astype(np.int8))).reshape(-1, 2).tolist()
+    lines = []
+    for a, b in rows[rows[0][0] == 0:] if rows else ():          # without the end of the name above them
+        left = max(0, int(np.flatnonzero(text[a:b].max(axis=0) > LIT)[0]) - 3)
+        lines.append((np.pad(text[max(0, a - 3):b + 3, left:], ((3, 3), (3, 0))), b - a))
+    readable = [line for line in lines if line[1] >= 5 * THIN]
+    boost = max((_says_boost(*line, stat) for line in readable for stat in STATS), default=0.0)
+    if boost >= READS:
+        return True
+    if boost >= MAYBE or len(readable) != len(lines) or len(lines) != 4 or right > img.shape[1]:
+        return None
+    plain = all(_begins(*line, f"{word}:") >= READS for line, word in zip(lines, (*STATS, "TYPE")))
+    return False if plain and _begins(*lines[3], "TYPE: SUPPORT") < MAYBE else None
+
+
 # ---------------------------------------------------------------- the enemy path, learned from motion
 
 def _green(img):
@@ -1127,7 +1367,8 @@ def _green(img):
 
 
 def health(img):
-    """How much of the green bar under the waves is left, 0 to 1. None where there is no such bar. It has a black frame."""
+    """How much of the green bar under the waves is left, 0 to 1. None where there is no such bar. It has a black frame, and is
+    all black when nothing is left."""
     (h, w), (narrow, wide) = img.shape[:2], layout.now.base
     (top, low), left = (int(at * h) for at in layout.now.health), int(0.25 * w)
     n, _, stats, _ = cv2.connectedComponentsWithStats(_green(img[top:low, left:w - left]), connectivity=4)
@@ -1140,7 +1381,25 @@ def health(img):
                 bw = max(a + c for a, b, c, d, _ in stats[1:].tolist() if a + left >= x and a + c + left <= w - x + 2
                          and abs(b + top - y) < 0.3 * bh and d > 0.6 * bh) + left - x
             return min(1.0, bw / (full - bh / 5))
-    return None
+    return 0.0 if _empty(img) else None
+
+
+def _empty(img):
+    """Whether that bar is there without any green: a black band that is as wide, with something else beside it, above it and
+    below it, and only the white number in its middle."""
+    (h, w), (top, low), base = img.shape[:2], layout.now.health, layout.now.base
+    wide = base[0] if layout.now.touch else sum(base) / 2                 # on a phone it isn't known, but this wide it is for sure
+    y0, y1, x0, x1 = int((top - 0.02) * h), int(low * h), round((1 - wide) / 2 * w), round((1 + wide) / 2 * w)
+    n0, n1 = int(0.42 * w), int(0.58 * w)                                 # the number is between these
+    black = cv2.inRange(img[y0:y1], (0, 0, 0), (24, 24, 24)) > 0
+    rows = np.hstack((black[:, x0 + 2:n0], black[:, n1:x1 - 2])).mean(axis=1) > 0.98
+    ends = np.flatnonzero(np.diff(np.r_[False, rows, False]))
+    for top, low in zip(ends[::2].tolist(), ends[1::2].tolist()):
+        beside = np.hstack((black[top:low, int(0.25 * w):int(0.28 * w)], black[top:low, int(0.72 * w):int(0.75 * w)]))
+        number = (img[y0 + top:y0 + low, n0:n1].min(axis=2) > 150).mean()
+        if top > 0 and low < len(rows) and 0.022 * h < low - top < 0.08 * h and beside.mean() < 0.5 and 0.02 < number < 0.4:
+            return True
+    return False
 
 
 FEET = 2.0                              # so many times as far below the bar as that is wide: 1.7 for small enemies, 2.4 for big ones

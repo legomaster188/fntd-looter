@@ -83,7 +83,8 @@ def played(journal, checks):
     """What the game got."""
     got = journal.read_text().splitlines()
     keys = {tuple(line.split()[1:]) for line in got if line.startswith("key")}
-    checks["presses only 1, E and Q, with nothing held"] = bool(keys) and keys <= {("18", "0"), ("14", "0"), ("12", "0")}
+    checks["presses only 1, E, Q and the arrows for the camera, with nothing held"] = bool(keys) and keys <= {
+        (key, "0") for key in ("18", "14", "12", "123", "124")}     # it turns when nothing fits where it looks
     checks["never clicks on red"] = "placed" in got and "clicked on red" not in got
     return got
 

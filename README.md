@@ -65,6 +65,12 @@ In every match it then:
   the others
 - buys units first and upgrades them with what is left over: for the same money another unit does more than twice as much.
   With enough for both it takes turns, until the game allows no more units and all of them are at level 4
+- puts units that only make others stronger, such as Endo, between your other units: once the first of those are down and
+  it pays off, at the spot from which it reaches most of them. A second one goes to those that have none yet. It knows Endo
+  by the picture on its card. Another one it learns the first time it opens that unit's card, if the window is big enough
+  to read what the card says. With several accounts in one match the units of the others count as well
+- clicks a unit near its head to upgrade it, because a click opens whoever stands in front at that place. If the card of
+  another one of its units opens, it presses nothing and clicks beside the head next
 - presses **Play Again? YES** at the end, wins or losses
 - presses **Reconnect** when the connection was lost, unless you opened the account somewhere else or the game threw it out.
   If that doesn't help, it tries again every 5 minutes
@@ -92,8 +98,9 @@ from your screen instead (**Stop white flashes** in Settings).
 - Each account can play its own night: click its name, switch on **Own settings** and choose the night there. Slots,
   upgrades, speed and the Endless wave can be its own, too. It remembers them, and whether the account plays.
 - With **Pick it for me** switched off, every account goes on with the night you picked in its own window.
-- The names come from the log file Roblox keeps for each window. They stay on your computer. A window without such a file
-  is called Account 1, 2 and so on.
+- The names come from the log file Roblox keeps for each window, and so does which of the game's servers a window is on:
+  that is how the app knows that two of your accounts play the same match. Both stay on your computer. A window without
+  such a file is called Account 1, 2 and so on.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
   them.
 

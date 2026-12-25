@@ -76,10 +76,11 @@ class Desk:
     def log_of(self, win):
         return self.logs.get(win.hwnd)
 
-    def sign_in(self, hwnd, name):
-        """What Roblox writes into its log when an account joins a game."""
+    def sign_in(self, hwnd, name, server=""):
+        """What Roblox writes into its log when an account joins a game: who it is, and on which server."""
         self.logs[hwnd] = self.folder / f"{hwnd}.log"
-        self.logs[hwnd].write_text(f'joinScriptUrl x?ticket={{"UserId"%3a1%2c"UserName"%3a"{name}"%2c"DisplayName"%3a"D"}}')
+        where = f'%2c"GameId"%3a"{server}"' if server else ""
+        self.logs[hwnd].write_text(f'joinScriptUrl x?ticket={{"UserId"%3a1%2c"UserName"%3a"{name}"%2c"DisplayName"%3a"D"{where}}}')
 
     def grab(self, win):
         return None if win.hidden else self.games[win.hwnd].fitted()
@@ -419,6 +420,34 @@ def test_of_several_windows_none_plays_until_you_pick(desk):
     assert runner.chosen == set()
     runner.play(12, True)
     assert runner.chosen == {12}
+
+
+def test_every_account_knows_the_others(desk):
+    """Also one that comes later, and not one whose window is gone."""
+    for hwnd in (11, 12):
+        desk.open(hwnd, Idle("lobby_1"))
+    runner = _runner()
+    runner.refresh()
+    a, b = runner.bots[11], runner.bots[12]
+    assert list(a.others()) == [b] and list(b.others()) == [a]
+    desk.open(13, Idle("lobby_1"))
+    runner.refresh()
+    c = runner.bots[13]
+    assert list(a.others()) == [b, c] and list(c.others()) == [a, b]
+    del runner.bots[12]
+    assert list(a.others()) == [c]
+
+
+def test_every_account_knows_which_server_it_is_on(desk):
+    """Two of them play the same match if they are on the same one. That both began at the same second doesn't say so."""
+    one, two = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
+    for hwnd, name, server in ((11, "Kiki_77", one), (12, "Momo88", one), (13, "Lulu_5", two), (14, "Mo_12", "")):
+        desk.open(hwnd, Idle("lobby_1"))
+        desk.sign_in(hwnd, name, server)
+    desk.open(15, Idle("lobby_1"))                      # and one without a log
+    runner = _runner()
+    runner.refresh()
+    assert [runner.bots[hwnd].server for hwnd in (11, 12, 13, 14, 15)] == [one, one, two, "", ""]
 
 
 def test_a_window_you_switched_off_stays_off(desk):
@@ -1145,11 +1174,12 @@ def test_four_accounts_in_one_run_sell_their_own_units_and_only_those(desk):
     ids=["at the side", "names unknown", "X does nothing", "only X", "others' cards stay", "above", "above, others' cards stay",
          "above, X does nothing", "above and near", "above and near, names unknown"])
 def test_units_that_hide_each_other_are_sold_by_their_owners(desk, kind, more):
-    """And what it says it has sold is really gone: here a click in the middle of a unit mostly opens the one in front of it."""
+    """And what it says it has sold is really gone: here a click in the middle of a unit mostly opens the one in front of it. The run
+    ends 20 seconds after the last unit is gone, which can be before the last account has been at every place once."""
     games, runner, bots = _crowd(desk, kind, **more)
     _go_on(desk, runner, 150, until=lambda: len(_told(runner)) == 4)
     assert [game.sold for game in games] == [5] * 4 and games[0].field == []
-    assert [bot.stats["sold"] for bot in bots] == [5] * 4 and [bot.match.units for bot in bots] == [[]] * 4
+    assert [bot.stats["sold"] for bot in bots] == [5] * 4 and [(bot.match or bot.last).units for bot in bots] == [[]] * 4
 
 
 @pytest.mark.parametrize("kind", [Shared, Above], ids=["at the side", "above and near"])
@@ -1265,8 +1295,8 @@ def test_a_window_with_nothing_to_do_stays_in_the_background(desk):
     runner.refresh()
     runner.play(1, True), runner.play(2, True), runner.toggle()
     start = desk.clock.now
-    while desk.clock.now - start < 200:
-        runner.turn()
+    while desk.clock.now - start < 240:                                            # the last thing it tries is one more of those that
+        runner.turn()                                                             # only make others stronger: they all have one
         desk.clock.sleep(0.5)
     assert [u[3] for u in game.units] == [4] * 6
     before, desk.switches = len(game.events), []
@@ -1294,6 +1324,18 @@ def test_upgrades_although_only_two_units_fit(desk, monkeypatch, preview):
     assert max(tried) <= 20
 
 
+def test_the_one_that_only_makes_others_stronger_goes_down_after_the_others(desk):
+    """The second card here is an Endo. With money for everything it went down first, as the dearest."""
+    game = desk.open(1, Game("night", NIGHT, seconds=400))
+    game.money = 3000
+    runner = _runner()
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 60)
+    order = [u[2] for u in game.units]
+    assert order[:4] == ["1", "1", "1", "2"], (order, runner.said)
+    assert ("Account 1", "slot 2 only makes others stronger, so it goes between them") in runner.said
+
+
 def test_a_unit_at_its_limit_leaves_the_spots_to_the_others(desk, monkeypatch):
     monkeypatch.setattr(Game, "CAP", 1)
     monkeypatch.setattr(Game, "AT_LIMIT", "red")
@@ -1312,6 +1354,7 @@ def test_units_that_are_too_dear_do_not_hold_up_the_others(desk, monkeypatch, pr
     monkeypatch.setattr(Game, "PRICES", {"1": 600, "2": 1000, "3": 7500, "4": 15000, "5": 20000})
     monkeypatch.setattr(Game, "TOO_DEAR", preview)
     monkeypatch.setattr(Game, "PAYS", 60)
+    monkeypatch.setattr(B.PriceReader, "boosters", lambda self, img: dict.fromkeys("12345", False))       # all of them hit somebody
     if card == "not readable":
         monkeypatch.setattr(B.PriceReader, "read", lambda self, img: {})
     game = desk.open(1, Game("night", NIGHT, seconds=400))
@@ -2142,6 +2185,33 @@ def test_somebody_else_votes_while_you_pick(desk):
     assert ("Account 1", NO_NIGHT + ", so it goes by those from before that") in runner.said
 
 
+TWICE = [(595, 277, 0), (595, 277, 0.1)], [(927, 289, 1.1), (926, 511, 0.7)]           # the game with a double click, then the rest
+
+
+@pytest.mark.parametrize("clicks", [
+    TWICE[0] + TWICE[1],
+    TWICE[0] + [(926, 511, 0.6), (927, 289, 2.2), (926, 511, 0.7), (926, 511, 0.7)] + TWICE[0] + TWICE[1],
+    TWICE[0] + [(926, 511, 0.6)] + TWICE[0] + [(927, 289, 0.6), (926, 511, 4.1), (926, 511, 0.2)],
+    [(595, 277, 0), (927, 289, 1), (927, 289, 0.1), (926, 511, 1)]], ids=["the game", "all of it", "the game and VOTE", "the night"])
+def test_a_double_click_of_yours_does_not_undo_what_it_picks(desk, clicks):
+    """For the game two quick clicks were one. It does them one by one, and the second would undo the first."""
+    game, runner, wrong = _watched(desk, Picked(), vote_steps=[[x / 1280, y / 720, pause] for x, y, pause in clicks])
+    game.go("choose")
+    _play(desk, runner, 25)
+    assert game.plays[:1] == [OLDER]
+
+
+def test_does_not_say_a_night_is_picked_when_none_is(desk):
+    """That night isn't unlocked on this account, so the click on it does nothing."""
+    game, runner, wrong = _watched(desk, Picked(locked=(2,)), vote_steps=OLD)
+    game.go("choose")
+    _play(desk, runner, 35)
+    said = [text for _, text in runner.said]
+    assert game.plays == [] and game.page.game == 1
+    assert not [text for text in said if "still picked" in text or "picked the same" in text]
+    assert [text for text in said if text.startswith("pressed VOTE, but no night is picked")]
+
+
 class Unseen(Game):
     """Nothing can be placed anywhere, and there is no preview that would tell."""
     box = None                  # what is in front of the game
@@ -2772,16 +2842,27 @@ def test_the_window_can_ask_at_any_moment(desk):
 
 @pytest.mark.parametrize("number, says, reported", [
     (264, "this account was opened somewhere else", False), (273, "this account was opened somewhere else", False),
-    (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True)])
+    (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True),
+    (769, "couldn't move this account to its next server (error 769). That's no ban", True)])
 def test_does_not_fight_its_way_back_in(desk, number, says, reported):
     """You play this account on your phone, or the game doesn't want it any more."""
     game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
     _play(desk, runner, 2)
-    game.image = shapes.error(_shot("match_night_15x"), number)
+    only_ok = dict(words="(Error Code: #)", base=267) if number == 769 else {}
+    game.image = shapes.error(_shot("match_night_15x"), number, **only_ok)
     _play(desk, runner, 60)
     assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
     assert [text for _, text in runner.said if says in text] == [runner.said[-1][1]]
     assert [what for what, *_ in wrong] == ([f"lost the connection, error {number}"] if reported else [])
+
+
+def test_goes_on_after_a_failed_move_when_there_is_a_button_for_it(desk):
+    """The same error can come with a white button to reconnect."""
+    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 2)
+    game.image = shapes.error(_shot("match_night_15x"), 769)
+    _play(desk, runner, 10)
+    assert len(_clicks(game)) == 1 and runner.bots[1].state() == "Reconnecting"
 
 
 def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):

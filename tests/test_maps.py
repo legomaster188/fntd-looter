@@ -10,10 +10,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from looter import camera, endless, maps  # noqa: E402
+from looter import bot as B, camera, endless, maps  # noqa: E402
 from looter.plans import MAPS  # noqa: E402
 from practice import Endless, Practice  # noqa: E402
-from test_sides import go_on, play, turned  # noqa: E402
+from test_sides import TWO, _in_a_match, go_on, play, turned  # noqa: E402
 
 RED = dict(drawn=(24, 16, 52), on=(46, 34, 28))
 
@@ -180,6 +180,119 @@ def test_all_units_reach_the_path(monkeypatch, one, beside):
     assert world.lives > 90 and have.min() > 0.5 * have.max(), (world.lives, have, world.said)
 
 
+class Boosted(Night):
+    """The unit for $1,000 hits nobody. It makes those around it stronger."""
+    PRICES, BOOSTERS = {"1": 200, "2": 800, "3": 1000}, ("3",)
+
+
+@EACH
+def test_a_booster_goes_between_the_others(monkeypatch, one):
+    world = play(monkeypatch, Boosted(one, money=1000, income=60, caps=(4, 4, 2)), 110, slots=["1", "2", "3"])
+    order = [u["slot"] for u in world.units]
+    assert order.count("3") == 2 and "3" not in order[:3], (order, world.said)
+    assert world.between() > 0.6, ([(u["slot"], round(u["x"]), round(u["z"])) for u in world.units], world.said)
+
+
+class Party(Boosted):
+    """Another account of yours is in this match as well: its window is on the same server. It has five units, all at one end of the
+    path, from so many seconds on."""
+
+    def __init__(self, one, since=0.0, **more):
+        super().__init__(one, **more)
+        here = lambda x, z: self.to_screen(x, 0, -z) or (-1, -1, 0)
+        x, z, worth = one.places()
+        seen = [(a, b) for a, b, w in zip(x, z, worth) if w > 0.1 and 0.2 < here(a, b)[0] / self.w < 0.8 and 0.25 < here(a, b)[1] / self.h < 0.75]
+        room = [p for p in seen if sum(math.dist(p, q) < 10 for q in seen) >= 15]          # for all five of them
+        end, places = max(room, key=lambda p: math.dist(p, one.middle)), []
+        for p in sorted(seen, key=lambda p: math.dist(p, end)):
+            if len(places) < 5 and all(math.dist(p, q) > 4 for q in places):
+                places.append(tuple(map(float, p)))
+        assert len(places) == 5 and all(math.dist(p, end) < B.BOOST[1] for p in places)
+        self.places, self.since = places, since
+        self.match = B.Match(0.0, map=one, slots={"1": B.Slot("1", 600, booster=False)})
+        self.others, self.server, self.screen = (self,), "one", "match"       # for the bot this is the other account's as well
+        self.advance(0)
+
+    def advance(self, seconds):
+        super().advance(seconds)
+        if hasattr(self, "places") and self.now >= self.since and not self.match.units:
+            self.match.units = [B.Unit(0, 0, "1", stands=p) for p in self.places]
+            self.units += [{"x": a, "z": -b, "slot": "their", "level": 1} for a, b in self.places]
+
+    def first(self):
+        """The first booster, once it is down."""
+        return next((u for u in self.units if u["slot"] == "3"), None)
+
+    def reached(self):
+        """How many of those it makes stronger."""
+        own = self.first()
+        return sum(math.dist((u["x"], u["z"]), (own["x"], own["z"])) < self.BOOST for u in self.units if u["slot"] == "their")
+
+
+ALONE = dict(money=1000, caps=(0, 0, 1))                # an account that brings nothing but a booster
+
+
+@EACH
+def test_a_booster_goes_to_the_units_of_your_other_accounts(monkeypatch, one):
+    """Somebody plays one match with four accounts, and one of them brings nothing but a booster."""
+    world = Party(one, **ALONE)
+    play(monkeypatch, world, 30, until=world.first, slots=["3"])
+    assert world.first() and world.reached() >= 4, (world.units, world.said)
+
+
+def test_the_units_of_an_account_in_another_match_do_not_count(monkeypatch):
+    """Both play the same night, each for itself. Or the app doesn't know the map of one of them, or its match has just ended."""
+    world = Party(MAPS[0], **ALONE)
+    play(monkeypatch, world, 30, until=world.first, slots=["3"])
+    bot, match = world.bot, world.match
+    assert bot._allies() == [match]
+    world.server = "another"                            # they began at the same second, each on a server of its own
+    assert bot._allies() == []
+    world.server = bot.server = ""                      # and where the log says nothing, nobody knows
+    assert bot._allies() == []
+    world.server = bot.server = "one"
+    match.started -= 200                                # on one server it is one match, whenever the app first saw each of them
+    assert bot._allies() == [match]
+    match.map = MAPS[1]
+    assert bot._allies() == []
+    match.map = None
+    assert bot._allies() == []
+    bot.match.map = None                                # and two that aren't known needn't be the same
+    assert bot._allies() == []
+    bot.match.map = match.map = MAPS[0]
+    assert bot._allies() == [match]
+    world.screen = "error"                              # it has lost the connection, and still knows what it had placed
+    assert bot._allies() == []
+    world.screen = "loading"                            # one look that it can't make out: the match goes on
+    assert bot._allies() == [match]
+    world.screen = "match"
+    world.match = None
+    assert bot._allies() == []
+
+
+def test_a_booster_waits_for_the_first_units_of_your_other_accounts(monkeypatch):
+    world = Party(MAPS[0], since=25, **ALONE)
+    play(monkeypatch, world, 60, until=world.first, slots=["3"])
+    assert world.first() and 25 <= world.now < 40 and world.reached() >= 4, (world.now, world.units, world.said)
+
+
+def test_a_booster_does_not_wait_for_ever_for_your_other_accounts(monkeypatch):
+    """They may have no money, or you have switched them off."""
+    world = Party(MAPS[0], since=math.inf, **ALONE)
+    play(monkeypatch, world, 100, until=world.first, slots=["3"])
+    assert world.first() and 55 < world.now < 80, (world.now, world.said)
+
+
+def test_what_your_other_accounts_have_paid_counts_for_a_booster(monkeypatch):
+    """It is worth it once there is enough that it makes stronger, whoever that belongs to."""
+    world = Party(MAPS[0], money=1000, income=0, caps=(0, 9, 1))
+    play(monkeypatch, world, 12, slots=["2", "3"])
+    bot = world.bot
+    assert not bot._pays(bot._slot("3"))
+    world.match.spent = 10000
+    assert bot._pays(bot._slot("3"))
+
+
 @EACH
 def test_goes_on_when_you_turn_the_camera(monkeypatch, one):
     """It knows where its units are all the same."""
@@ -191,13 +304,46 @@ def test_goes_on_when_you_turn_the_camera(monkeypatch, one):
     assert sum(u["level"] for u in world.units) >= before + 6, (before, world.said)
 
 
-def test_goes_by_the_enemies_if_they_walk_somewhere_else(monkeypatch):
+@pytest.mark.parametrize("down", [19, 24], ids=["flat", "usual"])
+def test_goes_by_the_enemies_if_they_walk_somewhere_else(monkeypatch, down):
     """The floor looks like a map that it knows, but it isn't that one."""
     one = MAPS[0]
-    world = Night(one, money=600, income=40, begins=3)
+    world = Night(one, money=600, income=40, begins=3, down=down)
     world.paths = [np.array([(-30.0, 40.0), (-18.0, 12.0), (25.0, 12.0), (60.0, 14.0)])]
     play(monkeypatch, world, 60)
     assert any("somewhere else" in text for _, text in world.said) and world.bot.match.view is None, world.said
+
+
+class Tall(Night):
+    """The enemies are a little taller than most, and some jump on their way in. So what is under their bars seems further away."""
+    TALLER, JUMP = 1.0, 0.0
+
+    def _box(self, x, z, tall, wide, above=0.0):
+        if (tall, wide) == (6.2, 2.6):                  # that is an enemy
+            far = min(math.dist((x, -z), way[0]) for way in self.one.ways)
+            above = self.TALLER + self.JUMP * max(0, math.sin(far / 3))
+        return super()._box(x, z, tall, wide, above)
+
+
+class Jumping(Tall):
+    TALLER, JUMP = 0.0, 7.0
+
+
+@pytest.mark.parametrize("kind, name", [(Tall, "Game 1, Night 1"), (Jumping, "Christmas 1-1")])
+def test_keeps_the_map_when_the_first_enemies_are_far_away(monkeypatch, kind, name):
+    """Seen from so low, a little more height is many studs on the floor there."""
+    one = next(one for one in MAPS if one.name == name)
+    world = play(monkeypatch, kind(one, money=300, income=10, begins=3, down=20, strong=False), 40)
+    assert world.bot.match.map is one and world.bot.match.proven, world.said
+
+
+def test_does_not_look_away_when_the_base_loses_health_on_a_map_it_knows():
+    """It knows where they walk there, also while it can't make out where the camera stands. More units help against them, and turning
+    the camera takes the time for those. A tester asked why it looks away when it is losing."""
+    bot = _in_a_match({"1": (600, False)}, 100, TWO, losses=B.LOSSES, hurt=[(50.0, 0.6)])
+    assert bot._to_look_at(100, 100.0)                  # on any other map that is how it finds out where they come from
+    bot.match.map, bot.match.round = MAPS[0], None
+    assert bot._to_look_at(100, 100.0) is None
 
 
 def test_an_unknown_map_costs_little(monkeypatch):

@@ -31,9 +31,10 @@ VersionInfoProductTextVersion={#Version}
 VersionInfoDescription={#Name} Setup
 VersionInfoCopyright=legomaster188, github.com/legomaster188/fntd-looter
 VersionInfoOriginalFileName=FNTD-Looter-2-Setup.exe
-; 20 MB bigger than it could be, but this way virus scanners can look inside. The app is 64-bit, so its installer can be, too
+; 20 MB bigger than it could be, but this way virus scanners can look inside. The app is 64-bit, so its installer can be, too.
+; Level 6 and not 9: packed with 9, the setup of 2.1 was a trojan to Microsoft's scanner on VirusTotal. That one guesses
 UseSetupLdr=x64
-Compression=zip/9
+Compression=zip/6
 SolidCompression=no
 InternalCompressLevel=none
 OutputDir=..\dist

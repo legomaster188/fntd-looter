@@ -3,7 +3,9 @@ import math
 import re
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -29,6 +31,14 @@ def play(monkeypatch, world, seconds, until=lambda: False, **settings):
     bot = B.Bot(FakeWin(), {"slots": ["1", "2"], "maps": [], **settings}, lambda who, text: said.append((round(world.now, 1), text)))
     bot.money.read, bot.waves.read = lambda img: world.purse(), lambda img: (world.wave, world.waves)
     bot.prices.read = lambda img: dict(world.PRICES)
+    asked = []
+
+    def boosters(img):
+        asked.append(world.now)
+        return {slot: slot in world.BOOSTERS if world.now - asked[0] >= world.pictures else None for slot in world.PRICES}
+    bot.prices.boosters = boosters
+    bot.others = lambda: getattr(world, "others", ())
+    bot.server = getattr(world, "server", "")
     world.bot, world.hands = bot, FakeHands(world)
     return go_on(world, seconds - world.now, until)
 
@@ -706,3 +716,283 @@ def test_does_not_wait_for_a_unit_that_finds_no_place(monkeypatch):
     world = Picky([NIGHT_1], money=600, income=60)
     play(monkeypatch, world, 170, until=lambda: [u["level"] for u in world.units] == [4] * 4)
     assert [u["level"] for u in world.units] == [4] * 4, ([u["level"] for u in world.units], round(world.money), world.said)
+
+
+class Boosted(Practice):
+    """The unit for $1,000 hits nobody. It makes those around it stronger."""
+    PRICES, BOOSTERS = {"1": 200, "2": 800, "3": 1000}, ("3",)
+
+
+ALL = dict(slots=["1", "2", "3"])
+
+
+@pytest.mark.parametrize("path", [NIGHT_1, FRONT], ids=["night 1", "front"])
+def test_a_booster_goes_between_the_others(monkeypatch, path):
+    """It went down first, as the dearest one there was money for, and then to the end of the path, where only one or two others were."""
+    world = play(monkeypatch, Boosted([path], money=1000, income=60, caps=(4, 4, 2)), 100, **ALL)
+    order = [u["slot"] for u in world.units]
+    assert order.count("3") == 2 and "3" not in order[:3], (order, world.said)
+    assert world.between() > 0.7, ([(u["slot"], round(u["x"]), round(u["z"])) for u in world.units], world.said)
+
+
+def test_a_booster_goes_where_most_of_the_others_are(monkeypatch):
+    world = play(monkeypatch, Boosted([FRONT, BACK], money=1000, income=70, caps=(4, 6, 1)), 130, **ALL)
+    m = world.bot.match
+    sides = Counter(u.side for u in m.units if u.slot != "3")
+    mine = [u for u in m.units if u.slot == "3"]
+    assert len(sides) > 1 and len(mine) == 1 and world.between() >= 0.5, (sides, mine, world.said)
+
+
+def test_a_booster_does_not_wait_for_units_that_cannot_come(monkeypatch):
+    """There is only one other unit, and that is down."""
+    world = play(monkeypatch, Boosted([NIGHT_1], money=3000, caps=(1, 0, 2)), 60, slots=["1", "3"])
+    assert [u["slot"] for u in world.units] == ["1", "3", "3"] and world.between() == 1, world.said
+
+
+def test_a_booster_alone_goes_to_the_path_as_well(monkeypatch):
+    """You can choose only that one. Then there is nobody to stand next to."""
+    world = play(monkeypatch, Boosted([NIGHT_1], money=3000, caps=(0, 0, 2)), 60, slots=["3"])
+    assert [u["slot"] for u in world.units] == ["3", "3"], world.said
+
+
+def test_a_booster_waits_until_it_is_worth_it(monkeypatch):
+    """It adds a few percent to what the others do. Early on another unit or level does more for the same money."""
+    world = Boosted([NIGHT_1], money=1000, income=100, caps=(9, 9, 2))
+    play(monkeypatch, world, 200, until=lambda: any(u["slot"] == "3" for u in world.units), **ALL)
+    m, others = world.bot.match, [u for u in world.units if u["slot"] != "3"]
+    assert 3 <= len(others) < len(world.units) and m.spent + world.money >= 9000, (m.spent, world.said)
+
+
+def test_a_booster_gets_its_levels_after_cheaper_ones(monkeypatch):
+    """The first one of a unit for $800 is $300 here as well. That does more for it."""
+    world = play(monkeypatch, Boosted([NIGHT_1], money=9000, income=40, caps=(1, 3, 1)), 70, **ALL)
+    level = {slot: [u["level"] for u in world.units if u["slot"] == slot] for slot in "123"}
+    assert level["3"] and min(level["1"] + level["2"]) >= max(level["3"]), (level, world.said)
+
+
+def test_a_second_booster_goes_to_those_without_one(monkeypatch):
+    """Both went to the side with the most units, and those on the other one had none."""
+    world = play(monkeypatch, Boosted([FRONT, BACK], money=1000, income=150, caps=(4, 6, 2)), 160, **ALL)
+    m = world.bot.match
+    where = {u.side for u in m.units if u.slot == "3"}
+    assert len({u.side for u in m.units if u.slot != "3"}) > 1 and len(where) == 2, (where, [(u.slot, u.side) for u in m.units], world.said)
+
+
+def _in_a_match(slots, money, units=(), sides=(), at=0, **match):
+    """A bot in the middle of a match. slots: {key: (price, whether it is a booster)}, units: (slot, x, y, side, level)."""
+    bot = B.Bot(FakeWin(), {"slots": list(slots), "maps": [], "upgrade": True}, lambda who, text: None)
+    m = bot.match = B.Match(0.0, came=0.0, wave=5, total=15, money=money, cards=set(slots), at=at, **{"looks": 99, **match})
+    bot.screen, bot.frame = "match", np.zeros((720, 1280, 3), np.uint8)
+    m.slots = {key: B.Slot(key, price, booster) for key, (price, booster) in slots.items()}
+    m.sides.update(sides)
+    m.units = [B.Unit(x, y, key, level, slots[key][0], side=side) for key, x, y, side, level in units]
+    return bot
+
+
+TWO = [("1", 0.45, 0.6, 0, 4), ("1", 0.55, 0.6, 0, 4)]
+
+
+def test_a_booster_comes_when_the_money_lies_idle(monkeypatch):
+    """The unit for $15,000 is far away, and nothing else is left to buy."""
+    class Dear(Practice):
+        PRICES, BOOSTERS = {"1": 200, "2": 15000, "3": 1000}, ("3",)
+    world = Dear([NIGHT_1], money=5000, income=10, caps=(2, 1, 1))
+    play(monkeypatch, world, 150, until=lambda: any(u["slot"] == "3" for u in world.units), **ALL)
+    bought = [when for when, text in world.said if "placed a unit" in text or "upgraded" in text]
+    assert [(u["slot"], u["level"]) for u in world.units] == [("1", 4), ("1", 4), ("3", 1)], (world.now, world.said)
+    assert B.IDLE_S <= bought[-1] - bought[-2] < B.IDLE_S + 10, world.said
+
+
+@pytest.mark.parametrize("units, money, idle, comes", [(TWO, 3000, 21, True), (TWO, 3000, 19, False), (TWO, 900, 99, False), ([], 3000, 99, False)],
+                         ids=["idle", "not for long", "too little", "nobody there"])
+def test_a_booster_comes_early_only_for_idle_money_and_to_somebody(units, money, idle, comes):
+    bot = _in_a_match({"1": (600, False), "2": (1000, True), "3": (15000, False)}, money, units, idle=idle)
+    assert ("2" in [s.key for s in bot._left(0)]) == comes
+
+
+def test_one_hold_over_red_spots_does_not_let_a_booster_go_first():
+    """With one kind of unit that hits and a booster, the booster went down alone: the other one had found no place at its first try."""
+    bot = _in_a_match({"1": (600, False), "2": (1000, True)}, 1000)
+    tries = bot.match.sides[0].tries["1"]
+    tries.vain = 1                                      # ten spots were red, and good ones are left
+    assert [s.key for s in bot._left(0)] == ["1"] and bot._pick_slot(1000, 100.0).key == "1"
+    tries.refused = 1                                   # all of the good ones were: now nothing waits for it
+    assert "2" in [s.key for s in bot._left(0)]
+
+
+def test_a_unit_from_before_the_map_was_given_up_still_has_its_booster():
+    """Where the older ones stand is known on the map, and for the newer ones only in the picture. Those two don't compare."""
+    bot = _in_a_match({"1": (600, False), "2": (1000, True)}, 500, [("1", 0.5, 0.6, 0, 1), ("2", 0.52, 0.6, 0, 1)])
+    hits, booster = bot.match.units
+    hits.stands = 40.0, -35.0                           # placed while it knew the map
+    assert bot._boosted(hits)
+    booster.stands = 40.0, 20.0                         # both are known on the map: that counts
+    assert not bot._boosted(hits)
+
+
+def test_an_empty_health_bar_is_no_reason_to_look_round(monkeypatch):
+    """Then the night is over. And should something else ever be taken for an empty bar, the camera stays where it is."""
+    bot = _in_a_match({"1": (600, False)}, 500, TWO)
+    for left in (1.0, 1.0, 0.6, 0.6, 0.0, 0.0):
+        monkeypatch.setattr(B, "health", lambda img, left=left: left)
+        bot._see_health(bot.frame)
+    m = bot.match
+    assert m.losses == 1 and m.health == 0.0 and [left for _, left in m.hurt] == [0.6, 0.0], (m.losses, m.hurt)
+
+
+def test_a_booster_whose_price_cannot_be_read_waits_as_well():
+    """It is known by its picture. Without a price it was worth it at once."""
+    slots = {"1": (600, False), "2": (0, True)}
+    bot = _in_a_match(slots, 500)
+    assert [s.key for s in bot._left(0)] == ["1"] and bot._pick_slot(500, 100.0) is None
+    assert "2" in [s.key for s in _in_a_match(slots, 500, TWO * 2, spent=B.PAYS * 1000)._left(0)]
+
+
+def test_a_booster_does_not_go_down_before_its_picture_is_there(monkeypatch):
+    """What it costs is known ten seconds earlier, and there is just enough for it."""
+    world = Boosted([NIGHT_1], money=1000, income=60, caps=(4, 4, 2))
+    world.pictures = 10.0
+    play(monkeypatch, world, 30, **ALL)
+    assert world.units and "3" not in [u["slot"] for u in world.units], world.said
+
+
+def test_a_unit_whose_picture_never_comes_is_not_held_back_for_ever():
+    slots = {"1": (600, False), "2": (1000, None)}
+    left = lambda **match: [s.key for s in _in_a_match(slots, 1000, **match)._left(0)]
+    assert left(looks=B.PICTURES - 1) == ["1"] and left(looks=B.PICTURES) == ["1", "2"]
+    slots = {"2": (1000, None)}                                             # and not at all when there is no other
+    assert left(looks=B.LOOKS) == ["2"]
+
+
+def test_a_booster_whose_card_comes_up_first_waits_for_the_others(monkeypatch):
+    world = Boosted([NIGHT_1], money=1000, income=60, caps=(4, 4, 2))
+    world.pictures, asked = 0.0, []
+    play(monkeypatch, world, 0, **ALL)
+    world.bot.prices.read = lambda img: asked.append(world.now) or ({"3": 1000} if world.now - asked[0] < 1.5 else dict(world.PRICES))
+    go_on(world, 30)
+    assert world.units and "3" not in [u["slot"] for u in world.units], world.said
+
+
+def test_one_bad_look_at_a_card_does_not_count_for_the_whole_match():
+    """Something was in front of half the picture on it at the first look. Then it can't tell yet who that is."""
+    clear = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+    bot = _in_a_match({"1": (0, None), "2": (0, None)}, 1000, looks=0)
+    low, row = bot.prices.cards(clear)
+    (x, y, w, _), hidden = row["2"], clear.copy()
+    y += len(clear) - len(low)
+    hidden[y - round(0.68 * w):y - round(0.36 * w), x:x + w] = 25
+    seen = []
+    for now, bot.frame in enumerate([hidden, clear, hidden]):
+        bot._read_prices(2.0 * now)
+        seen.append([bot._slot(key).booster for key in "12"])
+    assert seen == [[False, None], [False, True], [False, True]]
+
+
+def test_a_booster_goes_to_another_side_when_there_is_no_room_where_most_are():
+    units = [("1", x, 0.6, 0, 4) for x in (0.4, 0.5, 0.6)] + [("1", 0.5, 0.6, 1, 4)]
+    left = lambda *full: [s.key for s in _in_a_match({"1": (600, None), "2": (1000, True)}, 50000, units, spent=9000, at=1,
+                          sides={s: B.Side(walked=True, full=it) for s, it in enumerate(full)})._left(1)]
+    assert left(B.NO_PLACE, 0) == ["1", "2"] and left(0, 0) == ["1"] and left(B.NO_PLACE, B.NO_PLACE) == ["1"]
+
+
+def test_asks_for_the_pictures_only_when_there_are_cards():
+    bot = _in_a_match({"1": (0, None)}, 1000, looks=0)
+    bot.prices.boosters = lambda img: pytest.fail("there are no cards")
+    bot._read_prices(1.0)
+    assert bot._slot("1").booster is None and bot.match.looks == 0
+
+
+class Reaching(Practice):
+    """A click opens a unit as in the real game: also up to 3.9 studs beside it, and 7.4 above its feet. With several there it is the one
+    in front. That is measured on 84 clicks in two recorded matches, and each of them opened somebody."""
+    BESIDE, HIGH = 3.9, 7.4
+
+    def _body(self, x, z, slot):
+        return self._box(x, z, 6, 2.2)
+
+    def on_click(self):
+        held, (x, y), there = self.holding, self.cursor, []
+        super().on_click()                              # that may also place one
+        if held or self.writing:
+            return
+        for u in self.units:
+            box, stud, deep = self._box(u["x"], u["z"], self.HIGH, 0) or ((0, 0, 0, 0), 1, 0)
+            if deep and abs(x - box[0]) <= self.BESIDE * stud and box[1] <= y <= box[3]:
+                there.append((deep, u))
+        self.selected = min(there, key=lambda t: t[0])[1] if there else None
+
+    def card(self):
+        """It is as large as things are where the unit stands, and right above it."""
+        card = super().card()
+        if not card:
+            return None
+        (x, y, _), stud = self.to_screen(self.selected["x"], 0, self.selected["z"]), self._box(self.selected["x"], self.selected["z"], 5, 2)[1]
+        wide, high = 2.85 * stud, 0.8 * stud
+        left = x + 0.7 * stud - wide / 2
+        return replace(card, buttons=(left - 1.05 * wide, left, left + 1.05 * wide, y - 5.4 * stud - high / 2, wide, high))
+
+
+@pytest.mark.parametrize("down, back", [(18, 19), (24, 16), (30, 13)], ids=["flat", "medium", "steep"])
+def test_the_first_click_on_a_unit_in_the_middle_opens_that_one(down, back):
+    """It opened the unit in front of it, so that one got the levels, or was taken for the one in the middle at its highest level."""
+    world = Reaching([FRONT], down=down, back=back)
+    world.units = [{"x": x, "z": z, "slot": "1", "level": 1} for z in (12, 36) for x in (-8, 0, 8)]
+    opened = []
+    for u in world.units:
+        (x, y, _), (box, stud, _) = world.to_screen(u["x"], 0, u["z"]), world._body(u["x"], u["z"], "1")
+        body = np.argwhere(np.ones((box[3] - box[1], box[2] - box[0]))) + (box[1], box[0])
+        unit = B.Unit(x / world.w, y / world.h, "1", aims=B._aims(body, x, y, world.w, world.h, stud))
+        right, up = unit.aimed(0, 0, stud / world.w)
+        world.cursor = x + right * world.w, y + up * world.h
+        world.on_click()
+        opened.append(world.selected is u)
+    assert all(opened), opened
+
+
+def test_levels_count_for_the_unit_that_got_them(monkeypatch):
+    """A click on one opened another one in front of it, and that one got the levels. The one behind was believed to be at its highest
+    level, and stayed at level 1 for the whole night."""
+    world = play(monkeypatch, Reaching([FRONT], money=2500, income=200), 1)
+    world.bot.match.fits |= {"1", "2"}                  # it has opened one of each with nobody in front before
+    go_on(world, 90)
+    m = world.bot.match
+    seen = [(u.level, real["level"]) for u, real in zip(m.units, world.units)]            # both in the order they were placed
+    assert len(seen) > 5 and all(thinks == real for thinks, real in seen), (seen, world.said)
+
+
+def _card_above(x, y, up=5.4, stud=20.0):
+    """A card as it is above a unit at that place in the picture, in pixels: so many studs above its feet."""
+    wide, high = 2.85 * stud, 0.8 * stud
+    left = x + 0.7 * stud - wide / 2
+    return SimpleNamespace(aside=False, buttons=(left - 1.05 * wide, left, left + 1.05 * wide, y - up * stud - high / 2, wide, high))
+
+
+def test_a_card_only_tells_whose_it_is_once_such_a_unit_was_seen_under_its_own():
+    """How far above a unit its card is can differ from one kind to the next, and with how the camera looks down in this match."""
+    bot = _in_a_match({"1": (600, False), "2": (800, False)}, 5000, [("1", 0.5, 0.5, 0, 1), ("1", 0.5, 0.6, 0, 1), ("2", 0.6, 0.6, 0, 1)])
+    behind, front, other = bot.match.units
+    card = _card_above(640, 432)                        # the one of the unit in front
+    assert not bot._is_in_front(card, behind)           # nobody knows yet where the cards of those are
+    assert not bot._is_in_front(card, front)            # now it does: this one is where it has to be for the unit it clicked
+    assert bot._is_in_front(card, behind) and not bot._is_in_front(_card_above(640, 360), behind)
+    assert not bot._is_in_front(card, other)            # but of the other kind it has seen none: its own may be anywhere
+    bot.match = B.Match(0.0, slots=bot.match.slots, units=bot.match.units)
+    assert not bot._is_in_front(card, behind)           # and in the next match the camera looks down differently
+
+
+def test_a_kind_of_unit_whose_cards_are_somewhere_else_still_gets_its_levels():
+    """It stands taller, so its card is higher up than those of the others, right where the card of the unit behind it would be."""
+    bot = _in_a_match({"1": (600, False), "2": (800, False)}, 5000, [("1", 0.5, 0.5, 0, 1), ("2", 0.5, 0.5 - 30 / 720, 0, 1)])
+    tall, behind = bot.match.units
+    assert not bot._is_in_front(_card_above(640, 330), behind)             # the card of the one behind, seen in its place
+    assert not bot._is_in_front(_card_above(640, 360, up=6.9), tall)       # and its own one, which is no reason to click elsewhere
+
+
+def test_a_card_tells_nothing_after_a_turn_until_one_was_seen_in_its_place_again():
+    """The units are up to 1.7 studs beside where it thinks they are then. So the card of one could be taken for its neighbour's every time."""
+    bot = _in_a_match({"1": (600, False)}, 5000, [("1", 0.5, 0.5, 0, 1), ("1", 0.5 + 52 / 1280, 0.5, 0, 1)])
+    one, beside = bot.match.units
+    assert not bot._is_in_front(_card_above(640, 360), one) and bot._is_in_front(_card_above(692, 360), one)
+    bot._moved(SimpleNamespace(place=lambda x, y: (x - 35 / 1280, y)), 0)
+    assert not bot._is_in_front(_card_above(640, 360), one)                # its own card, and by now the other one seems to be nearer
+    assert not bot._is_in_front(_card_above(605, 360), one) and bot._is_in_front(_card_above(657, 360), one)

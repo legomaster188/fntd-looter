@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +57,42 @@ def test_health_with_a_high_number_on_it():
         img = shown(name)
         img[156:186, 740:822] = 10
         assert V.health(img) == pytest.approx(much, abs=0.01)
+
+
+def emptied(img):
+    """That picture with nothing left in the base's bar: the black stays, and the number on it."""
+    h, w = img.shape[:2]
+    bar = img[int(0.2 * h):int(0.27 * h), int(0.3 * w):int(0.7 * w)]
+    b, g, r = (bar[:, :, i].astype(int) for i in range(3))
+    bar[(g > 40) & (g - np.maximum(b, r) > 25)] = 0
+    return img
+
+
+@pytest.mark.parametrize("name", ["calm", "card_1200", "enemies", "green"])
+def test_an_empty_bar_is_a_base_with_nothing_left(name):
+    """Not one that can't be seen: else a base that goes from full to nothing has never lost any health."""
+    img = emptied(shown(name))
+    assert V.health(img) == 0.0
+    for h, top, low, inset in (720, 0.10, 0.25, 0), (720, 0.15, 0.25, 60), (720, 0.18, 0.28, 120):     # as high and wide as it is on other phones
+        bar, w = img[int(0.2 * h):int(0.27 * h), 510:1051], img.shape[1]
+        other = np.full_like(img, 90)
+        bar = cv2.resize(bar, (round((w - 2 * inset) * 0.375 / 0.347 * bar.shape[1] / w), bar.shape[0]), interpolation=cv2.INTER_AREA)
+        y, x = int(top * h), (w - bar.shape[1]) // 2
+        other[y:y + bar.shape[0], x:x + bar.shape[1]] = bar
+        assert V.health(other) == 0.0, (top, inset)
+
+
+def test_other_black_things_are_no_empty_bar():
+    img = emptied(shown("calm"))
+    h, w = img.shape[:2]
+    for box in (0, h, 0, w), (0, h // 3, 0, w), (int(0.19 * h), int(0.28 * h), 0, w):          # a black screen, or black bands with a text
+        black = img.copy()
+        number = black[int(0.215 * h):int(0.26 * h), int(0.46 * w):int(0.54 * w)].copy()
+        black[box[0]:box[1], box[2]:box[3]] = 0
+        black[int(0.215 * h):int(0.26 * h), int(0.46 * w):int(0.54 * w)] = number
+        assert V.health(black) is None, box
+    img[int(0.2 * h):int(0.27 * h), int(0.42 * w):int(0.58 * w)] = 0                           # the bar has a number on it
+    assert V.health(img) is None
 
 
 def test_the_speed_button():

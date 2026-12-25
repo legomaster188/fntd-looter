@@ -1,6 +1,8 @@
 // A stand-in for Roblox, built and used by mac_check.py. It shows saved match pictures, tints the area round the
 // cursor like a unit preview (red on the left half, green on the right), takes two units with three upgrades each,
 // shows the next picture (less money) whenever something is bought, and writes down every key and click it gets.
+// A unit takes a click anywhere on its body, which is as high as the preview was, and of two the one in front gets it.
+// The preview is as large as the stand-in for Windows has it: it grows with the window.
 //   RobloxPlayer <folder with 0.png, 1.png, ...> <log file> [full]
 import Cocoa
 
@@ -20,6 +22,7 @@ final class Game: NSView {
     var chosen: Int?
     var mouse = NSPoint.zero
 
+    var zoom: CGFloat { bounds.height / 720 }       // 1 in a window that is 720 high
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
@@ -27,7 +30,8 @@ final class Game: NSView {
         pictures[shown].draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         if holding {
             (mouse.x < bounds.width / 2 ? NSColor.red : NSColor.green).withAlphaComponent(0.35).setFill()
-            NSBezierPath(ovalIn: NSRect(x: mouse.x - 60, y: mouse.y - 60, width: 120, height: 120)).fill()
+            let r = 80 * zoom
+            NSBezierPath(ovalIn: NSRect(x: mouse.x - r, y: mouse.y - r, width: 2 * r, height: 2 * r)).fill()
         }
     }
 
@@ -51,7 +55,14 @@ final class Game: NSView {
                 note("placed")
             }
         } else {
-            chosen = units.firstIndex { hypot($0.at.x - mouse.x, $0.at.y - mouse.y) < 20 }
+            chosen = nil                             // its feet are where it was placed, and its head is where the preview ended
+            for (i, unit) in units.enumerated() {
+                let beside = 22 * zoom, above = 80 * zoom, below = 20 * zoom
+                let onIt = abs(unit.at.x - mouse.x) <= beside && mouse.y >= unit.at.y - above && mouse.y <= unit.at.y + below
+                if onIt && (chosen == nil || unit.at.y > units[chosen!].at.y) {
+                    chosen = i
+                }
+            }
         }
         needsDisplay = true
     }

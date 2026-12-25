@@ -18,6 +18,7 @@ import numpy as np
 
 u32 = ctypes.windll.user32
 g32 = ctypes.windll.gdi32
+dwm = ctypes.windll.dwmapi
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kbase = ctypes.WinDLL("kernelbase")
 nt = ctypes.WinDLL("ntdll")
@@ -46,6 +47,7 @@ for fn, res, args in (
     (u32.WindowFromPoint, wt.HWND, [wt.POINT]),
     (u32.GetAncestor, wt.HWND, [wt.HWND, wt.UINT]),
     (u32.GetWindowRect, wt.BOOL, [wt.HWND, _vp]),
+    (dwm.DwmGetWindowAttribute, ctypes.c_long, [wt.HWND, wt.DWORD, _vp, wt.DWORD]),
     (u32.SendMessageTimeoutW, _vp, [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT, _vp]),
     (g32.CreateCompatibleDC, _vp, [_vp]),
     (g32.CreateCompatibleBitmap, _vp, [_vp, ctypes.c_int, ctypes.c_int]),
@@ -183,7 +185,7 @@ def grab(win: Window):
 
 def _on_the_screen(hwnd, x, y, w, h):
     """What this app's own windows cover is black in it: before Start they are in front of the game."""
-    over = [_on_top(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16)]
+    over = [_in_front(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16)]
     ours = [_of_this_app(one) for one in set(over) if one]
     if None in over and all(ours):
         img = _copy(w, h, at=(x, y))
@@ -330,6 +332,28 @@ def _on_top(hwnd, x, y):
     u32.GetWindowThreadProcessId(hwnd, ctypes.byref(ours))
     u32.GetWindowThreadProcessId(there, ctypes.byref(theirs))
     return None if theirs.value == ours.value else u32.GetAncestor(there, 2) if theirs.value else 0
+
+
+def _in_front(hwnd, x, y):
+    """As _on_top, but only where that window hides this one. Around its frame Windows gives a window some pixels that take its
+    clicks and show nothing: of two that stand side by side, the one clicked last lies that much over the other."""
+    over = _on_top(hwnd, x, y)
+    return over if not over or _shows(over, x, y) else None
+
+
+EDGE = 32                               # a window reaches at most so many pixels further than what it shows, on each side
+
+
+def _shows(hwnd, x, y) -> bool:
+    """Whether that window can be seen there: inside the frame that it shows. If Windows doesn't say, it can. So it can further
+    inside the window than such an edge is wide: there the frame isn't counted in the same pixels as the window, as on a PC where
+    this app can't count in real ones."""
+    shown, all_of_it = wt.RECT(), wt.RECT()
+    if dwm.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(shown), ctypes.sizeof(shown)) or not u32.GetWindowRect(hwnd, ctypes.byref(all_of_it)):
+        return True
+    if shown.left <= x < shown.right and shown.top <= y < shown.bottom:
+        return True
+    return min(x - all_of_it.left, all_of_it.right - 1 - x, y - all_of_it.top, all_of_it.bottom - 1 - y) >= EDGE
 
 
 def _of_this_app(hwnd):

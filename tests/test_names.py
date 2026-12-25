@@ -45,9 +45,32 @@ def test_a_name_that_comes_later_or_changes(tmp_path, monkeypatch):
     assert found == "Kiki_77" and n.of(win) == "Kiki_77"
     with open(log, "a") as f:                                      # signed out, and in again as somebody else
         f.write("x" * 5000 + JOIN.replace("NAME", "Momo88"))
-    assert n.of(win) == "Kiki_77"                                  # that is rare, so it only looks once a minute
-    clock[0] += 61
+    assert n.of(win) == "Kiki_77"                                  # it doesn't read the file at every look
+    clock[0] += 6
     assert n.of(win) == "Momo88"
+
+
+LOBBY, MATCH = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"       # made up, like the rest
+
+
+def joined(name, server):
+    """The same line with what a real one says next: the server that the account joins."""
+    return JOIN.replace("NAME", name).replace('"x"}', '"x"%2c"GameId"%3a"' + server + '"%2c"PlaceId"%3a1%2c"UniverseId"%3a2}')
+
+
+def test_reads_which_server_the_window_is_on(tmp_path, monkeypatch):
+    """Every match is on a server of its own, so it looks again every few seconds."""
+    log, win, clock = tmp_path / "a.log", SimpleNamespace(hwnd=1), [100.0]
+    monkeypatch.setattr(accounts.time, "monotonic", lambda: clock[0])
+    log.write_text(JOIN.replace("NAME", "Kiki_77"))                # a line that doesn't say it
+    n = names(log)
+    assert n.server(win) == "" and n.of(win) == "Kiki_77"
+    for server, quote in ((LOBBY, '"'), (MATCH, "%22")):
+        with open(log, "a") as f:
+            f.write("x" * 5000 + joined("Kiki_77", server).replace('"', quote))
+        clock[0] += 6
+        assert n.server(win) == server and n.of(win) == "Kiki_77"
+    assert Names(lambda win: None).server(win) == ""
 
 
 def test_no_log_no_name(tmp_path):
