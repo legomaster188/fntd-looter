@@ -3183,6 +3183,27 @@ def test_a_mistake_in_one_account_does_not_stop_the_others(desk, monkeypatch, pa
     assert [who for who, text in runner.said if "ZeroDivisionError" in text] == ["Account 1"]          # said once, not every time
 
 
+def test_goes_on_when_it_stumbles_over_its_notes(desk, monkeypatch):
+    """It did nothing any more for the rest of the match, and the window still said that it plays."""
+    real = B.Bot._next_in_match
+
+    def stumbles(self, now):
+        return real(self, now) if self.match is not first else 1 // 0
+    (game,), runner = _rich(desk, windows=1, CAP=9)
+    _go_on(desk, runner, 5)
+    first = runner.bots[1].match
+    monkeypatch.setattr(B.Bot, "_next_in_match", stumbles)
+    _go_on(desk, runner, 60)
+    assert len(game.units) > 5 and sum("begins anew" in text for _, text in runner.said) == 1
+
+
+def test_does_not_begin_anew_all_the_time(desk, monkeypatch):
+    monkeypatch.setattr(B.Bot, "_next_in_match", lambda self, now: 1 // 0)
+    _, runner = _rich(desk, windows=1)
+    _go_on(desk, runner, 200)
+    assert sum("begins anew" in text for _, text in runner.said) == 1
+
+
 def test_a_report_that_cannot_be_written_does_not_stop_the_others(desk, monkeypatch):
     """It asks the window what it knows about its match, and that can be the very thing that is wrong."""
     monkeypatch.setattr(B.Bot, "wants_hands", lambda self, now, real=B.Bot.wants_hands: 1 // (self.win.hwnd - 1) and real(self, now))
