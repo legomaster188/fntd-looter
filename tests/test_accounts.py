@@ -3394,6 +3394,36 @@ def test_opens_a_minimized_game_for_play_again_while_you_use_the_mouse(desk, mon
     assert game.yes and desk.clock.now - over < 9 and desk.in_front == 77 and len(desk.switches) - moves < 8
 
 
+def test_opens_it_again_soon_when_you_minimize_it_at_the_end_of_a_night(desk, monkeypatch):
+    """Play Again is only there for ten seconds, and it waited for thirty until it opened a window once more."""
+    read, focus, opened = B.WaveReader.read, desk.focus, []
+    monkeypatch.setattr(B.WaveReader, "read", lambda self, img: (got := read(self, img)) and (got[0], 4))
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=30), vote_steps=_steps())
+
+    def opens(hwnd):
+        if game.win.hidden:
+            game.win.hidden = len(opened) < 1                # right away it is minimized again, the first time
+            opened.append(desk.clock.now)
+        return focus(hwnd) and not game.win.hidden
+    desk.focus = opens
+    _go_on(desk, runner, 100, until=lambda: game.since and desk.clock.now > game.since + 88)            # the last wave is nearly over
+    game.win.hidden = True
+    _go_on(desk, runner, 60, until=lambda: game.yes or game.screen == "lobby")
+    assert game.yes and len(opened) == 2 and opened[1] - opened[0] < 7, (opened, game.screen, runner.said)
+
+
+def test_does_not_open_a_window_all_the_time_that_you_want_minimized(desk, monkeypatch):
+    """You minimize it again each time, right after it came up."""
+    read, focus, opened = B.WaveReader.read, desk.focus, []
+    monkeypatch.setattr(B.WaveReader, "read", lambda self, img: (got := read(self, img)) and (got[0], 4))
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=30), vote_steps=_steps())
+    desk.focus = lambda hwnd: opened.append(desk.clock.now) or focus(hwnd) if game.win.hidden else focus(hwnd)
+    _go_on(desk, runner, 100, until=lambda: game.since and desk.clock.now > game.since + 88)
+    game.win.hidden = True
+    _go_on(desk, runner, 300)
+    assert 3 <= len(opened) <= 13, [round(when - opened[0]) for when in opened]
+
+
 @pytest.mark.parametrize("draws", [0, 1], ids=["at once", "a second later"])
 def test_a_game_that_was_minimized_once_gets_play_again_under_your_window_too(desk, monkeypatch, draws):
     """Open again it lies under yours, where it has no picture. It counted as minimized from then on, so nobody looked at it in front."""
@@ -3437,6 +3467,46 @@ def test_plays_in_windows_that_lie_over_each_other(desk, monkeypatch):
     _go_on(desk, runner, 180)
     assert all(game.runs >= 3 for game in games), ([game.runs for game in games], runner.said)
     assert not [text for _, text in runner.said if "lobby" in text or "can't see" in text], runner.said
+
+
+@pytest.mark.parametrize("over, last", [(False, 11), (True, 13)], ids=["side by side", "over each other"])
+def test_three_accounts_have_their_first_units_soon_on_a_slow_computer(desk, monkeypatch, over, last):
+    """A look at one window takes 0.2 seconds there. Each account got one look at a time, and with the windows over each other each had to
+    come to the front four times until its first unit was down. A tester's three nights were lost before that."""
+    grab, first = desk.grab, {}
+
+    class Timed(Game):
+        def on_map(self, x, y):
+            super().on_map(x, y)
+            if self.units:
+                first.setdefault(self.win.hwnd, desk.clock.now - began)
+    desk.grab = lambda win: desk.clock.sleep(0.2) or (grab(win) if not over or desk.in_front == win.hwnd else None)
+    if over:
+        desk.under = lambda hwnd: desk.in_front != hwnd
+    for hwnd in 1, 2, 3:
+        desk.open(hwnd, Timed("night", NIGHT, seconds=100))
+    runner = _runner(all_windows=True, vote_steps=_steps(), from_screen=over)
+    runner.refresh(), runner.toggle()
+    began = desk.clock.now
+    _go_on(desk, runner, 40, until=lambda: len(first) == 3)
+    assert len(first) == 3 and max(first.values()) < last, (first, desk.switches, runner.said)
+
+
+def test_the_first_unit_of_a_new_night_does_not_wait_for_the_others(desk, monkeypatch):
+    """The others lie over its window, and they are busy all the time."""
+    grab, units = desk.grab, []
+    desk.grab = lambda win: desk.clock.sleep(0.1) or (grab(win) if desk.in_front == win.hwnd else None)
+    desk.under = lambda hwnd: desk.in_front != hwnd
+    for hwnd in 2, 3:
+        desk.open(hwnd, Busy("endless", ENDLESS, seconds=4000)).money = 5000
+    runner = _runner(all_windows=True, vote_steps=_steps(), from_screen=True)
+    runner.refresh(), runner.toggle()
+    _go_on(desk, runner, 40)
+    night = desk.open(1, Game("night", NIGHT, seconds=100))
+    runner.refresh()
+    began = desk.clock.now
+    _go_on(desk, runner, 40, until=lambda: night.units)
+    assert night.units and desk.clock.now - began < 10, (desk.clock.now - began, runner.said)
 
 
 def test_looks_at_them_for_the_end_while_you_use_the_mouse(desk, monkeypatch):

@@ -15,7 +15,7 @@ from .inputs import YOURS, Hands, HandsOff
 from .picker import name_of
 from .touch import TouchHands
 
-BEGIN_S = 5.0                          # so long after Start it doesn't rest on a slow computer
+BEGIN_S = 12.0                         # so long after Start it doesn't rest on a slow computer
 MISTAKES, ANEW_S = 20, 300.0           # after so many mistakes without a step that worked it forgets the match, but not again so soon
 STUMBLES, SAME_S = ("look", "plan", "step"), 30.0      # in these it can be over what it has noted about a match. And mistakes that
 #                                        are further apart than this are not one that comes again and again
@@ -25,6 +25,7 @@ OVER_S = 15.0                          # so long an end screen goes before every
 REST_S, POLITE_S = 1.0, 3.0            # while you use the mouse, Play Again is pressed once you rest for so long, and after that long at the
 #                                        latest. All that is left of the ten seconds may have to do for several accounts
 PEEK_S = 5.0                           # and so often then it looks at a window it can't see, once the night in there may be over
+FIRST_S = 12.0                         # and so long after a night has begun without a unit
 VISIT_S = 3.0                          # so long a window in a match may keep the mouse. Four of them share it, and the way to the
                                        # next one hardly counts any more after two or three steps
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
@@ -227,10 +228,12 @@ class Runner(threading.Thread):
     def pause(self):
         """The break until the next turn. Looking may take up a quarter of a processor core at most, so on a slow
         computer the breaks are longer, but not right after Start, and never so long that it misses an end screen. While one is
-        there and YES isn't lit yet it hurries: a click can get lost. A step is mostly waiting and counts as a break."""
-        if self.running and (time.monotonic() - self.begun < BEGIN_S or any(
-                b.win.hwnd in self.chosen and b.screen == "end" and not self._stays(b) and (b.last is None or b.last.yes != "pressed")
-                for b in list(self.bots.values()))):
+        there and YES isn't lit yet it hurries: a click can get lost. So it does at the beginning of a night, until the first unit is
+        down. A step is mostly waiting and counts as a break."""
+        now, mine = time.monotonic(), [b for b in list(self.bots.values()) if b.win.hwnd in self.chosen]
+        if self.running and (now - self.begun < BEGIN_S or any(
+                b.screen == "end" and not self._stays(b) and (b.last is None or b.last.yes != "pressed")
+                or not layout.now.touch and b.is_early(now, FIRST_S) for b in mine)):
             return 0.15
         due = layout.now.rest * self.looking - self.working
         return max(0.15, min(due, ROUND_S - self.looking)) if self.running else max(0.5, due)
@@ -331,6 +334,8 @@ class Runner(threading.Thread):
             b.act(self.hands, now)
             if b.came_at == now:                       # only to be seen, so the step comes now. While you use the mouse that is Play Again
                 self._look(b)
+                if not self.hands.firm:
+                    self._sees_it_begin(b)
                 if (b.screen == "end" or not self.hands.firm) and self._ask(b, b.wants_hands, time.monotonic()):
                     b.act(self.hands, time.monotonic())
             b.mistakes = 0
@@ -350,6 +355,15 @@ class Runner(threading.Thread):
         finally:
             self.working += time.monotonic() - now
         return False
+
+    def _sees_it_begin(self, b):
+        """The windows of others lie over this one, and a night has begun in it. It takes a few looks until the first unit can go down, and
+        one each time it comes to the front took half a minute with three accounts. So it has them all now."""
+        until = time.monotonic() + VISIT_S
+        while (b.is_early(time.monotonic()) and not self._ask(b, b.wants_hands, time.monotonic()) and time.monotonic() < until
+               and self.running and not self.stop_flag and not self.hands.user_active()):
+            time.sleep(0.05)
+            self._look(b)
 
     def _goes_on(self, b):
         """Whether a window in a match keeps the mouse for another step. It doesn't when another one needs it more: when a match is

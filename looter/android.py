@@ -236,7 +236,8 @@ def log_of(win):
     return None
 
 
-def other_font(win) -> bool:
+def other_font(win):
+    """Nothing gives Roblox another font on a phone."""
     return False
 
 

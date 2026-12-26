@@ -649,8 +649,8 @@ def is_over(img):
 
 
 def _outlined(img, want, colour):
-    """A box as big as `want` about there, in an outline of that colour (0 to 2: blue, green, red), or None. On a phone the game stays clear
-    of the camera on both sides, so it can be narrower: 0.86 times as wide on a Pixel 9."""
+    """A box as big as `want` about there, in an outline of that colour (0 to 2: blue, green, red), or None. On a phone the game stays
+    clear of the camera on both sides, so it can be narrower: 0.86 times as wide on a Pixel 9."""
     least = 0.78 if layout.now.touch else 0.88
     x0, y0, wide = want.x - want.w // 4, want.y - want.h // 2, want.w * 3 // 2
     parts = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + wide])

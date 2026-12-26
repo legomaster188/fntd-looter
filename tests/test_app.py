@@ -173,7 +173,7 @@ def desk(monkeypatch, tmp_path):
 
 def test_every_setting_has_a_control_and_is_kept(desk):
     w = desk.window
-    before = {k: w.cfg[k] for k in ("upgrade", "speed", "elevator", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
+    before = {k: w.cfg[k] for k in ("upgrade", "speed", "faster", "elevator", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
     for name in before:
         w.controls[name].press()
     assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}

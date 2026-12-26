@@ -1,6 +1,7 @@
 """The maps of the nights that it knows: finding out which one it is and how the camera stands, and what it does with that."""
 import math
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -176,6 +177,91 @@ def test_the_next_unit_is_for_the_way_that_needs_it_most(one):
         have = reached(one, [unit[:2] for unit in units])
         assert n % len(one.ways) or have.min() > 0.6 * have.max(), (n, have)
     assert have.min() > 3
+
+
+def _placed(one, near, many=8):
+    """Where so many units go, one after the other, when they stand that near to the entrance."""
+    (x, z, _), units = one.places(), []
+    for _ in range(many):
+        free = [all(np.hypot(a - c, b - d) > 4 for c, d, _ in units) for a, b in zip(x, z)]
+        i = int(np.argmax(np.where(free, one.worth(units, None, near), 0)))
+        units.append((float(x[i]), float(z[i]), 1))
+    return [unit[:2] for unit in units]
+
+
+def _meets(one, units, far=20.0):
+    """After how many studs the enemies on each way come close to one of these units at (x, z)."""
+    out = []
+    for way in one.ways:
+        walked, first = 0.0, math.inf
+        for a, b in zip(way, way[1:]):
+            for t in np.arange(0, 1, 0.5 / math.dist(a, b)):
+                x, z = np.array(a) + (np.array(b) - a) * t
+                if first == math.inf and any(math.dist((x, z), unit) < far for unit in units):
+                    first = walked + t * math.dist(a, b)
+            walked += math.dist(a, b)
+        out.append(first)
+    return out
+
+
+@pytest.mark.parametrize("one", MAPS + ON_PHONES, ids=lambda one: one.name)
+def test_units_nearer_to_the_entrance_meet_the_enemies_sooner(one):
+    """And they don't reach much less of the ways all the same: a night isn't won sooner that is lost."""
+    before, *nearer = (_placed(one, near) for near in range(len(maps.NEARER)))
+    for units in nearer:
+        assert np.mean(_meets(one, units)) <= np.mean(_meets(one, before)) + 1, (_meets(one, units), _meets(one, before))
+        assert (reached(one, units) > 0.3 * reached(one, before)).all(), (reached(one, units), reached(one, before))
+    assert one.name != "Game 1, Night 1" or np.mean(_meets(one, nearer[0])) < np.mean(_meets(one, before)) - 30
+
+
+def _goes(bot, how, health=1.0, **more):
+    """A night on a map that it knows is over, and that was left of the base."""
+    hurt = [(60.0, health)] if health is not None and health < 1 else []
+    bot.last, bot.match = B.Match(0.0, map=MAPS[0], units=[1] * 5, **{"health": health, "hurt": hurt, "wave": 15, "total": 15, **more}), None
+    bot._count(how)
+    bot.match, bot.last = B.Match(0.0, map=MAPS[0], units=[1] * 5), None
+    return bot._nearer()
+
+
+def test_places_nearer_to_the_entrance_once_a_night_went_well(monkeypatch):
+    """That makes the nights shorter: a wave is over when its last enemy is down. When the base loses health, it goes back again and stays
+    there for a while."""
+    bot = play(monkeypatch, Night(MAPS[0], money=600), 1).bot
+    assert [_goes(bot, "wins") for _ in range(3)] == [1, 2, 2]
+    assert _goes(bot, "wins", 0.9) == 1
+    assert [_goes(bot, "wins") for _ in range(maps.PATIENCE + 1)] == [1] * (maps.PATIENCE - 1) + [2, 2]
+    assert [_goes(bot, "losses", 0.0) for _ in range(3)] == [1, 0, 0]
+    assert {_goes(bot, "wins") for _ in range(40)} == {0}
+
+
+def test_only_goes_nearer_when_it_knows_that_it_went_well(monkeypatch):
+    bot = play(monkeypatch, Night(MAPS[0], money=600), 1).bot
+    assert _goes(bot, "wins", None) == 0                # the health couldn't be read
+    assert _goes(bot, "wins", joined=True) == 0         # somebody else had begun that night
+    bot.cfg["faster"] = False
+    assert _goes(bot, "wins") == 0
+    bot.cfg["faster"] = True
+    assert _goes(bot, "wins") == 2                      # it has kept count all the same
+    bot.level = "Hard"
+    assert _goes(bot, "wins", None) == 0                # another difficulty is another night
+
+
+def test_the_first_units_of_a_night_stand_where_they_reach_most(monkeypatch):
+    """Until they are down the first enemies may already have come past the entrance. And when the base loses health all the same, the
+    next units help further back."""
+    one, spots = MAPS[0], {}
+    for near in 0, 1:
+        world = Night(one, money=600, income=60, caps=(8, 4))
+        bot = play(monkeypatch, world, 0).bot
+        bot.nears = {(one.name, None): [near, 0, 1]}
+        go_on(world, 45)
+        spots[near] = [(u["x"], -u["z"]) for u in sorted(world.units, key=lambda u: u["born"])]
+    first = B.FIRST_ONES
+    assert np.allclose(spots[0][:first], spots[1][:first], atol=2.5), spots
+    assert _meets(one, spots[1])[0] < _meets(one, spots[0])[0] - 20, (spots, world.said)
+    assert bot._nearer() == 1 and "units nearer to the entrance on Game 1, Night 1, None: step 1, 0 good nights in a row" in bot.story()[0]
+    bot.match.hurt.append((50.0, 0.9))
+    assert bot._nearer() == 0
 
 
 @EACH
@@ -488,6 +574,100 @@ def test_an_unknown_map_costs_little(monkeypatch):
     monkeypatch.setattr(maps, "find", lambda img, *a: (calls.setdefault(id(img), img), find(img, *a))[1])
     world = play(monkeypatch, Practice([[(-40, 45), (-15, 20), (40, 24)]], money=600, income=40), 40)
     assert world.units and 3 <= len(calls) <= 8 and world.bot.match.view is None, (len(calls), world.said)
+
+
+class Loading(Night):
+    """On a slow connection the map comes in late: until then only the bare floor and the walls are there."""
+
+    def __init__(self, one, after, **more):
+        super().__init__(one, **more)
+        self.after, self.bare = after, Practice([[(200, 200), (210, 210)]], drawn=self.drawn, **{"on": colours(one)["on"], **more})
+
+    def _background(self):
+        if self.now >= self.after:
+            return super()._background()
+        self.bare.yaw = self.yaw
+        return self.bare._background()
+
+
+def _told(monkeypatch, world, seconds, **more):
+    """Plays that long. The page with the votes has said which night it is."""
+    play(monkeypatch, world, 0, **more)
+    world.bot.christmas, *plays = world.one.nights[0]
+    world.bot.plays = tuple(plays)
+    return go_on(world, seconds)
+
+
+@pytest.mark.parametrize("name, after, begins", [("Christmas 1-1", 6, 14), ("Christmas 1-5", 9, 14), ("Game 1, Night 1", 20, 8)])
+def test_waits_for_a_map_that_loads_slowly(monkeypatch, name, after, begins):
+    """Two testers lost a night like that on maps that it knows. It had turned the camera away before the map was there, or it had stopped
+    looking for it after 14 seconds."""
+    one = next(one for one in MAPS if one.name == name)
+    world = _told(monkeypatch, Loading(one, after, money=600, income=40, begins=begins), after + 6)
+    m = world.bot.match
+    assert m.map is one and m.view and world.off(m.view) < 0.03, world.said
+    known = next(when for when, text in world.said if "knows this map" in text)
+    assert known < after + 2.5 and not [when for when, text in world.said if "turned" in text and when < known], world.said
+    assert world.units and all(one.away(u["x"], -u["z"]) < 10 for u in world.units if u["born"] > known), (world.units, world.said)
+
+
+def test_a_map_that_comes_after_the_first_units_still_helps_the_next_ones(monkeypatch):
+    one = MAPS[0]
+    world = _told(monkeypatch, Loading(one, 40, money=600, income=40, begins=8), 75)
+    m, known = world.bot.match, next((when for when, text in world.said if "knows this map" in text), 99)
+    before, later = ([u for u in world.units if (u["born"] < known) == early] for early in (True, False))
+    assert before and m.map is one and m.view and known < 45, world.said
+    assert later and all(one.away(u["x"], -u["z"]) < 10 for u in later), (later, world.said)
+    for unit in m.units:                                # and those it has placed before are where they are on the map
+        assert min(math.dist(unit.stands, (u["x"], -u["z"])) for u in world.units) < 3, (unit, world.units)
+
+
+def test_knows_the_map_when_the_tilt_was_read_wrong(monkeypatch):
+    """The camera looked 30 degrees down in a tester's lost night, and what stands upright there had said 23."""
+    one = next(one for one in MAPS if one.name == "Christmas 1-1")
+    monkeypatch.setattr(camera, "tilt", lambda speaks: 23.0)
+    world = _told(monkeypatch, Night(one, money=600, income=40, down=30), 8)
+    m = world.bot.match
+    assert m.map is one and m.view and world.off(m.view) < 0.03, world.said
+    assert world.units and one.away(world.units[0]["x"], -world.units[0]["z"]) < 10, (world.units, world.said)
+
+
+def _wrongly(view, fits):
+    """Some other view of that map, that turning the camera can't make right."""
+    return replace(view.after(100), down=view.down + 0.13, high=view.high + 3, fits=fits)
+
+
+@pytest.mark.parametrize("fits, until", [(0.45, 6.0), (0.75, 9.5)], ids=["it fits badly", "the enemies walk somewhere else"])
+def test_finds_out_that_it_was_wrong_about_where_the_camera_looks(monkeypatch, fits, until):
+    """The votes have said which night it is, so it must be that map. In two lost nights it gave the map up instead."""
+    one, find = MAPS[0], maps.find
+
+    def wrong(img, which, tilt=None, sure=maps.SURE):
+        got = find(img, which, tilt, sure)
+        return ((got[0], _wrongly(got[1], fits)) if fits >= sure else None) if got and world.now < until else got
+    monkeypatch.setattr(maps, "find", wrong)
+    world = Night(one, money=600, income=40, begins=5)
+    _told(monkeypatch, world, 60)
+    m = world.bot.match
+    assert m.map is one and m.view and world.off(m.view) < 0.03, world.said
+    found = next(when for when, text in world.said if "was wrong about where" in text)
+    assert found < 25 and not any("goes by that" in text for _, text in world.said), world.said
+    for unit in m.units:                                # the first ones are where it had clicked, and not where it thought
+        off, far = min((math.dist(unit.stands, (u["x"], -u["z"])), math.hypot(u["x"], u["z"])) for u in world.units)
+        assert off < 2 + 0.12 * far, (unit, world.units)
+    later = [u for u in world.units if u["born"] > found]
+    assert later and all(one.away(u["x"], -u["z"]) < 10 for u in later), (later, world.said)
+
+
+def test_a_right_view_stays_when_units_and_enemies_are_in_front_of_the_path(monkeypatch):
+    """Then it fits less than before, but no other view fits better than that one did."""
+    world = Night(MAPS[0], money=600, income=60, begins=3, strong=False)
+    fits = maps.Map.fits
+    monkeypatch.setattr(maps.Map, "fits", lambda self, *a: fits(self, *a) * (0.4 if world.units else 1))
+    _told(monkeypatch, world, 45)
+    m = world.bot.match
+    assert m.map is MAPS[0] and m.view and world.off(m.view) < 0.03, world.said
+    assert not any("was wrong about where" in text for _, text in world.said), world.said
 
 
 def test_knows_the_chosen_night_first(monkeypatch):

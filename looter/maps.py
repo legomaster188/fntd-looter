@@ -37,6 +37,13 @@ KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if i
 #                                         another direction is that good, and so many times better than this one
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
 LATER = 1.0                             # the end of a way counts so much more than where the enemies come in
+NEARER = None, (40.0, 0.5), (30.0, 0.35)       # once a night went well, units come nearer to the entrance, in these steps. A piece of the way
+#                                         that is so many studs further along only counts a third as much then, and a place has to reach so much
+#                                         of all the ways as the best one does. In pretend nights the first step takes a tenth to a half less
+#                                         time with units that are 1.2 times as strong as they have to be, the second one a little less again
+STILL, FAIR = 0.5, 0.3                  # with units that are 1.9 times as strong. What a place is worth without that still counts so much then,
+#                                         and one that is worth so much without it doesn't get worse than that: else it would run out of good places
+PATIENCE = 5                            # after a night in which that went wrong it takes so many times as many good ones until the next try
 NOBODY = 0.05                           # and a way that nobody takes yet only counts so much
 PARTS, TOGETHER = 18, 80                # a picture is worked out in so many parts, and so many views are laid over it at once: what doesn't
 #                                         fit into the quick memory of a processor takes it two to four times as long, and there is a
@@ -144,25 +151,26 @@ class Map:
 
     @cached_property
     def _steps(self):
-        """Places along each way, a stud apart: x and z, and how much each counts."""
+        """Places along each way, a stud apart: x and z, how far along they are, and how long the way is."""
         out = []
         for way in self.ways:
             corners = np.array(way, float)
             long = np.append(0, np.cumsum(np.hypot(*np.diff(corners, axis=0).T)))
             at = np.arange(0.5, long[-1])
-            out.append((np.interp(at, long, corners[:, 0]), np.interp(at, long, corners[:, 1]), 1 + LATER * at / long[-1]))
+            out.append((np.interp(at, long, corners[:, 0]), np.interp(at, long, corners[:, 1]), at, long[-1]))
         return out
 
-    def _reached(self, x, z):
-        """How much of each way units at these places reach, one row for each way."""
-        return np.stack([(np.clip((REACH[1] - np.hypot(x[:, None] - a, z[:, None] - b)) / (REACH[1] - REACH[0]), 0, 1) * many).sum(axis=1)
-                         for a, b, many in self._steps])
+    def _reached(self, x, z, counts=lambda at, long: 1 + LATER * at / long):
+        """How much of each way units at these places reach, one row for each way. counts: how much the pieces of it count that are so far
+        along a way that is so long."""
+        return np.stack([(np.clip((REACH[1] - np.hypot(x[:, None] - a, z[:, None] - b)) / (REACH[1] - REACH[0]), 0, 1) * counts(at, long)).sum(axis=1)
+                         for a, b, at, long in self._steps])
 
     @cache
     def places(self):
         """(x, z, worth) of the places where units can stand. What each is worth is how much of the enemies' ways a unit there reaches,
         and a little more for the end of them."""
-        a, b, _ = np.hstack(self._steps)
+        a, b = np.hstack([way[:2] for way in self._steps])
         x, z = (v.ravel() for v in np.meshgrid(np.arange(a.min() - REACH[1], a.max() + REACH[1], APART),
                                                np.arange(b.min() - REACH[1], b.max() + REACH[1], APART)))
         out = np.maximum(0, self._beyond(x, z))                                 # beyond the tip of a pointed corner it is even further
@@ -175,23 +183,37 @@ class Map:
         return x[fine], z[fine], worth[fine] / worth.max()
 
     @cache
-    def shares(self):
-        """How much of each way a unit at each of those places reaches, one row for each way: 1 at the best place there is for it."""
+    def shares(self, near=0):
+        """How much of each way a unit at each of those places reaches, one row for each way: 1 at the best place there is for it. near: the
+        step of NEARER."""
         x, z, _ = self.places()
-        out = self._reached(x, z)
-        return out / out.max(axis=1, keepdims=True)
+        if not near:
+            out = self._reached(x, z)
+        else:
+            studs, least = NEARER[near]
+            out, whole = self._reached(x, z, lambda at, _: np.exp(-at / studs)), self._reached(x, z, lambda at, _: np.ones(len(at))).sum(axis=0)
+            out = out * (whole >= least * whole.max())
+        return out / np.maximum(1e-9, out.max(axis=1, keepdims=True))
 
-    def worth(self, units, wave=None):
+    def worth(self, units, wave=None, near=0):
         """What each of those places is worth when these units stand there already, as (x, z, level). They have to stop the enemies on every
         way, so the one that they reach least counts most. wave: the one that it is in. A way that nobody takes in this one or the next
-        counts for next to nothing then."""
-        comes = 1.0 if wave is None else np.where(np.array(self.since or [0] * len(self.ways)) > wave + 1, NOBODY, 1.0)
-        if len(self.ways) < 2 or not units and np.all(comes == 1):
-            return self.places()[2]
+        counts for next to nothing then. near: the step of NEARER."""
+        if near:
+            early, all_of_it = self._worth(units, wave, near), self.worth(units, wave)
+            out = FAIR + (1 - FAIR) * np.maximum(early, STILL * all_of_it)
+            return np.where(np.maximum(early, all_of_it) >= FAIR, out, all_of_it)
+        comes = self._comes(wave)
+        return self.places()[2] if len(self.ways) < 2 or not units and np.all(comes == 1) else self._worth(units, wave)
+
+    def _comes(self, wave):
+        return 1.0 if wave is None else np.where(np.array(self.since or [0] * len(self.ways)) > wave + 1, NOBODY, 1.0)
+
+    def _worth(self, units, wave, near=0):
         x, z, level = np.array(units, float).reshape(-1, 3).T
-        near = np.hypot(self.places()[0][:, None] - x, self.places()[1][:, None] - z).argmin(axis=0)
-        have = self.shares()[:, near] @ level
-        out = (comes / (1 + have)) @ self.shares()
+        there = np.hypot(self.places()[0][:, None] - x, self.places()[1][:, None] - z).argmin(axis=0)
+        have = self.shares(near)[:, there] @ level
+        out = (self._comes(wave) / (1 + have)) @ self.shares(near)
         return out / out.max()
 
     @cached_property
