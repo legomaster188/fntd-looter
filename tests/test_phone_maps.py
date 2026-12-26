@@ -244,7 +244,7 @@ def test_measures_turns_by_the_tilt_that_it_has_read(app, monkeypatch):
     """Then there is only one thing left to find out. The very first swipe is measured like that as well."""
     monkeypatch.setattr(app.bot, "MAPS", ())
     eyes, change = [], app.camera.Change
-    monkeypatch.setattr(app.camera, "Change", lambda a, b, eye=None: eyes.append(eye) or change(a, b, eye))
+    monkeypatch.setattr(app.camera, "Change", lambda a, b, eye=None, *finger: eyes.append(eye) or change(a, b, eye, *finger))
     world = PhoneMap([FRONT, BACK], money=1500, income=70, down=29)
     play(app, monkeypatch, world, 60)
     assert len(eyes) >= 2 and all(eye and abs(eye.down - 29) <= 1 for eye in eyes), (eyes, world.said)
@@ -346,9 +346,20 @@ def test_the_map_tells_that_a_swipe_turns_another_way_now(app, monkeypatch, name
     assert world.swiped and world.runner.cfg["turn"] == pytest.approx(far, rel=0.03), (world.swiped, world.said)
 
 
-@pytest.mark.parametrize("name, beside, far", [("Game 2, Night 1", 10, 0.7), ("Christmas 2-3", 25, 0.7), ("Christmas 1-5", 0, 1.0)])
+@pytest.mark.parametrize("found, turns", [(5, 0), (3, 1), (0, 3)])
+def test_the_turns_to_find_the_map_do_not_count_as_those_to_a_clear_view(app, monkeypatch, found, turns):
+    """It may have turned all round until the path was in sight. Then the buttons can still hide the best places."""
+    world = play(app, monkeypatch, PhoneNight(known(app, "Game 1, Night 1")), 10, slots=[])
+    bot, m = world.bot, world.bot.match
+    assert m.view
+    m.around, m.looked, m.turns = found, found, turns
+    monkeypatch.setattr(bot, "_shows", lambda view: (abs(m.view.turn_to(view)) > 1, 1))
+    assert (bot._watch(world.now) != 0) == (turns < app.bot.OFTEN)
+
+
+@pytest.mark.parametrize("name, beside, far", [("Game 1, Night 1", -40, 0.7), ("Game 1, Night 1", 60, 0.7), ("Christmas 2-3", 25, 0.7), ("Christmas 1-3", 20, 1.0)])
 def test_measures_the_first_turn_on_a_dark_map(app, monkeypatch, name, beside, far):
-    """Two pictures of it have no more than 20 to 40 things in common, and all of them say the same."""
+    """Two pictures of it have no more than 20 to 40 things in common, and all of them say the same. With fewer it measures the next one."""
     world = PhoneNight(known(app, name), beside, far=far)
     world.advance(9)
     monkeypatch.setattr(time, "sleep", world.advance)

@@ -22,9 +22,9 @@ FAR = 75.0                              # edges further away than that don't cou
 DOWN, BACK, HEADS = (17.5, 30.5), (12.0, 20.5), (4.0, 5.8)     # how the camera can stand: degrees, and studs from and up to your head
 MOVED = 2.5                             # you can be so far beside the place where you begin
 LITTLE = 0.15                           # with so much of all edges in sight half of what they say counts
-SAID, SURE, SURER, CLEARLY = 0.4, 0.45, 0.51, 1.3    # it is that map if so much of its edges is where it should be: when the page with the
+SAID, SURE, SURER, CLEARLY = 0.4, 0.45, 0.53, 1.3    # it is that map if so much of its edges is where it should be: when the page with the
 #                                         votes said so, when only that night was chosen, and when nobody knows. Then also so many times more
-#                                         than on any other map. On 190 pictures that was so for the right one of ten on 168, never for a wrong one
+#                                         than on any other map. On 311 pictures that was so for the right one of ten on 200, never for a wrong one
 HIDDEN = 0.4                            # after a finger it still stands like that if it is so much of what it was before: in 295 moves the old
 #                                         view was 0.39 of that at most, and with units and enemies in front of the path never less than 0.4
 TILTS, ALONE, APART_BY, SAME = 0.3, 1.5, (8, 4), 0.9    # on a phone a finger tilts it as well. A tilted view only has to fit so much, with
@@ -37,9 +37,9 @@ KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if i
 #                                         another direction is that good, and so many times better than this one
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
 LATER = 1.0                             # the end of a way counts so much more than where the enemies come in
-NEARER = None, (40.0, 0.5), (30.0, 0.35)       # once a night went well, units come nearer to the entrance, in these steps. A piece of the way
-#                                         that is so many studs further along only counts a third as much then, and a place has to reach so much
-#                                         of all the ways as the best one does. In pretend nights the first step takes a tenth to a half less
+NEARER = None, (40.0, 0.45), (30.0, 0.35)      # once a night went well, units come nearer to the entrance, in these steps. A piece of the way
+#                                         that is so many studs further along only counts a third as much then, and a place has to be worth so much
+#                                         as the best one is without that. In pretend nights the first step takes a tenth to a half less
 #                                         time with units that are 1.2 times as strong as they have to be, the second one a little less again
 STILL, FAIR = 0.5, 0.3                  # with units that are 1.9 times as strong. What a place is worth without that still counts so much then,
 #                                         and one that is worth so much without it doesn't get worse than that: else it would run out of good places
@@ -231,9 +231,7 @@ class Map:
         if not near:
             out = self._reached(x, z)
         else:
-            studs, least = NEARER[near]
-            out, whole = self._reached(x, z, lambda at, _: np.exp(-at / studs)), self._reached(x, z, lambda at, _: np.ones(len(at))).sum(axis=0)
-            out = out * (whole >= least * whole.max())
+            out = self._reached(x, z, lambda at, _: np.exp(-at / NEARER[near][0]))
         return out / np.maximum(1e-9, out.max(axis=1, keepdims=True))
 
     def worth(self, units, wave=None, near=0):
@@ -241,7 +239,9 @@ class Map:
         way, so the one that they reach least counts most. wave: the one that it is in. A way that nobody takes in this one or the next
         counts for next to nothing then. near: the step of NEARER."""
         if near:
-            early, all_of_it = self._worth(units, wave, near), self.worth(units, wave)
+            all_of_it = self.worth(units, wave)
+            early = self._worth(units, wave, near) * (all_of_it >= NEARER[near][1])
+            early = early / early.max()
             out = FAIR + (1 - FAIR) * np.maximum(early, STILL * all_of_it)
             return np.where(np.maximum(early, all_of_it) >= FAIR, out, all_of_it)
         comes = self._comes(wave)

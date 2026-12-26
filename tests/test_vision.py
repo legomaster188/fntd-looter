@@ -103,6 +103,30 @@ def test_a_slot_can_be_empty(size, empty):
         assert prices.read(img) == {str(slot): price for slot, price in enumerate(right, 1) if str(slot) not in empty}, name
 
 
+@pytest.mark.parametrize("empty, wide", [("5", "1"), ("5", "4"), ("1", "5"), ("4", "2")])
+def test_an_empty_slot_stays_empty_when_one_price_box_is_wider(empty, wide):
+    """The green frame of a card can touch the box with its price, so that this one looks wider than the others. The places of the slots further away
+    were off then, and the side of the white frame of an empty one was taken for a unit. It cost $0, and 20 seconds went by until it noticed."""
+    failed = []
+    for name, right in PRICES.items():
+        if name == "2dd06fa" or len(right) != 5:
+            continue
+        real = cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png"))
+        x = round(640 + 91.4 * (int(empty) - 3))
+        real[608:703, x - 42:x + 42] = 4
+        cv2.rectangle(real, (x - 39, 611), (x + 39, 688), (255, 255, 255), 3)
+        for high in range(700, 1100, 25):
+            img = cv2.resize(real, (round(high * 16 / 9), high), interpolation=cv2.INTER_AREA if high < 720 else cv2.INTER_CUBIC)
+            low, row = prices.cards(img)
+            (x0, y0, w, h), top = row[wide], len(img) - len(low)
+            green = img[top + y0 + h // 2, x0 + 1].tolist()
+            cv2.rectangle(img, (x0 - 1, top + y0), (x0 + w, top + y0 + h - 1), green, 2)
+            got = prices.read(img)
+            if empty in got or sorted(got) != sorted(set("12345") - {empty}):
+                failed.append((name, high, got))
+    assert not failed, (len(failed), failed[:5])
+
+
 def test_a_covered_price_is_not_an_empty_slot():
     img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
     img[676:706, 700:762] = 90, 140, 200

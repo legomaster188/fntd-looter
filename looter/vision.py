@@ -418,18 +418,20 @@ class PriceReader:
     def _row(boxes, img, s):
         """{"1": its price box, ...} out of everything that is outlined in green: as large as each other, side by side, and
         each in the place of a slot. The hotbar is in the middle of the window, and shows the slots without a unit as well:
-        black. None when there is a unit whose price is covered by something."""
+        black. None when there is a unit whose price is covered by something. One of the boxes can look wider than it is: the frame of
+        its card touches it."""
         middle = img.shape[1] / 2
         for x, y, w, h in boxes:
             row = [b for b in boxes if abs(b[1] - y) <= 2 * s and abs(b[2] - w) <= 0.1 * w and abs(b[3] - h) <= 3 * s]
+            _, top, wide, high = np.median(row, axis=0).tolist()
             for slots in (5, 4, 6):
-                place = lambda slot: middle + (slot - (slots + 1) / 2) * SLOT * w
-                at = {round((b[0] + b[2] / 2 - middle) / (SLOT * w) + (slots + 1) / 2): b for b in row}
+                place = lambda slot: middle + (slot - (slots + 1) / 2) * SLOT * wide
+                at = {round((b[0] + b[2] / 2 - middle) / (SLOT * wide) + (slots + 1) / 2): b for b in row}
                 if not all(1 <= slot <= slots and abs(b[0] + b[2] / 2 - place(slot)) < 0.12 * w for slot, b in at.items()):
                     continue
                 for slot in range(1, slots + 1):
-                    left = int(place(slot) - w / 2)
-                    if slot not in at and (img[max(0, y - int(2.8 * h)):y - h // 2, left:left + w] > 60).any(axis=2).mean() > 0.02:
+                    left, right = int(place(slot) - 0.4 * wide), int(place(slot) + 0.4 * wide)          # without the frame that an empty one has
+                    if slot not in at and (img[max(0, int(top - 2.8 * high)):int(top - high / 2), left:right] > 60).any(axis=2).mean() > 0.02:
                         at[slot] = None
                 if len(row) > 1 or len(at) == 1:
                     return {str(slot): at[slot] for slot in sorted(at)}

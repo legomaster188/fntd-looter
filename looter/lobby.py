@@ -62,6 +62,7 @@ BLIND, LOOKS_FOR = 45.0, 10             # so far it goes without seeing the floo
 AHEAD = 15.0                            # when you walk further aside than that, Roblox's own camera for touch turns with you. But not for two seconds
 #                                         after a swipe, and no walk takes so long
 STEPS = 240                             # so many turns and walks are enough for one try. To the one for Endless it takes about 100
+TOLD = 15, 45                           # a report tells of so many things that it did and saw at first, and of so many at last
 LAST = {"night": 18.5, "endless": 18.5, "christmas": 6.8}              # so far from the end of the way it walks the rest at once, through the door
 BACK = 4.5                              # the back of the elevator is so far behind the end of the way
 STANDS, AGAIN = 7, 4                    # so often it tries to walk on when it stays where it is, and so often it has another look when it isn't sure
@@ -381,7 +382,7 @@ class Way:
         self.late, self.lags = 0.0, deque(maxlen=12)    # so many seconds a walk begins late: as it usually was the last few times
         self.knows_not = False                          # it doesn't know where you are, so it needs you
         self.failed = None
-        self.steps, self.diary = 0, deque(maxlen=60)    # what it did and saw, for a report
+        self.steps, self.diary = 0, []                  # what it did and saw, for a report
         self._anew(now)
 
     def _anew(self, now):
@@ -407,7 +408,9 @@ class Way:
         self.window, self.closed = None, 0              # since when a window of the game has been open in front of all that, and how often it closed one
 
     def story(self):
-        return [f"the way to the elevator for {NAMES[self.kind]}: {self.failed or self.state()}. " + "; ".join(self.diary)]
+        cut = len(self.diary) - sum(TOLD)               # how it began, and what it did last
+        what = self.diary if cut <= 0 else [*self.diary[:TOLD[0]], f"({cut} more)", *self.diary[-TOLD[1]:]]
+        return [f"the way to the elevator for {NAMES[self.kind]}: {self.failed or self.state()}. " + "; ".join(what)]
 
     def state(self):
         if self.failed or self.knows_not:
@@ -492,7 +495,7 @@ class Way:
         """A look at the floor, then a turn or some steps. hands: see inputs.Hands. img: a picture from after the last step."""
         button = close_button(img)
         if button or self.spot is None:
-            return self._closes(hands, button, now)
+            return self._shuts(hands, button, now)
         stood, self.stood = self.stood, None
         if stood is not None and camera.Change(camera.small(stood), camera.small(img)).angle != 0:
             self.diary.append("you have walked")
@@ -555,7 +558,7 @@ class Way:
         finally:                                        # you can stop it in the middle
             self.spot = dataclasses.replace(self.spot, turn=self.spot.turn + about * hands.turned)
 
-    def _closes(self, hands, button, now):
+    def _shuts(self, hands, button, now):
         """A window of the game is open in front of all that, mostly the one that tells what is new."""
         if button is None:
             return

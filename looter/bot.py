@@ -80,6 +80,7 @@ MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so so
 AWAITED_S = 12.0                        # when the votes have named a night whose map it knows, that has to be there: maybe it only loads slowly. So it
 #                                         doesn't look somewhere else before so long after the match has begun, and doesn't stop looking for it
 FINE = 0.55                             # if it fits less than that, how far down the camera looks may have been read wrong
+DOUBTS = 2                              # and if it has turned the camera by such a view and can't see the map there so often, it turns back
 BESIDE_IT = 3, 2                        # on a phone it turns the camera after so many looks if it can't see the map that the votes have told,
 #                                         and on after so many more
 FIRST_ONES = 2                          # so many units of a night stand where they reach most, before any goes nearer to the entrance
@@ -87,6 +88,9 @@ NEW, LONGEST = (0, 0, 1), 10 ** 4       # what it knows about a night it hasn't 
 BEST, POOR = 0.9, 2                     # some places that are worth so much have to be in sight, and those worth less than so many
 #                                         fifths of the best one are poor,
 HIDES = 1.5                             # on Endless one where a unit hides another is as good as a clear one that is worth so many fifths less,
+STICKS_OUT, BURIES = (0.5, 1.0), 1.9    # with less than so many studs of it beside or above the one in front of it nearly no click opens a unit any
+#                                         more. That counts for so much as if one only hides some of another one,
+COSTS = 5                               # and for one that makes others stronger so many tenths of the most that it could reach
 SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
 #                                         them may be next to it as well
 OFF_MAP, SEEN_ON_MAP = 7.0, 8           # it was the wrong map if most enemies walk so many studs beside the path, at so many pieces
@@ -247,8 +251,11 @@ AROUND, FADES, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one 
 #                                         high, oblong, and turn with the units. So half of the lines that pass one's middle this close meet it,
 CLOSER, WIDER = 0.5, 0.8                # and more than 9 of 10 that are 0.7 closer. After a click that opened nobody it takes them for so much
 #                                         smaller, and for larger after one that has opened another one
-BEHIND = 0.08                           # so near in the picture one can stand whose click opened another one before the camera turned
+BEHIND, MOVED = 0.08, 0.02              # so near in the picture one can stand whose click opened another one before the camera turned. And it
+#                                         has turned when one stands so far away from where it was
 GONE = 0.8                              # when so much of its price has gone away, a unit is paid. More money may have come in meanwhile
+RISES, ALIKE = 1.03, 0.88               # each level of a unit costs at least so many times what the one before did, as far as the money shows it, and
+#                                         the same level of another one from its slot at least so much of that
 SETTLES_S = 0.2                         # so long after a touch everything on a phone shows what came of it
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
 ANSWERS_S = 2.0                         # on a phone: and so much longer a unit may take to stand there and cost money when Confirm is gone
@@ -324,7 +331,9 @@ class Unit:
     vain: int = 0              # so much money there was when E did nothing on a card with the name of another player
     most: int = 0              # tries since a card there said MAX, without finding one that doesn't
     ahead: frozenset = frozenset()                      # and which ones had more levels than this one when it first did (their id)
-    hit: tuple = None          # so far from its spot was the last click that bought it a level
+    hit: tuple = None          # so far from its spot was the last click that bought it a level,
+    hit_at: tuple = None       # and there it stood in the picture then
+    paid: tuple = ()           # what the levels bought by clicks for it have cost. Some of them may have gone to another one
     theirs: bool = False                                # a tap for it has opened one of another player. That stands somewhere in front of it
     sure: bool = False         # nothing else can be opened there
     again_at: float = 0.0
@@ -367,6 +376,7 @@ class Slot:
     kept: bool = False         # and whether its picture is known by now
     shows: bool = False        # whether the unit itself was ever seen in your hand, and not only the green all around it
     asked: int = 0             # how often such a card was read for that
+    empty: int = 0             # how many times in a row its card wasn't there, but others were
     floor: int = 0             # money it was too little at
     tried_at: float = -100.0
     refused: int = 0           # times in a row it wasn't placed although it wasn't red there
@@ -470,6 +480,9 @@ class Match:
     instead: object = None     # the view that is right after all, when it was wrong about how the camera stands from the beginning,
     anew_at: float = 0.0       # when it looks for one like that again,
     anew_s: float = MAP_AGAIN_S                            # and how long after that once more,
+    began: float = 0.0         # how far the camera had turned when it found the map, how often in a row that wasn't where it should be after
+    doubts: int = 0            # it had turned by a view that hardly fits,
+    wary: bool = False         # and whether it goes on looking for one that fits better
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
     fingered: bool = False     # on a phone: your finger was on the game since it last knew that, so the camera may be tilted now,
@@ -1381,7 +1394,7 @@ class Bot:
         tilt = camera.tilt(camera.upright(self.frame) if moved else sum(m.upright.values())) if m.upright else None
         first = [m.map] if m.map else [one for one in MAPS if this in one.nights] or self._told()
         sure = maps.SAID if self.plays else maps.SURE
-        if layout.now.touch and (moved or not tilt or not self.plays) or m.units:             # you may have walked, or units hide much of it
+        if layout.now.touch and (moved or not tilt or not self.plays) or m.units or m.wary:   # you may have walked, or units hide much of it
             sure = maps.SURER
         found = maps.find(self.frame, first, tilt, sure)
         if tilt and not layout.now.touch and (not found or found[1].fits < FINE):
@@ -1395,7 +1408,7 @@ class Bot:
         if not found:
             return None
         if not m.map:
-            late = time.monotonic() - m.started
+            m.began, late = m.facing, time.monotonic() - m.started
             self.log(self.name, f"knows this map: {found[0].name}" + (
                 self._fits(found[1]) if layout.now.touch else f", but it only saw that after {late:.0f} seconds" if late > 4 else ""))
         m.map, view = found
@@ -1451,12 +1464,21 @@ class Bot:
         instead, m.instead = m.instead, None
         if instead or view is not m.view or now < m.anew_at:
             return instead or view
-        if view.fits >= FINE and m.map.fits(maps.Seen(self.frame), maps.CLOSE, view.turned())[0] >= maps.KEEPS * view.fits:
+        there = m.map.fits(maps.Seen(self.frame), maps.CLOSE, view.turned())[0] >= maps.KEEPS * view.fits
+        if view.fits >= FINE and there:
             m.anew_at, m.anew_s = now + MAP_AGAIN_S, MAP_AGAIN_S
             return view
         m.anew_at, m.anew_s = now + m.anew_s, min(2 * m.anew_s, MAP_CHECK_S)
         found = maps.find(self.frame, [m.map], None, max(maps.SURER, view.fits))
-        return found[1] if found and not self._alike(found[1], view) else view
+        if found and not self._alike(found[1], view):
+            return found[1]
+        by_it = abs(m.facing - m.began) >= LITTLE and not m.units and not m.proven and not m.stuck and self._told()
+        m.doubts = m.doubts + 1 if by_it and view.fits < FINE and not there else 0
+        if m.doubts < DOUBTS:
+            return view
+        self.log(self.name, "was wrong about where the camera looks on this map, so it turns back and looks for it again")
+        m.map, m.view, m.wary, m.doubts, m.missed, m.view_at, m.sights = None, None, True, 0, 0, now, []
+        return None
 
     def _see_map(self, now):
         """On Endless, and on the maps of nights that it knows: where the camera stands. Whether it can go on: not while that changes,
@@ -1482,6 +1504,8 @@ class Bot:
             finger = (True,) if layout.now.touch and m.endless else ()        # maybe before it has seen the map for the first time
             view = m.map.find(self.frame, before, m.still, *finger) if before or m.endless else self._which_map()
             better = before and not m.endless and not layout.now.touch and self._better(view, now)
+            if before and not m.view:
+                return False                           # that wasn't right
             wrong, view = bool(better) and better is not view, better or view
             if wrong:                                  # and so were all the other views, that it had by turning from this one
                 self.log(self.name, "was wrong about where the camera looks on this map, and has found that out now")
@@ -1852,8 +1876,8 @@ class Bot:
         first unit can go down, None to go on watching."""
         m, side, shape = self.match, self.match.side, self.frame.shape
         if m.view:
-            if m.turns + (m.looked if m.view.fits >= FINE else 0) >= TURNS or m.stuck or self._shows(m.view)[0]:       # else the view can be wrong,
-                #                                              and only with some of the path in sight it finds that out
+            turned = m.turns + (m.looked if m.view.fits >= FINE else 0) - m.around             # not those to find it. Else the view can be
+            if turned >= TURNS or m.stuck or self._shows(m.view)[0]:       # wrong, and only with some of the path in sight it finds that out
                 return 0
             if layout.now.touch:
                 return self._clearest()
@@ -1865,6 +1889,8 @@ class Bot:
                 angle = max(shown, key=lambda a: (*shown[a], -abs(a)))
                 enough = shown[angle][0]
             return angle if enough or abs(angle) >= LITTLE else 0
+        if m.wary and not m.stuck and self._map_comes() and abs(m.began - m.facing) >= LITTLE:
+            return m.began - m.facing
         first = self._told()[0].first if self._map_comes() else 0
         if first and not (m.looked or m.turns or m.stuck):                         # the map can't come up before that
             return first if now - m.started >= LANDED_S and side.heat.still else None
@@ -1961,7 +1987,7 @@ class Bot:
         """On a phone the buttons hide more of the map. How many degrees to turn the camera there, so that most of the good places are clear
         of them, and some for every way the enemies walk. 0 if it is as good as it gets."""
         m = self.match
-        if m.looked + m.turns - m.around >= OFTEN:     # not those to find it
+        if m.looked + m.turns - m.around >= OFTEN:
             return 0
         shown = {angle: self._shows(m.view.after(angle)) for angle in range(-180, 180, EVERY)}
         bad = [angle for angle, (enough, _) in shown.items() if not enough]
@@ -3064,6 +3090,10 @@ class Bot:
         if set(cards) - m.cards:
             m.cards |= set(cards)
             self.log(self.name, "the units cost " + ", ".join(f"${p:,}" if p else "?" for p in cards.values()))
+        for s in slots if cards else ():
+            s.empty = 0 if s.key in cards else s.empty + 1
+            if s.empty == LOOKS and not s.price:         # something was in front of an empty one then
+                m.cards.discard(s.key)
         m.looks += bool(cards)
 
     def _tell_too_dear(self):
@@ -3258,11 +3288,11 @@ class Bot:
             worth = self._worth(_free(m.eye.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path)
             if layout.now.touch and (self.christmas or not m.units):
                 far = {p for p in worth if math.hypot(*m.eye.ground(*p, self.frame.shape)) > FAR}
-        close = dict(zip(worth, self._close(list(worth))))
+        close, buries = dict(zip(worth, self._close(list(worth)))), ()
         between = slot.booster and self._between(worth)
         if between:                                      # there it can hardly help hiding one of them from a click a little
-            worth, path = {p: (much - close[p], *rest) for p, (much, *rest) in between.items()}, [None] * TRAIL
-            close = {p: 2 * (it == 2) for p, it in close.items()}
+            worth, path = {p: (much - (close[p] > 0), *rest) for p, (much, *rest) in between.items()}, [None] * TRAIL
+            buries, close = {p for p, it in close.items() if it == BURIES}, {p: 2 * (it == 2) for p, it in close.items()}
         worth.update({p: (math.inf, -i, 0) for i, p in enumerate(marked)})     # in the order you marked them, and only gone when
         close.update({p: 2 * self._taken(p) for p in marked})                  # a unit stands right there
         seen = lambda p: tried[p] + (p in side.bad)
@@ -3271,8 +3301,8 @@ class Bot:
         poor = lambda p: (worth[p][0] < least or p in far and self.christmas) and len(path) >= TRAIL
         places = [p for p in worth if worth[p][2] <= FURTHEST and close[p] < 2 and not self._covered(p)]
         cost = HIDES if m.map is endless else 11       # more than any place is worth, so the clear ones come first
-        places.sort(key=lambda p: (seen(p), poor(p), p in far, cost * close[p] - worth[p][0], close[p], poor(p) and worth[p][2], -worth[p][1],
-                                   abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
+        places.sort(key=lambda p: (seen(p), poor(p), p in far, cost * close[p] + COSTS * (p in buries) - worth[p][0], close[p], poor(p) and worth[p][2],
+                                   -worth[p][1], abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
         good = sum(not seen(p) and not poor(p) for p in places)
         first = (layout.now.touch and self.christmas and not m.view and not m.units
                  and all(seen(p) or p in far or not worth[p][0] for p in places))        # they are still far away
@@ -3359,10 +3389,10 @@ class Bot:
         return any(np.hypot(*at(*p) - at(u.fx, u.fy)) < APART_LEAST for u in self.match.units if u.side == self.match.at)
 
     def _close(self, places):
-        """For each of these places: 2 if a unit is in the way there, 1 if one of the two would hide the other from a click, 0 if
-        it is clear. All of them at once, because it is asked for hundreds at every look."""
+        """For each of these places: 2 if a unit is in the way there, 1 if one of the two would hide the other from a click, or BURIES if
+        nearly all of one that still needs levels, 0 if it is clear. All of them at once, because it is asked for hundreds at every look."""
         (h, w), (x, y), eye = self.frame.shape[:2], np.array(places, float).reshape(-1, 2).T, self.match.eye
-        found, here, floor = np.zeros(len(x), int), eye.stud(y), np.stack(eye.ground(x, y, self.frame.shape))
+        found, here, floor = np.zeros(len(x)), eye.stud(y), np.stack(eye.ground(x, y, self.frame.shape))
         for u in self.match.units:
             if u.side != self.match.at:
                 continue
@@ -3372,7 +3402,10 @@ class Bot:
             hides = (off <= across) & (abs(behind) <= down) | (beside < WIDE * here) & (behind <= 0) & (-behind < TALL * here)
             stands = np.hypot(floor[0] - at[0], floor[1] - at[1]) < APART_LEAST
             stands |= (beside < WIDE * there) & (behind >= 0) & (behind < TALL * there)
-            found = np.maximum(found, np.where(stands, 2, hides))
+            near, far = np.maximum(here, there), np.minimum(here, there)
+            out = off - AROUND * (near - far), abs(behind) * h / w / eye.cos - TALL_ONE * (near - far)            # so much of the one behind
+            buried = (out[0] < STICKS_OUT[0] * far) & (out[1] < STICKS_OUT[1] * far) & ((behind > 0) | (not u.maxed))
+            found = np.maximum(found, np.where(stands, 2, np.where(buried, BURIES, hides)))
         return found.tolist()
 
     def _in_sight(self, view=None):
@@ -3587,16 +3620,16 @@ class Bot:
 
     def _placed(self, money, before, held, body, price=0):
         """What came of the click with a unit in hand: (what it cost, whether it is down, whether the game says that it can't be
-        placed any more). Without its price to be seen it is down if something stands there from now on. `before` is the picture
-        without it, and `held` the one with it in hand. A phone takes so long for this that an enemy may have been there before. But as
-        long as it sees the money, that has to go down. When Confirm is gone the tap was right, and over a slow connection the game answers
-        late."""
-        there, full, went = [], [], [False]
+        placed any more). When it can't read the money, it is down if something stands there from now on. `before` is the picture
+        without it, and `held` the one with it in hand. That can also be an enemy, above all on a phone, which takes so long for this, or when
+        there is no unit in that slot. So there, or without its price, the money has to go down if it can be read. When Confirm is gone the tap
+        was right, and over a slow connection the game answers late."""
+        there, full, went, pays = [], [], [False], layout.now.touch or not price
 
         def look(img):
             went.append(layout.now.touch and confirm_button(img) is None)
             bought = went[-1] and 0 < price <= money     # the end of a wave can bring as much money in that moment as a cheap unit costs
-            there.append(is_there(before, img, body) and (bought or not (layout.now.touch and self.money.read(img) is not None)))
+            there.append(is_there(before, img, body) and (bought or not (pays and self.money.read(img) is not None)))
             full.append(no_more(held, img))
             return full[-1] or went[-1] and len(there) > 3 and stands()
 
@@ -3646,6 +3679,7 @@ class Bot:
         opens = card is not None
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
         u.theirs |= theirs
+        hidden = card is not None and card.most and self._opens_a_maxed(u, at)
         front = self._is_in_front(card, u)               # then the levels aren't for that one, and it clicks somewhere else
         if layout.now.touch and card is not None and not self._slot(u.slot).booster:       # there its place doesn't tell. But what it says
             front = not self._is_surely_of(card, u, at, True) and bool(only_boosts(img, card))       # does, if it only makes others stronger
@@ -3656,11 +3690,11 @@ class Bot:
         self.match.fronts += front
         if card is not None and not card.most and not front and (odd or not card.price):
             self._note_odd(card, img)
-        pressed = clicked = False
+        pressed, clicked, its = False, False, u
         while more:
             self._buy(hands, card)                       # at first also without a card: it may have come up late, or not be readable,
             cost, pressed = self._paid(money, 0.6), True                     # and once when it says MAX: that may be read wrong
-            about = 0 if cost or theirs else self._by_its_card(u, card, money)
+            about = 0 if cost or theirs else self._by_its_card(its, card, money)
             cost = cost or about
             if cost and card is not None and card.most:
                 self.misread = True
@@ -3672,19 +3706,20 @@ class Bot:
             if cost:
                 if not about:                            # else another player may have bought that one, for a unit of their own
                     self._is_own(letters)
-                card, money = self._went_up(u, cost, about)
+                    its = its if ups else self._by_its_cost(u, cost, card, at)
+                card, money = self._went_up(its, cost, about)
                 front = self._is_in_front(card, u)
                 letters, theirs, ups, odd = None, False, ups + 1, False
             elif theirs:
                 u.vain = money
             more = (cost and card is not None and not front and card.price and money is not None
-                    and u.next_cost <= self._spare(money, time.monotonic()) and not self._gives_way(now))
+                    and its.next_cost <= self._spare(money, time.monotonic()) and not self._gives_way(now))
         plenty = (card is not None and money is not None and not card.most         # the money may be unreadable right after a level
                   and (money >= 10 * card.price > 0 or money >= most > 0))
         if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES and not self._gives_way(now):
             clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
-            about = self._by_its_card(u, card, money) if clicked and not cost else 0
+            about = self._by_its_card(its, card, money) if clicked and not cost else 0
             cost = cost or about
             self.match.pushed += clicked and not cost
             if cost:                                     # E stays what it tries first: that one is known to work in the game
@@ -3692,27 +3727,32 @@ class Bot:
                                         "E bought no level for a unit, but a click on the button of its card did")
                 if not about:
                     self._is_own(letters)
-                card, money = self._went_up(u, cost, about)
+                    its = self._by_its_cost(u, cost, card, at)
+                card, money = self._went_up(its, cost, about)
                 front, ups = self._is_in_front(card, u), ups + 1
         if pressed and not ups and card is None and not layout.now.touch and self._by_the_chat((at[0] / w, at[1] / h)) and self._typed(hands, img):
             u.again_at, u.aim, u.misses = now + MISSED_COOL_S, (u.aim + 1) % len(AIMS), u.misses + 1
             self.next_at = now + 0.4
             return                                       # without Q: that would be the next letter
         if ups:
-            u.hit = aimed
+            its.hit, its.hit_at = (at[0] / w - its.fx, at[1] / h - its.fy), (its.fx, its.fy)
         hands.key("Q")
         if card is not None:
             self._card(False)                            # the next step may come right away, and has to see the map without it
-            self.shown = u.slot, u.level
+            self.shown = its.slot, its.level
+        front = front or its is not u
         if not front:
             self._learn(u, *opened, at)
         self.next_at = now + 0.4
-        self._note(u, aimed, ups, theirs, front, opened[0])
+        self._note(u, aimed, ups if its is u else 0, theirs, front, opened[0])
+        if ups and its is not u:
+            u.aim = (u.aim + 1) % len(AIMS)              # its own card opens somewhere else
+            return
         if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
             return
         if not ups:
             self._in_vain(opened, theirs, front, pressed, clicked, money >= most > 0)
-        other = theirs or front or card is not None and not card.most and money >= most > 0             # its own can't be so dear
+        other = theirs or front or hidden or card is not None and not card.most and money >= most > 0             # its own can't be so dear
         if card is not None and money < 10 * card.price and not other:
             u.needs = min(10 * card.price, round(money * MORE_MONEY))
             if money < card.price:                       # but it never waits for a price that this unit can't have
@@ -3726,17 +3766,35 @@ class Bot:
                 u.misses = 0                             # now where units usually are, and from there on through the other ways
             if (u.most == len(AIMS) * (1 if u.aims == AIMS else 2)       # the usual places, too
                     or u.most > 1 and card is not None and card.most and self._is_above(card, u)):                   # or it is surely its own
-                self._levels_went_there(u)
-        elif not (theirs or front) and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
+                if not self._levels_went_there(u, [o for o in self.match.units if id(o) in u.ahead]):
+                    self._levels_went_there(u, self.match.units)         # the first MAX was on another one's card then, and it got its levels later
+                u.sure = True
+        elif not (theirs or front or hidden) and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
             u.needs = round(money * MORE_MONEY)          # may just be too dear yet
         else:                                            # there is enough or no card, so the click missed or opened another one
             u.aim, u.blind = (u.aim + 1) % len(AIMS), not opens
             u.misses += 1
             if u.misses % len(AIMS) == 0:                # with another one in front of it, it tries all the other places first
-                rounds = u.misses // len(AIMS) - (len(u.ways) if theirs or front else 1)
+                rounds = u.misses // len(AIMS) - (len(u.ways) if theirs or front else 2 if hidden else 1)
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
+
+    def _by_its_cost(self, u, cost, card, at):
+        """Which of its units got the level that a click there has bought. Only a card right above it tells. But each level costs more than the one
+        before, and the same for all units from one slot, so what it has cost tells whose it can't be."""
+        if card is not None and self._is_above(card, u):
+            return u
+        (h, w), units = self.frame.shape[:2], self.match.units
+
+        def can(o):
+            costs = [one.paid[o.level - 1] for one in units if one is not o and one.slot == o.slot and o.level <= len(one.paid) == one.level - 1]
+            if o.maxed or o.paid and cost < RISES * o.last_cost:
+                return False
+            return any(ALIKE <= cost / other <= 1 / ALIKE for other in costs) if costs else not o.last_cost or cost <= o.last_cost * NEXT_PRICE
+        others = [(self._meets(at[0] / w, at[1] / h, o.fx, o.fy)[0], i) for i, o in enumerate(units) if o is not u and o.side == u.side and can(o)]
+        likely, i = max(others, default=(0, 0))
+        return u if can(u) or likely < MISSES else units[i]
 
     def _opened(self, hands, u):
         """The card that a click on that unit has opened, or None, and the last picture. By touch one can be there that doesn't close: if that still
@@ -3876,28 +3934,37 @@ class Bot:
             self.log(self.name, "no unit got better in this match so far, though there is enough money. The tries to upgrade one saw: "
                      + ", ".join(f"{n} x {what}" for what, n in m.vain.most_common()))
 
-    def _levels_went_there(self, u):
-        """A unit is at its highest level, and not by what was bought for it: another one was clicked, and this one opened. That is the one of
-        those that seemed to have more by then whose click was the most likely to meet this one instead, or the nearest one, if the camera has
-        turned since and none of them could. It is back at what this one seemed to have, and gets clicked somewhere else."""
-        had, u.level, u.sure = u.level, MAX_LEVEL, True
-        h, w = self.frame.shape[:2]
+    def _opens_a_maxed(self, u, at):
+        """Whether a click there most likely opens one in front of this unit that has all its levels. When the card says MAX, that tells nothing
+        about this one then."""
+        (h, w), rest = self.frame.shape[:2], 1.0
+        _, far = self._meets(at[0] / w, at[1] / h, u.fx, u.fy)
+        for o in self.match.units:
+            if o is not u and o.side == u.side and o.maxed:
+                meets, there = self._meets(at[0] / w, at[1] / h, o.fx, o.fy)
+                rest *= 1 - float(meets) / (1 + math.exp(min(50.0, max(-50.0, (float(there) - float(far)) / FADES))))
+        return rest < 0.5
+
+    def _levels_went_there(self, u, them):
+        """A unit is at its highest level, and that is more than was bought for it: others were clicked, and this one opened. Those are the ones
+        whose clicks were the most likely to meet this one instead, or the nearest one if the camera has turned since. They don't have what
+        this one has too much, and get clicked somewhere else. Returns whether there is one."""
+        (h, w), u.level, found = self.frame.shape[:2], MAX_LEVEL, False
 
         def likely(o):
-            if not o.hit:
-                return 0.0
+            if not o.hit or math.dist(o.hit_at or (o.fx, o.fy), (o.fx, o.fy)) > MOVED:
+                return 0.1 + BEHIND - math.hypot(o.fx - u.fx, (o.fy - u.fy) * h / w)
             place = o.fx + o.hit[0], o.fy + o.hit[1]
             (meets, near), (_, far) = self._meets(*place, u.fx, u.fy), self._meets(*place, o.fx, o.fy)
             return float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / FADES)))
-
-        def far(o):
-            return math.hypot(o.fx - u.fx, (o.fy - u.fy) * h / w)
-        them = [o for o in self.match.units if o.side == u.side and o.level > had and id(o) in u.ahead and not o.sure]
-        o = max(them, key=likely, default=None)
-        if o and likely(o) <= 0.1:
-            o = min(them, key=far)
-        if o and (likely(o) > 0.1 or far(o) < BEHIND):
-            o.level, o.last_cost, o.needs, o.most, o.misses, o.aim = had, u.last_cost, 0, 0, max(1, o.misses), (o.aim + 1) % len(AIMS)
+        for o in sorted((o for o in them if o is not u and o.side == u.side and o.paid and not o.sure), key=likely, reverse=True):
+            many = min(MAX_LEVEL - 1 - len(u.paid), len(o.paid))
+            if many < 1 or likely(o) <= 0.1:
+                break
+            u.paid, o.paid, found = u.paid + o.paid[-many:], o.paid[:-many], True
+            o.level, o.last_cost = 1 + len(o.paid), (self._slot(o.slot).price or o.last_cost, *o.paid)[-1]
+            o.needs, o.most, o.misses, o.aim = 0, 0, max(1, o.misses), (o.aim + 1) % len(AIMS)
+        return found
 
     def _by_its_card(self, u, card, money):
         """About what a level cost that only its card tells of: there is another price on it now. 0 if there isn't. Late in a night as much
@@ -3914,6 +3981,7 @@ class Bot:
     def _went_up(self, u, cost, about=False):
         """Notes the new level of a unit. What its card says now, and the money that is left. about: it only knows about what that cost."""
         was, u.last_cost, u.level, u.needs, u.misses, u.vain, u.most = u.last_cost, cost, u.level + 1, 0, 0, 0, 0
+        u.paid += cost,
         self.match.spent += cost
         self.match.ups += 1
         self.stats["upgrades"] += 1
@@ -3933,6 +4001,8 @@ class Bot:
                 card = replace(card, price=0)
         if card is not None and (card.most or card.price) and not self._is_in_front(card, u):        # it knows better
             u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
+            if card.most:
+                self._levels_went_there(u, self.match.units)
         return card, money
 
     def _paid(self, before, seconds, look=None, price=0):

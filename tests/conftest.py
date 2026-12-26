@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from looter import config, reports  # noqa: E402
 
 cv2.setNumThreads(2)            # several test files may run at the same time
+# the phone app has much older versions of OpenCV and numpy than a Mac, and never runs on one. Its tests run with the versions that it has
+collect_ignore_glob = ["test_phone_*.py"] * (sys.platform == "darwin")
 
 
 @pytest.fixture(autouse=True)

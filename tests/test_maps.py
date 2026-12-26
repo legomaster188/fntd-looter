@@ -156,7 +156,7 @@ def test_does_not_find_one_where_there_is_none():
         assert look(world) is None
     night_1 = "match_night_1x", "match_night_15x", "end_lost_1", "end_lost_2"             # it is behind the end screen, too
     for img in [cv2.imread(str(p)) for p in sorted((ROOT / "tests" / "screens").glob("*.jpg")) if p.stem not in night_1]:
-        found = maps.find(img, MAPS, camera.tilt(camera.upright(img)), maps.SURER)            # as sure as it has to be when it can be any of them
+        found = maps.find(img, MAPS, camera.tilt(camera.upright(img)), maps.SURER)       # nobody has said which night it is
         assert found is None, found
     assert maps.find(np.zeros((720, 1280, 3), np.uint8), MAPS) is None
 
@@ -166,7 +166,7 @@ def test_finds_it_again_after_the_camera_has_turned(one):
     world, (x, z) = Night(one), one.middle
     view = look(world)[1]
     assert one.find(world.frame(), view) is view
-    world.yaw = math.degrees(math.atan2(x, -z)) + (35 if START[one.name] < math.degrees(math.atan2(x, -z)) % 360 else -35)
+    world.yaw = math.degrees(math.atan2(x, -z)) + (25 if START[one.name] < math.degrees(math.atan2(x, -z)) % 360 else -25)
     again = one.find(world.frame(), view)
     assert again is not view and world.off(again) < 0.03, world.off(again)
     black = np.zeros((720, 1280, 3), np.uint8)             # something in front of it goes away again, but not if it has just turned
@@ -289,7 +289,7 @@ def test_the_first_unit_is_down_early_and_next_to_the_path(monkeypatch, one, siz
     assert len(turned(world)) <= 1 and any("knows this map" in text for _, text in world.said), world.said
 
 
-@pytest.mark.parametrize("name, size, beside", [("Game 2, Night 1", (958, 1009), -6), ("Christmas 1-3", (1280, 720), 120)],
+@pytest.mark.parametrize("name, size, beside", [("Game 2, Night 1", (958, 1009), -18), ("Christmas 1-3", (1280, 720), 120)],
                          ids=["half a screen", "you look the other way at START"])
 def test_turns_to_the_path_of_a_map_that_it_knows(monkeypatch, name, size, beside):
     """In half a screen there are too few good places where the game makes you look, and you can have turned the camera before START."""

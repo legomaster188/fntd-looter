@@ -235,7 +235,9 @@ class PhoneMap(Practice):
     """A match that only knows touches. side, top: so much is free on both sides, and at the top. point: a point of the screen in pixels.
     far: how many times as far as it should a swipe turns the camera. resting: whether Roblox's thumbstick still rests in its corner."""
     bar = 0.367
-    PRICES, UPGRADES = {"1": 5000, "2": 600, "3": 500, "4": 7500, "5": 1000}, (800, 1200, 1200)
+    PRICES = {"1": 5000, "2": 600, "3": 500, "4": 7500, "5": 1000}
+    UPGRADES = {"1": (8000, 9500, 12000), "2": (800, 1200, 1500), "3": (750, 1200, 1400), "4": (9000, 12000, 15000), "5": (900, 1200, 1300)}
+    does = {}                                           # what stands on the card of a unit from a slot, if that isn't what they do in the pictures
 
     def __init__(self, paths, size=SIZE, point=POINT, side=SIDE, far=1.0, caps=None, chatting=False, resting=False, **more):
         super().__init__(paths, size=size, **more)
@@ -301,8 +303,8 @@ class PhoneMap(Practice):
             part = img[y0:y + h, x0:x + w]
             part[:] = _piece(name, self._size(name))[y0 - y:y0 - y + part.shape[0], x0 - x:x0 - x + part.shape[1]]
         if self.selected:
-            card = self._card()
-            lines = ["MAX"] if self.selected["level"] == 4 else _in_lines(card.replace("card_", "$ "), *self._size(card))
+            card, price = self._card(), self.costs(self.selected)
+            lines = _in_lines(f"$ {price}", *self._size(card)) if price else ["MAX"]
             if lines != [card.replace("card_", "$ ")]:
                 priced(img, lines, *self.box(card)[:2], self._size(card))
         self._write(img, _waves(f"Wave {self.wave}/{self.waves or '∞'}", min(16.9 * self.tall, 33.5 * self.broad)), 135, (255, 255, 255))
@@ -340,6 +342,9 @@ class PhoneMap(Practice):
         part = img[y0:y0 + light.shape[0], x0:x0 + light.shape[1]]
         black = np.clip(3.5 - cv2.distanceTransform((light < 0.5).astype(np.uint8), cv2.DIST_L2, 5), 0, 1)
         part[:] = part * (1 - np.maximum(black, light))[..., None] + light[..., None] * colour
+
+    def costs(self, u):
+        return (*self.UPGRADES[u["slot"] if u["slot"] in self.UPGRADES else "2"], 0)[u["level"] - 1]
 
     def _card(self):
         return "card_800" if self.selected["level"] == 1 else "card_1200"

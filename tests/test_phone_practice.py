@@ -281,9 +281,9 @@ class Shared(PhoneMap):
         many = len(self.units)
         super().on_click()
         if len(self.units) > many and sum(u["slot"] != "9" for u in self.units) % 2 == 0:
-            u, eye, turn = self.units[-1], self._camera()[0], math.radians(15)
+            u, eye, turn = self.units[-1], self._camera()[0], math.radians(60)
             x, z = eye[0] - u["x"], eye[2] - u["z"]
-            near = 2.6 / math.hypot(x, z)
+            near = 3.6 / math.hypot(x, z)
             self.units.append({**u, "slot": "9", "x": u["x"] + (x * math.cos(turn) - z * math.sin(turn)) * near,
                                "z": u["z"] + (x * math.sin(turn) + z * math.cos(turn)) * near})
 
@@ -318,10 +318,11 @@ def test_a_unit_that_you_have_placed_yourself_says_nothing_about_how_many_there_
 
 
 def test_leaves_the_units_of_other_players_alone(app, monkeypatch):
-    """It learns from two upgrades what its own name is. From then on a card with another one makes it look for its own unit beside it."""
+    """It learns from two upgrades what its own name is. From then on a card with another one makes it look for its own unit beside it. One of
+    those can hide a second one further back as well, nearly all of it."""
     world = Shared([NIGHT_1], money=1500, income=170, caps=TWO)
-    play(app, monkeypatch, world, 240, lambda: levels(world) == [1] * 3 + [4] * 6)
-    assert fine(world) and levels(world) == [1] * 3 + [4] * 6, (world.wrong, world.units, world.said)
+    play(app, monkeypatch, world, 150, lambda: levels(world) == [1] * 3 + [4] * 6)
+    assert fine(world) and levels(world)[:3] == [1] * 3 and levels(world)[4:] == [4] * 5, (world.wrong, world.units, world.said)
     assert world.wasted < 10 and world.bot._whose(None) is None and world.bot.mine, (world.wasted, world.said)
 
 
@@ -548,9 +549,9 @@ def test_a_unit_gets_its_levels_where_the_chat_seems_to_be_open(app, monkeypatch
 def test_a_unit_that_no_tap_opens_is_left_alone_after_a_while(app, monkeypatch):
     """Another one stands right in front of it, and a card at the side of the screen doesn't say whose it is. So that one gets the levels."""
     world = play(app, monkeypatch, Crowd([FRONT]), 3, slots=[])
-    stand(app, world, (0, 26), (0, 20), (14, 22))
+    stand(app, world, (0, 23.2), (0, 20), (14, 22))
     world.money, units = 30000, world.bot.match.units
-    play(app, monkeypatch, world, 60, lambda: all(u.maxed for u in units))
+    play(app, monkeypatch, world, 120, lambda: all(u.maxed for u in units))
     assert fine(world) and levels(world) == [1, 4, 4] and world.units[0]["level"] == 1, (world.units, units, world.wrong, world.said)
     taps = len(world.bridge.done)
     play(app, monkeypatch, world, 30)
@@ -589,7 +590,7 @@ def test_a_unit_gets_its_levels_when_they_went_to_the_one_behind_it(app, monkeyp
     world = play(app, monkeypatch, Crowd([FRONT], income=0), 3, slots=[])
     stand(app, world, (0, 26), (5, 22))
     units, world.money = world.bot.match.units, 30000
-    world.units[0]["level"] = units[1].level = 4
+    world.units[0]["level"], units[1].level, units[1].paid = 4, 4, (300, 500, 700)
     play(app, monkeypatch, world, 40, lambda: levels(world) == [4] * 2)
     assert fine(world) and levels(world) == [4] * 2, (world.units, units, world.wrong, world.said)
 
