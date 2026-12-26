@@ -25,6 +25,33 @@ jobs:
       - run: pip install -q -r requirements.txt pytest pytest-xdist
       - run: python -m pytest -q -n 4 ${{ matrix.part }}
 
+  phone:                                                # the version for Android, with a Python and libraries as old as the app's
+    if: github.ref_name != 'android'
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - test_phone_maps.py test_phone_finger.py
+          - test_phone_practice.py test_phone_touch.py
+          - $(ls test_phone_*.py | grep -vE "maps|finger|practice|touch") test_other_phones.py test_reports.py
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: tests
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+      - run: |
+          pip install -q numpy==1.26.2 opencv-python-headless==4.5.4.60 certifi pytest pytest-xdist
+          there=~/.gradle/caches/modules-2/files-2.1/org.json/json/20160810/jar      # test_phone_java.py looks for it there
+          mkdir -p $there
+          curl -fsSL -o $there/json-20160810.jar https://repo1.maven.org/maven2/org/json/json/20160810/json-20160810.jar
+      - run: JAVA_HOME="$JAVA_HOME_21_X64" python -m pytest -q -n 4 ${{ matrix.part }}
+
   files:                                                # what people get, on PCs that never had any of this
     if: github.ref_name != 'android'
     strategy:
