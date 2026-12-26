@@ -502,7 +502,8 @@ class Match:
     around: int = 0            # how often it has turned since then to find out where that is,
     home: object = None        # and how it stood before, while it looks somewhere else.
     heads: tuple = None        # by touch: where its own last swipe should have turned it, and up to so many degrees beside that.
-    before: object = None      # What could be seen before that, in a small picture
+    before: object = None      # What could be seen before that, in a small picture,
+    nearly: list = field(default_factory=list)             # and since then: a view that wasn't sure, what it saw there, and how far it had turned
     still: bool = False        # whether the camera stood still there,
     missed: int = 0            # how often in a row it didn't find it,
     within: float = 999.0      # and how far away from there units can be placed
@@ -1535,8 +1536,13 @@ class Bot:
         before, turned = m.view, True
         if before and (m.fingered or m.home):
             there, beside = self._has_to_look(before)
+            nearly, at = [], sum(DRAGGED[:m.around + 1])
             view = before if there is before else m.map.find(self.frame, before, m.still, True, there, beside,
-                                                             camera.tilt(camera.upright(self.frame)))
+                                                             camera.tilt(camera.upright(self.frame)), nearly)
+            if m.fingered:
+                for other, was, then in m.nearly if view and view is not before else ():
+                    view = m.map.by_both(self.frame, view, was, other, at - then, 2 + abs(at - then) / WRONG_BY)
+                m.nearly += [(*one, at) for one in nearly]
             if view is None and m.fingered:            # nothing of the path is in sight there, but it can turn back
                 view = there
         else:
@@ -1570,7 +1576,7 @@ class Bot:
             return m.view is None and not self._is_away()
         moved = layout.now.touch and before is not None and turned or m.fingered               # by your finger. It can be on the map any time
         if m.fingered:
-            m.fingered, m.around, m.before = False, 0, None
+            m.fingered, m.around, m.before, m.nearly = False, 0, None, []
             if before and view is not before and m.units:
                 m.home = self._gets_at_most(view, m.home or before)
         if m.home and abs(view.turn_to(m.home)) < LITTLE:
@@ -2284,7 +2290,7 @@ class Bot:
                 self.lately.clear()
             if m.around and not m.map:                 # it was looking round for the map, and hasn't seen where they walk by that
                 m.looked = m.turns = 0
-            m.still, m.fingered, m.missed, m.around, m.view_at = False, True, 0, 0, 0.0
+            m.still, m.fingered, m.missed, m.around, m.view_at, m.nearly = False, True, 0, 0, 0.0, []
         if m is None or self.screen not in ("match", "none") or m.view or not self._knows_where():                 # none: you press START just now
             return
         old = [(when, picture) for when, at, picture in self.lately if when < since and at == m.at]

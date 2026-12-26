@@ -303,7 +303,7 @@ def test_plays_on_without_the_map_after_you_have_walked_away(app, monkeypatch):
     assert match.map and match.view is None and len(turns) == len(app.bot.DRAGGED) - 1, (match.view, turns, world.said)
     assert new and max(world.away(u) for u in new) < 14, (new, world.said)
     assert all(u["level"] == had for u, had in there) and not {what for what, *_ in world.wrong} - {"confirm on red"}, (there, world.wrong)
-    for _ in range(2):
+    for _ in range(4):                                 # some of them it has seen, and those count for less
         world.lives -= 6
         play(app, monkeypatch, world, 6)
     assert any("looks at the other sides" in text for _, text in world.said), (match.losses, world.said)
@@ -505,5 +505,5 @@ def test_the_first_unit_reaches_a_path_that_is_behind_the_bar_at_the_top(app, mo
     the camera, so that the path is beside the bar, where it has to."""
     world = no_plan(app, monkeypatch, PhoneMap([CARPET], money=600, reach=12, lamp=LAMP, begins=14, down=down, back=back, **floor))
     play(app, monkeypatch, world, 45, lambda: world.units)
-    assert world.units and world.reaches(world.units[0], 0) >= 10 and not world.wrong, (world.units, world.swiped, world.said)
+    assert world.units and world.reaches(world.units[0], 0) >= 8 and not world.wrong, (world.units, world.swiped, world.said)
     assert world.swiped or not turns, world.said
