@@ -120,6 +120,21 @@ class Win:
         return False
 
 
+def opened():
+    """The app's window. Under pytest, and only there, Tk now and then can't read its files, so it tries that a few times."""
+    for left in range(4, -1, -1):
+        try:
+            window = app.App()
+            break
+        except app.tk.TclError:
+            if app.tk._default_root:                    # half a window: the pictures of the next one would go there
+                app.tk._default_root.destroy()
+            if not left:
+                raise
+    window.withdraw()
+    return window
+
+
 @pytest.fixture
 def desk(monkeypatch, tmp_path):
     """The real window with made-up Roblox windows, never shown. desk.open: which are open."""
@@ -139,16 +154,7 @@ def desk(monkeypatch, tmp_path):
     monkeypatch.setattr(app.tk.Toplevel, "deiconify", lambda self: None)
     monkeypatch.setattr(runmod.Runner, "start", lambda self: None)          # the test turns the loop by hand
     monkeypatch.setattr(updates.Updates, "start", lambda self: None)
-    for left in range(4, -1, -1):                       # under pytest, and only there, Tk now and then can't read its files
-        try:
-            d.window = app.App()
-            break
-        except app.tk.TclError:
-            if app.tk._default_root:                    # half a window: the pictures of the next one would go there
-                app.tk._default_root.destroy()
-            if not left:
-                raise
-    d.window.withdraw()
+    d.window = opened()
 
     def look():
         d.window.runner.refresh()
@@ -1054,7 +1060,7 @@ def test_the_log_of_the_last_time_is_still_there(receiver, desk):
     """An update closes the app, and right after that many want to show what has happened before."""
     w = desk.window
     w.log("Somebody", "lost, playing again"), w._close()
-    desk.window = w = app.App()
+    desk.window = w = opened()
     w.log("", "started"), w.refresh()
     shown = w.log_box.get("1.0", "end")
     assert shown.index("Somebody: lost, playing again") < shown.index("started")
