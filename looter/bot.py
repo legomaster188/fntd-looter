@@ -1637,7 +1637,7 @@ class Bot:
         if now >= self.next_at:
             if not (self.old and self.decided):
                 self.plan, self.decided = self._next(now), True
-            soon = self.frame is None or self.is_early(now)                        # it hasn't seen it at all yet, or no unit is down
+            soon = self.screen == "none" or self.is_early(now)                     # it hasn't seen it at all yet, or no unit is down
             unseen = self.hurries(now) or self._is_under(now, HIDDEN_S if soon else UNDER_S)
             unseen = unseen or self.plan and self.old and system.front() != self.win.hwnd
             self.todo = self._come_forward if unseen and not self.win.minimized() else self.plan
@@ -1646,7 +1646,8 @@ class Bot:
     def is_early(self, now, seconds=EARLY_S):
         """Whether a night has begun not longer ago than that, and no unit is down yet."""
         m = self.match
-        return self.screen == "match" and (not m or not (m.endless or m.units) and now - m.started < seconds)
+        began = m.started if m else self.since
+        return self.screen == "match" and now - began < seconds and not (m and (m.endless or m.units))
 
     def _next(self, now):
         """The next step, as a function that takes the hands and the time, or None."""
