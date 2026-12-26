@@ -23,12 +23,14 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * The small bar over the game, with START or STOP and what the macro is doing. It stays where the macro has nothing to read: at the right edge, between
- * the game's buttons there. While something else is in front only a dot of it is left, because phones pause apps that show nothing at all.
+ * the game's buttons there. While something else is in front only a dot of it is left, because phones pause apps that show nothing at all. While it
+ * doesn't play there is also a button that turns the app off, see turn() in LooterService.
  */
 final class Bar {
     static final String NAME = "FNTD Looter bar";
     private static final double TOP = 0.12, LOW = 0.74, WIDE = 0.105;                  // see PHONE in looter/layout.py
     private static final long BUSY_MS = 1000;                                          // so late the main thread may be
+    private static final long READ_MS = 5000;                                          // so long it says how to turn it on again
     private static final int BACK = 0xE61B1D20, GO = 0xFF1677E6, END = 0xFF3A3F45, DIM = 0xFFB4BAC0;       // no red: a path can be red
 
     private final LooterService service;
@@ -37,7 +39,7 @@ final class Bar {
     private final WindowManager.LayoutParams at;
     private final FrameLayout root;
     private final LinearLayout box;
-    private final TextView press, says;
+    private final TextView press, off, says;
     private final int slop;
     private volatile Rect covers = new Rect();
     private Rect game = new Rect();                             // where its window is
@@ -46,6 +48,7 @@ final class Bar {
     private String text = "";
     private float height, touchY, touchAt;                      // height: how far down it is, as a part of the way it can go
     private boolean through;                                    // taps go through it to the game
+    private boolean leaves;                                     // it was turned off, and is only still there to say so
 
     Bar(LooterService service) {
         this.service = service;
@@ -59,6 +62,9 @@ final class Bar {
         press.setTypeface(Typeface.DEFAULT_BOLD);
         press.setTextColor(Color.WHITE);
         press.setMinHeight(dp(44));
+        off = text(12);
+        off.setText("Turn off");
+        off.setMinHeight(dp(34));
         says = text(11);
         says.setMaxLines(3);
         says.setPadding(0, dp(4), 0, 0);
@@ -66,7 +72,7 @@ final class Bar {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(plate(BACK, 10));
         box.setPadding(dp(5), 0, dp(5), dp(6));
-        for (View v : new View[] {handle, press, says}) box.addView(v, new LinearLayout.LayoutParams(-1, -2));
+        for (View v : new View[] {handle, press, off, says}) box.addView(v, new LinearLayout.LayoutParams(-1, -2));
         root = new FrameLayout(service);
         root.addView(box, new FrameLayout.LayoutParams(-1, -2));
         root.setOnTouchListener((v, e) -> touch(e));
@@ -178,11 +184,16 @@ final class Bar {
             case MotionEvent.ACTION_CANCEL:                     // Android has taken the finger away
                 held = false;
                 if (dragged) App.kept().edit().putFloat("bar", height).apply();
-                else if (e.getActionMasked() == MotionEvent.ACTION_UP && e.getY() >= press.getTop() && e.getY() < press.getBottom()) pressed();
+                else if (e.getActionMasked() == MotionEvent.ACTION_UP && on(press, e)) pressed();
+                else if (e.getActionMasked() == MotionEvent.ACTION_UP && on(off, e)) service.turn(false);
                 return true;
             default:
                 return true;
         }
+    }
+
+    private static boolean on(View button, MotionEvent e) {
+        return button.getVisibility() == View.VISIBLE && e.getY() >= button.getTop() && e.getY() < button.getBottom();
     }
 
     // ---- what it shows
@@ -209,12 +220,24 @@ final class Bar {
         main.post(() -> {
             press.setText(playing ? "STOP" : "START");
             press.setBackground(plate(playing ? END : GO, 8));
-            press.setVisibility(Brain.broken == null ? View.VISIBLE : View.GONE);
+            press.setVisibility(Brain.broken == null && !leaves ? View.VISIBLE : View.GONE);
             press.setAlpha(Brain.ready ? 1 : 0.5f);
-            says.setText(Brain.broken != null ? "This phone can't run it yet" : !Brain.ready ? "Loading" : playing || !Updater.canGet() ? text : "Update: see the app");
+            off.setVisibility(playing || leaves ? View.GONE : View.VISIBLE);
+            says.setText(leaves ? "Off now. Open the app to turn it on" : Brain.broken != null ? "This phone can't run it yet" : !Brain.ready ? "Loading"
+                    : playing || !Updater.canGet() ? text : "Update: see the app");
             says.setVisibility(says.getText().length() > 0 ? View.VISIBLE : View.GONE);
         });
     }
+
+    /** It was turned off or on again. On the main thread, like there(). */
+    void turned(boolean on) {
+        leaves = !on;
+        main.removeCallbacks(leave);
+        if (leaves) main.postDelayed(leave, READ_MS);
+        paint();
+    }
+
+    private final Runnable leave = () -> there(false, null, false);
 
     void awake(boolean on) {
         main.post(() -> {

@@ -23,6 +23,7 @@ final class Fingers {
     private static final long MINE_MS = 60;                     // a touch so shortly before or after its own is its own
     private static final long AWAY_MS = 80;                     // so long it takes until taps go through the bar
     private static final long OLD_MS = 10_000;                  // so long it remembers its own touches: a busy phone tells late of them
+    private static final float BACK = 0.25f;                    // so much of its way out the finger goes back while it walks
 
     private static final class Mine {
         final long from = SystemClock.uptimeMillis();
@@ -51,6 +52,20 @@ final class Fingers {
         Path way = new Path();
         way.moveTo(x0, y0);
         way.lineTo(x1, y1);
+        return touch(way, x0, y0, ms);
+    }
+
+    /** Walks: holds Roblox's thumbstick, which is wherever a touch on the left begins. The finger goes from there to the second place in a tenth of a
+     *  second and stays about there. In a gesture it moves at the same speed all the time, so there it goes a bit back and out again until the time
+     *  is up: to the stick all of that is as far out as it gets, and always the same way. */
+    boolean walk(int x0, int y0, int x1, int y1, int ms) {
+        Path way = new Path();
+        way.moveTo(x0, y0);
+        way.lineTo(x1, y1);
+        for (int turns = Math.round((ms / 100f - 1) / BACK), i = 1; i <= turns; i++) {
+            float out = i % 2 == 0 ? 1 : 1 - BACK;
+            way.lineTo(x0 + (x1 - x0) * out, y0 + (y1 - y0) * out);
+        }
         return touch(way, x0, y0, ms);
     }
 

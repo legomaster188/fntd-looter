@@ -332,6 +332,19 @@ def test_the_first_night_counts_once_it_has_arrived(app, begin, receiver):
         receiver.answers = 204
 
 
+def test_the_first_way_to_an_elevator_counts_also_when_that_arrives_in_the_match(app, begin, receiver):
+    """It is out of the elevator by then."""
+    begin()
+    app.phone.bot.way = app.phone.lobby.Way("christmas", print, 0)
+    app.phone.bot.way.inside = 1.0
+    real, app.phone.mail._send = app.phone.mail._send, lambda parts: (setattr(app.phone.bot, "way", None), real(parts))[1]
+    app.phone._first_night()
+    got(receiver, 1)
+    time.sleep(0.2)
+    assert receiver.got[0]["what"] == b"the first way to an elevator for Christmas nights of Android app 0.1: in it", receiver.got[0]["what"]
+    assert app.phone.cfg.get("first_way_christmas") == "Android app 0.1" and "first_way_night" not in app.phone.cfg
+
+
 @pytest.mark.parametrize("yes", [False, None])
 def test_nothing_goes_out_without_a_yes(app, begin, receiver, yes):
     begin(yes=yes)
@@ -372,6 +385,20 @@ def test_the_first_night_of_each_version(app, begin, receiver, monkeypatch):
     app.phone.about = ABOUT.replace("0.1", "0.2")
     turn(app.phone.runner)
     assert got(receiver, 2)["what"] == b"the first night of Android app 0.2: won"
+
+
+def test_the_first_run_on_endless_of_each_version(app, begin, receiver, monkeypatch):
+    """A night says nothing about it: that has other pages, and there everything gets sold."""
+    begin()
+    monkeypatch.setattr(app.runner.Runner, "turn", lambda self: None)
+    app.phone.play(True)
+    app.phone.bot.stats.update(runs=1, best_wave=152)
+    for _ in range(3):
+        app.phone.runner.turn()
+    assert got(receiver)["what"] == b"the first run on Endless of Android app 0.1: wave 152"
+    app.phone.bot.stats["wins"] = 1
+    app.phone.runner.turn()
+    assert got(receiver, 2)["what"] == b"the first night of Android app 0.1: won"
 
 
 def test_the_first_night_waits_for_a_yes(app, begin, receiver, monkeypatch):

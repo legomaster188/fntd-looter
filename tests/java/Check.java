@@ -43,6 +43,7 @@ public final class Check {
     static final CountDownLatch loaded = new CountDownLatch(1);
     static volatile CountDownLatch sending;                                     // with a bad connection: until it gives up a report
     static JSONObject settings;
+    static int endless;
     static boolean runs;                                        // what Python says about that
     static Bridge bridge;
     static MainActivity page;
@@ -76,7 +77,7 @@ public final class Check {
         switch (what) {
             case "play" -> bridge.show((Boolean) with[0] ? "Wave 1 of 15" : "", (Boolean) with[0]);
             case "state" -> {
-                return "{\"running\": " + runs + ", \"text\": \"\", \"todo\": \"Can't see the money. Move it away.\", \"wins\": 3, \"losses\": 1, \"night\": \"Game 1, Night 1 on Easy\"}";
+                return "{\"running\": " + runs + ", \"text\": \"\", \"todo\": \"Can't see the money. Move it away.\", \"wins\": 3, \"losses\": 1, \"runs\": " + endless + ", \"best_wave\": 151, \"night\": \"Game 1, Night 1 on Easy\"}";
             }
             case "change" -> settings.put((String) with[0], new JSONTokener((String) with[1]).nextValue());
             case "report" -> {
@@ -258,6 +259,83 @@ public final class Check {
         until("a dot again", () -> bar().width() <= 1);
         must((window().now.flags & (WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)) == WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                 "the screen may go off, and nothing gets in the way");
+    }
+
+    /** Whoever plays without it wants it out of the way. Closing the app doesn't do that, and the switch under Accessibility is hard to find. */
+    static void turnedOffOnTheBar() {
+        ready();
+        shot();
+        must(button(window().root, "Turn off").top >= button(window().root, "START").top + button(window().root, "START").high, "it is below START");
+        Phone.did.clear();
+        bar("Turn off");
+        until("it says how to turn it on again", () -> see(window().root, "Open the app to turn it on") != null);
+        must(button(window().root, "START") == null && button(window().root, "Turn off") == null, "and nothing else");
+        must(!bridge.front() && bridge.picture() == null && bridge.covered(500, 600) && !bridge.tap(500, 600, 60), "it neither looks nor taps any more");
+        must(Phone.did.contains("no longer in front"), "its notification goes away as well: " + Phone.did);
+        until("then the bar goes away, too", () -> bar().width() <= 1);
+        Phone.front(OTHER);
+        Phone.sleep(300);
+        Phone.front(GAME);
+        quiet(2500);
+        must(bar().width() <= 1 && LooterService.on != null, "it doesn't come back with the game, although it is still switched on under Accessibility");
+        page();
+        until("the page says so", () -> see(page.root, "It is turned off") != null);
+        press("Turn on");
+        must(see(page.root, "It is turned on") != null && button(page.root, "Turn off") != null, "at once");
+        until("the bar is back", () -> bar().width() > 10 && button(window().root, "START") != null);
+        until("and the notification", () -> Phone.did.contains("stays in front"));
+        shot();
+        bar("START");
+        until("it plays", () -> !Fingers.stopped && see(window().root, "Wave 1 of 15") != null);
+        must(goes(() -> bridge.tap(500, 600, 60)), "as before");
+        must(log().contains("turned off") && log().contains("turned on"), "in the log");
+    }
+
+    /** A finger that slips must not end the night like that. */
+    static void noTurnOffWhileItPlays() {
+        plays();
+        must(button(window().root, "Turn off") == null, "only STOP");
+        bar("STOP");
+        until("it is there again", () -> button(window().root, "START") != null && button(window().root, "Turn off") != null);
+    }
+
+    /** The phone was started anew, or has closed the app. */
+    static void staysTurnedOff() {
+        open();
+        App.kept().edit().putBoolean("away", true).apply();
+        on();
+        until("Python is there", () -> Brain.ready);
+        Phone.front(GAME);
+        quiet(2500);
+        must(bar().width() <= 1 && bridge.picture() == null && !Phone.did.contains("stays in front"), "it comes back by itself: " + Phone.did);
+        main(() -> Phone.service.onUnbind(null));
+        on();
+        until("whoever switches it off and on under Accessibility wants it back", () -> bar().width() > 10);
+    }
+
+    static void turnedOffOnThePage() {
+        plays();
+        page();
+        until("it says that it is on", () -> see(page.root, "It is turned on") != null);
+        press("Turn off");
+        until("that ends the night, too", () -> Fingers.stopped && asked.contains("play [false]"));
+        must(!App.kept().getBoolean("playing", true), "nor does it go on by itself later");
+        until("the bar goes away", () -> bar().width() <= 1);
+        press("Open Roblox");
+        must(Phone.did.stream().anyMatch(d -> d.startsWith("says: It is turned off")), "nobody waits for a bar that can't come: " + Phone.did);
+        press("Turn on");
+        until("the bar is back", () -> bar().width() > 10 && button(window().root, "START") != null);
+    }
+
+    static void turnedOffWhereItCantRun() {
+        Python.broken = new UnsatisfiedLinkError("dlopen failed");
+        open();
+        on();
+        Phone.front(GAME);
+        until("it says so", () -> bar() != null && bar().width() > 10 && see(window().root, "This phone can't run it yet") != null);
+        drawn();
+        bar("Turn off");
+        until("the bar goes away", () -> bar().width() <= 1);
     }
 
     static void dragging() {
@@ -919,6 +997,31 @@ public final class Check {
         must(!bridge.tap(500, 600, 60), "none after STOP");
     }
 
+    /** You walk as long as a finger is on the left of the screen, a bit away from where it began. */
+    static void walks() {
+        ready();
+        must(!bridge.walk(400, 700, 400, 500, 900), "not before START");
+        Brain.play(true);
+        until("it plays", () -> !Fingers.stopped);
+        for (int[] to : new int[][] {{400, 500}, {200, 700}, {541, 841}}) {
+            long began = Phone.now();
+            must(goes(() -> bridge.walk(400, 700, to[0], to[1], 900)) && Phone.now() - began >= 900, "it waits until it is over");
+            must(Phone.asked.stroke.ms == 900 && Phone.where(0)[0] == 400 && Phone.where(0)[1] == 700, "where it begins");
+            double far = Math.hypot(to[0] - 400, to[1] - 700);
+            for (int ms = 40; ms <= 900; ms += 5) {
+                float[] at = Phone.where(ms);
+                double x = at[0] - 400, y = at[1] - 700, out = Math.hypot(x, y) / far;
+                must(out <= 1.001 && out >= (ms < 100 ? 0.3 : 0.7), "after " + ms + " ms it is so far out: " + out);
+                must(Math.abs(x * (to[1] - 700) - y * (to[0] - 400)) < far, "it goes straight there");
+            }
+        }
+        quiet(150);
+        must(bridge.touched() > 1500, "that wasn't the player: " + bridge.touched());
+        bar("STOP");
+        until("it has stopped", () -> asked.contains("play [false]"));
+        must(!bridge.walk(400, 700, 400, 500, 900), "none after STOP");
+    }
+
     /** The bar lets those through, but only a moment later. They never press its STOP, also when it gets another text or the phone is busy. */
     static void tapsBelowTheBar() throws Exception {
         ready();
@@ -1423,6 +1526,7 @@ public final class Check {
         press("Open Roblox");
         must(Phone.opened.stream().map(i -> i.action).toList().equals(List.of("ACCESSIBILITY_SETTINGS", "APPLICATION_DETAILS_SETTINGS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "open " + GAME)), "" + Phone.opened);
         must(Phone.opened.get(1).extras.get("uId").equals(10234) && Phone.opened.get(1).data.toString().equals("package:fntd.looter"), "without that number there is no Allow restricted settings");
+        must(button(page.root, "Turn off") == null && button(page.root, "Turn on") == null, "that is for later");
         on();
         Phone.battery = true;
         until("both are done", () -> see(page.root, "\u2713 It is switched on") != null && see(page.root, "\u2713 It may run") != null);
@@ -1438,6 +1542,11 @@ public final class Check {
         choose("Units it may place", "6", "change [slots, [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]]");
         choose("Units it may place", "2", "change [slots, [\"1\",\"3\",\"4\",\"5\",\"6\"]]");
         choose("Upgrade units", "Off", "change [upgrade, false]");
+        choose("Units on Endless", "2", "change [endless_slots, [\"1\",\"3\",\"4\",\"5\"]]");
+        choose("On Endless sell everything at wave", "Never", "change [endless_end, 0]");
+        must(see(page.root, "Endless runs") == null, "there was none yet");
+        endless = 2;
+        until("how far they went", () -> see(page.root, "Endless runs: 2, the best until wave 151") != null);
         press("Send a report");
         until("it is sent", () -> asked.contains("report [sent by hand]") && see(page.root, "Sent. Thank you!") != null);
         press("Share the log");
@@ -1778,7 +1887,7 @@ public final class Check {
 
     /** The line under the title. The log further down has much of it, too, but in small letters. */
     static String news() {
-        View line = ((ViewGroup) see(page.root, "Plays nights of Five Nights TD Legacy by itself.").parent).kids.get(2);
+        View line = ((ViewGroup) see(page.root, "Plays nights and Endless of Five Nights TD Legacy by itself.").parent).kids.get(2);
         return line.getVisibility() == View.VISIBLE ? ((TextView) line).text.toString() : "";
     }
 

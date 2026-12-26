@@ -33,7 +33,7 @@ jobs:
         part:
           - test_phone_maps.py test_phone_finger.py
           - test_phone_practice.py test_phone_touch.py
-          - $(ls test_phone_*.py | grep -vE "maps|finger|practice|touch") test_other_phones.py test_reports.py
+          - $(ls test_phone_*.py | grep -vE "maps|finger|practice|touch") test_other_phones.py test_reports.py test_lobby.py
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:

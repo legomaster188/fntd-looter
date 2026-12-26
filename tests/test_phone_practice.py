@@ -14,7 +14,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-import night_page  # noqa: E402
 import phone  # noqa: E402
 import shapes  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
@@ -140,7 +139,12 @@ def test_a_card_that_does_not_close_holds_nothing_up(app, monkeypatch):
     assert levels(world) == [4] * 6 and world.selected, (world.units, world.said)
     known = world.bot.match.units
     assert sorted((u.slot, u.level) for u in known) == sorted((u["slot"], u["level"]) for u in world.units), world.said
-    assert sum("doesn't close" in text for _, text in world.said) == 1 and sum(world.bot.match.waited.values()) < 20, (world.bot.match.waited, world.said)
+    said = [text for _, text in world.said if "doesn't close" in text]
+    assert len(said) == 1 and sum(world.bot.match.waited.values()) < 20, (world.bot.match.waited, world.said)
+    x0, y0, x1, y1 = map(float, re.fullmatch(r".* It is from (\S+) (\S+) to (\S+) (\S+)", said[0]).groups())      # or what looked like one, for a report
+    x, y, w, h = world.box(world._card())
+    high, wide = world.frame().shape[:2]
+    assert math.dist((x0, y0), (x / wide, y / high)) < 0.04 and math.dist((x1, y1), ((x + w) / wide, (y + h) / high)) < 0.04, said
 
 
 def test_a_unit_whose_own_card_does_not_close_gets_its_levels(app, monkeypatch):
@@ -1197,26 +1201,3 @@ def test_picks_the_night_in_a_game_in_another_language(app, monkeypatch):
     world, night = InAnotherLanguage([NIGHT_1]), {"game": 1, "night": 1, "level": "Nightmare"}
     play(app, monkeypatch, world, 12, lambda: "votes" in world.stages, night=night)
     assert world.stages == ["choose", "votes"] and fine(world), (world.wrong, world.said)
-
-
-class EndlessPage:
-    """The page of Endless, where a phone must not vote."""
-    def __init__(self):
-        self.now, self.page, self.size = 0.0, night_page.Endless((1561, 720), "the real one"), (1561, 720)
-
-    def advance(self, seconds):
-        self.now += seconds
-        self.page.now = self.now
-
-    def frame(self):
-        return self.page.image()
-
-    def on_tap(self, x, y):
-        self.page.click(x, y)
-
-
-@pytest.mark.parametrize("night", [None, {"game": 2, "night": 1, "level": "Nightmare"}])
-def test_never_votes_for_endless(app, monkeypatch, night):
-    world = EndlessPage()
-    play(app, monkeypatch, world, 9, night=night)
-    assert world.page.voted is None and [text for _, text in world.said].count(app.bot.NO_ENDLESS) == 1, world.said

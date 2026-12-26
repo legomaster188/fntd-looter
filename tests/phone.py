@@ -15,10 +15,10 @@ import numpy as np
 
 import shapes
 from looter import vision
-from practice import Practice
+from practice import Endless, Practice
 
 SHOTS = Path(__file__).resolve().parent / "phone"
-PARTS = ("android", "bot", "camera", "config", "endless", "inputs", "layout", "maps", "phone", "picker", "plans", "reports", "runner",
+PARTS = ("android", "bot", "camera", "config", "enchant", "endless", "inputs", "layout", "lobby", "maps", "phone", "picker", "plans", "reports", "runner",
          "system", "touch", "vision")
 LEFT_OUT = "windows", "mac", "ui", "updates"            # see android/app/build.gradle
 SIZE, POINT = (1561, 720), 1.875                        # an A55's screen when it is made 720 high, and one of its points there
@@ -48,7 +48,8 @@ def on_android(home):
     sys.modules.update({"looter." + name: None for name in LEFT_OUT})          # so nothing can import them
     try:
         app = SimpleNamespace(**{name: importlib.import_module("looter." + name) for name in PARTS})
-        app.reports.ADDRESS = ""                        # no test ever reaches the real receiver
+        app.reports.ADDRESS = ""                        # no test ever reaches the real receiver,
+        app.phone.Mail.TRIES = 0,                       # or leaves one behind that tries it again later: by then another test runs, with its own clock
         with mock.patch.multiple(cv2, **OLDER):
             yield app
     finally:
@@ -165,6 +166,10 @@ class Bridge:
     def swipe(self, x0, y0, x1, y1, ms):
         return self._touch(("swipe", x0, y0, x1, y1), ms, self.world.on_swipe)
 
+    def walk(self, x0, y0, x1, y1, ms):
+        assert ms < 60_000                              # Android allows no longer ones
+        return self._touch(("walk", x0, y0, x1, y1), ms, lambda *at: self.world.on_walk(*at, ms / 1000))
+
     def _touch(self, what, ms, then):
         assert all(type(at) is int and at >= 0 for at in what[1:]) and type(ms) is int, what              # else Android throws an error
         self.world.advance(ms / 1000 + 0.02)
@@ -195,6 +200,9 @@ class Shown:
         self.all = self.all[1:] or self.all
 
     def on_swipe(self, *at):
+        pass
+
+    def on_walk(self, *at):
         pass
 
 
@@ -234,6 +242,7 @@ class PhoneMap(Practice):
         self.cap = caps or dict.fromkeys(self.PRICES, 9)
         self.broad, self.tall = (size[0] - 2 * side) / (SIZE[0] - 2 * SIDE), (size[1] - self.top) / (SIZE[1] - TOP)     # its room, in those of an A55
         self.speed, self.wrong = "1x", []               # what was tapped that shouldn't have been
+        self.asked, self.sold = [], []                  # the units whose Sell was tapped, and the slots of those that are gone
         self.swiped, self.last = [], None               # every turn: how far, and where it began
 
     # ---- where things are
@@ -293,7 +302,7 @@ class PhoneMap(Practice):
             lines = ["MAX"] if self.selected["level"] == 4 else _in_lines(card.replace("card_", "$ "), *self._size(card))
             if lines != [card.replace("card_", "$ ")]:
                 priced(img, lines, *self.box(card)[:2], self._size(card))
-        self._write(img, _waves(f"Wave {self.wave}/{self.waves}", min(16.9 * self.tall, 33.5 * self.broad)), 135, (255, 255, 255))
+        self._write(img, _waves(f"Wave {self.wave}/{self.waves or '∞'}", min(16.9 * self.tall, 33.5 * self.broad)), 135, (255, 255, 255))
         if self.purse() is not None:
             self._write(img, _line(f"${self.purse():,}", 11.3 * self.tall), 207, (60, 235, 40))
         if self.chatting:                               # it lies on top of all that, and its button is filled
@@ -346,6 +355,8 @@ class PhoneMap(Practice):
                 self.selected = None
             elif self.hits(self._card(), x, y, (88, 504, 190, 566)) and not self.hits(self.speed, x, y):
                 self.on_key("E")
+            elif self.waves is None and self.hits(self._card(), x, y, (310, 505, 411, 565)):
+                self._sell()
             else:
                 self.wrong.append(("card", x, y))
         elif self.holding and self.hits("confirm", x, y):
@@ -369,6 +380,14 @@ class PhoneMap(Practice):
         self.holding, self.selected = None if self.holding == slot else slot, None
         self.cursor = x, y
 
+    def _sell(self):
+        """Only on Endless anything is ever sold. The card closes at once, also when the game then refuses: somebody else's unit stays."""
+        u, self.selected = self.selected, None
+        self.asked.append(u)
+        if not u.get("theirs"):
+            self.units.remove(u)
+            self.sold.append(u["slot"])
+
     def on_click(self):
         """The game takes a unit out of your hand when there isn't enough money for it."""
         short = self.holding and self.money < self.PRICES[self.holding]
@@ -390,6 +409,10 @@ class PhoneMap(Practice):
         self.swiped.append((angle, x0, y0))
         if self.turns:
             self.yaw += angle * (1 + next(self.slip))
+
+
+class PhoneEndless(PhoneMap, Endless):
+    """The map of Endless on a phone. The first number is how the camera stands, as for Endless."""
 
 
 def _letters_on(lines, across, down):

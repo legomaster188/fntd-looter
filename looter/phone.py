@@ -11,18 +11,22 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import android, config, layout, system
+from . import android, config, enchant, layout, lobby, system
 from .inputs import YOURS
 from .picker import LEVELS, NIGHTS, name_of
 from .reports import FAR, WIDE, Reports, smear
 from .runner import NEEDS_YOU, Runner, trouble
 from .vision import ASSETS
 
-CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LEVELS), "slots": list("123456")}
-SWITCHES = "upgrade", "speed", "reports"
+CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LEVELS), "slots": list("123456"), "endless_slots": list("123456"),
+           "endless_end": [50, 75, 100, 125, 150, 0],           # 0: never. The last present comes at wave 150
+           "enchants": sorted(list(enchant.CHANCES)[:9]) + list(enchant.CHANCES)[9:], "enchant_souls": [25, 50, 100, 250, 500, 0]}           # 0: all of them
+LISTS = "slots", "endless_slots", "enchants"
+COUNTS = "wins", "losses", "runs", "best_wave"
+SWITCHES = "upgrade", "speed", "elevator", "reports"
 SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In the lobby": "Walk into an elevator",
         "Pick a night": "Can't pick that night"}
-ENDLESS, WAITS, COVERED = "No Endless on phones yet", "Waits for you", "Waits: something is in front"
+WAITS, COVERED = "Waits for you", "Waits: something is in front"
 NO_UNIT, DEAR = "Can't place units: see the app", "Waits for money"         # it would say "Wave 5 of 15" for a whole night
 ASKS = "A question: see the app"        # nobody has said yes or no to reports, and a night is over
 MISTAKE, BAD_S = "A mistake: see the app", 30           # every turn has ended in one for so long. What it says otherwise is from before that
@@ -38,7 +42,12 @@ TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP
          "Disconnected": "The game says why. Most often you can just join again.",
          "Roblox": "Answer it in the game, then it goes on.",
          "Stuck": "Have a look at the game: is something in the way? If not, press Send a report.",
-         "Lost the last": "Choose an easier night in step 2, or bring stronger units."}
+         "Lost the last": "Choose an easier night in step 2, or bring stronger units.",
+         "Choose an enchant": "Choose the ones you want under Auto enchant, below. Then open the Enchant page again, and press STOP and START on the bar.",
+         "Choose a unit": "Choose the unit on the Enchant page first, and press STOP and START on the bar while it is there.",
+         "ENCHANT does": "Is something on top of that button? If not, press Send a report.",
+         "Can't read": "Is something on top of the Enchant page, like the chat? If not, it may be new to this app: press Send a report.",
+         "Press YES": "Then press STOP and START on the bar. And please press Send a report, so that it can do that itself."}
 
 LIST = ((0, 0.65, 0.42, 1),)            # so much further down than those of the game there are names in Roblox's own menu
 NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobody's vote is on
@@ -46,7 +55,8 @@ DAY_S = 24 * 3600
 UNSAID = "can't read the money", "the wave hasn't changed for 5 minutes", "the game doesn't react to clicks"          # the log has no line of its own for these
 SURE_S = 0.5                            # so long after a picture it is known whether something else was about to come up on it
 TIMED = 40                              # after so many looks at a match, and at the lobby, the log says how long they take here
-LOBBY_S = 2.5                           # so far apart are its looks at the lobby. Then it knows within three seconds that you are in an elevator
+LOBBY_S = 2.5                           # so far apart are its looks at the lobby. Then it knows within three seconds that you are in an elevator. On its
+#                                         way there it looks as often as in a match
 ODD, OTHER = ("loading", "question"), 8  # what it takes a page for that it doesn't know, and how much the colours of two of them differ at least
 TABLET, OWN = 600, "maybe Roblox's own page"     # from so many points on (its shorter side) Roblox shows its own pages sideways as well, with your friends on them
 LONG_S = 60                             # none of the game's own pages that it doesn't know is there for so long
@@ -100,8 +110,8 @@ class Player(Runner):
 
     def pause(self):
         """In the lobby nothing goes on until you walk into an elevator, and that can take until the morning."""
-        pause = super().pause()
-        return max(pause, LOBBY_S - self.looking) if self.running and bot.screen == "lobby" else pause
+        pause, goes = super().pause(), bot.way and bot.way.spot and bot.on_its_way()
+        return max(pause, LOBBY_S - self.looking) if self.running and bot.screen == "lobby" and not goes else pause
 
     def _step(self, b):
         tell()                          # it goes on now, and that can take some seconds. Until then the bar would say that it waits
@@ -196,9 +206,10 @@ class Mail(Reports):
         if not sent:
             log("", f"couldn't send the report: {self.why}")
             return False
-        if parts["what"].startswith(_first()):
-            cfg["first_night"] = about.split(",")[0]
-            _save()
+        for kept, what, _ in _firsts():
+            if parts["what"].startswith(what):
+                cfg[kept] = about.split(",")[0]
+                _save()
         return True
 
     def _shown(self, parts):
@@ -257,21 +268,27 @@ def _bubbles(img):
 
 def _keep_count():
     """For the case that Android closes the app in the middle of a night."""
-    now = {name: bot.stats[name] for name in ("wins", "losses", "lost_in_a_row")}
+    now = {name: bot.stats[name] for name in (*COUNTS, "lost_in_a_row")}
     if cfg.get("counted") != now:
         cfg["counted"] = now
         _save()
 
 
-def _first():
-    return f"the first night of {about.split(',')[0]}: "
+def _firsts():
+    """What is reported once for each version: (where the settings keep that, how the report begins, how it went or None)."""
+    app, s, way = about.split(",")[0], bot.stats, bot.way
+    return (("first_night", f"the first night of {app}: ", "won" if s["wins"] else "lost" if s["losses"] else None),
+            ("first_run", f"the first run on Endless of {app}: ", f"wave {s['best_wave']}" if s["runs"] else None),
+            *((f"first_way_{kind}", f"the first way to an elevator for {name} of {app}: ", "in it" if way and way.kind == kind and way.inside is not None else None)
+              for kind, name in lobby.NAMES.items()))
 
 
 def _first_night():
-    """Also a good night is reported once for each version: that shows how it goes on other phones."""
-    s = bot.stats
-    if s["wins"] + s["losses"] and cfg["reports"] and cfg.get("first_night") != about.split(",")[0]:
-        mail.wrong(_first() + ("won" if s["wins"] else "lost"), bot)
+    """Also a good night is reported once for each version, a run on Endless, and that it got into an elevator of each kind: that shows how it goes
+    on other phones."""
+    for kept, what, how in _firsts():
+        if how and cfg["reports"] and cfg.get(kept) != about.split(",")[0]:
+            mail.wrong(what + how, bot)
 
 
 def begin(bridge, phone, thread=True):
@@ -332,18 +349,16 @@ def again():
 def doing():
     """What it is doing, in few words: the bar is small."""
     if not runner.running:
-        return ASKS if cfg["reports"] is None and bot.stats["wins"] + bot.stats["losses"] else ""
+        return ASKS if cfg["reports"] is None and any(bot.stats[name] for name in COUNTS) else ""
     if runner.bad_at and time.monotonic() - runner.bad_at > BAD_S:
         return MISTAKE
     if runner.hands.waits():
         return WAITS if runner.hands.why == YOURS else COVERED
-    if bot.screen == "choose" and bot.no_nights() or bot.screen == "match" and bot.match is not None and bot.match.endless:
-        return ENDLESS
     state = bot.state()
     if bot.screen not in ("hidden", "lobby") and not state.startswith(NEEDS_YOU):
         wrong, why = trouble(bot), _without_units()
         state = why if why and (wrong or "Lost").startswith("Lost") else wrong or state         # why they get lost says more than how many
-    return SAYS.get(state, state)
+    return state if bot.on_its_way() else SAYS.get(state, state)
 
 
 def _without_units():
@@ -367,7 +382,7 @@ def tell():
 
 # ---- the page
 def state():
-    return json.dumps({"running": runner.running, "text": doing(), "todo": todo, "wins": bot.stats["wins"], "losses": bot.stats["losses"],
+    return json.dumps({"running": runner.running, "text": doing(), "todo": todo, **{name: bot.stats[name] for name in COUNTS},
                        "night": name_of(config.night_of(cfg))})
 
 
@@ -394,7 +409,8 @@ def guide(want):
 
 def settings():
     night = config.night_of(cfg)
-    return json.dumps({**night, **{name: cfg[name] for name in ("slots", *SWITCHES)}, "choices": CHOICES, "guide": guide(night)})
+    return json.dumps({**night, **{name: cfg[name] for name in (*LISTS, "endless_end", "enchant_souls", *SWITCHES)}, "choices": CHOICES,
+                       "guide": guide(night), "takes": enchant.advice(cfg["enchants"])})
 
 
 def change(name, value):
@@ -403,10 +419,13 @@ def change(name, value):
         new = json.loads(value)
     except ValueError:
         return settings()
-    if name in ("game", "night", "level") and any(new == one and type(new) is type(one) for one in CHOICES[name]):
+    one_of = any(new == one and type(new) is type(one) for one in CHOICES.get(name, ()))
+    if name in ("game", "night", "level") and one_of:
         cfg["night"] = {**config.night_of(cfg), name: new}
-    elif name == "slots" and isinstance(new, list) and all(one in CHOICES[name] for one in new):
-        cfg[name] = sorted(set(new))
+    elif name in ("endless_end", "enchant_souls") and one_of:
+        cfg[name] = new
+    elif name in LISTS and isinstance(new, list) and all(one in CHOICES[name] for one in new):
+        cfg[name] = [one for one in (enchant.CHANCES if name == "enchants" else CHOICES[name]) if one in new]
     elif name in SWITCHES and isinstance(new, bool):
         cfg[name] = new
     else:

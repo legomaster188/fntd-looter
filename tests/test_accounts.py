@@ -153,6 +153,8 @@ class Desk:
             runner.watch()
 
     def key(self, name, down):
+        if hasattr(self.games.get(self.in_front), "hold"):
+            return self.games[self.in_front].hold(name, down)
         assert name in "123456EQ" or name in ("LEFT", "RIGHT")
         if down:
             self.games[self.in_front].on_key(name)
@@ -3032,8 +3034,21 @@ def test_the_lobby_after_a_match_is_a_problem(desk):
     game, runner, wrong = _watched(desk, Idle("match_night_15x"))
     _play(desk, runner, 10)
     game.image = _shot("lobby_1")
-    _play(desk, runner, 60)
+    _play(desk, runner, 25)
     assert wrong == [("back in the lobby after a match", "Account 1", "")]
+    _play(desk, runner, 60)                              # and that it doesn't find the way to an elevator is another one
+    assert wrong[1:] == [("couldn't tell where it stands in the lobby", "Account 1", "")]
+
+
+@pytest.mark.parametrize("own", [{}, {"played": "christmas"}], ids=["switched off", "an elevator it doesn't know"])
+def test_the_lobby_after_a_match_is_one_problem_when_it_stays_there(desk, own):
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), **own or {"elevator": False})
+    _play(desk, runner, 10)
+    runner.bots[1].christmas = bool(own)
+    runner.bots[1].own.update(own)
+    game.image = _shot("lobby_1")
+    _play(desk, runner, 90)
+    assert wrong == [("back in the lobby after a match", "Account 1", "")] and runner.bots[1].state() == "In the lobby"
 
 
 def test_keeps_how_the_match_looked_last(desk):
@@ -3183,10 +3198,10 @@ def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):
 
 
 @pytest.mark.parametrize("deaf, away, story_says, says", [
-    (99, None, "YES: 7 clicks, the first after 0 s, the last look at it: waiting", "back in the lobby: Play Again didn't react to 7 clicks. Walk into an elevator"),
+    (99, None, "YES: 7 clicks, the first after 0 s, the last look at it: waiting", "back in the lobby: Play Again didn't react to 7 clicks"),
     (0, "teleport", "YES: 1 clicks, the first after 0 s, the last look at it: pressed",
-     "back in the lobby: Play Again was pressed, but the game went back anyway. Walk into an elevator"),
-    (99, "end", "no end screen seen", "in the lobby: walk into an elevator, it takes over from there")], ids=["deaf", "taken", "not seen"])
+     "back in the lobby: Play Again was pressed, but the game went back anyway"),
+    (99, "end", "no end screen seen", "in the lobby: once it is started, it goes to an elevator by itself")], ids=["deaf", "taken", "not seen"])
 def test_a_report_from_the_lobby_says_what_became_of_play_again(desk, deaf, away, story_says, says):
     """Maybe the game took none of the clicks, or it took one and went to the lobby. Or there was no end screen to be seen at all."""
     game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=5))
@@ -3232,7 +3247,7 @@ def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why, told):
     else:
         story = runner.bots[1].story()[0]
         assert wrong == [("back in the lobby after a match", "Account 1", "")] and "YES: 0 clicks, the last look at it: waiting. " + why in story
-        assert runner.said[-1][1] == f"back in the lobby: {told}. Walk into an elevator"
+        assert runner.said[-1][1] == f"back in the lobby: {told}"
 
 
 def _busy(desk):
@@ -3512,7 +3527,7 @@ def test_no_report_when_you_stopped_it_and_left(desk, before, after):
     for shot in after:
         game.image = _shot(shot)
         _play(desk, runner, 5)
-    assert wrong == [] and runner.bots[1].state() == "In the lobby"
+    assert wrong == [] and runner.bots[1].state() == "Looking around"
     for shot in "match_night_15x", "lobby_1":            # after the next match it is a problem again
         game.image = _shot(shot)
         _play(desk, runner, 5)

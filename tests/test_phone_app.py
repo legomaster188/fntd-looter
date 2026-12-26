@@ -149,6 +149,7 @@ def test_the_bar_says_when_it_waits_for_you(app):
                                           ("question", "Roblox asks something")])
 def test_the_bar_says_what_to_do(app, screen, says):
     begin(app, thread=False)
+    app.phone.change("elevator", "false")
     app.phone.play(True)
     app.phone.bot.screen = screen
     assert app.phone.doing() == says
@@ -157,6 +158,7 @@ def test_the_bar_says_what_to_do(app, screen, says):
 def test_the_bar_says_what_is_wrong(app):
     """In the words of the PC. Otherwise it would say "Wave 7 of 15" for as long as something covers the money."""
     begin(app, thread=False)
+    app.phone.change("elevator", "false")
     app.phone.play(True)
     b, now = app.phone.bot, time.monotonic()
     b.screen, b.since, b.match = "match", now - 400, app.bot.Match(now - 400, wave=7, total=15)
@@ -173,12 +175,15 @@ def test_the_bar_says_what_is_wrong(app):
     assert says(5) == "Walk into an elevator"
 
 
-def test_the_bar_says_that_it_does_not_play_endless(app, monkeypatch):
+def test_the_bar_says_how_far_endless_is(app):
     begin(app, thread=False)
     app.phone.play(True)
-    monkeypatch.setattr(app.phone.bot, "no_nights", lambda: True)
-    app.phone.bot.screen = "choose"
-    assert app.phone.doing() == "No Endless on phones yet"
+    b = app.phone.bot
+    b.screen, b.match = "match", app.bot.Match(time.monotonic(), wave=48)
+    b.match.units = [app.bot.Unit(0.5, 0.5, "2")]
+    assert app.phone.doing() == "Endless, wave 48"
+    b.match.to_sell = []
+    assert app.phone.doing() == "Selling units"
 
 
 def test_robloxs_own_pages_are_not_the_game(app, monkeypatch):
@@ -250,10 +255,27 @@ def test_a_long_call_in_a_match_is_no_problem(app, monkeypatch):
         assert goes_on(app, bridge, 1).startswith("Wave") and not bridge.wrong, bridge.wrong
 
 
+def test_a_long_pause_after_play_again_is_no_problem(app, monkeypatch):
+    """A player came back to the page for picking after 20 minutes, and a report said that it was stuck on Endless. The title there was in
+    another language, so at first that could be the page of Endless."""
+    bridge = started(app, monkeypatch, "end_lost")
+    goes_on(app, bridge, 4)
+    assert bridge.done                                                                   # YES
+    app.phone.play(False)
+    bridge.world.advance(1200)
+    page = phone.shot("choose")
+    at = app.vision.Templates().find(page, "choose_game").center
+    page[at[1] - 30:at[1] + 30, at[0] - 250:at[0] + 250] = 0
+    bridge.world.all, bridge.wrong[:] = [page], []
+    app.phone.play(True)
+    assert goes_on(app, bridge, 4) == "Picking a night" and not bridge.wrong, bridge.wrong
+
+
 @pytest.mark.parametrize("comes", ["the lobby", "one of Roblox's pages", "the match"])
 def test_the_lobby_after_a_match_you_have_left_yourself(app, monkeypatch, comes):
     """After STOP that is no problem of the macro's. When it has seen that match again since, it is one."""
     bridge = started(app, monkeypatch, "calm")
+    app.phone.change("elevator", "false")
     goes_on(app, bridge, 5)
     app.phone.play(False)
     bridge.world.advance(8)
@@ -305,11 +327,12 @@ def test_another_night_is_no_advice_when_vote_does_nothing(app, monkeypatch):
 
 def test_every_text_fits_in_the_bar(app):
     """That is about 13 letters wide and has room for three lines."""
-    states = re.findall(r'"([A-Z][^"]+)"', "".join(inspect.getsource(it).split('"""')[2] for it in (app.bot.Bot.state, app.phone.trouble)))
-    assert {"Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading", "Can't reconnect"} <= set(states), states
+    states = re.findall(r'"([A-Z][^"]+)"', "".join(inspect.getsource(it).split('"""')[2] for it in (app.bot.Bot.state, app.phone.trouble))
+                        + inspect.getsource(app.lobby.Way.state))
+    assert {"Going to an elevator", "Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading", "Can't reconnect"} <= set(states), states
     assert set(app.phone.SAYS) <= set(states)
-    says = [app.phone.SAYS.get(it, it) for it in states if not it.startswith("Endless")]                     # there it says something else
-    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED, app.phone.ASKS, app.phone.MISTAKE,
+    says = [app.phone.SAYS.get(it, it) for it in states]
+    for text in [*(re.sub("{.*?}", "150", it) for it in says), app.phone.WAITS, app.phone.COVERED, app.phone.ASKS, app.phone.MISTAKE,
                  app.phone.NO_UNIT, app.phone.DEAR]:
         lines, line = 1, 0
         for word in text.split():
@@ -375,7 +398,8 @@ def test_the_bar_does_not_say_that_it_waits_while_it_plays(app, monkeypatch):
 def test_state(app):
     begin(app)
     app.phone.change("night", "3")
-    assert json.loads(app.phone.state()) == {"running": False, "text": "", "todo": "", "wins": 0, "losses": 0, "night": "Game 1, Night 3, Easy"}
+    assert json.loads(app.phone.state()) == {"running": False, "text": "", "todo": "", "wins": 0, "losses": 0, "runs": 0, "best_wave": 0,
+                                             "night": "Game 1, Night 3, Easy"}
 
 
 def test_the_page_says_what_to_do_about_what_is_wrong(app, monkeypatch):
@@ -402,7 +426,8 @@ def test_the_page_says_more_when_the_bar_sends_you_there(app):
 
 def test_there_is_advice_for_all_that_needs_you(app):
     says = ("Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see the money",
-            "Can't reconnect", "Can't see it", "Lost the last 5 nights")
+            "Can't reconnect", "Can't see it", "Lost the last 5 nights", "Choose a unit", "Choose an enchant", "Can't read the enchant",
+            "Can't read your Souls", "ENCHANT does nothing", "Press YES yourself")
     for begins in app.runner.NEEDS_YOU:
         mine = [app.phone.SAYS.get(one, one) for one in says if one.startswith(begins)]
         assert mine and all(one.startswith(tuple(app.phone.TO_DO)) for one in mine), (begins, mine)
@@ -418,9 +443,12 @@ def test_counts_on_when_android_has_closed_it_in_the_middle_of_a_night(tmp_path)
                 app.phone.again()
             app.phone.play(True)
             app.phone.bot.stats["wins"] += 3
+            app.phone.bot.stats["runs"] += 1
+            app.phone.bot.stats["best_wave"] = max(app.phone.bot.stats["best_wave"], 150 - len(seen))
             app.phone.runner.turn()
-            seen.append(json.loads(app.phone.state())["wins"])
-    assert seen == [3, 6, 9, 3]
+            have = json.loads(app.phone.state())
+            seen.append((have["wins"], have["runs"], have["best_wave"]))
+    assert seen == [(3, 1, 150), (6, 2, 150), (9, 3, 150), (3, 1, 147)]
 
 
 @pytest.mark.parametrize("stage, there", [("match", 20), ("end", 1)])
@@ -459,17 +487,25 @@ def test_the_bar_reminds_you_of_the_question_after_a_night(app):
     assert shown(bridge)[-1] == ("", False)
 
 
+def test_the_bar_reminds_you_of_it_after_a_run_on_endless_as_well(app):
+    begin(app, thread=False)
+    app.phone.bot.stats["runs"] = 1
+    assert app.phone.doing() == "A question: see the app"
+
+
 # ---- settings
 def test_settings_stay_after_a_restart(tmp_path):
     for _ in range(2):
         with phone.on_android(tmp_path) as app:
             begin(app, thread=False)
             if not _:
-                for name, value in {"game": 2, "night": 4, "level": "Hard", "slots": ["3", "1"], "upgrade": False, "speed": False}.items():
+                for name, value in {"game": 2, "night": 4, "level": "Hard", "slots": ["3", "1"], "upgrade": False, "speed": False,
+                                    "elevator": False, "endless_slots": ["6", "2"], "endless_end": 0}.items():
                     app.phone.change(name, json.dumps(value))
             have = json.loads(app.phone.settings())
-            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed")} == {
-                "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False}
+            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "elevator", "endless_slots", "endless_end")} == {
+                "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False, "elevator": False,
+                "endless_slots": ["2", "6"], "endless_end": 0}
 
 
 def test_what_a_card_said_about_a_unit_stays_after_a_restart(tmp_path):
@@ -486,9 +522,20 @@ def test_what_a_card_said_about_a_unit_stays_after_a_restart(tmp_path):
 def test_the_first_settings(app):
     begin(app)
     have = json.loads(app.phone.settings())
-    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "reports")] == [
-        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, None]
+    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "elevator", "endless_slots", "endless_end", "reports")] == [
+        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, True, ["1", "2", "3", "4", "5"], 150, None]
+    assert have["endless_end"] in have["choices"]["endless_end"] and 0 in have["choices"]["endless_end"]            # 0: never
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
+
+
+def test_enchants_can_be_chosen_on_the_page(app):
+    begin(app)
+    have = json.loads(app.phone.settings())
+    assert (have["enchants"], have["enchant_souls"]) == ([], 100) and have["enchant_souls"] in have["choices"]["enchant_souls"]
+    assert "Choose" in have["takes"] and set(have["choices"]["enchants"]) == set(app.enchant.CHANCES)
+    have = json.loads(app.phone.change("enchants", '["Shadow", "Range I", "Shadow"]'))
+    assert have["enchants"] == ["Range I", "Shadow"] and "About 6 Souls on average" in have["takes"]
+    assert json.loads(app.phone.change("enchant_souls", "0"))["enchant_souls"] == app.phone.cfg["enchant_souls"] == 0
 
 
 def test_the_page_says_what_a_night_pays(app):
@@ -508,6 +555,9 @@ def test_the_page_says_what_a_night_pays(app):
 
 @pytest.mark.parametrize("name, value", [("game", "3"), ("game", "true"), ("night", "0"), ("night", '"1"'), ("level", '"easy"'), ("slots", '["7"]'),
                                          ("slots", '"12"'), ("slots", "null"), ("upgrade", "1"), ("speed", "null"), ("reports", "null"),
+                                         ("endless_slots", '["7"]'), ("endless_end", "true"), ("endless_end", "false"), ("endless_end", '"150"'),
+                                         ("endless_end", "-1"), ("endless_end", "null"), ("enchants", '["Shadow II"]'), ("enchants", '"Shadow"'),
+                                         ("enchant_souls", "7"), ("enchant_souls", "false"),
                                          ("copy", '"1234"'), ("nonsense", "1"), ("night", "not JSON"), ("night", "")])
 def test_a_wrong_value_changes_nothing(app, name, value):
     begin(app)
@@ -546,7 +596,7 @@ def test_bridge_has_what_python_calls():
     for name, types in has.items():
         assert len(inspect.signature(getattr(phone.Bridge, name)).parameters) == 1 + len(types), name
     assert {name: types for name, types in has.items() if types} == {
-        "covered": ["int"] * 2, "tap": ["int"] * 3, "swipe": ["int"] * 5, "show": ["String", "boolean"], "awake": ["boolean"], "note": ["String"]}
+        "covered": ["int"] * 2, "tap": ["int"] * 3, "swipe": ["int"] * 5, "walk": ["int"] * 5, "show": ["String", "boolean"], "awake": ["boolean"], "note": ["String"]}
 
 
 def test_a_picture_has_what_python_reads():
@@ -587,6 +637,7 @@ def test_all_say_the_same_about_reports():
                  re.sub(r'"\s*\+\s*"', "", java("MainActivity"))):
         assert "the log, your settings, the kind of phone and pictures of the game" in " ".join(text.split())
         assert "a random number of this copy of the app" in " ".join(text.split())
+        assert "your first night, your first run on Endless and your first way to each kind of elevator" in " ".join(text.split()), "what _firsts() has"
 
 
 def test_both_send_the_same_way():

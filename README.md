@@ -34,7 +34,8 @@ It isn't signed, so your computer doesn't know it and asks once before it runs:
    the name of its account.
 2. Click **Night to play** and choose a game, a night and a difficulty.
 3. Press **Start** or **F1** (hold **fn** on a Mac).
-4. Walk into an elevator. In the lobby the app does nothing, but from there on it does everything by itself.
+4. From where you come into the lobby it goes to an elevator by itself: the one you played in last, or the one for nights the first time. For
+   another one, or from anywhere else, walk there yourself. In the elevator it takes over and does everything.
 
 The elevator decides what it plays:
 - **Nights**: the night you chose. Until you choose one, that is Game 1, Night 1 on Easy
@@ -81,6 +82,11 @@ In every match it then:
   If that doesn't help, it tries again every 5 minutes
 - waits when Roblox itself asks something, such as whether you want to buy an item, until you have answered
 
+When a night ends in the lobby, it goes **back to the elevator** by itself. Nothing on the screen says where you are there, so it goes by the squares
+of the floor: it begins where everybody comes in, and has another look after every few steps. When something isn't as it should be, it stops, says so,
+and leaves it to you. After a Christmas night it goes through the door to the snow and into an elevator for one player there. When that door stays shut,
+the event is over, and it leaves the rest to you. **Back to the elevator** in Settings switches this off.
+
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (**Endless until** in Settings
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,
 also with **Pick it for me** switched off. Each account sells its own units and leaves those of others alone. If others play
@@ -95,6 +101,19 @@ It only clicks and types while Roblox is in front, never into another window. **
 On some Windows computers Roblox flashes white whenever a picture is taken of it. The app notices that and copies the picture
 from your screen instead (**Stop white flashes** in Settings). Then it can only see a window that nothing lies over. If yours
 overlap, they come to the front in turn, so it plays best with your Roblox windows side by side.
+
+## Auto enchant
+
+It can press ENCHANT for you until a unit has one of the enchants you want.
+
+1. Click **Auto enchant** and choose the enchants, and how many Souls that may cost each time. It says how many Souls to expect, by the
+   chances that the game itself lists.
+2. Open the Enchant page in the game and choose a unit there.
+3. Press **Start** or **F1**. If it is started already, stop it first: it only rolls on a page that was open when you pressed Start.
+
+It stops as soon as the unit has one of them, or a rarer one that you didn't choose. When the game asks whether you are sure, it says YES, but
+only if the enchant that would go isn't worth keeping. When it can't read what the unit has, it stops, so that nothing good gets rolled away. It
+spends the Souls you have and never buys any.
 
 ## Several accounts
 

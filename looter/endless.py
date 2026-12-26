@@ -3,13 +3,13 @@ it is known where all enemies come by before the first one is out: they come in 
 
 Places on the map are in studs from the exit: x to the right of the long way there, z back along it."""
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 
 import cv2
 import numpy as np
 
-from .camera import HALF_HIGH, HEAD, Eye
+from .camera import HALF_HIGH, HEAD, TILTED, Eye
 
 LONG, WIDE = 142.0, 3.1                 # the long way to the exit, and half of how wide a path is
 DOORS = (106.1, -1), (86.6, 1), (64.7, -1), (45.4, 1)     # where four more join it, and from which side: -1 is the left one
@@ -20,6 +20,11 @@ middle = 0.0, 22.0                      # the middle of the last stretch, where 
 REACH = NEAR, FAR = 8.0, 15.0                   # a unit reaches all that is this close, and maybe nothing further away than that
 APART = 3.0                             # places for units are so many studs apart
 SURE = 0.75                             # so well the path has to be where it should
+THERE, WALKED = 0.6, 3.0                # and so well for somebody who stands where they did, up to so many studs beside that, once a finger has
+#                                         turned the camera: late in a match units that have the path's colour stand on it. The right view of
+#                                         real pictures was 0.73 then
+ROUND, BACK = (4.0, 3.0), 16.0          # after that it looks at every so manyth degree all round you, and at every so manyth between the tilts,
+#                                         from so far behind you, if it doesn't know better
 CHANGED, MOVING = 0.1, 0.02             # and when it fits so much worse than before, the camera may stand somewhere else. Less is
 #                                         enough as long as it hasn't stood still yet
 HIGH = 5.0, 40.0                        # so high above the floor the camera can be
@@ -54,8 +59,35 @@ class View:
     high: float                         # above the floor
     fits: float = 0.0                   # how well the path is where it should be then, 0 to 1
 
+    @property
+    def behind(self):
+        """How far behind your head the camera is, along the floor."""
+        return (self.high - HEAD) / float(np.tan(self.down))
+
     def numbers(self):
         return self.x, self.z, self.turn, self.down, self.high
+
+    def turned(self, turns=None, downs=None):
+        """The numbers of the views after it has turned around you, one row for each. downs: and looks that far down then."""
+        turns, downs = np.broadcast_arrays(*(np.atleast_1d(old if new is None else new) for new, old in ((turns, self.turn), (downs, self.down))))
+        x, z = self.x + np.sin(self.turn) * self.behind, self.z - np.cos(self.turn) * self.behind
+        back = self.behind / np.cos(self.down)
+        behind = back * np.cos(downs)
+        return np.stack([x - np.sin(turns) * behind, z + np.cos(turns) * behind, turns, downs,
+                         self.high + back * (np.sin(downs) - np.sin(self.down))], axis=-1)
+
+    def turn_to(self, other):
+        """So many degrees it has to turn to the right to look where the other view does."""
+        return float(np.degrees(other.turn - self.turn) + 180) % 360 - 180
+
+    def looking(self, turn, down):
+        """The view after the camera was turned and tilted that way, by a finger."""
+        return replace(self, **dict(zip(("x", "z", "turn", "down", "high"), map(float, self.turned(turn, down)[0]))))
+
+    def after(self, angle):
+        """The view after the camera has turned so many degrees to the right."""
+        x, z, turn, _, _ = self.turned([self.turn + np.radians(angle)])[0]
+        return replace(self, x=float(x), z=float(z), turn=float(turn))
 
     def eye(self):
         """How the camera stands, without where that is on the map."""
@@ -104,11 +136,11 @@ def _you(view):
     return x + behind * math.sin(turn), z - behind * math.cos(turn)
 
 
-def _behind(you):
+def _behind(you, downs=(18, 24, 30), backs=(9, 13, 18, 25), every=10):
     """The views to begin with when somebody stands there: from behind, in every direction."""
-    eyes = [Eye(down, back) for down in (18, 24, 30) for back in (9, 13, 18, 25)]
+    eyes = [Eye(float(down), back) for down in downs for back in backs]
     return [(you[0] - eye.behind * math.sin(turn), you[1] + eye.behind * math.cos(turn), turn, math.radians(eye.down), eye.high)
-            for turn in np.radians(np.arange(-180, 180, 10)).tolist() for eye in eyes]
+            for turn in np.radians(np.arange(-180, 180, every)).tolist() for eye in eyes]
 
 
 def _is_path(x, z):
@@ -168,9 +200,10 @@ def _best(seen, begin, chance, you=None):
     return _closer(seen, best[1], 0.35, 40, chance, you) if best[0] > SURE - 0.25 else best
 
 
-def find(img, last=None, still=True):
+def find(img, last=None, still=True, tilts=False, there=None, beside=0.0, *_):
     """The view in this picture, or None if it doesn't show the map. `last` is the one before, and when that is still right it is
-    the answer. still: whether the camera has stood still there before."""
+    the answer. still: whether the camera has stood still there before. tilts: a finger can have turned the camera any way around you,
+    on a phone, and tilted it. there: where it has to look after that, if anything says so, or up to so many degrees beside it."""
     seen = Seen(img)
     if seen.known.mean() < 0.3 or seen.path.mean() < 0.02:
         return None
@@ -180,14 +213,27 @@ def find(img, last=None, still=True):
     chance, you = np.random.default_rng(1), last.you() if last else START
     first = lambda views, many: sorted(views, key=lambda view: -seen.fits(view, 5))[:many]
     best = _best(seen, first(_behind(you), 5), chance, you)            # most likely the camera has only turned
+    if tilts and best[0] < SURE:                       # and been tilted
+        back = last.behind / math.cos(last.down) if last else BACK
+        views = _behind(you, np.arange(TILTED[0], TILTED[1] + 0.1, ROUND[1]), (back,), ROUND[0])
+        best = max(best, _best(seen, first(views, 3), chance, you), key=lambda one: one[0])
     if best[0] < SURELY:
         other = _best(seen, ([last.numbers()] if last else []) + first(BEGIN, 3), chance)
-        best = other if other[0] > best[0] + BETTER or best[0] < SURE else best
+        best = other if other[0] > best[0] + BETTER or best[0] < SURE <= other[0] else best
     best = _closer(seen, best[1], 0.15, 25, chance) if best[0] >= SURE else best
     if last and still and before > max(SURE, best[0] - CHANGED / 2):    # there is only more in front of it now
         return last
     view = View(*map(float, best[1]), best[0])
-    return view if view.fits >= SURE and HIGH[0] < view.high < HIGH[1] else None
+    stands = tilts and math.dist(view.you(), you) < WALKED and not (there and abs(view.turn_to(there)) > beside)
+    return view if view.fits >= (THERE if stands else SURE) and HIGH[0] < view.high < HIGH[1] else None
+
+
+def again(img, before, view):
+    """The view in this picture once the camera looks about where it did before your finger turned and tilted it. As long as you haven't
+    walked you stand where you did then, and its units are where that view had them."""
+    there = before.looking(view.turn, view.down)
+    fits = Seen(img).fits(there.numbers())
+    return replace(there, fits=fits) if fits > view.fits - CHANGED / 2 else view
 
 
 def good(worth):

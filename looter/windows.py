@@ -489,7 +489,8 @@ def _roblox_processes():
 # ---------------------------------------------------------------- mouse and keys
 
 # keys the macro may press. X (sell) is deliberately missing: that is sell(), and only Hands.sell() uses it
-SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0x12, "Q": 0x10, "LEFT": 0x4B, "RIGHT": 0x4D}
+SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0x12, "Q": 0x10, "LEFT": 0x4B, "RIGHT": 0x4D,
+        "W": 0x11, "A": 0x1E, "S": 0x1F, "D": 0x20}      # these are for walking in the lobby, see Hands.walk
 
 
 class MOUSEINPUT(ctypes.Structure):

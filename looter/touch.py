@@ -20,6 +20,8 @@ WRONG = 0.05                            # what it has kept is wrong if the map s
 SIGN = 6.0                              # so many points a swipe goes to and fro that is only a sign of life
 FREE = 0.42, 0.96, 0.36, 0.68           # where a swipe may be: left, right, top, bottom. On the left it would make you walk
 STICK = 0.33, 0.72                      # free floor on the left, as parts of the picture: beside an open card, and above Confirm
+WALKS = [(x, y) for y in (0.66, 0.56, 0.76, 0.46) for x in (0.24, 0.2, 0.28, 0.16)]           # where the one that walks may begin: no button of
+DRAG = 80                               # the lobby is there. And so many points it goes from there. On a phone 20 are full speed, on a tablet 40
 CHATS = 4                               # so many taps in a row may find the chat open. When closing it doesn't help, that button is something else
 CARD = 0.25, 4.6, 1.25, 1.45            # how far a card goes to the left of its first button and up, and from the last one's left to the right and
 #                                         down, in widths and heights of a button
@@ -28,6 +30,7 @@ BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from
 
 class TouchHands(Hands):
     """See inputs.Hands. cfg: the settings, where it keeps how far a swipe turns the camera."""
+    eight = False
 
     def __init__(self, go=lambda: True, cfg=None):
         super().__init__(go)
@@ -149,8 +152,12 @@ class TouchHands(Hands):
             self._take(name)
 
     def sell(self, is_open, hold=0.05):
-        """That is only for Endless, which isn't played here yet. So nothing is ever sold."""
-        return False
+        """A tap on Sell, on the card of a unit. Not through click(): that closes the card first."""
+        card = unit_card(android.last) if is_open() else None
+        if card is None or not card.sell or super().covered(*card.sell):
+            return False
+        self._tap(*card.sell, "Sell")
+        return True
 
     @staticmethod
     def _sees(what):
@@ -217,6 +224,20 @@ class TouchHands(Hands):
         if cross and not super().covered(*cross.center):         # else the floor beside the card closes it
             self._tap(*cross.center, "the X of a card" if cross.score else "where the X of a card has to be")
 
+    # ---- walking
+    def walk(self, angle, seconds):
+        """See Hands. You walk as long as a touch on the left of the screen lasts, in the direction in which it has moved."""
+        (w, h), far, way = android.GAME.size, DRAG * android.point(), math.radians(angle)
+        places = [(x * w, y * h) for x, y in WALKS]
+        x, y = next((place for place in places if not self.covered(*place)), places[0])
+        self.walked = 0.0
+        self._reaches(x, y)
+        began = time.monotonic()
+        went = android.walk(x, y, x + far * math.sin(way), y - far * math.cos(way), 1000 * seconds)
+        self.walked = seconds if went else min(seconds, time.monotonic() - began)
+        self._did(f"walks {seconds:.1f} s, {angle:.0f} degrees to the right,", x, y, went)
+        return seconds
+
     # ---- swipes
     def _turn(self, angle):
         """Turns the camera so many degrees to the right, or to the left if that is less than 0."""
@@ -224,8 +245,21 @@ class TouchHands(Hands):
         if not self.cfg.get("turn") and abs(angle) >= TRY and time.monotonic() - self.tried_at >= AGAIN_S:
             self.tried_at = time.monotonic()
             angle -= self._try_out(math.copysign(TRY, angle))
+        self._swipes(angle)
+
+    @property
+    def knows_turns(self):
+        return bool(self.cfg.get("turn"))
+
+    def turn(self, angle):
+        """See Hands. There the floor tells how far that really was, see went(), so it doesn't try that out first."""
+        self.points, self.units = 0.0, []                # those were in the match
+        self._swipes(angle, 0.4)                         # a longer one to the left would begin on the buttons at the right edge there
+
+    def _swipes(self, angle, part=0.8):
+        """Each of them takes at most that part of the room there is."""
         points = angle / (self.cfg.get("turn") or 1.0)
-        most = (FREE[1] - FREE[0]) * 0.8 * android.GAME.size[0] / android.point()
+        most = (FREE[1] - FREE[0]) * part * android.GAME.size[0] / android.point()
         for _ in range(math.ceil(abs(points) / most)):
             self._swipe(points / math.ceil(abs(points) / most))
 

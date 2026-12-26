@@ -305,3 +305,83 @@ def test_knows_how_long_you_have_rested(pc):
     assert hands.user_active() and hands.rests() == 3
     pc.at = (360, 410)
     assert hands.user_active() and hands.rests() == 0
+
+
+# ---------------------------------------------------------------- walking, which is only for the lobby
+
+@pytest.fixture
+def slowly(pc, monkeypatch):
+    """The same computer, but there time goes by while it waits. `then` is what happens at some time meanwhile."""
+    pc.then = {}
+
+    def sleep(seconds):
+        pc.clock[0] += seconds
+        for at in [at for at in pc.then if at <= pc.clock[0]]:
+            pc.then.pop(at)()
+    monkeypatch.setattr(inputs.time, "sleep", sleep)
+    return pc
+
+
+@pytest.mark.parametrize("angle, keys", [(0, "W"), (90, "D"), (-90, "A"), (180, "S"), (-180, "S"), (45, "WD"), (-45, "WA"), (135, "SD"), (-130, "SA"),
+                                         (350, "W"), (3, "W"), (268, "A")])
+def test_walks_with_the_keys_that_lead_there(slowly, angle, keys):
+    """The angle is how far to the right of where the camera looks that is."""
+    hands = inputs.Hands()
+    hands.focus(7)
+    went = hands.walk(angle, 1.33)
+    assert sorted(slowly.done[:len(keys)]) == sorted((key, "down") for key in keys)
+    assert sorted(slowly.done[len(keys):]) == sorted((key, "up") for key in keys)
+    assert went == pytest.approx(1.33, abs=0.001) and slowly.clock[0] == pytest.approx(101.33, abs=0.001)
+
+
+@pytest.mark.parametrize("happens", ["your mouse", "stopped", "another window"])
+def test_stands_still_at_once_when_it_may_not_go_on(slowly, happens):
+    going = [True]
+    hands = inputs.Hands(lambda: going[0])
+    hands.focus(7)
+    slowly.then[100.5] = {"your mouse": lambda: setattr(slowly, "at", (70, 70)), "stopped": lambda: going.clear() or going.append(False),
+                          "another window": lambda: setattr(slowly, "in_front", 8)}[happens]
+    hands.move(300, 300)
+    with pytest.raises(inputs.HandsOff):
+        hands.walk(-45, 5)
+    assert slowly.done[1:] == [("W", "down"), ("A", "down"), ("A", "up"), ("W", "up")] and slowly.clock[0] < 100.7
+    assert hands.walked == pytest.approx(slowly.clock[0] - 100)      # so it still knows where it is
+
+
+def test_notices_your_mouse_also_while_it_only_uses_keys(slowly):
+    """On its way through the lobby it moves no mouse, so there was nothing to tell yours by."""
+    hands = inputs.Hands()
+    hands.begin(), hands.focus(7)
+    slowly.then[100.5] = lambda: setattr(slowly, "at", (70, 70))
+    with pytest.raises(inputs.HandsOff):
+        hands.walk(0, 5)
+    assert slowly.clock[0] < 100.7 and hands.waits() == inputs.YOURS
+    slowly.clock[0] += 6
+    hands.begin(), hands.turn(30)
+    slowly.at = 300, 300
+    assert hands.user_active()
+
+
+@pytest.mark.parametrize("angle, key", [(90, "RIGHT"), (-45, "LEFT"), (3.5, "RIGHT")])
+def test_turns_the_camera_with_an_arrow_key(slowly, angle, key):
+    """Always as fast on a computer, so there is nothing to find out about that."""
+    hands = inputs.Hands()
+    hands.focus(7)
+    assert hands.knows_turns and hands.eight
+    hands.turn(angle)
+    hands.went(1.1 * angle)
+    assert slowly.done == [(key, "down"), (key, "up")]
+    assert slowly.clock[0] == pytest.approx(100 + abs(angle) / 120 + 0.026)
+
+
+def test_lets_go_of_the_keys_when_windows_refuses_one(slowly, monkeypatch):
+    real = slowly.key
+
+    def key(name, down):
+        real(name, down)
+        if (name, down) == ("D", True):
+            raise OSError
+    monkeypatch.setattr(slowly, "key", key)
+    with pytest.raises(OSError):
+        inputs.Hands().walk(45, 5)
+    assert slowly.done[-2:] == [("D", "up"), ("W", "up")]

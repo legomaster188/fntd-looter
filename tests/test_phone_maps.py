@@ -1026,14 +1026,6 @@ def test_places_behind_a_button_do_not_count(app, monkeypatch):
     assert len(x) > 20 and not any(app.layout.inside(*place, app.layout.now.hud) for place in zip(x, y))
 
 
-def test_nothing_is_ever_sold(app, monkeypatch):
-    """There is no Endless on a phone. Not even its card counts as open."""
-    world = PhoneMap([FRONT])
-    play(app, monkeypatch, world, 0.1)
-    done = list(world.bridge.done)
-    assert world.runner.hands.sell(lambda: True) is False and world.bridge.done == done
-
-
 def owned(app, img, name):
     """What the macro reads on that picture of a card once such a name stands above it. On a phone the line is as wide as that."""
     card = app.vision.unit_card(img)
@@ -1045,7 +1037,7 @@ def owned(app, img, name):
 
 @pytest.mark.parametrize("screen", SCREENS)
 def test_learns_its_own_name_from_its_cards(app, monkeypatch, screen):
-    """No log of Roblox tells it here. The letters are small, and some of them can hardly be told apart, but nothing is ever sold."""
+    """No log of Roblox tells it here. The letters are small, and some of them can hardly be told apart."""
     world = PhoneMap([FRONT], **SCREENS[screen])
     play(app, monkeypatch, world, 0.1)
     world.units = [world.selected] = [{"x": 5.0, "z": 20.0, "slot": "2", "level": 1}]

@@ -39,9 +39,9 @@ public class MainActivity extends Activity {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Choice> choices = new ArrayList<>();
-    private LinearLayout page, play;
-    private TextView allowText, restrictedText, batteryText, guide, how, log, sent, news;
-    private TextView allow, restricted, battery, yes, no, get;
+    private LinearLayout page, play, enchants;
+    private TextView allowText, restrictedText, batteryText, guide, takes, how, log, sent, news, turned;
+    private TextView allow, restricted, battery, yes, no, get, turn;
     private JSONObject now;                                     // the settings, once Python has told them
     private boolean asked;
     private int missing;                                       // so many looks in a row it was switched on in the phone's settings, but not running
@@ -72,9 +72,11 @@ public class MainActivity extends Activity {
         setContentView(all);
 
         add(page, text("FNTD Looter 2", 24, TEXT, true), 0);
-        add(page, text("Plays nights of Five Nights TD Legacy by itself.", 15, DIM, false), 4);
+        add(page, text("Plays nights and Endless of Five Nights TD Legacy by itself.", 15, DIM, false), 4);
         news = add(page, text("", 15, TEXT, false), 16);
         get = add(page, button("Update", true, () -> Updater.get(this)), 8);
+        turned = add(page, text("", 15, TEXT, false), 16);
+        turn = add(page, button("Turn off", false, this::turn), 8);
 
         head(page, "1. Set it up");
         allowText = add(page, text("", 15, DIM, false), 8);
@@ -89,8 +91,8 @@ public class MainActivity extends Activity {
         batteryText = add(page, text("", 15, DIM, false), 16);
         battery = add(page, button("Let it run", true, this::askForBattery), 8);
         itsOwnRules();
-        add(page, text("Report problems by itself? When something goes wrong, and once after your first night with each version, the log, your settings, the kind of phone "
-                + "and pictures of the game go to the maker of this. The chat, the list of players and the names over units can't be read on them, and other apps on top of "
+        add(page, text("Report problems by itself? When something goes wrong, and with each version once after your first night, your first run on Endless and your first "
+                + "way to each kind of elevator, the log, your settings, the kind of phone and pictures of the game go to the maker of this. The chat, the list of players and the names over units can't be read on them, and other apps on top of "
                 + "the game are black. A name above a player can be read. With each report goes a random number of this copy of the app, so that several from one "
                 + "phone can be told apart.", 15, DIM, false), 16);
         LinearLayout both = row(page);
@@ -104,12 +106,22 @@ public class MainActivity extends Activity {
         add(play, text("Loading", 15, DIM, false), 8);
 
         head(page, "3. Play");
-        add(page, text("Join Five Nights TD Legacy. A small bar is at the right edge there: press START on it and walk into an elevator. From there it does everything: "
-                + "it picks the night, places and upgrades units, and presses Play Again. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
+        add(page, text("Join Five Nights TD Legacy. A small bar is at the right edge there: press START on it. From where you come into the lobby it goes to an elevator by "
+                + "itself, and from anywhere else you walk into one. Then it does everything: it picks the night, places and upgrades units, and presses Play Again. In the "
+                + "elevator to Endless it plays that instead. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
                 + "want to go on yourself. Leave the phone on the charger, with the game in front, and for a whole night set its screen timeout to 10 minutes. "
-                + "In Roblox's own settings Movement Mode has to be Default, not Tap to Move.",
+                + "In Roblox's own settings Movement Mode has to be Default, not Tap to Move.\n\nWhen you play without it, press Turn off, on the bar or at the "
+                + "top of this page. The bar is gone then until you turn it on here again.",
                 15, DIM, false), 8);
         add(page, button("Open Roblox", true, this::openRoblox), 8);
+
+        head(page, "Auto enchant");
+        add(page, text("Open the Enchant page in the game and choose a unit there. Then press START on the bar, or STOP and START if it is started already: it presses "
+                + "ENCHANT until that unit has one of the enchants you choose here, or a rarer one. It only spends Souls that you have, and never buys any.",
+                15, DIM, false), 8);
+        enchants = new LinearLayout(this);
+        enchants.setOrientation(LinearLayout.VERTICAL);
+        add(page, enchants, 0);
 
         head(page, "How it goes");
         how = add(page, text("", 15, TEXT, false), 8);
@@ -157,6 +169,10 @@ public class MainActivity extends Activity {
                 + "it by itself. " + (MAKER.matches(OPPO) ? "Open Phone Manager, then Viruses & risks, then Block suspicious app activities, and put it on the allowlist there. " : "")
                 + "Please press Send a report, below.\n\n") + "Switch it on under Accessibility, so that it can see the game and tap for you. It only does that while Roblox is in front. "
                 + "\"FNTD Looter 2\" is often one page further there, in Installed apps or Downloaded apps.");
+        for (View v : new View[] {turned, turn}) v.setVisibility(on ? View.VISIBLE : View.GONE);
+        turned.setText(LooterService.away ? "It is turned off: no bar comes up in Roblox, and it does nothing." : "It is turned on: its bar comes up when you open Roblox.");
+        turn.setText(LooterService.away ? "Turn on" : "Turn off");
+        turn.setBackground(plate(LooterService.away ? BLUE : RAISED));
         allow.setVisibility(on ? View.GONE : View.VISIBLE);
         for (View v : new View[] {restrictedText, restricted}) v.setVisibility(on || missing >= STOPPED ? View.GONE : View.VISIBLE);
         batteryText.setText(runs ? "\u2713 It may run without battery limits." : "Let it run without battery limits. Otherwise the phone can stop it in the middle of a night.");
@@ -168,6 +184,7 @@ public class MainActivity extends Activity {
         if (Brain.broken != null) {
             how.setText("This phone can't run it yet: " + Brain.broken + "\n\nPlease press Send a report, so that this can be fixed.");
             play.setVisibility(View.GONE);
+            enchants.setVisibility(View.GONE);
         } else if (Brain.ready) {
             if (now == null && !asked) {
                 asked = true;
@@ -212,7 +229,7 @@ public class MainActivity extends Activity {
             boolean runs = s.getBoolean("running");             // but not now: this page is in front, and not the game
             how.setText((runs ? "It is started, for " : "It will play ") + s.getString("night") + "."
                     + (runs ? " It only plays while the game is in front. STOP is on its bar there." : "") + "\nNights won: " + s.getInt("wins") + ", lost: " + s.getInt("losses")
-                    + " since the app was opened." + (s.optString("todo").isEmpty() ? "" : "\n\n" + s.optString("todo")) + (now != null && now.isNull("reports") ? "\n\nPlease say yes or no to problem reports, see step 1." : ""));
+                    + " since the app was opened." + (s.optInt("runs") == 0 ? "" : "\nEndless runs: " + s.optInt("runs") + ", the best until wave " + s.optInt("best_wave") + ".") + (s.optString("todo").isEmpty() ? "" : "\n\n" + s.optString("todo")) + (now != null && now.isNull("reports") ? "\n\nPlease say yes or no to problem reports, see step 1." : ""));
         } catch (JSONException e) {
             Notes.add("state: " + e);
         }
@@ -227,6 +244,7 @@ public class MainActivity extends Activity {
             now = new JSONObject(text);
             if (first) build(now.getJSONObject("choices"));
             guide.setText(now.optString("guide"));
+            takes.setText(now.optString("takes"));
             for (Choice c : choices) {
                 Object have = now.get(c.name);
                 paint(c.button, have instanceof JSONArray ? has((JSONArray) have, c.value) : have.equals(c.value));
@@ -240,23 +258,33 @@ public class MainActivity extends Activity {
 
     private void build(JSONObject all) throws JSONException {
         play.removeAllViews();
-        choose("Game", "game", all.getJSONArray("game"), 6);
-        choose("Night", "night", all.getJSONArray("night"), 6);
-        choose("Difficulty", "level", all.getJSONArray("level"), 3);
+        choose(play, "Game", "game", all.getJSONArray("game"), 6);
+        choose(play, "Night", "night", all.getJSONArray("night"), 6);
+        choose(play, "Difficulty", "level", all.getJSONArray("level"), 3);
         guide = add(play, text("", 13, DIM, false), 8);
-        add(play, text("For the Christmas nights choose the same: for 1-1 Game 1 and Night 1. Then walk into the event's elevator.", 13, DIM, false), 8);
-        choose("Units it may place, by their slot", "slots", all.getJSONArray("slots"), 6);
-        choose("Upgrade units", "upgrade", new JSONArray().put(true).put(false), 6);
-        choose("1.5x speed", "speed", new JSONArray().put(true).put(false), 6);
+        add(play, text("For the Christmas nights choose the same: for 1-1 Game 1 and Night 1. Then walk into the event's elevator the first time.", 13, DIM, false), 8);
+        choose(play, "Units it may place, by their slot", "slots", all.getJSONArray("slots"), 6);
+        choose(play, "Upgrade units", "upgrade", new JSONArray().put(true).put(false), 6);
+        choose(play, "1.5x speed", "speed", new JSONArray().put(true).put(false), 6);
+        choose(play, "Go to the elevator by itself", "elevator", new JSONArray().put(true).put(false), 6);
+        add(play, text("When you are back in the lobby, it goes to the elevator that you played in last: one for nights, for Endless or for Christmas nights.", 13, DIM, false), 8);
+        add(play, text("For Endless walk into its own elevator the first time. There only the game counts of what you chose above, and not the night.", 13, DIM, false), 14);
+        choose(play, "Units on Endless, by their slot", "endless_slots", all.getJSONArray("endless_slots"), 6);
+        choose(play, "On Endless sell everything at wave", "endless_end", all.getJSONArray("endless_end"), 6);
+        add(play, text("Then the run ends, and the next one begins. The last present comes at wave 150.", 13, DIM, false), 8);
+        choose(enchants, "The enchants you want", "enchants", all.getJSONArray("enchants"), 3);
+        takes = add(enchants, text("", 13, DIM, false), 8);
+        choose(enchants, "Souls it may spend each time", "enchant_souls", all.getJSONArray("enchant_souls"), 6);
     }
 
-    private void choose(String title, String name, JSONArray values, int inRow) throws JSONException {
-        add(play, text(title, 15, TEXT, false), 14);
+    private void choose(LinearLayout to, String title, String name, JSONArray values, int inRow) throws JSONException {
+        add(to, text(title, 15, TEXT, false), 14);
         LinearLayout row = null;
         for (int i = 0; i < values.length(); i++) {
             Object value = values.get(i);
-            if (i % inRow == 0) row = row(play);
-            choices.add(new Choice(name, value, cell(row, value instanceof Boolean ? (Boolean) value ? "On" : "Off" : value.toString(), () -> pick(name, value))));
+            if (i % inRow == 0) row = row(to);
+            String says = value instanceof Boolean ? (Boolean) value ? "On" : "Off" : !value.equals(0) ? value.toString() : name.equals("enchant_souls") ? "All" : "Never";
+            choices.add(new Choice(name, value, cell(row, says, () -> pick(name, value))));
         }
     }
 
@@ -313,8 +341,15 @@ public class MainActivity extends Activity {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
+    private void turn() {
+        LooterService s = LooterService.on;
+        if (s != null) s.turn(LooterService.away);
+        show();
+    }
+
     private void openRoblox() {
         if (LooterService.on == null) say("It isn't running, so there is no bar in the game. See the top of this page.");
+        else if (LooterService.away) say("It is turned off, so there is no bar in the game. Turn on is at the top of this page.");
         Intent i = App.roblox();
         if (i != null) open(i);
         else say("Roblox isn't installed on this phone.");

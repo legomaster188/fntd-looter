@@ -123,7 +123,16 @@ public final class Phone {
     public static volatile int cancel;                                          // the player's finger gets in the way of so many of the next ones
     public static volatile boolean refuse;
     public static java.util.function.Consumer<float[]> touch;                   // what came to the game: x, y, and where it ended
+    public static volatile GestureDescription asked;                            // the last one it was asked for
+    /** Where the finger is so many milliseconds after that began. It goes at the same speed all the way. */
+    public static float[] where(long ms) { java.util.List<float[]> p = asked.stroke.path.points; double all = 0;
+        for (int i = 1; i < p.size(); i++) all += Math.hypot(p.get(i)[0] - p.get(i - 1)[0], p.get(i)[1] - p.get(i - 1)[1]);
+        double left = all * ms / asked.stroke.ms;
+        for (int i = 1; i < p.size(); i++) { float[] a = p.get(i - 1), b = p.get(i); double one = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (left <= one) return new float[] {(float) (a[0] + (b[0] - a[0]) * left / one), (float) (a[1] + (b[1] - a[1]) * left / one)}; left -= one; }
+        return p.get(p.size() - 1); }
     public static boolean dispatchGesture(GestureDescription g, AccessibilityService.GestureResultCallback cb, Handler h) {
+        asked = g;
         if (refuse) return false;
         float[] a = g.stroke.path.points.get(0), b = g.stroke.path.points.get(g.stroke.path.points.size() - 1);
         boolean cancelled = cancel-- > 0;

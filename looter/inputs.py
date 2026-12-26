@@ -4,13 +4,17 @@ import threading
 import time
 from contextlib import contextmanager
 
-from . import layout, system
+from . import camera, layout, system
 
 
 COVERED, YOURS = (("something else is in front of the game, so it waits until that is gone",
                    "You have touched the game, so it waits until you leave it alone for 5 seconds.") if layout.now.touch else
                   ("another window is in front of this one, so it waits until it can go on here",
                    "The mouse is yours, so it waits until you leave it alone for 5 seconds."))
+
+
+WAYS = "W", "WD", "D", "SD", "S", "SA", "A", "WA"        # what to hold to walk, each an eighth of a circle further to the right
+STEP_S = 0.05                           # and meanwhile it asks so often whether it still may
 
 
 class HandsOff(Exception):
@@ -28,6 +32,9 @@ class Hands:
     one that focus() brought to the front. Only what is done in anyway() doesn't wait for the person."""
 
     PAUSE_S = 5.0
+    knows_turns = True               # how far the camera turns
+    eight = True                     # it only walks in the eight directions that there are keys for
+    walked = 0.0                     # so many seconds the last walk really was
 
     def __init__(self, go=lambda: True):
         self.go = go
@@ -140,6 +147,36 @@ class Hands:
         time.sleep(hold)
         system.key(name, False)
         self.tells(name)
+
+    def walk(self, angle, seconds):
+        """Walks for so long, that many degrees to the right of where the camera looks. Only in the lobby: in a match you have to stay where it
+        has begun. Returns how long it really was. That is in `walked` as well, for when it had to stop."""
+        self._keeps_the_mouse_in_mind()
+        self._reaches()
+        keys, began = WAYS[round(angle / 45) % 8], time.monotonic()
+        try:
+            for name in keys:
+                system.key(name, True)
+            while (left := seconds - (time.monotonic() - began)) > 1e-4:
+                time.sleep(min(STEP_S, left))
+                self._reaches()
+        finally:
+            for name in keys[::-1]:
+                system.key(name, False)
+            self.walked = time.monotonic() - began
+        return self.walked
+
+    def turn(self, angle):
+        """Turns the camera so many degrees to the right, or to the left if that is less than 0. In the lobby: in a match see key()."""
+        self._keeps_the_mouse_in_mind()
+        self.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
+
+    def _keeps_the_mouse_in_mind(self):
+        """In the lobby it moves no mouse. So it has to know where that is to notice that you do."""
+        self.left_at = self.left_at or (system.cursor(),)
+
+    def went(self, angle):
+        """So far it has really turned. With a key that is the same on every computer."""
 
     def sell(self, is_open, hold=0.05):
         """X, which sells the unit whose card is open. It can't be taken back, so is_open() has a look right before whether there still is

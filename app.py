@@ -13,7 +13,7 @@ import webbrowser
 
 import cv2
 
-from looter import __version__, config, reports, system, ui, updates, watch
+from looter import __version__, config, enchant, reports, system, ui, updates, watch
 from looter.bot import Bot, classify
 from looter.picker import LEVELS, NIGHTS, name_of
 from looter.runner import LOCKED, NEEDS_YOU, Runner, trouble
@@ -29,7 +29,8 @@ SEND = "Send this log"
 START = "Move the mouse yourself and it waits 5 seconds." + ("" if ui.MAC else " If the F1 key does nothing, hold fn with it.")
 FLASHES = "For computers where Roblox flashes white while this is open. There it switches itself on."
 NO_GAME = "Open Five Nights TD Legacy in Roblox. It shows up here by itself."
-FIRST_STEPS = "Choose the night above and press Start. Then walk into an elevator in the game."
+FIRST_STEPS = "Choose the night above and press Start. From the lobby it goes to an elevator by itself."
+FIRST_WALK = "Choose the night above and press Start. Then walk into an elevator in the game."
 STOPPED = "It is stopped, so it picks no night here. Press Start to go on."
 SWITCH_ON = "Switch on the accounts that should play, then press Start."
 OWN_NIGHT = "To give an account its own night, click its name."
@@ -38,7 +39,11 @@ YOU_PICK = "Pick a night in the game once. After every match it picks the same o
 SEND_IT = f"If that doesn't help, open Log and press {SEND}." if reports.ADDRESS else ""
 REPORTS = ("When something goes wrong, the log, without your account names, and pictures of the game go to the maker of this. "
            "A name above a player can be in a picture.")
-MENU = ("Settings", "Night guide", "Log", "Help")
+ENCHANT = "Auto enchant"
+ROLLS = ("Open the Enchant page in the game and choose a unit there. Then press Start: it presses ENCHANT until that unit has one of the "
+         "enchants you choose here.")
+KEEPS = "It keeps a rarer one, too. It only spends Souls that you have, and never buys any."
+MENU = ("Settings", ENCHANT, "Night guide", "Log", "Help")
 NOBODY = "No account is switched on. Click on the switch beside its name."
 # What to do about such a line, by how it begins
 ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the Endless elevator.",
@@ -52,19 +57,26 @@ ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the E
           "Roblox": "Answer it in the game window, then this goes on.",
           "Pick a": "Pick the night in the game yourself, then this goes on.",
           "Minimized": "Open that window again. Others may cover it, but don't minimize it.",
-          "Lost": "Choose an easier night under Night to play, or bring stronger units."}
+          "Lost": "Choose an easier night under Night to play, or bring stronger units.",
+          "Choose an": f"Choose the ones you want under {ENCHANT}. Then press Stop and Start again, with the Enchant page open.",
+          "Choose a unit": "Choose one on the Enchant page. Then press Stop and Start again.",
+          "Can't read": f"Is something on top of the Enchant page? {SEND_IT}",
+          "ENCHANT does": f"Is something on top of that button? {SEND_IT}",
+          "Press YES": f"Then press Stop and Start again. {SEND_IT}"}
 NIGHT = "Night to play"
-CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator."
+CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator the first time."
 ENDLESS = "For Endless choose the game, then walk into the Endless elevator. The night and the difficulty don't matter there."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
 SQUARE, GAP = 29, 4.6                                    # buttons with a digit: six of them fit into WIDE at any scaling
+SOULS = 25, 50, 100, 250, 500, 0                         # 0: all of them
 OPENING_S = 20                                           # an update goes in by itself only this soon after the app opened
 HELP = (
     ("Getting started",
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
      f"2. Choose the night under Night to play, and press Start or {F1}.",
-     "3. Walk into an elevator in the game. In the lobby it does nothing, but from there on it does everything, again and again.",
+     "3. From where you come into the lobby it goes to an elevator by itself: the one you played in last, or else the one for nights. "
+     "For another one, or from anywhere else, walk there yourself. In the elevator it takes over, again and again.",
      "You don't need certain units: it plays with the ones in the bar at the bottom of the game.",
      CHRISTMAS,
      "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "
@@ -84,6 +96,13 @@ HELP = (
      "The units go near the exit, because all enemies come by there.",
      "At the wave you set, it sells every unit so the run ends, then plays again. The last present comes at wave 150.",
      "In a match with other players, the run goes on until their units are gone too."),
+    (ENCHANT,
+     f"1. Choose the enchants you want under {ENCHANT}, and how many Souls that may cost.",
+     "2. Open the Enchant page in the game and choose a unit there.",
+     f"3. Press Start or {F1}. If it is started already, stop it first: it only rolls on a page that was open when you pressed Start.",
+     "It stops as soon as the unit has one of those, or a rarer one. It also stops when it can't read something, so that nothing good gets "
+     "rolled away.",
+     "Souls to expect come from the game's own chances. It is luck: it can take a lot more of them."),
     ("Several accounts",
      "The switches say which of them play.",
      "To play different nights, click an account's name, switch on Own settings and choose its night there.",
@@ -140,7 +159,8 @@ def next_step(bots, chosen, running, needs):
         return ""
     ready = [b for b in bots if b.win.hwnd in chosen]
     screens = {b.screen for b in ready}
-    step = SWITCH_ON if not ready else FIRST_STEPS if "lobby" in screens else STOPPED if "choose" in screens else ""
+    first = FIRST_STEPS if all(b.on_its_way() for b in ready if b.screen == "lobby") else FIRST_WALK
+    step = SWITCH_ON if not ready else first if "lobby" in screens else STOPPED if "choose" in screens else ""
     return "\n\n".join(filter(None, (step, OWN_NIGHT if len(bots) > 1 else "")))
 
 
@@ -192,7 +212,9 @@ class Options(tk.Frame):
         self._slots("Unit slots for nights", "slot", "slots", "on a night")
         self._slots("Unit slots for Endless", "endless slot", "endless_slots", "on Endless")
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
-                                 ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts.")):
+                                 ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts."),
+                                 ("elevator", "Back to the elevator", "When you are back in the lobby, it goes to the elevator you played in "
+                                                                      "last: for nights, Endless or Christmas nights.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
         self.wave = tk.StringVar()
         self._switch("endless", "Endless until", lambda: self._set("endless_end", 0 if self.cfg["endless_end"] else
@@ -253,7 +275,7 @@ class Options(tk.Frame):
         for name, key in (("slot", "slots"), ("endless slot", "endless_slots")):
             for k in "123456":
                 self.controls[f"{name} {k}"].set(look="picked" if k in cfg[key] else "plain")
-        for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("endless", "endless_end")):
+        for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("elevator", "elevator"), ("endless", "endless_end")):
             self.controls[name].set(on=bool(cfg[key]))
         if self.night:
             self.night.set(below=night_in_words(cfg))
@@ -313,6 +335,55 @@ class Night(tk.Frame):
             self.choice.pack(anchor="w") if night else self.choice.pack_forget()
         if bool(night) == bool(self.yours.winfo_manager()):
             self.yours.pack_forget() if night else self.yours.pack(anchor="w", pady=px(6))
+
+
+class Enchants(tk.Frame):
+    """The page for auto enchant: which ones it rolls for, and how many Souls that may cost."""
+
+    def __init__(self, parent, tell, changed):
+        super().__init__(parent, bg=ui.BG)
+        self.cfg, self.changed, self.controls = None, changed, {}
+        self.how = ui.label(self, ROLLS, 12, ui.DIM, wraplength=px(WIDE), justify="left")
+        self.how.pack(anchor="w", pady=(px(2), px(12)))
+        for kind in ("Damage", "Range", "Speed"):
+            row = tk.Frame(self, bg=ui.BG)
+            row.pack(fill="x", pady=(0, px(6)))
+            ui.label(row, kind).pack(side="left")
+            for step in ("III", "II", "I"):
+                self._button(row, f"{kind} {step}", step, SQUARE, tell).pack(side="right", padx=(px(GAP), 0))
+        for name in list(enchant.CHANCES)[9:]:
+            self._button(self, name, name, WIDE, tell).pack(anchor="w", pady=(0, px(6)))
+        self.takes = ui.label(self, size=12, wraplength=px(WIDE), justify="left")
+        self.takes.pack(anchor="w", pady=(px(4), px(8)))
+        ui.label(self, "Souls it may spend").pack(anchor="w", pady=(px(4), px(6)))
+        row = tk.Frame(self, bg=ui.BG)
+        row.pack(anchor="w", pady=(0, px(6)))
+        for most in SOULS:
+            button = ui.Button(row, str(most or "All"), lambda most=most: self._set("enchant_souls", most), SQUARE, 30, tell=tell,
+                               note=f"It stops after {most} Souls each time." if most else "It goes on until your Souls are gone.")
+            button.pack(side="left", padx=(0, px(GAP) if most else 0))
+            self.controls[f"souls {most}"] = button
+        ui.label(self, KEEPS, 12, ui.DIM, wraplength=px(WIDE), justify="left").pack(anchor="w", pady=px(6))
+
+    def _button(self, parent, name, text, wide, tell):
+        self.controls[name] = ui.Button(parent, text, lambda: self._flip(name), wide, 30, tell=tell,
+                                        note=f"{name} comes in {enchant.CHANCES[name]:.3g} of 100 rolls.")
+        return self.controls[name]
+
+    def _flip(self, name):
+        have = set(self.cfg["enchants"]) ^ {name}
+        self._set("enchants", [one for one in enchant.CHANCES if one in have])
+
+    def _set(self, name, value):
+        self.cfg[name] = value
+        self.changed()
+
+    def show(self, cfg):
+        """Shows what `cfg` says, and changes that from now on."""
+        self.cfg = cfg
+        for name, control in self.controls.items():
+            control.set(look="picked" if name in cfg["enchants"] or name == f"souls {cfg['enchant_souls']}" else "plain")
+        self.takes.configure(text=enchant.advice([name for name in cfg["enchants"] if name in enchant.CHANCES]))
 
 
 class News(tk.Toplevel):
@@ -427,7 +498,7 @@ class App(tk.Tk):
         self.back = ui.Button(self, "", lambda: self.show(self.before) or self.refresh(), WIDE + 16, 34, "quiet", 15, left=8)
         self.body = tk.Frame(self, bg=ui.BG)
         self.body.pack(fill="both", expand=True)
-        self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(), NIGHT: self._night(),
+        self.pages = {"Home": self._home(), "Account": self._account(), "Settings": self._settings(), NIGHT: self._night(), ENCHANT: self._enchants(),
                       "Night guide": self._nights(), "Log": self._log(), "Help": self._help()}
         for options in (self.options, self.own_options):       # else Roblox gets the keyboard in the middle of a number
             options.field.entry.bind("<Key>", lambda e: e.char and self.runner.hands.yours())       # F1 has none
@@ -541,7 +612,7 @@ class App(tk.Tk):
         for hwnd, b in bots.items():
             row, plays = self.accounts[hwnd], hwnd in r.chosen
             line = doing(b, row.fits)
-            if plays and r.running and b.screen == "lobby" and not b.odd_font:
+            if plays and r.running and b.screen == "lobby" and not b.odd_font and not b.on_its_way():
                 line = "Walk into an elevator"
             elif plays and r.running and b.screen != "hidden" and not line.startswith((*NEEDS_YOU, "Waits")):
                 line = trouble(b) or line
@@ -615,6 +686,12 @@ class App(tk.Tk):
         page, side = self._column(NIGHT)
         self.night = Night(side, self.tell, self._changed)
         self.night.pack(anchor="w")
+        return page
+
+    def _enchants(self):
+        page, side = self._column(ENCHANT)
+        self.enchants = Enchants(side, self.tell, self._changed)
+        self.enchants.pack(anchor="w")
         return page
 
     def _choose(self, cfg):
@@ -730,7 +807,7 @@ class App(tk.Tk):
             self.log_box.see("end")
         self._say()
         on["start"].set(text="Stop" if r.running else "Start", look="red" if r.running else "blue")
-        self.options.show(self.cfg)
+        self.options.show(self.cfg), self.enchants.show(self.cfg)
         on["night to play"].set(below=night_in_words(self.cfg))
         for name in ("several", "all_windows", "from_screen", "updates", "reports"):
             if name in on:

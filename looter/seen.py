@@ -35,7 +35,7 @@ MOST = 120                              # so many of those places are drawn, the
 STUDS = 2.0                             # the path of a map it knows is drawn through places so far apart
 FONT, EMPTY = cv2.FONT_HERSHEY_SIMPLEX, (360, 640)                 # and how high and wide it is without a picture
 NAMES = {"yes": "Play Again", "you_lost": "You lost", "choose_game": "Page for picking a night", "votes": "Votes",
-         "lobby_swords": "Lobby button", "popup": "Closes this pop-up", "button": "Reconnect"}
+         "lobby_swords": "Lobby button", "enchant": "Rolls here", "popup": "Closes this pop-up", "button": "Reconnect"}
 
 
 @dataclass(frozen=True)

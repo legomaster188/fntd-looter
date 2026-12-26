@@ -18,7 +18,7 @@ numpy 1.26.2, opencv-python-headless 4.5.1.48, pytest.
   every part writes what goes wrong into the log, and the log can be sent and shared even if Python never started.
 - The tests of the PC version pass without being changed. On a PC nothing behaves differently.
 - Android 12 (API 31) and newer, target 36, `arm64-v8a` only, landscape, one Roblox window. Packages `com.roblox.client` and `com.roblox.client.vnggames`.
-- Never buys, never taps blind, never taps in another app, never sends a picture of anything but the game. No Endless, no several accounts, no marked spots.
+- Never buys, never taps blind, never taps in another app, never sends a picture of anything but the game. No several accounts, no marked spots.
 - With one of Roblox's boxes in front it taps nothing, says so in the bar and reports it.
 - Pictures are read 720 high. At most 3 a second.
 - The player touches the game: waits 5 s, on an end screen 1 s. STOP always works.
@@ -65,7 +65,9 @@ Version 0.2 has the macro of 2.0.9. This is different there on a phone:
 - It doesn't turn to enemies that come nearer to the middle by themselves: a phone is so wide that it sees them while they are still beside the player.
 - There is no log of Roblox's to take the player's name from. It learns that from the cards of its own units, also where a letter isn't quite clear.
 - As long as it can read the money, a unit only counts as down when that went down (`_placed`). A phone takes so long for it that an enemy may have stood there before.
-- It sells nothing, because it doesn't play Endless. `TouchHands.sell` only says no.
+- On Endless a unit is sold with a tap on Sell on its card, and only there: `TouchHands.sell` looks first whether that card is still open. There is no X key by touch.
+- After a finger the map of Endless is looked for in every direction and tilt around the place where you begin (`endless._round`). That is always the same one: on nine
+  real pictures it was 2.4 studs off at most. Of six pictures of real matches the right view fitted 0.73 to 0.91, and no wrong one came near that. So from there 0.6 is enough.
 
 Version 0.3 is about what a phone has and a PC doesn't: a finger on the game, and the bar at the top. All of it is behind `layout.now.touch`, so a PC plays as before.
 
@@ -140,6 +142,21 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 - In the lobby nothing goes on until somebody walks into an elevator. So it only looks every 2.5 seconds there (`Player.pause`).
 - On tablets and on open folding phones the units' bar goes by the width of the screen, so it is small and higher up (`layout.fit`).
 - One lost tap says nothing about a unit's limit, an open chat or a place, and neither does the time in which it couldn't look.
+- The Enchant page (`looter/enchant.py`) is the same on a PC and on a phone. Right beside ENCHANT Souls are sold for Robux, so it taps nothing there but ENCHANT, and YES when
+  the game asks before a rare enchant goes. The Souls and the new enchant come one after the other, and the button ignores a second after each press: it never presses again
+  before it knows what the last press has brought, and what it can't read ends it. It rolls only on a page that was open when you pressed START.
+- From the lobby it goes back into an elevator by itself (`looter/lobby.py`), on a PC and on a phone. Nothing on the screen says where you stand there, and the colours of the
+  walls look different on each phone, so it reads the floor: how its black and white squares lie tells to a fifth of a stud where the camera is. They all look the same, so
+  it begins only where everybody comes in, on a round carpet whose edges tell which square that is, and after each stretch of at most 17.5 studs it looks again. It never
+  taps there: a finger on the left walks, a swipe turns, and the floor tells how far that swipe has turned the camera. What isn't where it should be ends it, and then the bar
+  says "Walk into an elevator". Which elevator it is, it knows from the last match (`Bot.plays_in`, `played` in the settings). The places were measured on pictures of the
+  lobby of December 2026: when the game changes that, `WAYS` has to change, too. The tests walk through a drawn lobby (`tests/hall.py`). **Nobody has seen it walk in the real
+  game yet**: the first time it gets into an elevator of each kind on a phone is reported once for each version, and each time it doesn't as well.
+- To the elevators for Christmas nights a door in the lobby leads into another place, with snow on the ground. There it goes by the planks that lie on the snow: they are all
+  different, so they also tell at which of the two spots you came out (`on_snow`). The elevator for one player is 36 studs to the side, and leaves 5 seconds after somebody is
+  in it. When the event is over, the door stays shut: after three tries it leaves it to you.
+- **Turn off** (`LooterService.turn`) leaves the app switched on under Accessibility, because many players don't find that again. It only takes the bar away, stops looking and
+  tapping, and stays like that until somebody presses Turn on, also after the phone was started anew. Off and on under Accessibility counts as Turn on.
 - When something else comes to the front and nobody has touched the phone, it opens the game again (`LooterService`). When Android has closed the app in the middle of a night,
   it goes on by itself, unless that took more than five minutes (`App.LATE_MS`).
 
@@ -160,6 +177,8 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 | `looter/android.py` (new) | The same functions as `windows.py`, over the `Bridge` object of the app |
 | `looter/touch.py` (new) | `TouchHands`: the methods of `inputs.Hands`, done with taps and swipes |
 | `looter/phone.py` (new) | What the app calls: begin, toggle, settings, report. Has the loop for one phone |
+| `looter/enchant.py` (new) | Reads the game's Enchant page, and rolls there |
+| `looter/lobby.py` (new) | Finds the way from where you come into the lobby to an elevator |
 | `looter/vision.py`, `picker.py`, `camera.py`, `bot.py`, `config.py`, `system.py`, `reports.py` | Learn the phone, see the tasks |
 | `android/settings.gradle`, `build.gradle`, `gradle.properties`, `gradlew*`, `gradle/wrapper/` | The Gradle project |
 | `android/app/build.gradle`, `src/main/AndroidManifest.xml`, `res/` | The app |
@@ -215,7 +234,7 @@ path come from `android/local.properties`, which isn't in the repo.
   `picture() -> object with pixels (byte[], RGBA), wide, high, row, left, top, taken` or `None`, `front() -> bool`, `touched() -> int` (ms since the player's last touch),
   `tap(x, y, ms) -> bool`, `swipe(x0, y0, x1, y1, ms) -> bool` (both wait for the end, `False` if it was cancelled), `density() -> float`, `show(text, playing)`, `awake(on)`, `note(text)`
 - `system.TOUCH` (False on a PC), `system.LOOK_S` (0.1 / 0.35) and `system.LOOKS` (1 / 3): how far apart pictures are, and the least of them to wait for something
-- `TouchHands(go)` with `begin, waits, yours, user_active, focus, covered, move, click, key, has_clicked, pause_s, PAUSE_S, SHORT_S, why, window, clicking`. `key("1".."6")` taps the slot and
+- `TouchHands(go)` with `begin, waits, yours, user_active, focus, covered, move, click, key, has_clicked, PAUSE_S, why, window, clicking`. `key("1".."6")` taps the slot and
   remembers that a unit is in hand; `move` taps the floor only then; `click()` taps Confirm; `key("Q")` taps the slot again only while Confirm is there, and X only while a card is open;
   `key("E")` taps the price; `key("LEFT"/"RIGHT", hold)` swipes `(hold - camera.LATE_S) * camera.DEGREES_S` degrees
 - `android.fresh(seconds)`: the last picture if it was taken after the last touch and isn't older than that

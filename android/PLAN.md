@@ -22,14 +22,13 @@ It does:
 - pick the night you chose, vote for it, and press Play Again after each night
 - place units, upgrade them, turn the camera to where the enemies come from, switch on 1.5x speed
 - know the maps of ten nights, the same ones as the PC: there it sees where the camera stands, and so where the whole path is, before anybody walks on it
-- on normal nights and on the Christmas nights
+- on normal nights, on the Christmas nights, and on Endless since 0.5: it votes for the game, places units near the exit, and sells everything at the wave you chose
 
 It doesn't, for now **(my call)**:
-- play Endless. That has pages and maps of its own, and there are no pictures of it on a phone yet. The app says so when it sees one
 - use several accounts, or spots you mark yourself. Both are made for a mouse and several windows
 - run on Android 11 or older (one picture a second is too slow), on 32-bit phones or on iPhones (apps can't tap in other apps there)
 
-You still walk into the elevator yourself, as on the PC. Roblox has to stay in front with the screen on. It is made for phones held
+From the lobby it goes into an elevator by itself, as on the PC, but only from where you come in. Roblox has to stay in front with the screen on. It is made for phones held
 sideways, whatever their shape. Tablets may work, but nobody has tried **(my call)**.
 
 The Christmas event ends on 30 or 31 December 2026. It is in the first version because about 40 of the 155 pictures are from it. If testers can't try it

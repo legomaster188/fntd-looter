@@ -620,7 +620,7 @@ def test_why_you_are_in_the_lobby_again(app, monkeypatch, comes, why):
         phone.play(app, monkeypatch, world, 0.5)
     monkeypatch.setattr(app.bot, "classify", lambda *_: ("lobby", {}))                   # there is no picture of it from a phone yet
     phone.play(app, monkeypatch, world, 2)
-    assert len(world.bridge.done) == done and world.said[-1][1] == f"back in the lobby: {why}. Walk into an elevator", world.said
+    assert len(world.bridge.done) == done and world.said[-1][1] == f"back in the lobby: {why}", world.said
 
 
 # ---- what the app has
@@ -831,3 +831,75 @@ def test_puts_a_unit_back_only_once(app, holds):
     bot.act(hands, world.now)
     world.advance(1)
     assert world.holding is None and near(taps(bridge), SLOTS["2"]), (world.holding, hands.diary)
+
+
+# ---- walking, which is only for the lobby
+@pytest.mark.parametrize("point", [1.35, 1.875, 2.6], ids=["a tablet", "a Galaxy", "large letters"])
+@pytest.mark.parametrize("angle", [0, -90, 40, 180])
+def test_walks_with_the_thumbstick(app, holds, angle, point):
+    """The left part of the screen, below its upper third, is Roblox's thumbstick. You walk at full speed once it is 20 points from where the
+    touch began, or 40 on a tablet."""
+    hands, bridge = holds(phone.Shown("calm"), point=point)
+    before = bridge.world.now
+    assert hands.walk(angle, 2.5) == pytest.approx(2.5) and bridge.world.now - before == pytest.approx(2.5, abs=0.1)
+    (what, x0, y0, x1, y1), = bridge.done
+    (w, h), far = app.android.GAME.size, math.hypot(x1 - x0, y1 - y0) / point
+    assert what == "walk" and 0.12 * w < x0 < 0.29 * w and 0.4 * h < y0 < 0.82 * h and far >= 60
+    assert abs((math.degrees(math.atan2(x1 - x0, y0 - y1)) - angle + 180) % 360 - 180) < 2
+    assert 0 <= x1 < w and 0 <= y1 < h
+
+
+def test_the_thumbstick_begins_beside_what_is_in_the_way(app, holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    hands.walk(0, 1)
+    (_, x, y, *_), = bridge.done
+    bridge.above, bridge.done[:] = [(x - 40, y - 40, x + 40, y + 40)], []
+    hands.walk(0, 1)
+    (_, a, b, *_), = bridge.done
+    assert max(abs(a - x), abs(b - y)) > 40
+    bridge.above, bridge.done[:] = [(0, 0, 800, 720)], []
+    with pytest.raises(app.inputs.HandsOff):
+        hands.walk(0, 1)
+    assert not bridge.done
+
+
+def test_your_finger_ends_the_walk(app, holds):
+    """Then it has walked for as long as that touch has lasted."""
+    class Stops(phone.Bridge):
+        def walk(self, x0, y0, x1, y1, ms):
+            self.cancels = 1
+            return super().walk(x0, y0, x1, y1, ms // 4)
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.__class__ = Stops
+    with pytest.raises(app.inputs.HandsOff):
+        hands.walk(0, 4)
+    assert hands.user_active() and hands.walked == pytest.approx(1, abs=0.1)
+
+
+# ---- turning there. It looks at the floor afterwards, so it doesn't try out first how far a swipe goes
+@pytest.mark.parametrize("angle", [90, -30, 170])
+def test_turns_by_so_many_points_as_this_phone_needs(app, holds, angle):
+    hands, bridge = holds(phone.Shown("calm"), turn=2.0)
+    assert hands.knows_turns and not hands.eight
+    hands.turn(angle)
+    assert all(what == "swipe" for what, *_ in bridge.done)
+    assert sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) / bridge.point == pytest.approx(angle / 2, abs=1)
+
+
+def test_a_long_turn_in_the_lobby_keeps_away_from_the_buttons_there(app, holds):
+    """They are on the right, down to the middle. One that begins on a button turns nothing."""
+    hands, bridge = holds(phone.Shown("calm"), turn=0.5)
+    hands.turn(-170)
+    assert sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) / bridge.point == pytest.approx(-340, abs=3)
+    assert max(x0 for _, x0, *_ in bridge.done) < 0.75 * phone.SIZE[0], bridge.done
+
+
+def test_finds_out_in_the_lobby_how_far_a_swipe_turns(app, holds):
+    hands, bridge = holds(phone.Shown("calm"), turn=None)
+    before = bridge.world.now
+    assert not hands.knows_turns
+    hands.turn(30)
+    (_, x0, _, x1, _), = bridge.done
+    assert (x1 - x0) / bridge.point == pytest.approx(30, abs=1) and bridge.world.now - before < 0.5
+    hands.went(42)
+    assert hands.knows_turns and hands.cfg["turn"] == pytest.approx(1.4, abs=0.03)
