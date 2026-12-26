@@ -65,6 +65,16 @@ def test_whether_yes_was_pressed(size):
     assert yes_state(shapes.match(cv2.imread(str(ROOT / "tests/screens/match_night_15x.jpg")), *size, None)) == "dim"
 
 
+@SHAPES
+def test_knows_for_sure_that_a_night_is_over(size):
+    """By both buttons. What it is doing in a match ends there, so nothing else may look like that: it would never get anything done."""
+    for pressed in True, False, None:
+        img = shapes.end(*size, pressed=pressed)
+        assert vision.is_over(img), pressed
+        img[:, size[0] // 2:] = 40                                  # just something green that is as big as YES
+        assert vision.yes_button(img) and not vision.is_over(img), pressed
+
+
 @pytest.mark.parametrize("missing", ["title", "again", "yes"])
 def test_the_end_screen_with_a_part_that_looks_different(missing):
     """What it looks like after a win isn't known for sure: any two of the three have to do."""

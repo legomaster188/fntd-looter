@@ -49,7 +49,8 @@ You don't need certain units: it plays with the ones in the bar at the bottom of
 to 5 are on. In Settings you can switch on a sixth, or switch off a unit it shouldn't place.
 
 It reads the words and numbers of the game, so Roblox should be in English and has to have its own font. Bloxstrap is fine, but
-a custom font from there is not: with that one it doesn't even see that a match is running.
+a custom font from there is not: with that one it doesn't even see that a match is running. On Windows it tells you when it
+finds one.
 
 The game doesn't have to be full screen, a normal window will do. But the screen has to stay on and the computer unlocked,
 or it can't see or click anything. On Windows it keeps them awake while it plays, on a Mac you have to set that yourself.

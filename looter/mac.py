@@ -121,6 +121,11 @@ def roblox_windows():
     return list(_known.values())
 
 
+def other_font(win):
+    """Whether this Roblox shows all its texts in another font. On a Mac nobody has met that yet."""
+    return False
+
+
 def _put_away(pid):
     """Is this Roblox hidden with Cmd+H, or its window in the Dock? Otherwise a window without a frame is closed."""
     app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)

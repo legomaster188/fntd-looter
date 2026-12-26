@@ -138,10 +138,11 @@ def opened():
 @pytest.fixture
 def desk(monkeypatch, tmp_path):
     """The real window with made-up Roblox windows, never shown. desk.open: which are open."""
-    d = SimpleNamespace(open=[], free=True, hotkeys={}, logs={})
+    d = SimpleNamespace(open=[], free=True, hotkeys={}, logs={}, fonts=())
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     for name, stand_in in (("roblox_windows", lambda: [Win(h) for h in d.open]), ("grab", lambda win: FRAME),
-                           ("hotkeys", d.hotkeys.update), ("log_of", lambda win: d.logs.get(win.hwnd)), ("several_windows", lambda on: d.free if on else None),
+                           ("hotkeys", d.hotkeys.update), ("log_of", lambda win: d.logs.get(win.hwnd)),
+                           ("other_font", lambda win: win.hwnd in d.fonts), ("several_windows", lambda on: d.free if on else None),
                            ("to_allow", lambda: []), ("front", lambda: 0), ("undisturbed", lambda: True), ("stay_awake", lambda on: None)):
         monkeypatch.setattr(app.system, name, stand_in)
     make = app.tk.Tk.__init__
@@ -718,11 +719,24 @@ def test_says_what_to_do_about_what_is_in_amber(desk):
 
 def test_there_is_advice_for_every_line_that_needs_you():
     lines = ["Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see it",
-             "Can't see the money", "Can't reconnect", "Lost the last 5 nights", "Minimized, 3 won", "Choose a unit", "Choose an enchant",
-             "Can't read the enchant", "Can't read your Souls", "ENCHANT does nothing", "Press YES yourself"]
+             "Can't see the money", "Can't reconnect", "Can't read its font", "Lost the last 5 nights", "Minimized, 3 won", "Choose a unit",
+             "Choose an enchant", "Can't read the enchant", "Can't read your Souls", "ENCHANT does nothing", "Press YES yourself"]
     assert all(any(line.startswith(begins) for line in lines) for begins in app.NEEDS_YOU)
     for line in lines:
         assert app.next_step([None], set(), True, [("Kiki_77", line)]), line
+
+
+def test_says_what_to_do_about_another_font_also_before_start(desk, monkeypatch):
+    monkeypatch.setattr(app.system, "grab", lambda win: np.zeros_like(FRAME))        # it can read nothing there
+    desk.open, desk.fonts = [7], [7]
+    desk.look()
+    w = desk.window
+    shown = lambda: (w.accounts[7].below, w.accounts[7].alarm, w.hint["text"])
+    assert shown() == ("Can't read its font", True, app.ADVICE["Can't read"])
+    w.runner.running, w.runner.bots[7].screen = True, "lobby"              # walking into an elevator wouldn't help
+    w.refresh()
+    w.runner.running = False
+    assert shown() == ("Can't read its font", True, app.ADVICE["Can't read"])
 
 
 def test_says_how_an_account_gets_its_own_night(desk):

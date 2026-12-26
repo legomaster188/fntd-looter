@@ -40,8 +40,8 @@ from .plans import MAPS, ON_PHONES
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
-                     enemies, health, in_hand, in_the_game, is_name, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box,
-                     says_else, ui_scale, unit_card, yes_button, yes_place, yes_state)
+                     enemies, health, in_hand, in_the_game, is_name, is_over, is_there, name_in, no_more, only_boosts, owner, phone_box,
+                     roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -142,7 +142,7 @@ COVERED_S = 20.0                        # on a phone something can lie on the ca
 MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
 BLIND_TRIES = 3                         # clicks on spots whose preview tint could not be read
 SILENT = 3                              # by touch: after so many in a row that showed nothing there, Roblox's chat is open and it can't see that
-HURRY_S = 2.0                           # how often it looks at the other windows while it searches a spot
+HURRY_S = 2.0                           # how often it looks at the other windows during a step that takes long
 FULL = 2                                # times in a row nothing comes of a click on a green spot, before the unit counts as being at
 #                                         its limit. Most of the time the game says so right away
 KNOWN, TRUSTED = 2, 5                   # so many matches in a row the game has to say the same limit before it goes by that without a vain try,
@@ -474,7 +474,9 @@ class Match:
     silent: int = 0            # and so many touches in a row have shown nothing there
     yes: str = None            # what its end screen showed last, see vision.yes_state,
     asked: int = 0             # how often it has clicked YES there,
+    late: float = 0.0          # for how many seconds that had been there at the first click,
     held: str = ""             # and what kept it from doing so
+    gap: float = 0.0           # the longest time between two looks in which it saw something, in seconds
     waited: Counter = field(default_factory=Counter)       # for how many seconds nothing could be done here, and why
     unplaced: Counter = field(default_factory=Counter)     # and how often a unit wasn't placed on a phone, and why,
     tried: object = None       # with the last picture of that
@@ -586,6 +588,7 @@ class Bot:
         self.plan = None                           # the step that it leads to
         self.uncounted = True                      # this match isn't in the stats yet
         self.left = False                          # you have left the game yourself while it was stopped here
+        self.odd_font = False                      # this Roblox has another font, and it hasn't read anything there yet
         self.christmas = False                     # the night that was voted for is one of the event
         self.nowhere = None                        # on a phone: the night whose map it has looked for all round, in vain
         self.endless, self.endless_game = False, None        # the last match was Endless, unless it was in the lobby since; and
@@ -603,10 +606,11 @@ class Bot:
         self.in_vain = 0                           # how often all the clicks it knows by now didn't pick one on this page
         self.others_did, self.turned = 0, None     # matches in a row that took the other clicks, and the ones it turned round
         self.row = 0                               # clicks since it began with those
-        self.looks = 0                             # how often it has seen something here
+        self.looks, self.looked_at = 0, math.inf            # how often it has seen something here, and when it last did
         self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
-        self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait
+        self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait,
+        self.others_at = 0.0                       # and when a step last asked for that
         self.others = lambda: ()                   # those of your other accounts
         self.server = ""                           # which of the game's servers this window is on, if Roblox's log says so
         self.said = set()
@@ -703,6 +707,8 @@ class Bot:
             return "Can't see it"
         if self.screen == "question" or self.closes >= CLOSES:
             return "Roblox asks something"
+        if self.odd_font:
+            return "Can't read its font"
         if self.screen == "match" and m is not None:
             if m.to_sell is not None:
                 return "Selling units"
@@ -775,9 +781,10 @@ class Bot:
             if m.view:
                 lines.append(f"on that map it stands at {m.view.x:.0f} {m.view.z:.0f} and looks to {math.degrees(m.view.turn):.0f} degrees")
         if self.took:
-            lines.append(f"a look takes {np.median(self.took):.2f} s")
+            lines.append(f"a look takes {np.median(self.took):.2f} s, the longest time between two was {m.gap:.0f} s")
         if self.match is None:
-            lines.append(f"YES: {m.asked} clicks, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
+            late = f", the first after {m.late:.0f} s" if m.asked else ""
+            lines.append(f"YES: {m.asked} clicks{late}, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
                          "no end screen seen")
         return "\n".join(first + lines), [it.picture for s, it in sorted(m.sides.items()) if it.picture is not None and s != m.at]
 
@@ -858,7 +865,7 @@ class Bot:
                 self.endless or self._on_endless()):
             return "stuck after Play Again on Endless"
         if now - self.since > STUCK_S:
-            return {"loading": "stuck on a screen it doesn't know",
+            return {"loading": None if self.odd_font else "stuck on a screen it doesn't know",
                     "choose": "picking the night doesn't work" if self._both() else None}.get(self.screen)
 
     # ------------------------------------------------------------ looking (no input)
@@ -867,8 +874,7 @@ class Bot:
         either, and the game sends the account to the lobby."""
         return self.dark is not None and time.monotonic() - self.dark > UNSEEN_S
 
-    looked_at = math.inf                       # when it had a picture last, on a phone
-    unseen = 0.0                               # for so many seconds it had none before that, and since then it doesn't know which match it is
+    unseen = 0.0                               # on a phone: for so many seconds it had no picture, and since then it doesn't know which match it is
 
     def _looks_again(self, after):
         """On a phone it has seen nothing for so many seconds: you had stopped it, or something else was in front. What has lasted until then
@@ -890,8 +896,9 @@ class Bot:
 
     def _may_be_over(self, now):
         """Whether Play Again may be there, or come up any moment: it is, or the last wave has come, or could have since it last saw one."""
-        m, gone = self.match, now - self.dark if self.dark is not None else 0.0
-        return self.screen == "end" or self.screen == "match" and bool(m and m.total) and (m.total - m.wave) * WAVE_S <= gone
+        m, blind = self.match, self.since if self.screen == "hidden" else self.dark
+        gone = now - blind if blind is not None else 0.0
+        return self.screen == "end" or self.screen in ("match", "hidden") and bool(m and m.total) and (m.total - m.wave) * WAVE_S <= gone
 
     def _is_under(self, now, seconds):
         """Whether it has had no new picture of this window for so long because others lie over it. In front only something that always
@@ -909,8 +916,8 @@ class Bot:
         return min(seconds * 2 ** min(self.peeks, 9), max(seconds, longest))
 
     def hurries(self, now, seconds=HIDDEN_S):
-        """The same when its night may be over by now. Then it can't wait for its turn."""
-        return self._may_be_over(now) and self._is_under(now, seconds)
+        """The same when its night may be over by now, or when it is minimized then. That can't wait for its turn."""
+        return self._may_be_over(now) and (self.win.minimized() or self._is_under(now, seconds))
 
     def _newest(self):
         """A picture of its window, or None. One that others lie over gives a new one only now and then, no matter who asks. So whoever
@@ -943,13 +950,14 @@ class Bot:
             return
         if not self.peeks:                             # else that one is from the front, and it is under the others again right after
             self.said.discard("unseen")
-        self.looks += 1
+        self.looks, now = self.looks + 1, time.monotonic()
         if layout.now.touch:
             layout.fit(img)
-            now = time.monotonic()
             if now - self.looked_at > AWAY_S:
                 self._looks_again(now - self.looked_at)
-            self.looked_at = now
+        if self.match is not None:
+            self.match.gap = max(self.match.gap, now - self.looked_at)
+        self.looked_at = now
         screen, hits = classify(img, self.T, self.games)
         if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
             screen, hits = "loading", {k: v for k, v in hits.items() if k == "popup"}
@@ -959,7 +967,11 @@ class Bot:
         if self.enchanter or self.begins or screen == "enchant":
             screen, hits = self._see_enchants(img, screen, hits)
         self._now_on(screen, hits)
-        if screen == "loading" and time.monotonic() - self.since > STUCK_S:
+        self.odd_font = self.odd_font and screen != "match"          # else it has read the speed, so it can read that one
+        if self.odd_font:
+            self.say_once("font", "Bloxstrap has put another font into this Roblox, and the app can't read the game with that. Take it out "
+                                  "there under Mods > Use custom font, then start Roblox again")
+        elif screen == "loading" and time.monotonic() - self.since > STUCK_S:
             self.say_once("stuck", f"there has been nothing it knows {'on the screen' if layout.now.touch else 'in this window'} for 3 minutes, "
                                    "so it can't go on by itself. Have a look at it. It reads the game's words and numbers, so Roblox has to be "
                                    "in English" + ("" if layout.now.touch else " and have its own font (Bloxstrap can change that one)"))
@@ -1211,8 +1223,8 @@ class Bot:
             self.trail.append((time.monotonic(), screen))
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
-            if layout.now.touch and screen == "end":
-                self.next_at = 0.0                     # what it waited for is behind that now, and Play Again is only there for ten seconds
+            if screen == "end":
+                self.next_at = 0.0                     # what has to wait there was for the match, and Play Again is gone after ten seconds
             self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick", "stuck", "strange")}
             self.asks, self.peeks, self.had_yes = 0, 0, False
         self.had_yes = self.had_yes or "yes" in hits and "strange" not in hits      # that one is only where it always is
@@ -1562,14 +1574,15 @@ class Bot:
             m = self.match
             early = self.screen == "match" and (not m or not (m.endless or m.units) and now - m.started < EARLY_S)
             unseen = self.hurries(now) or self._is_under(now, HIDDEN_S if early else UNDER_S)
-            self.todo = self._come_forward if unseen or self.plan and self.old and system.front() != self.win.hwnd else self.plan
+            unseen = unseen or self.plan and self.old and system.front() != self.win.hwnd
+            self.todo = self._come_forward if unseen and not self.win.minimized() else self.plan
         return self.todo is not None
 
     def _next(self, now):
         """The next step, as a function that takes the hands and the time, or None."""
         s, todo = self.screen, None
-        if s == "hidden":                              # on a phone you have opened something else
-            return self._open if now >= self.open_at and not layout.now.touch else None
+        if s == "hidden":                              # or it was, and has given no picture since. On a phone you have opened something else
+            return self._open if not layout.now.touch and self.win.minimized() and now >= self.open_at else None
         if self.frame is None:
             return None
         if s == "question":
@@ -1901,11 +1914,11 @@ class Bot:
             self.match.view_at = 0.0
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
         time.sleep(0.5 if layout.now.touch else 0.2)   # a slow phone shows the end of a swipe later
-        img = system.grab(self.win)
+        img = self._shot()
         if layout.now.touch and img is not None and unit_card(img):            # there was one that it doesn't know of
             hands.key("Q")
             time.sleep(0.2)
-            img = system.grab(self.win)
+            img = self._shot()
         if layout.now.touch and img is not None and self.match is not None and self.match.view and not self.match.fingered:
             before = self.match.view
             view = self.match.map.find(img, before.after(angle), False)
@@ -2182,6 +2195,14 @@ class Bot:
             self.say_once("stays", "the card of a unit doesn't close, so it goes on beside that. "
                                    f"It is from {x0 / w:.2f} {y0 / h:.2f} to {x1 / w:.2f} {y1 / h:.2f}")
 
+    def _shot(self):
+        """A picture of its window in the middle of a step, or None. When the night is over in it, the step ends right there: Play Again is
+        gone after ten seconds, and with a card open a slow computer was still busy with that one for nine of them."""
+        img = system.grab(self.win)
+        if img is not None and self.screen == "match" and is_over(img):
+            raise HandsOff
+        return img
+
     def _click(self, hands, x, y):
         cx, cy, _, _ = self.win.client_rect()
         hands.click(cx + x, cy + y)
@@ -2205,11 +2226,13 @@ class Bot:
     def _open(self, hands, now):
         """The window was minimized, and act() just brought it back."""
         self.log(self.name, "opened the minimized window again")
-        self.open_at = now + OPEN_COOL_S
+        self.open_at, self.came_at = now + OPEN_COOL_S, now          # the runner has a look at it right away, while it is in front
+        hands.notices()
 
     def _come_forward(self, hands, now):
         """Others lay over the window, so there was no new picture of it. act() has just brought it to the front, and that is all."""
         self.came_at, self.peeks = now, self.peeks + 1
+        hands.notices()
 
     def _stay_connected(self, hands, now):
         hands.key("SIGN" if layout.now.touch else "Q")               # lets go of nothing: just a sign of life
@@ -2271,6 +2294,7 @@ class Bot:
         self._click(hands, *self.hits["yes"].center)
         self.yes_at, self.asks, self.waits = now, self.asks + 1, now
         if self.last is not None:
+            self.last.late = self.last.late if self.last.asked else now - self.since
             self.last.asked += 1
 
     def _count(self, how):
@@ -2591,7 +2615,7 @@ class Bot:
 
     def _is_open(self, card):
         """Whether that card is still there."""
-        img = system.grab(self.win)
+        img = self._shot()
         now = unit_card(img) if img is not None else None
         return now is not None and math.dist(_place(now), _place(card)) < SAME
 
@@ -3177,19 +3201,17 @@ class Bot:
             slot.cool_until = min(slot.cool_until, now + COVERED_S)
             return
         time.sleep(0.3)
-        red, blind, green, full, asked, chat, sure = [], 0, False, False, began, None, None
+        red, blind, green, full, chat, sure = [], 0, False, False, None, None
         few = layout.now.touch and not m.view and not m.units and math.hypot(*m.eye.ground(*spots[0], img.shape)) > FAR       # they come closer
         for p in itertools.islice((p for p in spots if not (chat and self._covered(p, chat))), FEW_SPOTS if few else SPOTS):
-            if time.monotonic() - asked >= HURRY_S:
-                if self.hurry():
-                    return hands.key("Q")
-                asked = time.monotonic()
+            if self._gives_way(began):
+                return hands.key("Q")
             x, y = px(p)
             self._move(hands, x, y)
             colour, body, after, astray = None, (), None, False
             for late in False, True:                     # so soon after a tap a slow phone still shows it at the spot before
                 time.sleep(0.4 if layout.now.touch and (not late or astray) else LATE_PREVIEW_S if late else 0.18)
-                after = system.grab(self.win)
+                after = self._shot()
                 if before is not None and after is not None:
                     colour, body = in_hand(before, after, x, y, s)
                 astray = layout.now.touch and colour == "green" and not len(body)      # its range is green nearly all over a phone's screen, but the
@@ -3352,6 +3374,13 @@ class Bot:
         screen, hits = classify(img, self.T)
         return screen not in ("match", "loading") or "popup" in hits
 
+    def _gives_way(self, began):
+        """Whether an end screen in another window can't wait for the rest of a step that began then. That takes a look at all of them."""
+        if time.monotonic() - max(began, self.others_at) < HURRY_S:
+            return False
+        waits, self.others_at = self.hurry(), time.monotonic()
+        return waits
+
     def _upgrade(self, hands, u, money, now):
         """Clicks a unit, so that its card opens, and presses E unless it says there that this is in vain. It goes on with the next
         level for as long as the card tells what that costs and there is enough for it."""
@@ -3400,17 +3429,18 @@ class Bot:
                 self.log(self.name, f"a unit's card said ${card.price:,} or more, but its next level cost {'about ' * bool(about)}${cost:,}, "
                                     "so from now on it doesn't go by the cards")
             if cost:
-                self._is_own(letters)
+                if not about:                            # else another player may have bought that one, for a unit of their own
+                    self._is_own(letters)
                 card, money = self._went_up(u, cost, about)
                 front = self._is_in_front(card, u)
                 letters, theirs, ups, odd = None, False, ups + 1, False
             elif theirs:
                 u.vain = money
             more = (cost and card is not None and not front and card.price and money is not None
-                    and u.next_cost <= self._spare(money, time.monotonic()))
+                    and u.next_cost <= self._spare(money, time.monotonic()) and not self._gives_way(now))
         plenty = (card is not None and money is not None and not card.most         # the money may be unreadable right after a level
                   and (money >= 10 * card.price > 0 or money >= most > 0))
-        if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES:
+        if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES and not self._gives_way(now):
             clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
             about = self._by_its_card(u, card, money) if clicked and not cost else 0
@@ -3419,7 +3449,8 @@ class Bot:
             if cost:                                     # E stays what it tries first: that one is known to work in the game
                 self.say_once("button", "the first tap on Upgrade did nothing, but the second one did" if layout.now.touch else
                                         "E bought no level for a unit, but a click on the button of its card did")
-                self._is_own(letters)
+                if not about:
+                    self._is_own(letters)
                 card, money = self._went_up(u, cost, about)
                 front, ups = self._is_in_front(card, u), ups + 1
         if pressed and not ups and card is None and not layout.now.touch and self._by_the_chat((at[0] / w, at[1] / h)) and self._typed(hands, img):

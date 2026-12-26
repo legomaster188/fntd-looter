@@ -236,6 +236,10 @@ def log_of(win):
     return None
 
 
+def other_font(win) -> bool:
+    return False
+
+
 def flashes() -> bool:
     return False
 

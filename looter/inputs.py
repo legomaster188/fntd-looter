@@ -69,6 +69,10 @@ class Hands:
             self.left_at = ((x, y),)            # when you move it again, that begins anew
         return waits
 
+    def notices(self):
+        """From here on it can tell by the cursor that you use the mouse. A click of its own does that, too, but not every step has one."""
+        self.left_at = self.left_at or (system.cursor(),)
+
     def rests(self):
         """How long ago you moved the mouse, as user_active() has noticed it."""
         return time.monotonic() - self.user_at

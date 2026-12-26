@@ -50,6 +50,21 @@ class Roblox:
         self.process.communicate("")
 
 
+@pytest.mark.parametrize("font, other", [("PressStart2P-Regular.ttf", False), ("CustomFont.ttf", True), (None, False)])
+def test_tells_whether_roblox_has_been_given_another_font(tmp_path, monkeypatch, font, other):
+    """Bloxstrap has every kind of letters point to the font that you chose. It leaves that one there when you take it out again."""
+    kinds = tmp_path / "content" / "fonts" / "families"
+    kinds.mkdir(parents=True)
+    (kinds.parent / "CustomFont.ttf").write_bytes(b"")
+    if font:
+        (kinds / "PressStart2P.json").write_text('{"name": "Press Start 2P", "faces": [{"name": "Regular", "weight": 400, "style": "normal", '
+                                                 f'"assetId": "rbxasset://fonts/{font}"}}]}}')
+    monkeypatch.setattr(windows, "_path", lambda pid: str(tmp_path / "RobloxPlayerBeta.exe"))
+    assert windows.other_font(windows.Window(0, 7, "Roblox")) is other
+    monkeypatch.setattr(windows, "_path", lambda pid: "")                 # Windows doesn't say where that program is
+    assert windows.other_font(windows.Window(0, 7, "Roblox")) is False
+
+
 @pytest.fixture
 def lock(monkeypatch):
     """A lock with its own name; `open()` starts a stand-in, and those count as Roblox."""

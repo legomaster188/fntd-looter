@@ -127,6 +127,22 @@ def roblox_windows():
 
 def _exe(pid):
     """The file name of a running program, in small letters."""
+    return os.path.basename(_path(pid)).lower()
+
+
+def other_font(win):
+    """Whether this Roblox shows all its texts in a font that you chose in Bloxstrap, or in a program made from it. They have the list of
+    each kind of letters point to that file. The file itself stays there when you take it out again, so it tells nothing."""
+    path = _path(win.pid)
+    try:
+        kind = Path(path).parent / "content" / "fonts" / "families" / "PressStart2P.json"          # what the game uses
+        return bool(path) and "CustomFont" in kind.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _path(pid):
+    """Where a running program is, or ""."""
     h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
         return ""
@@ -134,7 +150,7 @@ def _exe(pid):
         buf = ctypes.create_unicode_buffer(520)
         size = wt.DWORD(520)
         k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
-        return os.path.basename(buf.value).lower()
+        return buf.value
     finally:
         k32.CloseHandle(h)
 

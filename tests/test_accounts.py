@@ -50,6 +50,7 @@ class Desk:
         self.clock, self.games, self.in_front, self.at = clock, {}, None, (5, 5)
         self.switches, self.lock, self.logs, self.pressed, self.awake, self.flashing = [], [], {}, False, [], False
         self.late = False           # whether your clicks are noticed late
+        self.fonts = set()          # the windows of a Roblox that has another font
 
     def open(self, hwnd, game):
         game.win, game.clock = Win(hwnd, game.SIZE), self.clock
@@ -81,6 +82,9 @@ class Desk:
         self.logs[hwnd] = self.folder / f"{hwnd}.log"
         where = f'%2c"GameId"%3a"{server}"' if server else ""
         self.logs[hwnd].write_text(f'joinScriptUrl x?ticket={{"UserId"%3a1%2c"UserName"%3a"{name}"%2c"DisplayName"%3a"D"{where}}}')
+
+    def other_font(self, win):
+        return win.hwnd in self.fonts
 
     def grab(self, win):
         return None if win.hidden else self.games[win.hwnd].fitted()
@@ -2488,6 +2492,22 @@ def test_a_match_ends_while_it_places_a_unit(desk, which):
     assert game.missed == 0 and desk.clock.now - ended < 6
 
 
+@pytest.mark.parametrize("vain", [False, True], ids=["level after level", "in vain"])
+def test_a_long_upgrade_gives_way_to_play_again_in_another_window(desk, vain):
+    """The other night ends just when a unit's card opens. On a slow computer all that came after it took nearly the ten seconds."""
+    (first, second), runner = _rich(desk, windows=2, look=0.4, CAP=9)
+    opens, on_key, ended = first.on_map, first.on_key, []
+
+    def on_map(x, y):
+        before = first.card
+        opens(x, y)
+        if first.card and first.card is not before and not ended and second.screen == "match":
+            ended.append(desk.clock.now), second.go("end")
+    first.on_map, first.on_key = on_map, lambda k: None if vain and k == "E" else on_key(k)
+    _go_on(desk, runner, 150, until=lambda: ended and (second.yes or second.screen != "end"))
+    assert second.yes and desk.clock.now - ended[0] < 7
+
+
 def test_only_an_unanswered_end_screen_cannot_wait(desk):
     """Once YES is pressed, that screen stays for the rest of its ten seconds, and the others go on meanwhile."""
     first, second = desk.open(1, Game("night", NIGHT, seconds=60)), desk.open(2, Game("night", NIGHT, seconds=60))
@@ -3179,8 +3199,8 @@ def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):
 
 
 @pytest.mark.parametrize("deaf, away, story_says, says", [
-    (99, None, "YES: 7 clicks, the last look at it: waiting", "back in the lobby: Play Again didn't react to 7 clicks"),
-    (0, "teleport", "YES: 1 clicks, the last look at it: pressed",
+    (99, None, "YES: 7 clicks, the first after 0 s, the last look at it: waiting", "back in the lobby: Play Again didn't react to 7 clicks"),
+    (0, "teleport", "YES: 1 clicks, the first after 0 s, the last look at it: pressed",
      "back in the lobby: Play Again was pressed, but the game went back anyway"),
     (99, "end", "no end screen seen", "in the lobby: once it is started, it goes to an elevator by itself")], ids=["deaf", "taken", "not seen"])
 def test_a_report_from_the_lobby_says_what_became_of_play_again(desk, deaf, away, story_says, says):
@@ -3255,6 +3275,144 @@ def test_takes_your_mouse_for_nothing_but_play_again(desk):
     assert [len(_clicks(game)) for game in games] == [1 + sum(e[0] == "click" for e in game.events[:n]) for game, n in zip(games, did)]
     away = [when for when, hwnd in desk.switches[moves:]]
     assert away[-1] - away[0] < 2 and away[-1] - ended < 7
+
+
+class Late(Game):
+    """Its night ends right when a unit gets opened. The card stays there in front of the end screen, and no key does anything any more."""
+    ends = False
+    over = pressed = None                                    # when that was, and when YES took a click
+
+    def on_map(self, x, y):
+        super().on_map(x, y)
+        if self.ends and self.card:
+            self.over, self.ends = self.clock.now, False
+            self.go("end")
+
+    def on_click(self, x, y):
+        super().on_click(x, y)
+        self.pressed = self.pressed or self.yes and self.clock.now
+
+    def picture(self):
+        img = super().picture()
+        if self.screen != "end" or not self.card:
+            return img
+        if ("late", id(img)) not in self.cache:
+            self.cache["late", id(img)] = img.copy()
+            self.show(self.cache["late", id(img)])
+        return self.cache["late", id(img)]
+
+
+@pytest.mark.parametrize("look", [0.03, 0.26])
+def test_a_card_that_is_open_does_not_hold_up_play_again(desk, look):
+    """It went on with the upgrade first, and waited for the card to close. On a slow computer that took nine of the ten seconds, and a
+    tester was sent to the lobby three times."""
+    game, grab = desk.open(1, Late("night", NIGHT, seconds=4000)), desk.grab
+    game.money = 1000000
+    desk.grab = lambda win: desk.clock.sleep(look) or grab(win)
+    runner = _runner(vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _go_on(desk, runner, 60, until=lambda: any(u[3] > 1 for u in game.units))
+    game.ends = True
+    _go_on(desk, runner, 60, until=lambda: game.over)
+    _go_on(desk, runner, 9, until=lambda: game.pressed)
+    assert game.pressed and game.pressed - game.over < 2
+
+
+def test_what_was_in_the_way_in_a_match_does_not_hold_up_play_again(desk):
+    """Something lay over the game for a moment, so the next click there waits for five seconds. But then the night was over."""
+    game = desk.open(1, Game("night", NIGHT, seconds=4000))
+    game.money, over = 1000000, []
+    runner = _runner(vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _go_on(desk, runner, 60, until=lambda: any(u[3] > 1 for u in game.units))
+
+    def covered(hwnd, x, y):
+        if not over and game.screen == "match":
+            over.append(desk.clock.now), game.go("end")
+        return bool(over) and desk.clock.now - over[0] < 0.3
+    desk.covered = covered
+    _go_on(desk, runner, 60, until=lambda: over)
+    _go_on(desk, runner, 2.5, until=lambda: game.yes)
+    assert game.yes
+
+
+def test_says_at_once_that_roblox_has_another_font(desk):
+    """It reads the game's words and numbers. A tester had put another font into Roblox with Bloxstrap, and the app said only after three
+    minutes that something was wrong. If it sees a match all the same, it can read that font."""
+    black = np.zeros((720, 1280, 3), np.uint8)
+    desk.fonts = {1, 3}
+    game, _, _ = desk.open(1, Idle("lobby_1")), desk.open(2, Idle("lobby_1")), desk.open(3, Idle("match_night_15x"))
+    runner = _runner()
+    runner.refresh()
+    _play(desk, runner, 3)
+    told = [who for who, text in runner.said if "Bloxstrap" in text]
+    assert told == ["Account 1"]
+    assert [runner.bots[n].state() for n in (1, 2, 3)] == ["Can't read its font", "In the lobby", "Wave 4 of 15"]
+    runner.chosen = {1, 2}
+    runner.toggle()
+    game.image = black
+    _play(desk, runner, B.STUCK_S + 20)
+    assert [who for who, text in runner.said if "Bloxstrap" in text] == told and not runner.bots[1].trouble      # once is enough
+    game.image = _shot("match_night_15x")
+    _play(desk, runner, 5)
+    assert runner.bots[1].state() == "Wave 4 of 15"
+
+
+def test_leaves_your_window_in_front_also_before_its_first_click(desk):
+    """The game lies under your window, and only in front it can be seen. In the lobby there is nothing to click. So it didn't know where
+    the mouse was, never noticed that you use it, and took your window away again and again."""
+    grab = desk.grab
+    desk.grab = lambda win: grab(win) if desk.in_front == win.hwnd else None
+    desk.under = lambda hwnd: desk.in_front != hwnd
+    desk.open(1, Idle("lobby_1"))
+    runner = _runner(vote_steps=_steps(), from_screen=True)
+    runner.refresh(), runner.toggle()
+    _busy(desk)
+    for _ in range(40):
+        _go_on(desk, runner, 3)
+        desk.in_front = 77                                   # you go on in your own window
+    assert len(desk.switches) == 1
+
+
+def test_opens_a_minimized_game_for_play_again_while_you_use_the_mouse(desk, monkeypatch):
+    """There is no picture of one, so it goes by the time. Not before the night may be over, and then your own window is in front again."""
+    read, focus = B.WaveReader.read, desk.focus
+    monkeypatch.setattr(B.WaveReader, "read", lambda self, img: (got := read(self, img)) and (got[0], 4))
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=30), vote_steps=_steps())
+
+    def opens(hwnd):
+        game.win.hidden = False
+        return focus(hwnd)
+    desk.focus = opens
+    _until(desk, runner, lambda: game.since and desk.clock.now > game.since + 40)           # at wave 3 of 4
+    game.win.hidden = True
+    _busy(desk)
+    moves, over = len(desk.switches), game.since + 90
+    _go_on(desk, runner, 6)
+    assert len(desk.switches) == moves and game.win.hidden
+    _go_on(desk, runner, 60, until=lambda: game.yes or game.screen == "lobby")
+    assert game.yes and desk.clock.now - over < 9 and desk.in_front == 77 and len(desk.switches) - moves < 8
+
+
+@pytest.mark.parametrize("draws", [0, 1], ids=["at once", "a second later"])
+def test_a_game_that_was_minimized_once_gets_play_again_under_your_window_too(desk, monkeypatch, draws):
+    """Open again it lies under yours, where it has no picture. It counted as minimized from then on, so nobody looked at it in front."""
+    read, focus, grab, opened = B.WaveReader.read, desk.focus, desk.grab, []
+    monkeypatch.setattr(B.WaveReader, "read", lambda self, img: (got := read(self, img)) and (got[0], 4))
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=30), vote_steps=_steps(), from_screen=True)
+
+    def opens(hwnd):
+        if game.win.hidden:
+            game.win.hidden = opened.append(desk.clock.now)
+        return focus(hwnd)
+    desk.focus, desk.under = opens, lambda hwnd: desk.in_front != hwnd
+    desk.grab = lambda win: grab(win) if desk.in_front == win.hwnd and not (opened and desk.clock.now - opened[0] < draws) else None
+    _until(desk, runner, lambda: game.since and desk.clock.now > game.since + 40)           # at wave 3 of 4
+    game.win.hidden = True
+    _busy(desk)
+    _go_on(desk, runner, 80, until=lambda: game.yes or game.screen == "lobby")
+    assert game.yes and desk.in_front == 77 and len(opened) == 1
+    assert len([text for _, text in runner.said if "minimized" in text]) == 1, runner.said
 
 
 def _overlapping(desk, monkeypatch, last=4, seconds=30):
@@ -3559,6 +3717,19 @@ def test_a_mistake_in_the_app_is_a_problem(desk, monkeypatch, part, what):
         runner.bots[1].speed_at = 0
     _play(desk, runner, 8)
     assert wrong and wrong[0][:2] == (what, "Account 1") and "in broken" in wrong[0][2]
+
+
+def test_a_report_says_that_it_was_too_late(desk):
+    """Three nights of a tester ended in the lobby after one click on YES, and nothing told how late that was, or why."""
+    game, runner, _ = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    _until(desk, runner, lambda: game.since and desk.clock.now > game.since + 20)
+    desk.clock.sleep(20)                                     # the computer stands still
+    _until(desk, runner, lambda: game.screen == "end")
+    runner.bots[1].observe()
+    desk.clock.sleep(6)
+    _until(desk, runner, lambda: game.yes)
+    story = runner.bots[1].story()[0]
+    assert "the longest time between two was 20 s" in story and "YES: 1 clicks, the first after 6 s, the last look at it: " in story
 
 
 def test_a_report_says_how_long_looking_takes(desk, monkeypatch):
