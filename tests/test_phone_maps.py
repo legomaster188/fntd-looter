@@ -357,7 +357,7 @@ def test_the_turns_to_find_the_map_do_not_count_as_those_to_a_clear_view(app, mo
     assert (bot._watch(world.now) != 0) == (turns < app.bot.OFTEN)
 
 
-@pytest.mark.parametrize("name, beside, far", [("Game 1, Night 1", -40, 0.7), ("Game 1, Night 1", 60, 0.7), ("Christmas 2-3", 25, 0.7), ("Christmas 1-3", 20, 1.0)])
+@pytest.mark.parametrize("name, beside, far", [("Christmas 2-3", -60, 0.7), ("Game 1, Night 1", 60, 0.7), ("Christmas 2-3", 25, 0.7), ("Christmas 1-3", 20, 1.0)])
 def test_measures_the_first_turn_on_a_dark_map(app, monkeypatch, name, beside, far):
     """Two pictures of it have no more than 20 to 40 things in common, and all of them say the same. With fewer it measures the next one."""
     world = PhoneNight(known(app, name), beside, far=far)
@@ -1201,7 +1201,7 @@ def test_does_not_turn_while_nobody_gets_through(app, monkeypatch):
     monkeypatch.setattr(app.bot, "MAPS", ())
     world = PhoneMap([FRONT], money=3000, income=300)
     play(app, monkeypatch, world, 60, lambda: len(world.units) >= 5)
-    world.blocked, world.money, had = [(0, 0, 300)], 20000, world.lives        # from now on nothing fits anywhere
+    world.blocked, world.money, had = [(0, 0, 300)], 90000, world.lives        # from now on nothing fits anywhere, and no level is too dear
     play(app, monkeypatch, world, 40)
     assert world.lives == had and not world.swiped, (world.lives, world.swiped, world.said)
     world.lives -= 3
