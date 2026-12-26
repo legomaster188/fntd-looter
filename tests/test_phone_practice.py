@@ -527,6 +527,32 @@ def test_a_unit_gets_its_levels_where_all_are_of_another_size(app, monkeypatch, 
                                                                                          world.said)
 
 
+def stand_there(app, world, down, back, *places):
+    """The same for places in the picture, with the camera that far behind you. The macro can't tell that."""
+    eye, bot = app.camera.Eye(down, back), world.bot
+    world.down, world.back, world.units, bot.match.units, bot.match.eye = math.radians(down), back, [], [], app.camera.Eye(down)
+    stand(app, world, *((float(right), float(ahead) - eye.behind, slot) for slot, x, y in places for right, ahead in [eye.ground(x, y, (world.h, world.w))]))
+
+
+# Two units of each of these: how wide the picture was, how far the camera looked down and how far behind you it may have been, the one in front, the other
+# one, and where it tapped that one: so many studs to the right of its feet and above them. That opened the one in front
+ASTRAY = [(1560, 21.6, 13.5, ("5", .69, .50), ("5", .74, .43), (0.8, 6.4)), (1560, 26.6, 14.9, ("4", .15, .56), ("5", .07, .52), (-1.6, 6.8))]
+
+
+@pytest.mark.parametrize("wide, down, back, front, behind, tapped", ASTRAY)
+def test_a_unit_gets_its_levels_although_its_tap_was_unlikely_to_open_another_one(app, monkeypatch, wide, down, back, front, behind, tapped):
+    """It always taps where that is unlikely, but there it doesn't know how far away the camera is. When the one in front said MAX, nobody's tap was to blame
+    then, and this one stayed at level 1 for the whole match."""
+    world = play(app, monkeypatch, Crowd([FRONT], size=(wide, 720), income=0), 3, slots=[])
+    stand_there(app, world, down, back, front, behind)
+    u = world.bot.match.units[1]
+    stud = float(world.bot.match.eye.stud(u.fy))
+    u.hit, u.level, u.paid = (tapped[0] * stud * world.h / world.w, -tapped[1] * stud), 4, (800, 1200, 1300)
+    world.units[0]["level"], world.money = 4, 30000
+    play(app, monkeypatch, world, 40, lambda: levels(world) == [4] * 2)
+    assert fine(world) and levels(world) == [4] * 2, (world.units, world.bot.match.units, world.wrong, world.said)
+
+
 def test_a_unit_far_away_gets_its_levels_after_a_turn(app, monkeypatch):
     """The camera is up to 2 degrees beside where it was then. So a tap at the feet of a unit could go right below it, and opened nobody."""
     world = play(app, monkeypatch, Crowd([FRONT]), 3, slots=[])

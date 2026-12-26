@@ -252,6 +252,9 @@ AROUND, FADES, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one 
 #                                         high, oblong, and turn with the units. So half of the lines that pass one's middle this close meet it,
 CLOSER, WIDER = 0.5, 0.8                # and more than 9 of 10 that are 0.7 closer. After a click that opened nobody it takes them for so much
 #                                         smaller, and for larger after one that has opened another one
+BLAMED = 0.1, 0.001                     # a click got the levels for another unit if it was more likely than that to open it. By touch no card tells whose
+#                                         it is, and it only taps where that seems unlikely, so there it takes the second one
+BACKS = 13.5, 16.0, 18.5                # by touch nothing tells how far away the camera is on a map it doesn't know, so there it may be any of these
 BEHIND, MOVED = 0.08, 0.02              # so near in the picture one can stand whose click opened another one before the camera turned. And it
 #                                         has turned when one stands so far away from where it was
 GONE = 0.8                              # when so much of its price has gone away, a unit is paid. More money may have come in meanwhile
@@ -3867,11 +3870,11 @@ class Bot:
         alone = None if u.theirs or u.covered or (u.most + u.misses) // len(AIMS) % 2 else self._past_others(u, *places[0])
         return alone or next((place for place in places if not self._is_nearer(u, place)), places[-1])
 
-    def _meets(self, x, y, fx, fy, around=AROUND):
+    def _meets(self, x, y, fx, fy, around=AROUND, back=None):
         """How likely a click at (x, y) in the picture would open a unit that stands at (fx, fy) and has nobody in front of it, and how far away
         from the camera that would be."""
         m = self.match
-        eye = camera.Eye(m.eye.down, float(np.median(m.backs))) if m.backs and not m.view else m.eye
+        eye = replace(m.eye, back=back) if back else camera.Eye(m.eye.down, float(np.median(m.backs))) if m.backs and not m.view else m.eye
         close, far = eye.passes(x, y, fx, fy, self.frame.shape, TALL_ONE)
         return 1 / (1 + np.exp(np.clip((close - around) / FADES, -50, 50))), far
 
@@ -3992,15 +3995,20 @@ class Bot:
         this one has too much, and get clicked somewhere else. Returns whether there is one."""
         (h, w), u.level, found = self.frame.shape[:2], MAX_LEVEL, False
 
+        backs, least = BACKS if layout.now.touch and not (self.match.view or self.match.backs) else (None,), BLAMED[layout.now.touch]
+
         def likely(o):
             if not o.hit or math.dist(o.hit_at or (o.fx, o.fy), (o.fx, o.fy)) > MOVED:
-                return 0.1 + BEHIND - math.hypot(o.fx - u.fx, (o.fy - u.fy) * h / w)
+                return least + BEHIND - math.hypot(o.fx - u.fx, (o.fy - u.fy) * h / w)
             place = o.fx + o.hit[0], o.fy + o.hit[1]
-            (meets, near), (_, far) = self._meets(*place, u.fx, u.fy), self._meets(*place, o.fx, o.fy)
-            return float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / FADES)))
+            chance = 0.0
+            for back in backs:
+                (meets, near), (_, far) = self._meets(*place, u.fx, u.fy, back=back), self._meets(*place, o.fx, o.fy, back=back)
+                chance += float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / FADES))) / len(backs)
+            return chance
         for o in sorted((o for o in them if o is not u and o.side == u.side and o.paid and not o.sure), key=likely, reverse=True):
             many = min(MAX_LEVEL - 1 - len(u.paid), len(o.paid))
-            if many < 1 or likely(o) <= 0.1:
+            if many < 1 or likely(o) <= least:
                 break
             u.paid, o.paid, found = u.paid + o.paid[-many:], o.paid[:-many], True
             o.level, o.last_cost = 1 + len(o.paid), (self._slot(o.slot).price or o.last_cost, *o.paid)[-1]
