@@ -3561,7 +3561,7 @@ def test_a_report_says_what_it_did_last(desk):
     line = next(line for line in runner.bots[1].story()[0].split("\n") if line.startswith("the last things: "))
     did = [one.split(" s ", 1) for one in line[17:].split(" | ")]
     ago = [float(when) for when, _ in did]
-    assert ago == sorted(ago, reverse=True) and 0 <= ago[-1] < 2 and len(did) <= B.TRAIL
+    assert ago == sorted(ago, reverse=True) and 0 <= ago[-1] < 2 and len(did) <= B.THINGS
     end = [what for _, what in did].index("end")
     x, y = Game.VOTES[1]
     assert [what for _, what in did][end:] == ["end", "click 0.42 0.84", "loading", "choose", "click 0.52 0.38", "loading",

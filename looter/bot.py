@@ -132,7 +132,7 @@ KNOWN, TRUSTED = 2, 5                   # so many matches in a row the game has 
 NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
 BLIND_S = 20.0                          # money that can't be read for this long is a problem
 UNSEEN_S = 20.0                         # and so is a window without a picture
-TRAIL = 40                              # so many of the last things it did and saw are in a report
+THINGS = 40                             # so many of the last things it did and saw are in a report
 KEPT_S = 3.0                            # one that others lie over is only asked for a picture now and then, so its last one is good for so long
 UNDER_S, HIDDEN_S = 4.0, 1.0            # and after that long without a new one it comes to the front, or already after that long when its
 WAVE_S = 8.0                            # night may be over by now. No wave is shorter than this. Or when it has just begun, and nothing stands
@@ -526,7 +526,7 @@ class Bot:
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
         self.came_at = -100.0                      # and when it last came to the front only so that it could be seen
-        self.trail = deque(maxlen=TRAIL)           # what it did and what it saw last, and when
+        self.trail = deque(maxlen=THINGS)          # what it did and what it saw last, and when
         self.speed_at = self.vote_at = self.open_at = 0.0
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
