@@ -1588,23 +1588,24 @@ class Bot:
             if has_turned(self.frame, img, m.read_eye()):
                 m.turns += 1
                 m.sides[m.at] = Side(side.walked, time.monotonic())                        # all of it is somewhere else now
-                self._moved(camera.Change(camera.small(self.frame), camera.small(img), m.read_eye()), m.at)
-                self.lately.clear()                    # else it takes this turn for one by your finger
                 if layout.now.touch and m.view:        # units and enemies can hide so much of the path that it doesn't find that turn by itself
                     m.view = m.view.after(angle)
+                self._moved(camera.Change(camera.small(self.frame), camera.small(img), m.read_eye()), m.at, layout.now.touch and m.view)
+                self.lately.clear()                    # else it takes this turn for one by your finger
                 if not m.aside:
                     self.log(self.name, why)
             elif len(m.sides) == 1:
                 self._is_stuck(m)
         m.aside, m.aside_at = m.aside + angle, time.monotonic() + ASIDE_AGAIN_S
 
-    def _moved(self, change, at):
-        """Where the units of that side are now. That is less exact than before, so where their cards are has to be seen anew."""
+    def _moved(self, change, at, view=None):
+        """Where the units of that side are now. That is less exact than before, so where their cards are has to be seen anew. view: how the
+        camera stands on the map now, if it knows that. By that it is more exact."""
         self.match.fits.clear()
         for u in self.match.units:
             if u.side == at:
                 was = self._stud(u)
-                u.fx, u.fy = change.place(u.fx, u.fy)
+                u.fx, u.fy = map(float, view.on_screen(*u.stands, self.frame.shape)[:2]) if view and u.stands else change.place(u.fx, u.fy)
                 if u.aims != AIMS and was > 0:           # there it looks larger or smaller, and so is the way to its head
                     larger = self._stud(u) / was
                     u.aims, u.body = (tuple((right * larger, down * larger) for right, down in aims) for aims in (u.aims, u.body))
