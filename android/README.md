@@ -71,8 +71,9 @@ On a Samsung, **Touch protection** in Game Booster can lock the game while nobod
 
 The bar says what it is doing, or what it needs from you. If that is **Can't see the game**, Android gives it no pictures: restart the phone if it stays like that.
 
-It knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-2, 1-3, 1-5, 2-1 and 2-3. There its first units are down next to the path before
-the first enemy comes. On many phones a night begins with the camera looking away from the path: then it turns it until it knows the map, up to five times. You have to
+It knows the maps of all 22 nights, those of the Christmas event too. There its first units are down next to the path before the first enemy comes. For Game 1, Nights 4 to 6,
+Game 2, Nights 3, 5 and 6, and Christmas 1-2, 1-4, 2-1, 2-2, 2-4 and 2-5 it has to have seen the page with the votes, so press **START** before that. On many phones
+a night begins with the camera looking away from the path: then it turns it until it knows the map, up to five times. You have to
 stay where the night begins, so don't walk around on the map. In Roblox's own settings **Movement Mode** has to be Default: with
 Tap to Move you walk to every place that it taps.
 
