@@ -182,7 +182,7 @@ AHEAD_S = 60.0                          # an account that has nothing to place b
 IN_MATCH = "match", "loading", "hidden"                    # what the window of one of those shows while its match goes on: also one
 #                                                            look that it can't make out, or the window minimized for a moment
 DEAR = 3                                # and its next level counts as so many times as dear
-IDLE_S = 20.0                           # but it comes at once when nothing has been bought for so long, and there is money for it
+IDLE_S = 20.0                           # but it comes when there has been money for it for so long without anything being bought
 BOOSTERS_COST = 1000, 1500, 2000, 15000                    # what those there are in the game cost,
 LIKELY = 1000                           # and what one costs whose price can't be read
 ASKS = 3                                # so often it reads on an open card what a slot's units do. In a small window the letters are too
@@ -415,7 +415,7 @@ class Match:
     odd_button: object = None  # of the last such card
     row: object = None         # the buttons of the last card that did nothing, as they were in the window
     spent: int = 0             # what it has paid,
-    bought: tuple = None       # when it saw that change last, and to what,
+    bought: tuple = None       # when it saw that change last, and to what, or when there was too little for a booster,
     idle: float = 0.0          # and how many seconds ago that was
     got: deque = field(default_factory=deque)              # and that with the money there was, at the last looks: (when, how much)
     purse: tuple = None        # when it began to save for the first unit on another side, and the money it had then
@@ -1182,7 +1182,8 @@ class Bot:
             may = m.blind and self.counter and not m.stuck and abs(m.aside) < ASIDES * ASIDE
             return self._aside if may and now >= max(m.blind + ASIDE_S, m.aside_at) else None
         m.aside = 0.0
-        if not m.bought or m.bought[1] != m.spent:
+        least = min((s.price or LIKELY for s in self._slots() if s.booster and not s.capped), default=0)
+        if not m.bought or m.bought[1] != m.spent or money < least:
             m.bought = now, m.spent
         m.idle = now - m.bought[0]
         m.got.append((now, money + m.spent))
@@ -2027,7 +2028,7 @@ class Bot:
         down = Counter(u.side for u in [u for u in hitters if not self._boosted(u)] or hitters)
         here = side is None or down[side] >= max(down.values(), default=0)
         alone = not others and self.match.looks >= LOOKS                    # before that, the other cards may still come up
-        goes = lambda s: not self._ahead() if alone else bool(hitters) and self._pays(s)
+        goes = lambda s: not self._ahead() if alone else bool(hitters) and (self._pays(s) or self._idle(s, others))
         may = [s for s in left if not s.booster or here and goes(s)]
         known = [s for s in may if s.booster is not None or s.key not in self.match.cards or s.price not in BOOSTERS_COST]
         return known if self.match.looks < (PICTURES if known or self._allies() else LOOKS) else may
@@ -2048,9 +2049,14 @@ class Bot:
         """Whether one more unit that only makes others stronger is worth its price by now."""
         m = self.match
         have, few, price = sum(u.slot == slot.key for u in m.units), self._friends() < FRIENDS, slot.price or LIKELY
-        if m.idle >= IDLE_S and self._hitters() and (m.money or 0) >= price:
-            return True
         return m.spent + sum(o.spent for o in self._allies()) + (m.money or 0) >= PAYS * price * (1 + have) * (3 if few else 1)
+
+    def _idle(self, slot, others):
+        """Whether the money for one would only lie there. others: the slots of which units are still to come. When there is enough for
+        one of those soon, it is for that: the first few are what a night is won with."""
+        m, money = self.match, self.match.money or 0
+        soon = self._soon(money, m.got[-1][0] if m.got else 0.0)
+        return m.idle >= IDLE_S and money >= (slot.price or LIKELY) and not any(money < s.price <= soon for s in others)
 
     def _hitters(self):
         """The units that hit somebody."""
@@ -2166,7 +2172,8 @@ class Bot:
     def _pick_slot(self, money, now, side=None):
         """One whose price isn't known yet and might be covered (to learn it), else the dearest the money covers. But first come
         those that were tried in vain less often. In Endless there is soon money for everything, so there one that only makes others
-        stronger comes after those it has money for: then it also knows where most of them are. For this side, or another one."""
+        stronger comes after those it has money for: then it also knows where most of them are. Elsewhere one that isn't worth it yet
+        comes after those that weren't tried in vain more often. For this side, or another one."""
         side = self.match.at if side is None else side
         slots, tries = [], self.match.sides[side].tries
         for s in self._left(side):
@@ -2176,8 +2183,8 @@ class Bot:
                     slots.append(s)
             elif rested or money > s.floor * MORE_MONEY and now >= s.tried_at + SLOT_COOL_S:
                 slots.append(s)
-        last = lambda s: self.match.endless and bool(s.booster)
-        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, s.price > 0, -s.price), default=None)
+        last, early = lambda s: self.match.endless and bool(s.booster), lambda s: bool(s.booster) and not self._pays(s)
+        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, early(s), s.price > 0, -s.price), default=None)
 
     def _spare(self, money, now, good={}):
         """How much of the money is for upgrades: what is left after the next unit, if there is a good place for one, and at first
@@ -2761,9 +2768,9 @@ def typed_in_chat(before, img, zoom=1.0):
         blue = (b > 150) & (b - r > 90) & (b > 1.9 * g)        # the signs on the doors of Endless are of a lighter one
         count, _, boxes, _ = cv2.connectedComponentsWithStats(blue.astype(np.uint8))
         least, most = 0.7 * SEND * zoom, 1.35 * SEND * zoom
-        return [(x, y, wide, high) for x, y, wide, high, area in boxes[1:count]           # all of it in the corner: not the end of
-                if least <= wide <= most and least <= high <= most and area >= 0.4 * wide * high             # something longer
-                and x + wide < b.shape[1] and y + high < b.shape[0]
+        return [(x, y, wide, high) for x, y, wide, high, area in boxes[1:count]
+                if min(wide, high) >= max(least, 0.8 * max(wide, high)) and max(wide, high) <= most and area >= 0.4 * wide * high
+                and x + wide < b.shape[1] and y + high < b.shape[0]        # all of it in the corner: not the end of something longer
                 and pale[y + high // 4:y + high - high // 4, x + wide // 4:x + wide - wide // 4].max() > 110]
 
     old = buttons(before) if before is not None and before.shape == img.shape else []

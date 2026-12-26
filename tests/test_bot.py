@@ -505,6 +505,10 @@ def test_knows_the_button_of_the_chat_that_sends_a_letter(zoom):
     assert not B.typed_in_chat(empty, _send_button(empty.copy(), at, 27 * zoom, (60, 200, 60)), zoom)       # and a green one
     plain = cv2.circle(empty.copy(), at, round(27 * zoom / 2), (194, 80, 50), -1, cv2.LINE_AA)
     assert not B.typed_in_chat(empty, plain, zoom)                               # nor one without the arrow
+    tall = cv2.resize(typed[at[1] - 25:at[1] + 25, at[0] - 25:at[0] + 25], (36, 50))
+    longer = empty.copy()
+    longer[at[1] - 25:at[1] + 25, at[0] - 18:at[0] + 18] = tall
+    assert not B.typed_in_chat(empty, longer, zoom)                              # nor one that isn't round
 
 
 @pytest.mark.parametrize("name, x, y", [("1cd053a", 113, 113), ("2900a70", 82, 169), ("4740aac", 190, 122), ("4740aac", 5, 125),
