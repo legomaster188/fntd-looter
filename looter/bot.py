@@ -1385,6 +1385,8 @@ class Bot:
             found = max(filter(None, (found, maps.find(self.frame, first, None, maps.SURER))), key=lambda one: one[1].fits, default=None)
         if not found and not m.map and (not self.plays or self.recalled):
             found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER)
+            if found and found[1].fits < maps.CLEARLY * maps.nearest(self.frame, LESS_SEEN, tilt)[0][0]:
+                found = None                           # one of those looks like it from there
             if found and self.recalled:                # so it is another one, as if it had never seen those votes
                 self.christmas, self.plays, self.level = False, None, None
         if not found:

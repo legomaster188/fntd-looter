@@ -206,7 +206,7 @@ def _reads(img, about, highs, wide=18.0, way=None, least=SEES):
 def _middle(img):
     """Only the part of a picture where one of the game's own pages would be."""
     (h, w), part = img.shape[:2], np.zeros_like(img)
-    where = slice(round(0.1 * h), round(0.8 * h)), slice(round(0.15 * w), round(0.85 * w))
+    where = slice(round(0.1 * h), round(0.9 * h)), slice(round(0.15 * w), round(0.85 * w))       # in front of a door only the floor at your feet is left
     part[where] = img[where]
     return part
 
