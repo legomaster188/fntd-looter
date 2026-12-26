@@ -1249,7 +1249,7 @@ class Bot:
         return self.bare_at is not None
 
     def _now_on(self, screen, hits):
-        had, self.hits = self.hits, hits
+        self.hits = hits
         if screen == "lobby":
             if self.gone_at and time.monotonic() - self.gone_at > ELSEWHERE_S:
                 self.goes, self.way = self.goes - bool(self.way and self.way.spot), None          # not one that never began
@@ -1258,16 +1258,18 @@ class Bot:
             self.gone_at = self.gone_at or time.monotonic()
         if screen != self.screen:
             self.trail.append((time.monotonic(), screen))
-            if layout.now.touch and self.screen == "end" and self.uncounted and ("yes" in had or "covered" in had):
+            if layout.now.touch and self.screen == "end" and self.uncounted and self.ended is not None:
                 self.uncounted = False                 # it is over all the same: you have tapped YES yourself, or something was in front of that
-                self._counts(had.get("you_lost"), False)
+                self._counts(self.ended, False)
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
             if screen == "end":
                 self.next_at = 0.0                     # what has to wait there was for the match, and Play Again is gone after ten seconds
             self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick", "stuck", "strange")}
-            self.asks, self.peeks, self.had_yes = 0, 0, False
+            self.asks, self.peeks, self.had_yes, self.ended = 0, 0, False, None
         self.had_yes = self.had_yes or "yes" in hits and "strange" not in hits      # that one is only where it always is
+        if "yes" in hits or "covered" in hits:
+            self.ended = bool(self.ended or hits.get("you_lost"))
 
     def _goes_dark(self):
         """Whether an end screen without its YES is one that had it until now. That is what it looks like while the game leaves it for the
@@ -1275,6 +1277,7 @@ class Bot:
         return self.had_yes and time.monotonic() - self.since < DARKENS_S
 
     had_yes = False                            # YES was there since this screen is
+    ended = None                               # and whether that night was lost. It can't read that any more once it all goes dark
     page = None                                # the last end screen, or page for picking a night, that it has come from
     signs = None                               # since when there is a counter, or money and cards, while no match has begun
 
@@ -1710,7 +1713,9 @@ class Bot:
                 self.say_once("later", "couldn't reconnect, so from now on it tries again every 5 minutes")
             return self._reconnect if not why and self.hits.get("button") and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
         if s == "end" and not self.hits.get("yes"):
-            if not self._goes_dark():
+            if self.hits.get("covered"):
+                self.say_once("strange window", "another app is in front of Play Again, so it waits until that is gone")
+            elif not self._goes_dark() and now - self.since >= FADES_S * layout.now.touch:       # a phone tells a moment later what is in front
                 self.say_once("strange", "the match is over, but it can't see Play Again on this screen, so press it yourself")
         elif s == "end" and self._needs_yes(self.frame, now):
             todo = self._end
@@ -2429,7 +2434,7 @@ class Bot:
             if self.hits.get("strange"):
                 self.log(self.name, "the match is over, but its end screen looks different: pressing where Play Again always is")
             else:
-                self._counts(self.hits.get("you_lost"))
+                self._counts(self.hits.get("you_lost") or layout.now.touch and self.ended)
         self._click(hands, *self.hits["yes"].center)
         self.yes_at, self.asks, self.waits = now, self.asks + 1, now
         if self.last is not None:
@@ -4029,16 +4034,20 @@ def _has_title(img):
 
 
 def _title(img):
-    """Where that is, and the three colours there."""
+    """Where that is, and the three colours there. What another app shows in front of it can be red as well, so that is black."""
     (h, w), (top, low) = img.shape[:2], TITLE_BY_TOUCH if layout.now.touch else TITLE
     place = Hit(w // 4, round(top * h), w // 2, round((low - top) * h), 0.0)
-    return place, cv2.split(img[place.y:place.y + place.h, place.x:place.x + place.w])
+    part, over = img[place.y:place.y + place.h, place.x:place.x + place.w], layout.now.touch and layout.others_on(img) or ()
+    if over:
+        part = part.copy()
+        for x0, y0, x1, y1 in over:
+            part[max(0, round(y0) - place.y):max(0, round(y1) - place.y), max(0, round(x0) - place.x):max(0, round(x1) - place.x)] = 0
+    return place, cv2.split(part)
 
 
 def _is_under_another(img, hit):
-    """On a phone: whether a window of another app lies over the middle of that."""
-    x, y = hit.center
-    return any(x0 < x < x1 and y0 < y < y1 for x0, y0, x1, y1 in layout.others_on(img) or ())
+    """On a phone: whether a window of another app lies over a part of that."""
+    return any(x0 < hit.x + hit.w and hit.x < x1 and y0 < hit.y + hit.h and hit.y < y1 for x0, y0, x1, y1 in layout.others_on(img) or ())
 
 
 def _red(img, hit):
@@ -4069,9 +4078,8 @@ def classify(img, T, games=()):
     if kind:
         hits[kind] = button
     yes = yes_button(img) or T.find(img, "yes")
-    if not yes and T.find(img, "play_again"):
-        if layout.now.touch:                             # it only taps what it sees
-            return "end", {"strange": True}
+    again = not yes and T.find(img, "play_again")
+    if again and not layout.now.touch:                   # there it only taps what it sees
         yes = yes_place(img)
     if yes:                                              # the speed button is there, too
         hits["yes"] = yes
@@ -4083,6 +4091,8 @@ def classify(img, T, games=()):
         lost = _lost(img, T)                             # it is the end screen all the same, with something of another app over YES
         if has_lobby_button(img) or _has_title(img):
             return "end", {"strange": True, "covered": True, **({"you_lost": lost} if lost else {})}
+    if again:
+        return "end", {"strange": True}
     if layout.now.touch and not kind and phone_box(img):         # one it doesn't know is left to you
         return "question" if in_the_game(img) else "loading", {}
     a, b = T.find(img, "speed_1x"), T.find(img, "speed_15x")

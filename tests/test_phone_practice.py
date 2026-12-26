@@ -1191,13 +1191,18 @@ class OverYes(Beside):
             self.go("choose")
 
 
-def test_counts_a_night_whose_yes_it_cannot_tap(app, monkeypatch):
+@pytest.mark.parametrize("at", [(500, 500, 922, 694), (500, 570, 922, 700), (300, 500, 640, 694), (680, 480, 1100, 700)],
+                         ids=["over the question above it as well", "over YES only", "over the left half of YES", "over the right end of it"])
+def test_counts_a_night_whose_yes_it_cannot_tap(app, monkeypatch, at):
     """The end screen without its YES was a question of Roblox's, and the night was neither won nor lost."""
     world = OverYes([NIGHT_1], money=600, income=50)
+    world.at = at
     play(app, monkeypatch, world, 120, lambda: world.stages.count("choose") > 1 and world.now - world.since > 2, night={"game": 1, "night": 1, "level": "Nightmare"})
     asked = [text for _, text in world.said if "asks something" in text]
     assert "end" in world.stages and not world.wrong and not asked, (world.stages, world.wrong, asked)
     assert (world.bot.stats["wins"], world.bot.stats["losses"]) == (0, 1), world.said
+    waits = [text for _, text in world.said if "Play Again" in text]
+    assert waits == ["another app is in front of Play Again, so it waits until that is gone"], waits            # nobody has to press it
 
 
 # ---- what a report says when it doesn't work on somebody's phone

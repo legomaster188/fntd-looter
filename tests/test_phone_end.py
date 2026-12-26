@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import phone
+import test_phone_practice
 from test_phone_touch import step_in
 
 LINE = (786, 21), (1169, 66)                            # the game's red line UPDATING IN 21:26:20 there, since 25 December 2026
@@ -45,6 +46,19 @@ def fading():
 def test_knows_a_won_night_from_a_lost_one(app, monkeypatch, won, other_language, line):
     """On four phones every won night counted as lost: that line is red, too, and its lower edge was where the title is looked for."""
     world = phone.play(app, monkeypatch, phone.Shown(ended(won, line, other_language)), 3)
+    assert (world.bot.stats["wins"], world.bot.stats["losses"]) == ((1, 0) if won else (0, 1)), world.said
+
+
+@pytest.mark.parametrize("won", [False, True], ids=["lost", "won"])
+@pytest.mark.parametrize("at", [(1123, 16, 1545, 210), (900, 60, 1322, 254)], ids=["in the corner", "over a part of the title"])
+def test_goes_by_what_the_game_itself_shows_there(app, monkeypatch, at, won):
+    """A film in a small window has red in it as well. In the corner of a phone it lies over the edge of where the title is looked for, and every
+    won night counted as lost."""
+    img, (x0, y0, x1, y1) = ended(won), at
+    img[y0:y1, x0:x1] = cv2.resize(phone.shot("full"), (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+    world = phone.play(app, monkeypatch, phone.Shown(img), 0)
+    world.bridge.above = [at]
+    phone.play(app, monkeypatch, world, 3)
     assert (world.bot.stats["wins"], world.bot.stats["losses"]) == ((1, 0) if won else (0, 1)), world.said
 
 
@@ -173,3 +187,29 @@ def test_a_slot_that_the_end_screen_hides_is_no_trouble(app, monkeypatch):
     phone.play(app, monkeypatch, world, 6)
     assert world.taps and world.taps[0] < 3 and not bot.last.unplaced, (world.taps, bot.last.unplaced, world.said)
     assert not [text for _, text in world.said if "can't see the unit" in text], world.said
+
+
+class YouTap(test_phone_practice.Night):
+    """You are quicker than the macro and tap YES yourself. Then it all goes dark, YES first, and after a moment there is the next page."""
+    LONG, won = 20, False
+
+    def _step(self, dt):
+        super()._step(dt)
+        if self.stage == "end":
+            self.bridge.yours, self.leaves = self.since + 1, self.leaves or (self.since + 5, "choose")
+
+    def frame(self):
+        if self.stage != "end":
+            return super().frame()
+        dark = self.now - self.since - 1.5
+        return ended(self.won) if dark < 0 else (ended(self.won) * 0.25).astype(np.uint8) if dark < 1.5 else fading()
+
+
+@pytest.mark.parametrize("won", [False, True], ids=["lost", "won"])
+def test_a_night_counts_when_you_have_tapped_yes_yourself(app, monkeypatch, won):
+    """The last looks at that screen are the dark ones. First it can't read the title any more, then there is no YES either."""
+    world = YouTap([test_phone_practice.NIGHT_1], money=600, income=50)
+    world.won = won
+    phone.play(app, monkeypatch, world, 60, lambda: world.stages.count("choose") > 1 and world.now - world.since > 2, night={"game": 1, "night": 1, "level": "Nightmare"})
+    assert "end" in world.stages and not world.wrong, (world.stages, world.wrong)
+    assert (world.bot.stats["wins"], world.bot.stats["losses"]) == ((1, 0) if won else (0, 1)), world.said
