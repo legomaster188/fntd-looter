@@ -78,6 +78,11 @@ def test_a_run_on_other_phones(app, monkeypatch, screen):
     assert world.bot.match.view and len(world.units) >= 4 and sorted(beside(world))[2] < 12, (beside(world), world.said)
 
 
+def test_votes_naughty_by_touch_when_you_want_that(app, monkeypatch):
+    world = play(app, monkeypatch, start(*BETWEEN_TWO_HOUSES), 25, naughty=True)
+    assert fine(world) and world.votes == [0], (world.wrong, world.votes, world.said)
+
+
 @pytest.mark.parametrize("turn, tilt", [(-30, 6), (170, 0)])
 def test_goes_on_with_its_units_after_a_drag(app, monkeypatch, turn, tilt):
     world = play(app, monkeypatch, start(*BETWEEN_TWO_HOUSES, income=0, asks=0, begins=10), 45)
