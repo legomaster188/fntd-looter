@@ -196,7 +196,7 @@ def test_draws_the_path_of_a_map_it_knows(sim, which):
         m.map, m.view = endless, endless.View(0.0, 109.0, 0.0, float(np.radians(24)), 11.0)
         on = 0.0, 60.0
     elif which == "raised":                             # there the path lies higher than the floor, and you begin even higher
-        m.map, on, up = next(one for one in plans.LESS_SEEN if one.ups), (-42.1, 0.0), 4.9
+        m.map, on, up = next(one for one in plans.LESS_SEEN if one.name == "Christmas 2-5"), (-42.1, 0.0), 4.9
         m.view = maps.Stands(*map(float, maps.stand(np.radians(270), np.radians(24), 16.0, camera.HEAD + m.map.begin)))
     else:
         m.map = plans.MAPS[0]

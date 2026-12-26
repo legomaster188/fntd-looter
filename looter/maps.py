@@ -313,6 +313,12 @@ class Map:
         walked you stand where you did then, and its units are where that view had them."""
         return self._near(Seen(img), before, view)
 
+    def swiped(self, img, there, beside):
+        """The view in this picture after a swipe that should have turned the camera to there, up to so many degrees beside it. None if the path
+        doesn't fit there. Half of what it was before is enough: from there less of the path can be in sight."""
+        found = self._near(Seen(img), there, there, beside)
+        return found if found.fits >= max(CHANCE, there.fits / 2) else None
+
     def _near(self, seen, before, view, wide=2.0):
         """That, when the camera looks up to so many degrees beside where it does in that view."""
         turns, downs = np.array([view.turn]), np.array([view.down])

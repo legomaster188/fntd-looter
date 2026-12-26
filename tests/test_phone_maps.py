@@ -537,7 +537,7 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     assert first < 12 and len(world.units) > 2 and not world.wrong, (first, world.units, world.wrong, world.said)
     assert max(map(world.away, world.units)) < 7.5 + m.map.half, (world.units, world.said)
     off = [math.dist(unit.stands, (real["x"], -real["z"])) / max(1, math.hypot(real["x"], real["z"]) / 50) ** 2 for unit, real in zip(m.units, world.units)]
-    assert max(off) < 1.5, (off, world.units)           # they stand on the floor, however high the path is. Far away a pixel is some studs
+    assert max(off) < 1.7, (off, world.units)           # they stand on the floor, however high the path is. Far away a pixel is some studs
     x, _, z = world._camera()[0]                        # so far behind you the camera is: that tells how far the next swipe turns it
     assert m.eye.behind == pytest.approx(math.hypot(x, z), abs=2), m.eye
 

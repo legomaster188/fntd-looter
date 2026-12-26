@@ -475,6 +475,7 @@ class Match:
     fingered: bool = False     # on a phone: your finger was on the game since it last knew that, so the camera may be tilted now,
     around: int = 0            # how often it has turned since then to find out where that is,
     home: object = None        # and how it stood before, while it looks somewhere else.
+    heads: tuple = None        # by touch: where its own last swipe should have turned it, and up to so many degrees beside that.
     before: object = None      # What could be seen before that, in a small picture
     still: bool = False        # whether the camera stood still there,
     missed: int = 0            # how often in a row it didn't find it,
@@ -1486,6 +1487,7 @@ class Bot:
             if before and layout.now.touch and not m.endless and (view is None or view is not before and not m.units):
                 anew = self._which_map()               # the one before was a little off, and after a turn that is more
                 view = max((one for one in (view, anew) if one), key=lambda one: one.fits, default=None)
+                view = view or m.heads and m.map.swiped(self.frame, *m.heads)
             if m.map and m.map is not endless:
                 view, turned = self._surely(view, now)
                 turned = turned and not wrong          # the units are where it has clicked, and not where it thought
@@ -2061,6 +2063,9 @@ class Bot:
             hands.eye = self.match.read_eye()
         if self.match is not None and self.match.view_at < math.inf:              # it looks for itself on the map right after that
             self.match.view_at = 0.0
+        if self.match is not None:
+            view = self.match.view
+            self.match.heads = (view.after(angle), 2 + abs(angle) / WRONG_BY) if layout.now.touch and view and self.match.map is not endless else None
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
         time.sleep(0.5 if layout.now.touch else 0.2)   # a slow phone shows the end of a swipe later
         img = self._shot()
