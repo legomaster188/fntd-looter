@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 import night_page  # noqa: E402
 from looter import bot as B  # noqa: E402
-from looter import config, inputs  # noqa: E402
+from looter import config, inputs, lobby  # noqa: E402
 from looter import runner as R  # noqa: E402
 
 
@@ -3041,7 +3041,8 @@ def test_the_lobby_after_a_match_is_a_problem(desk):
 
 
 @pytest.mark.parametrize("own", [{}, {"played": "christmas"}], ids=["switched off", "an elevator it doesn't know"])
-def test_the_lobby_after_a_match_is_one_problem_when_it_stays_there(desk, own):
+def test_the_lobby_after_a_match_is_one_problem_when_it_stays_there(desk, monkeypatch, own):
+    monkeypatch.delitem(lobby.WAYS, "christmas")         # as it is with the next event
     game, runner, wrong = _watched(desk, Idle("match_night_15x"), **own or {"elevator": False})
     _play(desk, runner, 10)
     runner.bots[1].christmas = bool(own)
