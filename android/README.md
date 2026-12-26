@@ -5,8 +5,12 @@ reads them and taps. This is a **test version**. The ones before it have played 
 What is new in it has only run on pretend phones so far: Endless, the way back to an elevator, auto enchant and **Turn off**. If something goes wrong there, **Send a report**
 on the app's page helps to mend it.
 
-You need Android 12 or newer. Hold the phone sideways, whatever its size. Tablets may work, but nobody has tried. Some cheap phones have a 32-bit Android, the Galaxy A13
+You need Android 9 or newer. Hold the phone sideways, whatever its size. Tablets may work, but nobody has tried. Some cheap phones have a 32-bit Android, the Galaxy A13
 for example. There the phone says that the app isn't compatible or wasn't installed.
+
+**Nobody has tried Android 9, 10 and 11 yet.** They give an app no pictures of the screen, or one a second at most. So it records the screen there, and your phone asks at
+**START** whether it may do that. Tick **Don't show again** if that is there (Android 9), and press **Start now**. It keeps no film, and pictures only leave your phone with a
+report. While you record something yourself with another app, it can't play.
 
 ## Set it up
 
@@ -34,8 +38,8 @@ STOP. All of its code is here.
 
 ### On a Chromebook
 
-**Nobody has tried this yet.** It installs there, but whether a Chromebook lets the app see and tap Roblox isn't known. It needs a Chromebook of your own with Android 12 or
-newer: one from school or work doesn't allow it, and many older ones have Android 11. The number stands in the Chromebook's Android settings under About device.
+**Nobody has tried this yet.** It installs there, but whether a Chromebook lets the app see and tap Roblox isn't known. It needs a Chromebook of your own with Android 9 or
+newer: one from school or work doesn't allow it. The number stands in the Chromebook's Android settings under About device.
 
 Leave developer mode off: turning it on erases everything on the Chromebook. This way does without it, but **switching ADB debugging off again later erases everything, too**.
 

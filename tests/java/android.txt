@@ -22,6 +22,7 @@ public final class Phone {
     public static volatile Throwable crash;
     public static volatile Set<String> apps = Set.of("com.roblox.client");
     public static AccessibilityService service;
+    public static volatile int front;                                           // which kinds of service in front it is
     public static boolean battery, saves, mayInstall = true, frontRefused, locked, dark, chromebook;
     public static final List<Integer> sounds = new CopyOnWriteArrayList<>();    // what kinds of sound can be heard now
     public static volatile long busy;                                           // until then other apps don't say whose a window is
@@ -55,6 +56,10 @@ public final class Phone {
     }
     public static volatile int slow;                                            // so many ms the main thread needs to put something off: others are quicker
 
+    /** What a newer Android has brought isn't there on an older one. */
+    public static void since(int first, String what) { if (sdk < first) throw new NoSuchMethodError(what + " came with " + first + ", this is " + sdk); }
+    /** Which device a touch of the app comes from: Android 12 has changed that. */
+    static final int OWN = sdk < 31 ? 0 : -1;
     public static long now() { return SystemClock.uptimeMillis(); }
     public static void sleep(long ms) { try { Thread.sleep(ms); } catch (InterruptedException e) { throw new RuntimeException(e); } }
 
@@ -101,8 +106,13 @@ public final class Phone {
     public static java.util.function.Supplier<byte[]> screen;                   // a real one instead, high * wide * 4
     public static ColorSpace colours = ColorSpace.get(ColorSpace.Named.SRGB);
     public static final List<Long> pictures = new CopyOnWriteArrayList<>();
+    // Android 9 to 11 record the screen instead
+    public static volatile android.media.projection.MediaProjection film;       // what records it now
+    public static volatile boolean moving = true;                               // something on the screen changes all the time
+    public static final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();                      // so often Android has drawn it for that
     static long last = -1000;
     public static synchronized void takeScreenshot(Executor ex, AccessibilityService.TakeScreenshotCallback cb) {
+        since(30, "takeScreenshot");
         if (soon-- > 0) last = now();
         long t = now();
         boolean ok = t - last >= 333 && failWith == 0;
@@ -169,7 +179,7 @@ public final class Phone {
         Window hit = null;
         for (Window w : windows) if (w.touchable() && (w.touches == null ? w.place() : w.touches).contains((int) a[0], (int) a[1]) && (hit == null || w.layer > hit.layer)) hit = w;
         for (Window w : windows) if (w.root != null && w != hit && (w.now.flags & WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) != 0)
-            new Handler(Looper.getMainLooper()).post(() -> w.root.touch(new MotionEvent(MotionEvent.ACTION_OUTSIDE, 0, 0, 0, 0, t, app ? -1 : 4)));
+            new Handler(Looper.getMainLooper()).post(() -> w.root.touch(new MotionEvent(MotionEvent.ACTION_OUTSIDE, 0, 0, 0, 0, t, app ? OWN : 4)));
         String what = (a[0] == b[0] && a[1] == b[1] ? "tap " + (int) a[0] + " " + (int) a[1] : "swipe " + (int) a[0] + " " + (int) a[1] + " " + (int) b[0] + " " + (int) b[1]);
         did.add((app ? "" : "player's ") + what + " on " + (hit == null ? "nothing" : hit.root != null ? "the bar" : hit.app));
         if (hit == null) return;
@@ -179,7 +189,7 @@ public final class Phone {
         for (int[] s : steps) {
             if (a[0] != b[0] || a[1] != b[1]) { sleep(40); known(); at.top = hit.place().top; }              // what it drags goes along with it
             float x = a[0] + (b[0] - a[0]) * s[1] / 2, y = a[1] + (b[1] - a[1]) * s[1] / 2;
-            Looper.getMainLooper().run(() -> root.dispatch(new MotionEvent(s[0], x, y, x - at.left, y - at.top, t, app ? -1 : 4)));
+            Looper.getMainLooper().run(() -> root.dispatch(new MotionEvent(s[0], x, y, x - at.left, y - at.top, t, app ? OWN : 4)));
         }
     }
 }
@@ -278,7 +288,7 @@ public final class Bundle { }
 //// android/os/PowerManager.java
 package android.os;
 public final class PowerManager { public boolean isIgnoringBatteryOptimizations(String app) { return sim.Phone.battery; } public boolean isPowerSaveMode() { return sim.Phone.saves; }
-    public int getCurrentThermalStatus() { return 0; } public boolean isInteractive() { return !sim.Phone.dark; } }
+    public int getCurrentThermalStatus() { sim.Phone.since(29, "getCurrentThermalStatus"); return 0; } public boolean isInteractive() { return !sim.Phone.dark; } }
 
 //// android/system/Os.java
 package android.system;
@@ -308,13 +318,17 @@ public class DisplayMetrics { public float density = sim.Phone.density; public i
 package android.annotation;
 public @interface SuppressLint { String[] value(); }
 
+//// android/annotation/TargetApi.java
+package android.annotation;
+public @interface TargetApi { int value(); }
+
 //// android/graphics/Color.java
 package android.graphics;
 public final class Color { public static final int WHITE = -1; }
 
 //// android/graphics/PixelFormat.java
 package android.graphics;
-public final class PixelFormat { public static final int TRANSLUCENT = -3; }
+public final class PixelFormat { public static final int TRANSLUCENT = -3, RGBA_8888 = 1; }
 
 //// android/graphics/Typeface.java
 package android.graphics;
@@ -342,7 +356,7 @@ public final class Rect {
 
 //// android/graphics/Region.java
 package android.graphics;
-public class Region { public final Rect r = new Rect(); public Rect getBounds() { return new Rect(r); } public boolean contains(int x, int y) { return r.contains(x, y); } }
+public class Region { public final Rect r = new Rect(); public boolean set(Rect to) { r.left = to.left; r.top = to.top; r.right = to.right; r.bottom = to.bottom; return true; } public Rect getBounds() { return new Rect(r); } public boolean contains(int x, int y) { return r.contains(x, y); } }
 
 //// android/graphics/Path.java
 package android.graphics;
@@ -367,7 +381,7 @@ public final class Bitmap {
     public static byte[] drawn(int w, int h, int scene) { byte[] p = new byte[4 * w * h];
         for (int y = 0, i = 0; y < h; y++) for (int x = 0; x < w; x++, i += 4) { p[i] = (byte) x; p[i + 1] = (byte) (x >> 8 | y >> 8 << 4); p[i + 2] = (byte) y; p[i + 3] = (byte) scene; } return p; }
     private void alive() { if (gone) throw new IllegalStateException("Can't use a recycled bitmap"); }
-    public static Bitmap wrapHardwareBuffer(android.hardware.HardwareBuffer b, ColorSpace c) { return new Bitmap(b.wide, b.high, b.pixels, sim.Phone.colours, true); }
+    public static Bitmap wrapHardwareBuffer(android.hardware.HardwareBuffer b, ColorSpace c) { sim.Phone.since(29, "wrapHardwareBuffer"); return new Bitmap(b.wide, b.high, b.pixels, sim.Phone.colours, true); }
     public static Bitmap createBitmap(int w, int h, Config f, boolean alpha, ColorSpace c) { return new Bitmap(w, h, new byte[4 * w * h], c, false); }
     public static Bitmap createBitmap(Bitmap b, int x, int y, int w, int h) { b.alive(); Bitmap n = createBitmap(w, h, Config.ARGB_8888, false, b.c);
         for (int i = 0; i < h; i++) System.arraycopy(b.p, 4 * ((y + i) * b.w + x), n.p, 4 * i * w, 4 * w); return n; }
@@ -394,9 +408,62 @@ public class GradientDrawable extends Drawable { public int colour; public float
 package android.hardware;
 public final class HardwareBuffer implements AutoCloseable { public final byte[] pixels; public final int wide, high; public HardwareBuffer(byte[] p, int w, int h) { pixels = p; wide = w; high = h; } public void close() { } }
 
+//// android/hardware/display/VirtualDisplay.java
+package android.hardware.display;
+/** Android draws what is on the screen into a surface, whenever something there changes, and once when it gets the surface. */
+public final class VirtualDisplay { public volatile int wide, high; volatile android.view.Surface to; volatile boolean over; volatile int drawn = -1;
+    public VirtualDisplay(int w, int h, android.view.Surface s) { wide = w; high = h; to = s; Thread t = new Thread(() -> { while (!over) { frame(); sim.Phone.sleep(40); } }, "screen"); t.setDaemon(true); t.setPriority(Thread.MAX_PRIORITY); t.start(); }
+    private synchronized void frame() { android.view.Surface s = to; if (s == null || sim.Phone.silent || !sim.Phone.moving && drawn == sim.Phone.scene) return; drawn = sim.Phone.scene;
+        sim.Phone.frames.incrementAndGet(); byte[] seen = sim.Phone.screen != null ? sim.Phone.screen.get() : wide == sim.Phone.wide && high == sim.Phone.high ? android.graphics.Bitmap.drawn(wide, high, sim.Phone.scene) : new byte[4 * wide * high]; if (seen != null) s.queue(seen, wide, high); }
+    public synchronized void setSurface(android.view.Surface s) { to = s; drawn = -1; } public synchronized void resize(int w, int h, int dpi) { wide = w; high = h; drawn = -1; } public void release() { over = true; } }
+
+//// android/view/Surface.java
+package android.view;
+public class Surface { public void queue(byte[] seen, int w, int h) { } }
+
+//// android/media/Image.java
+package android.media;
+public final class Image implements AutoCloseable { final ImageReader of; final byte[] p; final int w, h, row; final long at; boolean closed;
+    Image(ImageReader of, byte[] seen, int w, int h) { this.of = of; this.w = w; this.h = h; at = sim.Phone.now(); row = (4 * w + 63) / 64 * 64; p = new byte[row * (h - 1) + 4 * w];          // real ones have such lines, and the last one is shorter
+        for (int y = 0; y < h; y++) System.arraycopy(seen, 4 * w * y, p, row * y, 4 * w); }
+    private void open() { if (closed) throw new IllegalStateException("Image is already closed"); }
+    public Plane[] getPlanes() { open(); return new Plane[] {new Plane()}; } public long getTimestamp() { open(); return at * 1_000_000; } public int getWidth() { open(); return w; } public int getHeight() { open(); return h; }
+    public void close() { synchronized (of) { if (!closed) of.taken--; closed = true; } }
+    public final class Plane { public java.nio.ByteBuffer getBuffer() { open(); return java.nio.ByteBuffer.wrap(p); } public int getRowStride() { open(); return row; } public int getPixelStride() { return 4; } } }
+
+//// android/media/ImageReader.java
+package android.media;
+/** It only has room for so many. As long as nobody takes them, the newest ones get lost, and not the old ones. */
+public final class ImageReader implements AutoCloseable { public interface OnImageAvailableListener { void onImageAvailable(ImageReader r); }
+    final int wide, high, most; final java.util.ArrayDeque<Image> waiting = new java.util.ArrayDeque<>(); int taken; OnImageAvailableListener tell; android.os.Handler on; boolean closed;
+    private ImageReader(int w, int h, int most) { wide = w; high = h; this.most = most; }
+    public static ImageReader newInstance(int w, int h, int format, int most) { return new ImageReader(w, h, most); }
+    private final android.view.Surface surface = new android.view.Surface() { @Override public void queue(byte[] seen, int w, int h) { synchronized (ImageReader.this) { if (closed || waiting.size() + taken >= most + 1) return;
+        waiting.add(new Image(ImageReader.this, seen, w, h)); if (tell != null) on.post(() -> { if (!closed) tell.onImageAvailable(ImageReader.this); }); } } };
+    public int getWidth() { return wide; } public int getHeight() { return high; } public android.view.Surface getSurface() { return surface; } public void setOnImageAvailableListener(OnImageAvailableListener l, android.os.Handler h) { tell = l; on = h; }
+    public synchronized Image acquireLatestImage() { if (closed) throw new IllegalStateException("ImageReader is closed"); if (waiting.isEmpty()) return null;
+        if (taken >= most) throw new IllegalStateException("maxImages (" + most + ") has already been acquired, call #close before acquiring more."); Image i = waiting.pollLast(); waiting.clear(); taken++; return i; }
+    public synchronized void close() { closed = true; waiting.clear(); } }
+
+//// android/media/projection/MediaProjection.java
+package android.media.projection;
+public final class MediaProjection { public static abstract class Callback { public void onStop() { } } Callback tell; android.os.Handler on; public android.hardware.display.VirtualDisplay screen;
+    public void registerCallback(Callback c, android.os.Handler h) { tell = c; on = h == null ? new android.os.Handler(android.os.Looper.getMainLooper()) : h; }
+    public android.hardware.display.VirtualDisplay createVirtualDisplay(String name, int w, int h, int dpi, int flags, android.view.Surface s, Object callback, android.os.Handler hands) {
+        if (sim.Phone.film != this) throw new SecurityException("Invalid media projection"); return screen = new android.hardware.display.VirtualDisplay(w, h, s); }
+    /** Also when the player ends it, or another app begins to record. */
+    public void stop() { if (sim.Phone.film != this) return; sim.Phone.film = null; if (screen != null) screen.release(); if (tell != null) on.post(tell::onStop); } }
+
+//// android/media/projection/MediaProjectionManager.java
+package android.media.projection;
+public final class MediaProjectionManager { public android.content.Intent createScreenCaptureIntent() { return new android.content.Intent("may it record"); }
+    public MediaProjection getMediaProjection(int result, android.content.Intent data) { if (result != -1 || data == null) return null;
+        if (sim.Phone.sdk >= 29 && (sim.Phone.front & 32) == 0) throw new SecurityException("Media projections require a foreground service of type ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION");
+        return sim.Phone.film = new MediaProjection(); } }
+
 //// android/hardware/display/DisplayManager.java
 package android.hardware.display;
-public final class DisplayManager { public android.view.Display getDisplay(int id) { return new android.view.Display(); } }
+public final class DisplayManager { public static final int VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR = 16; public android.view.Display getDisplay(int id) { return new android.view.Display(); } }
 
 //// android/net/Uri.java
 package android.net;
@@ -546,11 +613,11 @@ package android.view;
 public final class WindowManager {
     public static class LayoutParams extends ViewGroup.LayoutParams {
         public static final int TYPE_ACCESSIBILITY_OVERLAY = 2032, FLAG_NOT_FOCUSABLE = 8, FLAG_NOT_TOUCHABLE = 16, FLAG_NOT_TOUCH_MODAL = 32, FLAG_KEEP_SCREEN_ON = 128, FLAG_LAYOUT_IN_SCREEN = 256, FLAG_SPLIT_TOUCH = 0x00800000,
-            FLAG_LAYOUT_NO_LIMITS = 512, FLAG_WATCH_OUTSIDE_TOUCH = 0x40000, LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS = 3;
+            FLAG_LAYOUT_NO_LIMITS = 512, FLAG_WATCH_OUTSIDE_TOUCH = 0x40000, LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES = 1, LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS = 3;
         public int x, y, flags, gravity, layoutInDisplayCutoutMode; String title = "";
         public LayoutParams(int w, int h, int type, int flags, int format) { super(w, h); this.flags = flags; }
-        public void setTitle(CharSequence t) { title = t.toString(); } public void setFitInsetsTypes(int t) { }
-        LayoutParams copy() { LayoutParams p = new LayoutParams(width, height, 0, flags, 0); p.x = x; p.y = y; p.title = title; return p; }
+        public void setTitle(CharSequence t) { title = t.toString(); } public void setFitInsetsTypes(int t) { sim.Phone.since(30, "setFitInsetsTypes"); }
+        LayoutParams copy() { LayoutParams p = new LayoutParams(width, height, 0, flags, 0); p.x = x; p.y = y; p.title = title; p.layoutInDisplayCutoutMode = layoutInDisplayCutoutMode; return p; }
     }
     private static sim.Phone.Window of(View v) { for (sim.Phone.Window w : sim.Phone.windows) if (w.root == v) return w; throw new IllegalArgumentException("View=" + v + " not attached to window manager"); }
     public void addView(View v, ViewGroup.LayoutParams p) { android.os.Looper.mustBeMain("addView"); LayoutParams l = ((LayoutParams) p).copy(); v.params = l; v.isRoot = true;
@@ -577,8 +644,8 @@ public final class AccessibilityWindowInfo {
     final sim.Phone.Window w; final boolean f; public AccessibilityWindowInfo(sim.Phone.Window w) { this.w = w; f = w.focused; }
     public int getType() { return w.type; } public int getId() { return w.id; } public int getLayer() { return w.layer; } public boolean isFocused() { return w.type == 1 && f; } public boolean isActive() { return isFocused(); } public CharSequence getTitle() { return w.title; }
     public AccessibilityNodeInfo getRoot() { asked.incrementAndGet(); sim.Phone.sleep(Math.max(5, sim.Phone.busy - sim.Phone.now())); return w.secret ? null : new AccessibilityNodeInfo(w.app); }
-    public void getBoundsInScreen(android.graphics.Rect r) { android.graphics.Rect p = w.place(); r.left = p.left; r.top = p.top; r.right = p.right; r.bottom = p.bottom; }
-    public void getRegionInScreen(android.graphics.Region r) { if (w.touches == null) getBoundsInScreen(r.r); else r.r.union(w.touches); }
+    public void getBoundsInScreen(android.graphics.Rect r) { android.graphics.Rect p = sim.Phone.sdk < 30 && w.touches != null ? w.touches : w.place(); r.left = p.left; r.top = p.top; r.right = p.right; r.bottom = p.bottom; }
+    public void getRegionInScreen(android.graphics.Region r) { sim.Phone.since(30, "getRegionInScreen"); if (w.touches == null) getBoundsInScreen(r.r); else r.r.union(w.touches); }
 }
 
 //// android/accessibilityservice/GestureDescription.java
@@ -627,8 +694,9 @@ package android.app;
 public abstract class Service extends android.content.Context {
     public static final int STOP_FOREGROUND_REMOVE = 1;
     public void onConfigurationChanged(android.content.res.Configuration c) { } public boolean onUnbind(android.content.Intent i) { return false; }
-    public final void startForeground(int id, Notification n) { startForeground(id, n, 0); }
-    public final void startForeground(int id, Notification n, int type) { if (sim.Phone.frontRefused) throw new IllegalStateException("Service.startForeground() not allowed"); sim.Phone.did.add("stays in front"); }
+    public final void startForeground(int id, Notification n) { front(1 << 30 | 32); }          // all that the manifest says
+    public final void startForeground(int id, Notification n, int type) { sim.Phone.since(29, "startForeground with a type"); front(type); }
+    private void front(int type) { sim.Phone.front = type; if (sim.Phone.frontRefused) throw new IllegalStateException("Service.startForeground() not allowed"); sim.Phone.did.add("stays in front"); }
     public final void stopForeground(int how) { sim.Phone.did.add("no longer in front"); }
 }
 
@@ -640,7 +708,11 @@ public class Application extends android.content.Context { public void onCreate(
 package android.app;
 public class Activity extends android.content.Context {
     public android.view.View root;
-    protected void onCreate(android.os.Bundle b) { } protected void onResume() { } protected void onPause() { }
+    public static final int RESULT_OK = -1, RESULT_CANCELED = 0;
+    public android.content.Intent question; public boolean finished;            // what it has asked another app, and whether it is over
+    protected void onCreate(android.os.Bundle b) { } protected void onResume() { } protected void onPause() { } protected void onActivityResult(int which, int result, android.content.Intent data) { }
+    public void startActivityForResult(android.content.Intent i, int which) { question = i; } public void finish() { finished = true; }
+    public void answer(int result) { onActivityResult(1, result, result == RESULT_OK ? new android.content.Intent("allowed") : null); }
     public void setContentView(android.view.View v) { root = v; v.isRoot = true; v.layoutAll(); }
     public void open() { onCreate(null); onResume(); } public void leave() { onPause(); } public void back() { onResume(); }
 }
@@ -649,7 +721,7 @@ public class Activity extends android.content.Context {
 package android.app;
 public final class ActivityManager { public static class MemoryInfo { public long totalMem = 8L << 30, availMem = 2L << 30; public boolean lowMemory; } public void getMemoryInfo(MemoryInfo m) { }
     public boolean isBackgroundRestricted() { return false; }
-    public java.util.List<ApplicationExitInfo> getHistoricalProcessExitReasons(String app, int pid, int most) { return sim.Phone.ends.subList(0, Math.min(most, sim.Phone.ends.size())); } }
+    public java.util.List<ApplicationExitInfo> getHistoricalProcessExitReasons(String app, int pid, int most) { sim.Phone.since(30, "getHistoricalProcessExitReasons"); return sim.Phone.ends.subList(0, Math.min(most, sim.Phone.ends.size())); } }
 
 //// android/app/ApplicationExitInfo.java
 package android.app;
@@ -714,7 +786,7 @@ package android.content;
 public class Intent {
     public static final String ACTION_SEND = "SEND", EXTRA_TEXT = "text", EXTRA_INTENT = "intent"; public String action = "", type = ""; public android.net.Uri data; public Context to; public Class<?> kind; public final java.util.Map<String, Object> extras = new java.util.HashMap<>();
     public Intent(String action) { this.action = action; } public Intent(String action, android.net.Uri data) { this.action = action; this.data = data; } public Intent(Context c, Class<?> kind) { to = c; this.kind = kind; }
-    public static final int FLAG_ACTIVITY_RESET_TASK_IF_NEEDED = 0x00200000; public int flags; public Intent addFlags(int f) { flags |= f; return this; }
+    public static final int FLAG_ACTIVITY_RESET_TASK_IF_NEEDED = 0x00200000, FLAG_ACTIVITY_NEW_TASK = 0x10000000, FLAG_ACTIVITY_NO_ANIMATION = 0x00010000; public int flags; public Intent addFlags(int f) { flags |= f; return this; }
     public Intent putExtra(String k, String v) { extras.put(k, v); return this; } public Intent putExtra(String k, int v) { extras.put(k, v); return this; } public Intent setType(String t) { type = t; return this; } public Intent setPackage(String app) { return this; }
     public int getIntExtra(String k, int other) { return extras.get(k) instanceof Integer n ? n : other; } public String getStringExtra(String k) { return (String) extras.get(k); } public boolean hasExtra(String k) { return extras.containsKey(k); }
     @SuppressWarnings("unchecked") public <T> T getParcelableExtra(String k) { return (T) extras.get(k); } public String getAction() { return action; }

@@ -5,6 +5,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -84,8 +85,9 @@ final class Bar {
         at = new WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
         at.setTitle(NAME);
         at.gravity = Gravity.TOP | Gravity.LEFT;
-        at.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-        at.setFitInsetsTypes(0);
+        at.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT < 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        if (Build.VERSION.SDK_INT >= 30) at.setFitInsetsTypes(0);
         windows.addView(root, at);
         show("", Brain.playing);
         place();
@@ -224,7 +226,7 @@ final class Bar {
             press.setAlpha(Brain.ready ? 1 : 0.5f);
             off.setVisibility(playing || leaves ? View.GONE : View.VISIBLE);
             says.setText(leaves ? "Off now. Open the app to turn it on" : Brain.broken != null ? "This phone can't run it yet" : !Brain.ready ? "Loading"
-                    : playing || !Updater.canGet() ? text : "Update: see the app");
+                    : !playing && Film.why != null ? Film.why : playing || !Updater.canGet() ? text : "Update: see the app");
             says.setVisibility(says.getText().length() > 0 ? View.VISIBLE : View.GONE);
         });
     }
@@ -248,6 +250,10 @@ final class Bar {
 
     private void pressed() {
         if (!Brain.ready) return;
+        if (!playing && Film.needed() && Film.on == null) {     // it plays as soon as that is allowed
+            Film.ask(service);
+            return;
+        }
         show("", !playing);                                     // the finger is there now. First this: Python says only once what it does
         Brain.play(!playing);
     }

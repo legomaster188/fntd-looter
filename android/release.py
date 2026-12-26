@@ -77,7 +77,7 @@ def look(apk):
     app, code, name = re.search(r"^package: name='(\S+)' versionCode='(\d+)' versionName='(\S+)'", said, re.M).groups()
     must(f"{app} {name}, number {code}, the same version as on a PC", (app, name) == ("fntd.looter", VERSION))
     chips = "".join(f" '{chip}'" for chip in CHIPS[apk])
-    must(f"for Android 12 and newer, on{chips}", "\nminSdkVersion:'31'" in said and f"\nnative-code:{chips}\n" in said)
+    must(f"for Android 9 and newer, on{chips}", "\nminSdkVersion:'28'" in said and f"\nnative-code:{chips}\n" in said)
     must("asks for nothing more than it needs", {p.split(".")[-1] for p in re.findall(r"^uses-permission: name='(\S+)'", said, re.M)} == MAY)
     must("nobody can look into it with a debugger", "application-debuggable" not in said)
 

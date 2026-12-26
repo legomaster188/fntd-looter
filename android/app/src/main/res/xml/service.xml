@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- feedbackHaptic is for Xiaomi, Redmi and Poco: when those tidy up, they end every service that is only feedbackGeneric (ProcessPolicy.updateDynamicWhiteList) -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric|feedbackHaptic"
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
@@ -9,4 +10,5 @@
     android:canTakeScreenshot="true"
     android:description="@string/service_about"
     android:notificationTimeout="0"
-    android:settingsActivity="fntd.looter.MainActivity" />
+    android:settingsActivity="fntd.looter.MainActivity"
+    tools:targetApi="30" />

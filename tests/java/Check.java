@@ -943,6 +943,243 @@ public final class Check {
         must((shot().pixels[4 * 77] & 255) == 77, "a picture all the same");
     }
 
+    // ---- Android 9 to 11 give an app one picture a second at most, or none. There it records the screen, and the player has to allow that
+    /** What the player says to Android's question. */
+    static void answer(boolean yes) {
+        until("it asks whether it may record the screen", () -> !Phone.opened.isEmpty() && Phone.opened.get(Phone.opened.size() - 1).kind == Allow.class);
+        Phone.opened.clear();
+        Allow page = new Allow();
+        main(page::open);
+        must(page.question != null && page.question.action.equals("may it record"), "that is Android's own question");
+        main(() -> page.answer(yes ? Allow.RESULT_OK : Allow.RESULT_CANCELED));
+        must(page.finished, "there is nothing else on that page");
+    }
+
+    static void starts(int times) {
+        until("it plays", () -> asked.stream().filter("play [true]"::equals).count() == times && see(window().root, "STOP") != null);
+        drawn();
+    }
+
+    private static void recorded() {
+        ready();
+        bar("START");
+        answer(true);
+        starts(1);
+    }
+
+    /** Each pixel of the pretend screen says where it is. */
+    static void right(Shot s, int x, int y) {
+        int i = y * s.row + 4 * x;
+        must((s.pixels[i] & 255) == (x & 255) && (s.pixels[i + 2] & 255) == (y & 255), "that isn't the pixel at " + x + " " + y);
+    }
+
+    static void android9() {
+        ready();
+        must(bridge.picture() == null && Phone.film == null, "nothing is recorded before START");
+        bar("START");
+        until("it asks", () -> !Phone.opened.isEmpty());
+        quiet(100);
+        must(!asked.contains("play [true]") && see(window().root, "STOP") == null, "it can't see anything yet");
+        answer(true);
+        starts(1);
+        Shot s = shot();
+        must(s.wide == 2340 && s.high == 1080 && s.left == 0 && s.top == 0 && s.age < 1000, "the game: " + s.wide + " x " + s.high + ", " + s.age + " ms old");
+        must(s.pixels.length >= s.high * s.row, "Python reads whole lines");
+        right(s, 0, 0);
+        right(s, 2339, 0);
+        right(s, 1200, 500);
+        right(s, 2339, 1079);
+        Phone.sleep(300);
+        must(goes(() -> bridge.tap(500, 600, 60)) && bridge.touched() > 250, "its own taps aren't yours");
+        bar("STOP");
+        until("STOP", () -> asked.contains("play [false]") && see(window().root, "START") != null);
+        drawn();
+        bar("START");
+        starts(2);
+        must(Phone.opened.isEmpty(), "it only asks once");
+        shot();
+    }
+
+    /** Android 10 wants to see its notification before it lets an app record. */
+    static void android11() {
+        android9();
+    }
+
+    static void android9BesideAnotherApp() {
+        recorded();
+        Phone.front(GAME, 1180, 60, 2340, 1080);
+        Shot[] it = new Shot[1];
+        until("only the game", () -> (it[0] = bridge.picture()) != null && it[0].wide == 1160);
+        Shot s = it[0];
+        must(s.high == 1020 && s.left == 1180 && s.top == 60 && s.pixels.length >= s.high * s.row, "its place: " + s.high + ", " + s.left + " " + s.top);
+        must((s.pixels[0] & 255) == (1180 & 255) && s.pixels[2] == 60 && (s.pixels[1019 * s.row + 4 * 1159 + 2] & 255) == (1079 & 255), "and from the right place");
+    }
+
+    static void android9Refused() {
+        ready();
+        bar("START");
+        answer(false);
+        until("it says why it doesn't play", () -> see(window().root, "needs your OK") != null);
+        quiet(100);
+        must(!asked.contains("play [true]") && Phone.film == null && see(window().root, "START") != null, "it can't see the game");
+        drawn();
+        bar("START");
+        answer(true);
+        starts(1);
+        must(see(window().root, "needs your OK") == null, "now it has that");
+        shot();
+    }
+
+    /** Android draws nothing while nothing on the screen changes. So the last picture is how it looks now, and nobody has to wait for another one. */
+    static void android9Still() {
+        recorded();
+        Phone.moving = false;
+        Phone.sleep(300);
+        for (int i = 0; i < 3; i++) {
+            long began = Phone.now();
+            Shot s = shot();
+            must(s.age < 1000 && Phone.now() - began < 2000, "it took " + (Phone.now() - began) + " ms, and is " + s.age + " ms old");
+        }
+        for (int i = 1; i < 6; i++) {
+            Phone.scene = i;
+            Phone.sleep(150);
+            must(shot().pixels[3] == i, "it shows what was there before");
+        }
+    }
+
+    /** Roblox opens upright, and the game is sideways. */
+    static void android9Turns() {
+        recorded();
+        shot();
+        Phone.turn();
+        Shot[] it = new Shot[1];
+        until("it is upright", () -> (it[0] = bridge.picture()) != null && it[0].wide == 1080 && it[0].high == 2340);
+        right(it[0], 1000, 2000);
+        Phone.turn();
+        until("and sideways again", () -> (it[0] = bridge.picture()) != null && it[0].wide == 2340 && it[0].high == 1080);
+        right(it[0], 2000, 1000);
+    }
+
+    /** By you, or because you record something with another app. */
+    static void android9Stopped() {
+        recorded();
+        shot();
+        Phone.film.stop();
+        until("then it can't play on", () -> asked.contains("play [false]") && Fingers.stopped && see(window().root, "START") != null);
+        until("and it says why", () -> see(window().root, "needs your OK") != null);
+        must(bridge.picture() == null && Phone.opened.isEmpty(), "nor does it take that away from the other app");
+        drawn();
+        bar("START");
+        answer(true);
+        starts(2);
+        shot();
+    }
+
+    /** Drawing everything a second time makes the phone warm, so it only does that while somebody wants pictures. */
+    static void android9Rests() {
+        Film.rest = 700;
+        recorded();
+        shot();
+        bar("STOP");
+        until("nothing is drawn any more", () -> {
+            int before = Phone.frames.get();
+            Phone.sleep(300);
+            return Phone.frames.get() == before;
+        });
+        must(Phone.film != null, "it may still record");
+        bar("START");
+        starts(2);
+        must(Phone.opened.isEmpty(), "so it doesn't ask again");
+        shot();
+    }
+
+    static void android9Over() {
+        recorded();
+        must("".equals(shot().over), "nothing there");
+        Phone.above(3, "com.android.systemui", 600, 0, 1700, 200);
+        until("the message", () -> "600 0 1700 200".equals(shot().over));
+        must(bridge.covered(700, 100) && !bridge.covered(700, 500), "and a tap there would go to it");
+    }
+
+    /** It had too little memory, for example. These phones don't tell afterwards what has closed an app, and since when it is gone. */
+    static void android9GoesOn() {
+        recorded();
+        until("it writes down that it is there", () -> App.kept().getLong("alive", 0) > 0);
+        long alive = App.kept().getLong("alive", 0);
+        must(Math.abs(System.currentTimeMillis() - alive) < 60_000 && App.kept().getBoolean("playing", false), "that is all it knows later");
+        main(() -> LooterService.on.onUnbind(null));
+        asked.clear();
+        Phone.front(OTHER);
+        Phone.prefs.put("playing", true);                                       // as if nothing had told it that it ends
+        Phone.prefs.put("alive", alive);
+        open();
+        on();
+        quiet(300);
+        must(Phone.opened.isEmpty() && !asked.contains("play [true]"), "that question only belongs over the game");
+        Phone.front(GAME);
+        answer(true);
+        starts(1);
+        must(log().contains("it was playing, so it goes on"), "in the log");
+        shot();
+    }
+
+    /** Whoever closes it in the settings also has to switch it on again. That takes a while, and then it isn't Android that brings it back. */
+    static void android9ClosedByYou() {
+        Phone.prefs.put("playing", true);
+        Phone.prefs.put("alive", System.currentTimeMillis() - 20_000);
+        open();
+        App.opened -= 15_000;
+        on();
+        until("Python is there", () -> Brain.ready);
+        Phone.front(GAME);
+        until("the bar", () -> bar() != null && bar().width() > 10);
+        quiet(300);
+        must(Phone.opened.isEmpty() && !asked.contains("play [true]"), "it waits for START");
+    }
+
+    /** They don't tell that either. Else such a phone couldn't even open the page any more. */
+    static void android9EndsWhileLoading() {
+        Phone.prefs.put("loading", true);
+        open();
+        on();
+        quiet(100);
+        must(Brain.broken != null && !Brain.ready && !App.kept().getBoolean("loading", true), "this time without Python, and the next time it tries again");
+        must(log().contains("while it was loading"), "in the log");
+        page();
+        must(see(page.root, "Send a report") != null, "the page is there");
+    }
+
+    static void android9Tells() {
+        ready();
+        must(bridge.log().contains("now: switched on, may not record the screen"), "a report says so: " + App.now());
+        bar("START");
+        answer(true);
+        starts(1);
+        must(bridge.log().contains("now: switched on, records the screen"), "and that it may: " + App.now());
+        page();
+        must(see(page.root, "Don't show again") != null, "and the page says how that goes");
+    }
+
+    /** It is switched off in the middle of that. */
+    static void android9SwitchedOff() {
+        recorded();
+        shot();
+        main(() -> LooterService.on.onUnbind(null));
+        until("then nothing records the screen", () -> Phone.film == null);
+    }
+
+    static void android9TurnedOff() {
+        recorded();
+        shot();
+        bar("STOP");
+        until("STOP", () -> asked.contains("play [false]") && see(window().root, "Turn off") != null);
+        must(Phone.film != null, "not yet: you may press START again soon");
+        drawn();
+        bar("Turn off");
+        until("now nothing records the screen", () -> Phone.film == null);
+        must(see(window().root, "needs your OK") == null, "nobody has taken that away");
+    }
+
     static void noPictures() {
         ready();
         Phone.failWith = 1;

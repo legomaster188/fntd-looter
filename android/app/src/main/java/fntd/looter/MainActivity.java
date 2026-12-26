@@ -109,7 +109,9 @@ public class MainActivity extends Activity {
         add(page, text("Join Five Nights TD Legacy. A small bar is at the right edge there: press START on it. From where you come into the lobby it goes to an elevator by "
                 + "itself, and from anywhere else you walk into one. Then it does everything: it picks the night, places and upgrades units, and presses Play Again. In the "
                 + "elevator to Endless it plays that instead. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
-                + "want to go on yourself. Leave the phone on the charger, with the game in front, and for a whole night set its screen timeout to 10 minutes. "
+                + "want to go on yourself. " + (Film.needed() ? "Your Android asks at START whether the screen may be recorded: that is how it sees the game on this phone. Tick "
+                + "\"Don't show again\" if that is there, and press Start now. It keeps no film, and pictures only leave your phone with a report. " : "")
+                + "Leave the phone on the charger, with the game in front, and for a whole night set its screen timeout to 10 minutes. "
                 + "In Roblox's own settings Movement Mode has to be Default, not Tap to Move.\n\nWhen you play without it, press Turn off, on the bar or at the "
                 + "top of this page. The bar is gone then until you turn it on here again.",
                 15, DIM, false), 8);

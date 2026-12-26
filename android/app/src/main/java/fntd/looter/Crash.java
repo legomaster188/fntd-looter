@@ -1,5 +1,6 @@
 package fntd.looter;
 
+import android.annotation.TargetApi;
 import android.app.ApplicationExitInfo;
 
 import java.io.ByteArrayOutputStream;
@@ -16,6 +17,7 @@ final class Crash {
     private static final int LINES = 30, MOST = 4000;
 
     /** That in a few lines, or "" if Android has kept nothing. */
+    @TargetApi(30)
     static String of(ApplicationExitInfo end) {
         try (InputStream in = end.getTraceInputStream()) {
             if (in == null) return "";
