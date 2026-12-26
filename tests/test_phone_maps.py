@@ -569,6 +569,17 @@ def test_an_enemy_from_any_door_is_on_the_map(app):
     assert min(one.away(*spot) for spot in ((24, -5), (24, 25), (50, -30))) > app.bot.OFF_MAP
 
 
+def test_there_is_room_for_twenty_units_at_the_ring(app, monkeypatch, looks=290):
+    """The game lets so many of yours stand there. With the camera like this only 16 found a good place at Christmas 2-1: those in front hide
+    what is behind them, and the list of the floor was too short. With the money of a real match it got no further than 13."""
+    one = known(app, "Christmas 2-1")
+    world = PhoneNight(one, looks - START[one.name], money=900000, income=0, caps=dict.fromkeys(PhoneMap.PRICES, 20))
+    play(app, monkeypatch, world, 0.05, christmas=True, upgrade=False)
+    world.bot.plays = one.nights[0][1:]
+    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 20)
+    assert len(world.units) >= 20 and not world.wrong, (len(world.units), world.wrong, world.said)
+
+
 def test_does_not_know_them_if_nobody_has_said_which_night_it_is(app, monkeypatch):
     """They have been seen on a few pictures only. So for one of these it never takes another night."""
     one = app.plans.LESS_SEEN[0]

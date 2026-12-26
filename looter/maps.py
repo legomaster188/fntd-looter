@@ -93,7 +93,8 @@ class Map:
     floor: tuple = ()                   # where units can stand: x and z of two corners. Empty if that isn't known
     half: float = 3.1                   # half of how wide the path is
     since: tuple = ()                   # the first wave that takes each way, where that isn't the first one for all of them
-    doors: tuple = ()                   # where else enemies come in, on ways too far off or too often hidden to find the map by them
+    seen: int = None                    # only so many of the ways tell where the map is, from the first one on. The others are mostly hidden
+    doors: tuple = ()                   # where else enemies come in, too far away for a unit
     ups: tuple = ()                     # how high above the floor the path is at each corner of each way, where it isn't flat
     begin: float = 0.0                  # how high above the floor you begin
 
@@ -102,7 +103,7 @@ class Map:
         """The straight pieces of the path: the four corners of each, one after the other. They have square ends, but where the way turns
         by anything else than 90 degrees both go on until their edges meet: that makes a pointed corner."""
         out = set()
-        for way in self.ways:
+        for way in self.ways[:self.seen]:
             way = np.array(way, float)
             go = np.diff(way, axis=0)
             if self.ups:                                                        # where only its height changes it goes straight on
