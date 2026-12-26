@@ -11,7 +11,7 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import android, config, enchant, layout, system
+from . import android, config, enchant, layout, lobby, system
 from .inputs import YOURS
 from .picker import LEVELS, NIGHTS, name_of
 from .reports import FAR, WIDE, Reports, smear
@@ -275,15 +275,16 @@ def _keep_count():
 
 def _firsts():
     """What is reported once for each version: (where the settings keep that, how the report begins, how it went or None)."""
-    app, s = about.split(",")[0], bot.stats
+    app, s, way = about.split(",")[0], bot.stats, bot.way
     return (("first_night", f"the first night of {app}: ", "won" if s["wins"] else "lost" if s["losses"] else None),
             ("first_run", f"the first run on Endless of {app}: ", f"wave {s['best_wave']}" if s["runs"] else None),
-            ("first_way", f"the first way to an elevator of {app}: ", "in it" if bot.way and bot.way.inside is not None else None))
+            *((f"first_way_{kind}", f"the first way to an elevator for {name} of {app}: ", "in it" if way and way.kind == kind and way.inside is not None else None)
+              for kind, name in lobby.NAMES.items()))
 
 
 def _first_night():
-    """Also a good night is reported once for each version, a run on Endless, and that it got into an elevator: that shows how it goes on other
-    phones."""
+    """Also a good night is reported once for each version, a run on Endless, and that it got into an elevator of each kind: that shows how it goes
+    on other phones."""
     for kept, what, how in _firsts():
         if how and cfg["reports"] and cfg.get(kept) != about.split(",")[0]:
             mail.wrong(what + how, bot)

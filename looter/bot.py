@@ -656,7 +656,7 @@ class Bot:
 
     # ---- from the lobby into an elevator, see lobby.py
     def elevator(self):
-        """Which one it goes to by itself, or None. There is one for nights and one for Endless. Those of an event are somewhere else."""
+        """Which one it goes to by itself, or None. There is one for nights, one for Endless and, as long as the event is on, one for Christmas nights."""
         kind = self.own.get("played") or self.cfg.get("played") or "night"
         return kind if self.cfg.get("elevator", True) and kind in lobby.WAYS else None
 

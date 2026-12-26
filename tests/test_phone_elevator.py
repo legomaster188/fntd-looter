@@ -101,6 +101,15 @@ def test_goes_there_by_touch(app, evening, at, kind, screen, far):
     assert goes_on(app, bridge, 5).startswith("Wave") and not bridge.wrong
 
 
+@pytest.mark.parametrize("side, screen, far", [("north", "a Galaxy A55", 0.7), ("south", "16 to 9", 1.5), ("north", "21 to 9", 1.1), ("south", "a Galaxy A55", 0.9)])
+def test_goes_through_the_door_to_those_for_christmas_by_touch(app, evening, side, screen, far):
+    world = Lobby(2, far=far, side=side, slow=1.5, **PHONES[screen])
+    bridge = evening(world, played="christmas")
+    until(app, bridge, lambda: world.hall.gone, 150)
+    assert world.hall.gone == "christmas" and not world.wrong, (world.wrong, world.hall.way)
+    assert [text for text in texts(bridge) if text][-3:] == ["Looking around", "Going to an elevator", "In the elevator"] and not bridge.wrong
+
+
 def test_a_picture_that_comes_late_is_no_problem(app, evening):
     """A slow phone takes a third of a second to read one, and it is old by then."""
     world = Lobby(1)
@@ -120,17 +129,20 @@ def test_goes_on_when_you_leave_the_phone_alone_again(app, evening):
     assert world.hall.gone == "night"
 
 
-def test_an_elevator_after_a_night_is_reported_once(app, evening):
-    """That shows how it goes on other phones: nobody could try it before it was out."""
+@pytest.mark.parametrize("kind, called", [("night", "nights"), ("christmas", "Christmas nights")])
+def test_an_elevator_after_a_night_is_reported_once(app, evening, kind, called):
+    """That shows how it goes on other phones: nobody could try it before it was out. For each kind, because each has its own way."""
     app_is, sent = "0.5, a phone", []
     world = Lobby(before=phone.shot("calm"))
-    bridge = evening(world)
+    bridge = evening(world, played=kind)
     app.phone.about, app.phone.cfg["reports"] = app_is, True
     app.phone.mail.wrong = lambda what, *_: sent.append(what)
     goes_on(app, bridge, 5)
+    app.phone.bot.christmas = kind == "christmas"
+    goes_on(app, bridge, 5)
     world.before = None
     until(app, bridge, lambda: world.hall.gone, 100)
-    assert bridge.wrong == ["back in the lobby after a match"] and set(sent) == {"the first way to an elevator of 0.5: in it"}, (bridge.wrong, sent)
+    assert bridge.wrong == ["back in the lobby after a match"] and set(sent) == {f"the first way to an elevator for {called} of 0.5: in it"}, (bridge.wrong, sent)
 
 
 # ---- it doesn't

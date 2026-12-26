@@ -343,6 +343,167 @@ def test_goes_on_when_it_was_put_out_on_the_way():
     assert place.gone == "night" and place.now < 175 and "not taken" not in way.story()[0], (way.story(), place.now)
 
 
+# ---- to the elevators for Christmas: a door in there leads to them, into the snow. There it goes by the planks on the ground
+SIDES = sorted(hall.COMES_OUT)
+
+
+def comes_out(side, x=0.0, z=0.0, turn=0.0, **more):
+    """You are that far from where you come out of that door."""
+    place = hall.Hall(**more)
+    place.snow, (a, b), place.turn = True, hall.COMES_OUT[side], turn
+    place.x, place.z = a + x, b + z
+    return place
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("at", hall.SPOTS[::2])
+def test_finds_its_way_to_the_elevators_for_christmas(at, side):
+    place = hall.Hall(*at, size=SMALL, side=side)
+    way, said, feet = goes(place, "christmas")
+    assert place.gone == "christmas", (way.failed, place.way, feet.did)
+    assert place.now - 100 < 60, place.now
+    assert len(said) == 1 and "goes to the elevator for Christmas nights by itself" in said[0], said
+
+
+@pytest.mark.parametrize("side, wrong, far, late, tall, slow", [("north", 3, 1, 0, 0, 0.8), ("south", -3, 1, 0.06, 0.4, 0), ("north", 0, 1.12, 0, 0, 2.5), ("south", 0, 0.88, 0.09, -0.4, 0.8),
+                                                                ("north", 0, 0.9, 0.09, 0.45, 5), ("south", 2, 1.08, 0.05, 0.2, 5)])
+def test_finds_that_when_not_all_of_it_is_exact(side, wrong, far, late, tall, slow):
+    """slow: so many seconds it takes until you are there."""
+    place = hall.Hall(-1.5, -5.4, size=SMALL, far=far, late=late, tall=tall, side=side, slow=slow)
+    way, said, feet = goes(place, "christmas", feet=Feet(place, wrong))
+    assert place.gone == "christmas", (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("side, far", [("north", 0.45), ("south", 0.7), ("south", 1.4), ("north", 2.2)])
+def test_finds_that_on_a_phone(side, far):
+    place = hall.Hall(1.3, 2.5, size=(1040, 480), far=far, side=side)
+    feet = Feet(place, eight=False)
+    feet.knows_turns = False
+    way, said, _ = goes(place, "christmas", feet=feet)
+    assert place.gone == "christmas", (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_finds_that_when_the_camera_looks_ahead_again_behind_that_door(side):
+    """Every picture of it has the camera look the same way as before, so whether it stays like that isn't sure."""
+    place = hall.Hall(1.3, 2.5, size=SMALL, side=side, keeps=False)
+    way, said, feet = goes(place, "christmas")
+    assert place.gone == "christmas", (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_looks_around_there_until_it_knows_where_it_is(side):
+    place = hall.Hall(1.3, 2.5, size=SMALL, side=side)
+    real = place.comes_out
+
+    def comes_out():
+        real()
+        place.turn += 137                               # whatever way that is
+    place.comes_out = comes_out
+    way, said, feet = goes(place, "christmas")
+    assert place.gone == "christmas", (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_others_may_stand_around_there_too(side):
+    a, b = hall.COMES_OUT[side]
+    people = [(a + x, b + z, colour) for x, z, colour in ((-6, 5, (60, 200, 90)), (4, 8, (30, 30, 30)), (9, 14, (240, 240, 240)), (-13, 17, (20, 160, 220)), (-3, 21, (90, 60, 200)))]
+    place = hall.Hall(1.3, 2.5, size=SMALL, side=side, people=people)
+    way, said, feet = goes(place, "christmas")
+    assert place.gone == "christmas", (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("light", [(1, 0.8, 0.5), (0.55, 0.8, 1), (0.35, 0.3, 0.2)], ids=["blue", "orange", "dark"])
+def test_finds_that_whatever_the_light_is(light):
+    place = hall.Hall(1.3, 2.5, size=SMALL, side="south", light=light)
+    way, said, feet = goes(place, "christmas")
+    assert place.gone == "christmas", (way.failed, place.way, feet.did)
+
+
+def test_goes_through_that_door_once_more_when_nothing_has_happened():
+    place = hall.Hall(1.3, 2.5, size=SMALL, closed=1)
+    way, said, feet = goes(place, "christmas")
+    assert place.gone == "christmas" and place.now < 175, (way.failed, place.way, feet.did)
+
+
+def test_gives_up_when_that_door_stays_shut():
+    """Christmas is over, say."""
+    place = hall.Hall(1.3, 2.5, size=SMALL, closed=99)
+    way, said, feet = goes(place, "christmas")
+    assert way.failed and "door" in way.failed and place.now < 180, (way.failed, place.now, feet.did)
+
+
+def test_gives_up_when_it_looks_all_different_behind_it():
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    real = place.comes_out
+
+    def comes_out():
+        real()
+        place.x, place.z = 60.0, -90.0
+    place.comes_out = comes_out
+    way, said, feet = goes(place, "christmas")
+    assert way.failed and place.now < 220 and sum(did[0] == "walk" for did in feet.did) < 12, (way.failed, place.now, feet.did)
+
+
+@pytest.mark.parametrize("side, seconds", [("north", 25), ("south", 45), ("north", 110)])
+def test_waits_for_that_elevator_while_somebody_else_is_in_it(side, seconds):
+    """There are only two for one player, and many want to go there."""
+    place = hall.Hall(1.3, 2.5, size=SMALL, side=side)
+    place.taken = 120.0 + seconds
+    way, said, feet = goes(place, "christmas", seconds=300)
+    assert place.gone == "christmas" and place.now < 145 + seconds, (way.failed, place.now, place.way)
+
+
+def test_does_not_try_forever_to_get_into_that_one():
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    place.counts = False
+    way, said, feet = goes(place, "christmas", seconds=900)
+    assert way.failed and place.now < 600, (way.failed, place.now)
+
+
+def test_goes_on_from_there_when_it_was_stopped_there():
+    """You have pressed Stop behind that door, and then Start."""
+    place = comes_out("south", -1.2, 1.5, size=SMALL)
+    way, said, feet = goes(place, "christmas")
+    assert place.gone == "christmas", (way.failed, place.way, feet.did)
+    assert sum(did[0] == "walk" for did in feet.did) <= 4, feet.did
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("at", [(0, 0, 0), (-3, -1, 0), (2, 1, 8), (0, -1.5, -15), (-14, 2, 8), (14, -2, 8)], ids=str)
+@pytest.mark.parametrize("size", [(1280, 720), (1561, 720), (816, 638)], ids="{0[0]}x{0[1]}".format)
+def test_the_planks_tell_where_you_are(side, at, size):
+    place = comes_out(side, *at, size=size)
+    found = lobby.on_snow(place.frame(), 7.69, side, lobby.Spot(at[0] + 1.5, at[1] - 1.5, at[2] + 9))
+    assert found and found[0] == side and near(found[1], *at, far=0.8, much=2.1), found
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("turn", [0, *(lobby.LOOKS + half for half in (-23, 0, 23))])       # it turns the camera in steps of 45 degrees
+def test_knows_there_where_you_have_come_out(side, turn):
+    found = lobby.on_snow(comes_out(side, turn=turn).frame(), 7.69)
+    assert found and found[0] == side and near(found[1], 0, 0, turn, far=0.8, much=2.1), found
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_never_takes_it_for_another_place_there(side):
+    """With the planks behind you, too: then it says nothing."""
+    said = {turn: lobby.on_snow(comes_out(side, turn=turn).frame(), 7.69) for turn in range(-160, 181, 20)}
+    assert not [(turn, found) for turn, found in said.items() if found and not (found[0] == side and near(found[1], 0, 0, turn, far=1.2, much=4.1))], said
+    assert said[180] is None
+
+
+@pytest.mark.parametrize("path", [*SCREENS.values(), *OTHERS], ids=lambda path: path.stem)
+def test_takes_nothing_else_of_the_game_for_that_place(path):
+    assert lobby.on_snow(cv2.imread(str(path)), 7.69) is None
+
+
+@pytest.mark.parametrize("at", [*[(*spot, 0) for spot in hall.SPOTS[::3]], (31, -1, 90), (45, -24, 114), (54.6, -28.3, 150), (62, -7, 90), (67, 74, 0), (97.6, 19.7, 0)], ids=str)
+def test_nor_the_lobby(at):
+    img = hall.Hall(*at).frame()
+    assert lobby.on_snow(img, 7.69) is None
+
+
 # ---- the button that is there while an elevator counts you
 @pytest.mark.parametrize("size", [(1280, 720), (816, 638), (1024, 768), (1561, 720), (1920, 1017), (2560, 1377)], ids="{0[0]}x{0[1]}".format)
 @pytest.mark.parametrize("big, down", [(1.0, 0.77), (0.8, 0.77), (1.2, 0.72)])

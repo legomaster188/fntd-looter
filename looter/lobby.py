@@ -2,9 +2,12 @@
 lie tells to a fifth of a stud where the camera is, and where it looks. Only not on which of the squares: they all look the same. So it begins
 where everybody comes in, on a round carpet whose edges tell that, and after every few steps it looks at the floor again.
 
-Places are in studs from the middle of that carpet, x to the right and z ahead of you when you come in, and turns are in degrees to the right
-of that. All of it was measured on pictures of the lobby in December 2026. When something doesn't look like that, it stops and leaves it to
-you."""
+At Christmas a door in there leads to another place, with snow on the ground. You come out at one of two spots, with an elevator for one player
+36 studs to the side. On the snow lie planks, and those tell where you are.
+
+Places are in studs from the middle of that carpet, or from where you come out in the snow, x to the right and z ahead of you when you come in,
+and turns are in degrees to the right of that. All of it was measured on pictures of the lobby in December 2026. When something doesn't look like
+that, it stops and leaves it to you."""
 import dataclasses
 import math
 from collections import deque
@@ -17,7 +20,8 @@ from .vision import Hit
 
 # the way to each elevator. The last place is in the elevator, and the one before is in front of its door
 WAYS = {"night": ((7, -1), (31, -1), (62, -7), (97.6, -7), (97.6, 19.7)),
-        "endless": ((7, -1), (31, -1), (45, 14), (64, 28), (67, 45), (67, 72), (66, 86), (110, 87), (149, 87), (163.6, 92), (163.6, 119.7))}
+        "endless": ((7, -1), (31, -1), (45, 14), (64, 28), (67, 45), (67, 72), (66, 86), (110, 87), (149, 87), (163.6, 92), (163.6, 119.7)),
+        "christmas": ((7, -1), (18.6, 0), (44.6, -24), (54.6, -28.3), (60, -37.8))}        # this one ends just behind the door to the snow
 FRONT = {"night": 8.0, "endless": 106.0}                # so far ahead you get when its door is shut
 PAIR, SQUARES = 5.0, (3.27, 2.345)      # so wide are two squares, and sin(2 pi (x + 3.27) / 5) sin(2 pi (z + 2.345) / 5) is above 0 on the white ones
 DOWN, BEHIND = 15.0, 12.07              # the camera looks down so many degrees there, from so many studs behind you,
@@ -43,7 +47,27 @@ WAITS_S, TRIES = 8.0, 8                 # else somebody else is in it, or it is 
 LEAVES_S = 90.0                         # an elevator that has counted you leaves after 8 seconds
 BLIND = 45.0                            # so far it goes without seeing the floor
 STEPS = 60                              # so many turns and walks are enough for one try. To the one for Endless it takes about 30
-NAMES = {"night": "nights", "endless": "Endless"}
+NAMES = {"night": "nights", "endless": "Endless", "christmas": "Christmas nights"}
+
+# in the snow: the planks in front of where you come out, as (x, z, how many degrees they are turned, how long, how wide), and from there the way
+_FIRST = (-0.95, -0.83, 6.6, 6.6, 1.15), (-0.75, 4, 20.2, 6.6, 1.15), (-1.1, 9.13, 9.4, 6.6, 1.15)
+_ROUND = ((-8.3, 18.3, 101), (-11.4, 17.7, 76.5), (-3.9, 17.6, 87), (0.55, 16.7, 100.5), (5.6, 16.2, 90.6), (11.2, 16.8, 105), (15.6, 19.2, 136), (17.9, 24, 122),
+          (23.9, 25.1, 137), (25.4, 29.3, 157), (25.5, 35.5, 8), (-16.4, 21.3, 51), (-20, 23.6, 60), (-22.2, 27.8, 46.5), (-25.9, 30.5, 48), (-29.4, 33.3, 33), (-28.8, 38, 173))
+PLANKS = {"north": (*_FIRST, (-12.2, 23.7, 16.2, 14, 4.2), (14.2, 24, -12.5, 14, 4.7)),    # those are in front of the elevators for two and for three
+          "south": (*_FIRST, *((x, z, turned, 6.5, 1.15) for x, z, turned in _ROUND))}      # and those lie round the big tree
+LIFTS = {"north": ((-17, 2.5), (-33.8, 4.9)), "south": ((17, -2.4), (34.8, -5))}
+LOOKS, ROUGH = 8.0, 26.0                # with the camera turned so far both elevators are straight to the side, and the planks in sight. With so much
+#                                         more or less they still are
+USUAL = 8.09                            # so high the camera is for most: for when you have walked in there yourself
+WOOD = 0.345, 0.38, 0.475               # so much blue, green and red the planks have of what the snow round them has, whatever the light is
+KNOWN = 0.45, 80, 0.15                  # they have to fit so well, 1 is all of them, with so many square studs of them in sight, and so much better than
+#                                         those at the other spot
+STILL = 0.34, 40                        # as well and as many are enough when it knows about where it is,
+SLIPS = 5.0                             # so far from that it can be then, to each side
+OUT_S, THROUGH_S = 2.5, 6.0             # so long it takes until you are there. When you still stand in front of the door after so long, it has let nobody
+SHUT, AT_DOOR = 3, (58.2, -34.7)        # through. So often that may be, and there you stand then
+ROUND, SEEN_S = 9, 1.2                  # so often it turns the camera there to find out where it is, and so long it looks each time
+CROWD = 50                              # so often it tries to get into the elevator there: many want to, and there are only two
 
 
 @dataclasses.dataclass(frozen=True)
@@ -197,6 +221,68 @@ def _on_carpet(img, high, you, light):
     return Spot(x, z)
 
 
+def _drawn(planks, turn, x0, z0, size):
+    """Those planks from above, with the camera turned like that: (they, a stud all around them). The corner is at x0 and z0."""
+    sin, cos, out = math.sin(math.radians(turn)), math.cos(math.radians(turn)), []
+    for more in 0.0, 1.0:
+        img = np.zeros((2 * size[0], 2 * size[1]), np.uint8)
+        for x, z, turned, long, wide in planks:
+            s, c, corners = math.sin(math.radians(turned)), math.cos(math.radians(turned)), []
+            for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                a, b = a * (long / 2 + more), b * (wide / 2 + more)
+                px, pz = x + a * c - b * s, z + a * s + b * c
+                corners.append((4 * (px * cos - pz * sin - x0) - 0.5, 4 * (px * sin + pz * cos - z0) - 0.5))
+            cv2.fillPoly(img, [np.round(np.array(corners) * 256).astype(np.int32)], 255, cv2.LINE_AA, 8)
+        out.append(cv2.resize(img, size[::-1], interpolation=cv2.INTER_AREA).astype(np.float32) / 255)
+    return out[0], np.maximum(out[1] - out[0], 0)
+
+
+def _wood(img, high):
+    """The ground from above: (how much each dot of it is wood and not snow, from 0 to 1, what of it is in sight). A dot that is neither is
+    somebody, or something else that stands there."""
+    seen, can, _, _ = _from_above(img, high, 0.5, 30, 5, 46)
+    seen = np.where(can[..., None], seen, 0).astype(np.float32)
+    snow = cv2.morphologyEx(seen, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    less, full = 1 - seen / np.maximum(snow, 10), 1 - np.float32(WOOD)
+    much = less @ full / (full @ full)
+    can &= (np.linalg.norm(less - much[..., None] * full, axis=2) < 0.12) & (much < 1.35)
+    return np.where(can, np.clip(much, 0, 1), 0).astype(np.float32), can.astype(np.float32)
+
+
+def _lie(wood, can, side, about, least):
+    """How well the planks fit there: (how much more wood there is than round them, how many square studs of them are in sight, where you are for
+    that). about: a Spot, and it is up to SLIPS away from that, but looks exactly there. least: so many of them have to be in sight."""
+    sin, cos, n = math.sin(math.radians(about.turn)), math.cos(math.radians(about.turn)), round(2 * SLIPS)
+    x, z = about.x * cos - about.z * sin, about.x * sin + about.z * cos                    # as the camera sees it
+    planks, snow = _drawn(PLANKS[side], about.turn, x - 30 - SLIPS, z - BEHIND + 5 - SLIPS, (can.shape[0] + 2 * n, can.shape[1] + 2 * n))
+    over = lambda what, seen: cv2.matchTemplate(what, seen, cv2.TM_CCORR)
+    many = over(planks, can)
+    much = over(planks, wood) / np.maximum(many, 1) - over(snow, wood) / np.maximum(over(snow, can), 1)
+    much[many / 4 < least] = -1
+    i, j = np.unravel_index(much.argmax(), much.shape)
+    x, z = x + j / 2 - SLIPS, z + i / 2 - SLIPS
+    return float(much[i, j]), float(many[i, j]) / 4, Spot(x * cos + z * sin, z * cos - x * sin, about.turn)
+
+
+def on_snow(img, high, side=None, about=None):
+    """(at which of the two spots in the snow, where you are from there) by the planks on the ground. None if it can't see them, or isn't sure.
+    high: that high the camera is above the ground. side, about: there you should be, about. Else the camera has to look about where LOOKS is,
+    because the planks are there."""
+    grounds = [_wood(img, high + more) for more in (0, -0.25, 0.25)]                          # for some it is a little lower or higher there
+
+    def best(side, about, wide, least):
+        def lie(ground, spot, turns=(0,)):
+            return max((_lie(*ground, side, dataclasses.replace(spot, turn=spot.turn + turn), least) for turn in turns), key=lambda fit: fit[0])
+        spot = lie(grounds[0], about, range(-wide, wide + 1, 4))[2]
+        return lie(max(grounds, key=lambda ground: lie(ground, spot)[0]), spot, range(-3, 4))
+    if about:
+        much, _, spot = best(side, about, 20, STILL[1])
+        return (side, spot) if much >= STILL[0] else None
+    (much, _, spot, side), other = sorted(((*best(one, Spot(0, 0, LOOKS), 36, KNOWN[1]), one) for one in PLANKS), key=lambda fit: -fit[0])
+    sure = much >= KNOWN[0] and much - other[0] >= KNOWN[2] and max(abs(spot.x), abs(spot.z)) < SLIPS and abs(spot.turn - LOOKS) <= ROUGH
+    return (side, spot) if sure else None
+
+
 def leave_button(img):
     """The button EXIT that is there as long as an elevator counts you: red letters in a red frame, black inside, above the units' bar. What is
     behind it can be red as well, so it goes by the black."""
@@ -236,7 +322,9 @@ class Way:
         self.turns = self.stuck = self.lost = self.tries = 0
         self.blind = 0.0                                # so far it has gone since it saw the floor
         self.in_at = self.inside = self.seen_at = None  # since when it should be in the elevator, since when that counts you, and when it did last
-        self.shut = False                               # it stands in front of the door
+        self.side = None                                # at which of the two spots in the snow it has come out
+        self.out_at, self.looks = None, 0               # since when it should be there, and how often it turned the camera to see where
+        self.refused = 0                                # so often the door to it didn't let it through
         self.knows_not = False                          # it doesn't know where you are, so it needs you
         self.failed = None
         self.steps, self.diary = 0, deque(maxlen=60)    # what it did and saw, for a report
@@ -261,6 +349,8 @@ class Way:
             return
         if self.spot is None:
             return self._begins(img, now)
+        if self.out_at is not None:
+            return self._comes_out(img, now)
         if leave_button(img):
             self.inside, self.seen_at = self.inside or now, now
             if now - self.inside > LEAVES_S:
@@ -272,14 +362,16 @@ class Way:
         """It begins when it knows where you are, and you have stood there for a moment."""
         if now < self.look_at:
             return
-        found = come_in(img)
+        found, side = come_in(img), None
+        if not found and self.kind == "christmas" and (there := on_snow(img, USUAL - STEP)):               # you have gone through the door yourself
+            side, found = there[0], (there[1], USUAL)
         if not found:
             self.first = None
-        elif self.first is None or math.dist((found[0].x, found[0].z), self.first[0]) > 0.4:
+        elif self.first is None or math.dist((found[0].x, found[0].z), self.first[0]) > (1.2 if side else 0.4):
             self.first = (found[0].x, found[0].z), now
         elif now - self.first[1] >= STILL_S:
-            (self.spot, self.high), self.knows_not = found, False
-            self.todo, self.from_ = list(WAYS[self.kind]), (self.spot.x, self.spot.z)
+            (self.spot, self.high), self.side, self.knows_not = found, side, False
+            self.todo, self.from_ = list(self._way()), (self.spot.x, self.spot.z)
             self.diary.append(f"in at {self.spot.x:.1f} {self.spot.z:.1f}, {self.high:.2f} high")
             self.say(f"goes to the elevator for {NAMES[self.kind]} by itself")
             return
@@ -290,6 +382,19 @@ class Way:
                          "come in")
             self.look_at, self.knows_not = now + AGAIN_S, True
 
+    def _way(self):
+        return LIFTS[self.side] if self.side else WAYS[self.kind]
+
+    def _comes_out(self, img, now):
+        """It has gone through the door to the snow. Now it has to find out at which of the two spots that was."""
+        if now < self.look_at:
+            return
+        self.look_at = now + 0.5
+        if found := on_snow(img, self.high - STEP):
+            (self.side, self.spot), self.out_at, self.asked, self.went, self.blind, self.turns = found, None, None, 0.0, 0.0, 0
+            self.todo, self.from_ = list(self._way()), (self.spot.x, self.spot.z)
+            self.diary.append(f"comes out in the {self.side} at {self.spot.x:.1f} {self.spot.z:.1f} {self.spot.turn:.0f}")
+
     def wants(self, now):
         """Whether it wants the hands now."""
         return (self.spot is not None and not self.failed and self.inside is None and now >= self.next_at
@@ -298,10 +403,12 @@ class Way:
     # ---- with them
     def step(self, hands, img, now):
         """A look at the floor, then a turn or some steps. hands: see inputs.Hands. img: a picture from after the last step."""
-        if self.in_at is not None:
+        if self.out_at is not None:
+            self._not_out(hands, img, now)
+        elif self.in_at is not None:
             self._not_in(img, now)
         elif self.asked is not None or self.went:
-            self._corrects(hands, img)
+            (self._finds if self.side else self._corrects)(hands, img)
         if self.failed or self.next_at > now:
             return
         what, angle, far = self._next(hands)
@@ -332,7 +439,11 @@ class Way:
             self.spot = self.spot.ahead(self.went, angle)
         self.next_at = now + hands.walked + REST_S
         if last and self.went > 0.9 * far:
-            self.in_at = now + hands.walked
+            if self.kind in FRONT or self.side:
+                self.in_at = now + hands.walked
+            else:                                       # that was the door to the snow
+                self.out_at, self.looks = now + hands.walked, 0
+                self.next_at = self.out_at + OUT_S
 
     def _next(self, hands):
         """("turn", how many degrees, 0) or ("walk", how many degrees beside where the camera looks, how far)."""
@@ -343,10 +454,16 @@ class Way:
                 break
             self.from_ = self.todo.pop(0)
         far, angle = self.spot.way_to(*self.todo[0])
-        if abs(angle) > (WORST if self.turns >= 2 else FINE if hands.eight else OFF):
+        turn, walk = angle, angle
+        if self.side:                                   # there the camera goes on looking ahead, at the planks, and it walks to the side
+            turn, walk = _within(LOOKS - self.spot.turn), 45 * round(angle / 45) if hands.eight else angle
+            turn = angle - walk if abs(turn) <= ROUGH else turn
+        if abs(turn) > (WORST if self.turns >= 2 else FINE if hands.eight else OFF):
             if self.turns >= 5:
                 self._fails("the camera doesn't turn as it should")
-            return "turn", angle, 0.0
+            return "turn", turn, 0.0
+        if self.side:
+            return "walk", walk, far / math.ceil(far / MOST) if len(self.todo) > 1 else far
         if len(self.todo) > 1:
             far /= math.ceil(far / MOST)
             # when it can't get any further there, that has to look different from having walked so far
@@ -389,20 +506,59 @@ class Way:
         if self.lost >= 2:
             self._fails("it isn't where it should be")
 
+    def _finds(self, hands, img):
+        """The same in the snow, by the planks."""
+        found = on_snow(img, self.high - STEP, self.side, self.spot)
+        self.diary.append(f"at {found[1].x:.1f} {found[1].z:.1f} {found[1].turn:.0f}" if found else "sees no planks")
+        if not found:
+            self.blind += self.went
+            if self.blind > BLIND:
+                self._fails("it can't see the planks in the snow any more")
+            return
+        self.spot, self.blind = found[1], 0.0
+        self.stuck = self.stuck + 1 if self.went > 6 and math.dist((self.spot.x, self.spot.z), (self.before.x, self.before.z)) < self.went / 3 else 0
+        if self.stuck >= 3:
+            self._fails("something is in the way")
+
+    def _not_out(self, hands, img, now):
+        """It still doesn't see any planks. Either the door hasn't let it through, or the camera looks the other way there."""
+        reads = (_reads(img, Spot(*at, self.spot.turn), self.high - STEP) for at in ((self.spot.x, self.spot.z), AT_DOOR))
+        spot = next((read[0] for read in reads if read and read[1] <= 1), None)
+        if spot and now - self.out_at < THROUGH_S:
+            self.next_at = now + 1
+        elif spot:
+            self.refused += 1
+            self.diary.append("still in front of the door")
+            if self.refused >= SHUT:
+                return self._fails("the door to the elevators for Christmas doesn't let it through")
+            self.spot, self.out_at, self.asked, self.went = spot, None, None, 0.0
+            self.todo, self.from_ = list(self._way()[-2:]), (spot.x, spot.z)
+        else:
+            self.looks += 1
+            if self.looks > ROUND:
+                return self._fails("it can't tell where it has come out in the snow")
+            angle = _within(LOOKS - self.spot.turn) if self.looks == 1 else 45.0           # the camera should still look the same way as before
+            self.diary.append(f"looks round {angle:.0f}")
+            hands.turn(angle)
+            self.spot = dataclasses.replace(self.spot, turn=self.spot.turn + angle)
+            self.look_at, self.next_at = now + abs(angle) / 120 + REST_S, now + abs(angle) / 120 + REST_S + SEEN_S
+
     def _not_in(self, img, now):
         """It has walked in, and the elevator doesn't count you. When the floor can be seen, that is away and its door is shut. Else somebody
         else is in there."""
         self.tries, self.in_at, self.steps = self.tries + 1, None, 0
         self.diary.append("not taken")
-        if self.tries > TRIES:
+        if self.tries > (CROWD if self.side else TRIES):
             return self._fails("no elevator has taken it")
-        (x, _), front = self.todo[0], Spot(self.todo[0][0], FRONT[self.kind], self.spot.turn)
-        read = _reads(img, front, self._above(front))
+        read = None
+        if not self.side:
+            front = Spot(self.todo[0][0], FRONT[self.kind], self.spot.turn)
+            read = _reads(img, front, self._above(front))
         self.went, self.asked, self.blind = 0.0, None, 0.0
         if read and abs(_within(read[0].turn)) < 12:
             self.spot, self.next_at = read[0], now + WAITS_S
         else:
-            self.todo.insert(0, WAYS[self.kind][-2])    # out, and then in again
+            self.todo.insert(0, self._way()[-2])        # out, and then in again
             self.from_ = self.spot.x, self.spot.z
 
 

@@ -62,7 +62,7 @@ ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the E
           "ENCHANT does": f"Is something on top of that button? {SEND_IT}",
           "Press YES": f"Then press Stop and Start again. {SEND_IT}"}
 NIGHT = "Night to play"
-CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator."
+CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator the first time."
 ENDLESS = "For Endless choose the game, then walk into the Endless elevator. The night and the difficulty don't matter there."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
@@ -212,7 +212,7 @@ class Options(tk.Frame):
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
                                  ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts."),
                                  ("elevator", "Back to the elevator", "When you are back in the lobby, it goes to the elevator you played in "
-                                                                      "last. Not to those of an event.")):
+                                                                      "last: for nights, Endless or Christmas nights.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
         self.wave = tk.StringVar()
         self._switch("endless", "Endless until", lambda: self._set("endless_end", 0 if self.cfg["endless_end"] else

@@ -128,8 +128,32 @@ def test_remembers_which_of_them_it_was(evening):
     assert kept == "endless" and game.took == ["endless"]
 
 
+@pytest.mark.parametrize("side", ["north", "south"])
+def test_goes_through_the_door_to_those_for_christmas(evening, side):
+    game = Back(begins="lobby", side=side, slow=1.2)
+    runner = evening(game, 200, lambda game: game.took, played="christmas")
+    assert game.took == ["christmas"] and told(runner, "goes to the elevator for Christmas nights by itself"), (runner.said, game.hall.way)
+    assert runner.states[1:4] == ["Looking around", "Going to an elevator", "In the elevator"] and not runner.wrongs, (runner.states, runner.wrongs)
+
+
+def test_goes_there_after_a_night_of_the_event(evening):
+    game = Back()
+    runner = evening(game, 60, lambda game: game.screen == "match")
+    runner.bots[11].christmas = True
+    evening(game, 500, lambda game: game.took, runner)
+    assert game.took == ["christmas"] and runner.cfg["played"] == "christmas", (runner.said, game.hall.way)
+
+
 # ---- it doesn't
-@pytest.mark.parametrize("settings", [{"elevator": False}, {"played": "christmas"}], ids=["switched off", "Christmas has its own"])
+def test_leaves_it_to_you_when_the_door_to_christmas_is_shut(evening):
+    """It is over then."""
+    game = Back(begins="lobby", closed=99)
+    runner = evening(game, 150, played="christmas")
+    assert not game.took and told(runner, "the door to the elevators for Christmas", "Walk into one yourself"), runner.said
+    assert runner.states[-1] == "In the lobby" and len(runner.wrongs) == 1, (runner.states, runner.wrongs)
+
+
+@pytest.mark.parametrize("settings", [{"elevator": False}], ids=["switched off"])
 def test_leaves_that_to_you(evening, settings):
     game = Back(begins="lobby")
     runner = evening(game, 60, **settings)

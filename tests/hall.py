@@ -1,7 +1,10 @@
 """A lobby to walk in, for the tests. It is drawn from what was measured on pictures of the real one: where the squares of its floor are, the
 round carpet on which everybody comes in, the tables beside it, the arch with the elevators behind it, and the passage to the one for Endless.
 Places are as in looter/lobby.py: in studs from the middle of that carpet, x to the right and z ahead of you when you come in, and turns are
-in degrees to the right of that."""
+in degrees to the right of that.
+
+At Christmas a door in there leads to another place, with snow on the ground and a big tree in the middle. That one is drawn from what was measured
+on pictures of it as well: the planks on the ground, and where you come out and the elevators are."""
 import functools
 import math
 from pathlib import Path
@@ -19,6 +22,17 @@ DOORS = {"night": (97.6, 9.0, 19.7), "endless": (163.6, 107.0, 119.7)}          
 WIDE, DEEP, PLACE = 9.0, 22.0, 4.0                      # a door, the room behind it, and how near to the middle it counts you
 X0, Z0, X1, Z1, FINE = -60, -62, 200, 142, 10           # what is drawn of the floor, and how fine
 
+GATE = 59.2, -36.4, 150.4, 6.2                          # the door to the snow: its middle, which way you go in there, and how wide it is
+SNOW, PLANK, GLOW, GREEN = (196, 216, 231), (70, 88, 124), (205, 190, 200), (60, 110, 50)
+# from here on places are in studs from the middle of the tree. You come out at one of two, both times behind the same three planks
+COMES_OUT = {"north": (3.3, 50.1), "south": (-3.3, -42.0)}
+STEPS = [(-0.95, -0.8, 6.6), (-0.7, 4.1, 20.2), (-1.0, 9.2, 9.6)]                              # x, z and how many degrees they are turned
+ROUND = [(-8.3, 18.3, 101.3), (-11.4, 17.7, 76.5), (-3.9, 17.6, 86.9), (0.5, 16.7, 100.5), (5.6, 16.2, 90.6), (11.2, 16.8, 105.3), (15.7, 19.2, 136),
+         (18, 24.1, 121.7), (24, 25.2, 137), (25.5, 29.4, 157), (25.6, 35.6, 8), (-16.4, 21.3, 50.7), (-20.1, 23.6, 60), (-22.3, 27.8, 46.5),
+         (-26, 30.5, 48), (-29.5, 33.4, 32), (-29, 38.1, 176)]                                 # those round the tree, from the one in the south
+LIFTS = [("christmas", -30.7, 55.0), ("christmas", 31.5, -47.0), ("four", -31.5, -47.0), ("four", 30.7, 55.0)]     # one of them is for four players
+YARD, REACH = (-75, -100, 75, 110), 6.0                 # what is drawn of the ground there, and how near to its middle an elevator counts you
+
 
 def _box(x0, z0, x1, z1, high, colour):
     return [(x0, z0, x1, z0, high, colour), (x1, z0, x1, z1, high, colour), (x1, z1, x0, z1, high, colour), (x0, z1, x0, z0, high, colour)]
@@ -29,9 +43,17 @@ def _room(x, front, _):
     return [(a, front, a, end, 14, INSIDE), (a, end, b, end, 14, INSIDE), (b, end, b, front, 14, INSIDE)]
 
 
+def _gate(*parts):
+    """What is at the door to the snow: (so far to the right of its middle, and to where) as walls."""
+    x, z, turn, _ = GATE
+    dx, dz = math.cos(math.radians(turn)), -math.sin(math.radians(turn))
+    return [(x + a * dx, z + a * dz, x + b * dx, z + b * dz, high, colour) for a, b, high, colour in parts]
+
+
 def _walls(doors):
     (x, front, _), (far, there, _), w = doors["night"], doors["endless"], WIDE / 2
-    return [*_box(70.7, -0.8, 82, 5.5, 14, YELLOW), *_box(70.7, -31, 82, -24.7, 14, YELLOW),                             # the arch
+    return [*_gate((-10, -GATE[3] / 2, 16, RED), (GATE[3] / 2, 10, 16, RED)),
+            *_box(70.7, -0.8, 82, 5.5, 14, YELLOW), *_box(70.7, -31, 82, -24.7, 14, YELLOW),                             # the arch
             (76, 5.5, 76, 14.6, 20, GREY), (76, 14.6, 69.2, 14.6, 20, GREY), (69.2, 14.6, 69.2, 23.2, 20, GREY), (69.2, 23.2, 80, 23.2, 20, GREY),
             (76, -31, 76, -60, 20, GREY), (82, 5.5, 82, front, 20, GREY), (82, front, x - w, front, 20, GREY), (x + w, front, 158, front, 20, GREY),
             (158, front, 158, -30, 20, GREY), (158, -30, 82, -30, 20, GREY),                                              # behind it
@@ -44,6 +66,50 @@ def _walls(doors):
             *_box(9, 18, 14, 24, 2.9, RED), *_box(-22, 18, -15, 23, 2.9, RED), *_box(24, 25, 33, 33, 2, BLUE)]
 
 
+def _houses():
+    """What stands in the snow."""
+    out = [*_box(-7, -7, 7, 7, 28, GREEN), *_box(27, -30, 42, -14, 5, WOOD), *_box(-42, -30, -30, -16, 5, WOOD)]
+    for _, x, z in LIFTS:                               # an arch, and a house behind it
+        side = math.copysign(1, x)
+        a, b = sorted((x + side * 7, x + side * 24))
+        out += _box(a, z - 9, b, z + 9, 14, RED)
+    for x, z, end in (-9, 84, 99), (17.5, 84, 99), (-17, -91, -76), (9, -91, -76):
+        out += _box(x - 8, z, x + 8, end, 14, RED)
+    for x, z in (-20, 65.5), (-20, 69.5), (28.5, 66), (28, 70), (2, 76), (5, 76):              # the posts of a fence
+        out += _box(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 4, INSIDE)
+    return out
+
+
+@functools.lru_cache
+def _ground():
+    """The ground there, from above."""
+    x0, z0, x1, z1 = YARD
+    img = np.empty(((z1 - z0) * FINE, (x1 - x0) * FINE, 3), np.uint8)
+    img[:] = SNOW
+    dot = lambda x, z: (round((x - x0) * FINE), round((z1 - z) * FINE))
+    cv2.circle(img, dot(0, 0), 20 * FINE, GLOW, -1)
+    for _, x, z in LIFTS:
+        cv2.circle(img, dot(x - math.copysign(4.5, x), z + 2), 5 * FINE, (222, 226, 140), 6)
+
+    def plank(x, z, angle, long=6.6, wide=1.15, colour=PLANK):
+        box = cv2.boxPoints((dot(x, z), (long * FINE, wide * FINE), -angle))
+        cv2.fillPoly(img, [np.round(16 * box).astype(np.int32)], colour, cv2.LINE_AA, 4)
+    for x, z in COMES_OUT.values():
+        for dx, dz, angle in STEPS:
+            plank(x + dx, z + dz, angle)
+    x, z = COMES_OUT["south"]
+    for dx, dz, angle in ROUND:
+        plank(x + dx, z + dz, angle)
+    x, z = COMES_OUT["north"]
+    for dx, dz, angle in (-12.2, 23.7, 16.2), (14.2, 24.0, -12.5):                             # in front of the houses for two and three
+        for i in range(-1, 3):
+            plank(x + dx, z + dz + 1.2 * i - 0.6, angle, 13.5, 1.0, tuple(c - 12 for c in PLANK))
+    for _, x, z in LIFTS:
+        for i in range(5):
+            plank(x + (i - 0.7) * 2.6 * -math.copysign(1, x), z + 0.5, 83, 9, 1.8, tuple(c - 15 for c in PLANK))
+    return img
+
+
 @functools.lru_cache
 def _floors(door):
     """The squares, and the platform with the carpet, from above. The second one has what isn't on it in black."""
@@ -52,6 +118,8 @@ def _floors(door):
     below = np.where(bright[..., None], np.uint8(WHITE), np.uint8(NAVY))
     for x, front, _ in DOORS.values():                  # in the elevators it is just brown
         below[(np.abs(xs - x - door) < WIDE / 2) & (zs > front) & (zs < front + DEEP)] = EARTH
+    drift = [(57.5, -26), (64, -24.5), (74, -27), (74, -46), (64, -36), (61, -31)]             # some snow has blown in
+    cv2.fillPoly(below, [np.round([((x - X0) * FINE, (Z1 - z) * FINE) for x, z in drift]).astype(np.int32)], SNOW)
     away, (a, b) = np.hypot(xs, zs), (np.abs(xs), np.abs(zs))
     carpet = (away < 11.2) | (b < 4) & (a < 26.3) | (a < 4) & (zs > 0) & (zs < 26)
     plate = (away < 22.3) | (b < 5) & (a < 28)
@@ -69,9 +137,12 @@ def _swords():
 class Hall:
     """You in there, as a picture (`frame`), and what comes of walking and turning. `door`: so much further to the right than measured both
     elevators are. `taken`: until then somebody else is in the elevator, `away`: and until then it hasn't come back, with its door shut.
-    `counts`: whether it ever takes you. `far`, `late`: a turn goes that many times as far, and a walk begins so many seconds late."""
+    `counts`: whether it ever takes you. `far`, `late`: a turn goes that many times as far, and a walk begins so many seconds late.
+    `side`: where you come out in the snow, after so many seconds (`slow`), and `keeps`: whether the camera still looks the same way then.
+    `closed`: so often that door doesn't let you through."""
 
-    def __init__(self, x=0.0, z=0.0, turn=0.0, size=(1280, 720), tall=0.0, door=0.0, light=1.0, people=(), far=1.0, late=0.0, stones=(), swords=(0.943, 0.674)):
+    def __init__(self, x=0.0, z=0.0, turn=0.0, size=(1280, 720), tall=0.0, door=0.0, light=1.0, people=(), far=1.0, late=0.0, stones=(), swords=(0.943, 0.674),
+                 side="north", slow=0.0, keeps=True, closed=0):
         self.x, self.z, self.turn, self.size, self.tall, self.light = x, z, turn, size, tall, light
         self.doors = {kind: (at + door, *more) for kind, (at, *more) in DOORS.items()}
         self.walls, self.people, self.far, self.late, self.swords = _walls(self.doors) + list(stones), list(people), far, late, swords
@@ -79,18 +150,22 @@ class Hall:
         self.now, self.taken, self.away, self.counts, self.seconds = 100.0, 0.0, 0.0, True, 8.0
         self.came = self.inside = None                  # since when you are in an elevator, and since when that counts you
         self.gone, self.way = None, [(x, z)]            # which elevator has taken you, and where you were after each walk
+        self.snow, self.side, self.slow, self.keeps, self.closed, self.leaves = False, side, slow, keeps, closed, None
         self.pitch, self.shown = DOWN, (None, None)
 
     # ---- what happens
     def advance(self, seconds):
         self.now += seconds
-        here = next((kind for kind, (x, _, z) in self.doors.items() if math.dist((x, z), (self.x, self.z)) < PLACE), None)
+        if self.leaves is not None and self.now >= self.leaves:
+            self.comes_out()
+        lifts, near = (LIFTS, REACH) if self.snow else ([(kind, x, z) for kind, (x, _, z) in self.doors.items()], PLACE)
+        here = next((kind for kind, x, z in lifts if math.dist((x, z), (self.x, self.z)) < near), None)
         if here is None or not self.counts or self.now < max(self.taken, self.away):
             self.came = self.inside = None
         else:
             self.came = self.now if self.came is None else self.came
             self.inside = self.now if self.inside is None and self.now - self.came >= 0.3 else self.inside
-            if self.inside is not None and self.now - self.inside >= self.seconds:
+            if self.inside is not None and self.now - self.inside >= self.seconds and here != "four":              # that one waits for the others
                 self.gone = here
 
     def rotate(self, angle):
@@ -100,6 +175,11 @@ class Hall:
         """You walk so long, that many degrees beside where the camera looks. Along what is in the way you slide."""
         way, left = math.radians(self.turn + angle), SPEED * max(0.0, seconds - self.late)
         while left > 0:
+            if self.at_gate() and self.leaves is None:
+                self.leaves = self.now + self.slow
+                if not self.slow:
+                    self.comes_out()
+                    way = math.radians(self.turn + angle)
             step = min(0.25, left)
             left -= step
             for dx, dz in (math.sin(way) * step, math.cos(way) * step), (math.sin(way) * step, 0), (0, math.cos(way) * step):
@@ -107,14 +187,30 @@ class Hall:
                     self.x, self.z = self.x + dx, self.z + dz
                     break
         self.way.append((round(self.x, 1), round(self.z, 1)))
+        if self.closed and not self.snow and math.dist(GATE[:2], (self.x, self.z)) < 3:
+            self.closed -= 1
+
+    def at_gate(self):
+        if self.snow or self.closed:
+            return False
+        turn, dx, dz = math.radians(GATE[2]), self.x - GATE[0], self.z - GATE[1]
+        return abs(dx * math.sin(turn) + dz * math.cos(turn)) < 1.2 and abs(dx * math.cos(turn) - dz * math.sin(turn)) < GATE[3] / 2
+
+    def comes_out(self):
+        self.snow, self.leaves, (self.x, self.z) = True, None, COMES_OUT[self.side]
+        self.turn = self.turn if self.keeps else 0.0
 
     def shut(self):
         """The doors of the elevators, while those are away."""
         return [(x - WIDE / 2, front, x + WIDE / 2, front, 14, GREY) for x, front, _ in self.doors.values()] if self.now < self.away else []
 
+    def around(self):
+        """All the walls where you are now."""
+        return _houses() if self.snow else self.walls + self.shut() + _gate((-GATE[3] / 2, GATE[3] / 2, 11, GREY if self.closed else INSIDE))
+
     def blocked(self, x, z):
         """Whether a wall is less than a stud from there."""
-        for x0, z0, x1, z1, *_ in self.walls + self.shut():
+        for x0, z0, x1, z1, *_ in self.around() if self.snow or self.closed else self.around()[:-1]:
             wx, wz = x1 - x0, z1 - z0
             part = min(1, max(0, ((x - x0) * wx + (z - z0) * wz) / (wx * wx + wz * wz)))
             if math.dist((x, z), (x0 + part * wx, z0 + part * wz)) < 1:
@@ -124,14 +220,14 @@ class Hall:
     # ---- what it looks like
     def height(self):
         """How high the floor is where you stand."""
-        return STEP if math.hypot(self.x, self.z) < 22.3 or abs(self.z) < 5 and abs(self.x) < 28 else 0.0
+        return STEP if not self.snow and (math.hypot(self.x, self.z) < 22.3 or abs(self.z) < 5 and abs(self.x) < 28) else 0.0
 
     def camera(self):
         """(x, z, height) of it. What is between it and you brings it nearer."""
         a, back = math.radians(self.turn), BACK
         flat = math.cos(math.radians(self.pitch))
         dx, dz = -math.sin(a) * flat, -math.cos(a) * flat
-        for x0, z0, x1, z1, high, _ in self.walls + self.shut():
+        for x0, z0, x1, z1, high, _ in self.around():
             wx, wz = x1 - x0, z1 - z0
             cross = dx * wz - dz * wx
             if high > 9 and abs(cross) > 1e-9:
@@ -142,7 +238,7 @@ class Hall:
 
     def frame(self):
         """The same picture as before as long as nothing in there has changed."""
-        what = self.x, self.z, self.turn, self.light, self.inside is None, len(self.shut()), len(self.people)
+        what = self.x, self.z, self.turn, self.light, self.inside is None, len(self.shut()), len(self.people), self.snow, self.closed
         if what != self.shown[0]:
             self.shown = what, self._drawn()
         return self.shown[1]
@@ -155,8 +251,8 @@ class Hall:
         lens = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]]) @ turn
         out = np.full((2 * h, 2 * w, 3), 96, np.uint8)
         twice, (below, above, plate) = np.diag([2, 2, 1.0]), _floors(self.door)
-        for floor, up in (below, 0.0), (above, STEP):
-            place = np.array([[1 / FINE, 0, X0], [0, 0, up], [0, -1 / FINE, Z1]]) - np.outer([x, high, z], [0, 0, 1])   # a dot of the floor to where that is
+        for floor, up, x0, z1 in [(_ground(), 0.0, YARD[0], YARD[3])] if self.snow else [(below, 0.0, X0, Z1), (above, STEP, X0, Z1)]:
+            place = np.array([[1 / FINE, 0, x0], [0, 0, up], [0, -1 / FINE, z1]]) - np.outer([x, high, z], [0, 0, 1])   # a dot of the floor to where that is
             to = twice @ lens @ place
             seen = cv2.warpPerspective(floor, to, (2 * w, 2 * h), flags=cv2.INTER_LINEAR)
             mask = cv2.warpPerspective(plate if up else np.full(floor.shape[:2], 255, np.uint8), to, (2 * w, 2 * h), flags=cv2.INTER_NEAREST) > 0
@@ -164,7 +260,7 @@ class Hall:
             out[mask] = seen[mask]
         out = cv2.resize(out, (w, h), interpolation=cv2.INTER_AREA)
         ahead = lambda one: math.hypot((one[0] + one[2]) / 2 - x, (one[1] + one[3]) / 2 - z)
-        for x0, z0, x1, z1, top, colour in sorted(self._cut(self.walls + self.shut()), key=ahead, reverse=True):
+        for x0, z0, x1, z1, top, colour in sorted(self._cut(self.around()), key=ahead, reverse=True):
             self._draw(out, turn, lens, (x, high, z), [(x0, 0, z0), (x1, 0, z1), (x1, top, z1), (x0, top, z0)], colour)
         for px, pz, colour in [*sorted(self.people, key=lambda one: -math.dist(one[:2], (x, z))), (self.x, self.z, (60, 70, 160))]:
             side, floor = (1.3 * cos, -1.3 * sin), self.height()

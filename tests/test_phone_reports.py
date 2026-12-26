@@ -327,6 +327,19 @@ def test_the_first_night_counts_once_it_has_arrived(app, begin, receiver):
         receiver.answers = 204
 
 
+def test_the_first_way_to_an_elevator_counts_also_when_that_arrives_in_the_match(app, begin, receiver):
+    """It is out of the elevator by then."""
+    begin()
+    app.phone.bot.way = app.phone.lobby.Way("christmas", print, 0)
+    app.phone.bot.way.inside = 1.0
+    real, app.phone.mail._send = app.phone.mail._send, lambda parts: (setattr(app.phone.bot, "way", None), real(parts))[1]
+    app.phone._first_night()
+    got(receiver, 1)
+    time.sleep(0.2)
+    assert receiver.got[0]["what"] == b"the first way to an elevator for Christmas nights of Android app 0.1: in it", receiver.got[0]["what"]
+    assert app.phone.cfg.get("first_way_christmas") == "Android app 0.1" and "first_way_night" not in app.phone.cfg
+
+
 @pytest.mark.parametrize("yes", [False, None])
 def test_nothing_goes_out_without_a_yes(app, begin, receiver, yes):
     begin(yes=yes)

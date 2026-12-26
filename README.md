@@ -83,7 +83,8 @@ In every match it then:
 
 When a night ends in the lobby, it goes **back to the elevator** by itself. Nothing on the screen says where you are there, so it goes by the squares
 of the floor: it begins where everybody comes in, and has another look after every few steps. When something isn't as it should be, it stops, says so,
-and leaves it to you. The elevators of an event, such as Christmas, it doesn't find. **Back to the elevator** in Settings switches this off.
+and leaves it to you. After a Christmas night it goes through the door to the snow and into an elevator for one player there. When that door stays shut,
+the event is over, and it leaves the rest to you. **Back to the elevator** in Settings switches this off.
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (**Endless until** in Settings
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,

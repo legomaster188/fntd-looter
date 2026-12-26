@@ -48,7 +48,8 @@ def on_android(home):
     sys.modules.update({"looter." + name: None for name in LEFT_OUT})          # so nothing can import them
     try:
         app = SimpleNamespace(**{name: importlib.import_module("looter." + name) for name in PARTS})
-        app.reports.ADDRESS = ""                        # no test ever reaches the real receiver
+        app.reports.ADDRESS = ""                        # no test ever reaches the real receiver,
+        app.phone.Mail.TRIES = 0,                       # or leaves one behind that tries it again later: by then another test runs, with its own clock
         with mock.patch.multiple(cv2, **OLDER):
             yield app
     finally:
