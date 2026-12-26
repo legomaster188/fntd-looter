@@ -253,6 +253,25 @@ def test_a_virus_scanner_that_takes_the_download_away(github, monkeypatch):
     assert u.ready is None and u.by_hand == "2.0.3" and u.cfg["update_tried"] == "2.0.3"
 
 
+@pytest.mark.parametrize("holds, goes_in", [(4, True), (999, False)], ids=["for a few seconds", "for good"])
+@pytest.mark.parametrize("mine", [U.SINGLE, U.SETUP])
+def test_a_virus_scanner_that_holds_the_download(github, monkeypatch, mine, holds, goes_in):
+    """Windows' own one looks at a new program before anybody else may open it. A tester stayed on 2.1 because of that."""
+    github.release("2.0.3")
+    u, real, slept = _updates(monkeypatch, mine), U.same, []
+    monkeypatch.setattr(U.time, "sleep", slept.append)
+
+    def held(path, checksum):
+        if len(slept) < holds:
+            raise PermissionError(13, "The file is in use", str(path), 32)
+        return real(path, checksum)
+    monkeypatch.setattr(U, "same", held)
+    u.look()
+    blocked = [text for text in u.said if "blocked" in text]
+    assert (u.ready is not None) is goes_in and (u.cfg["update_tried"] == "") is goes_in and sum(slept) <= 30
+    assert blocked == [] if goes_in else len(blocked) == 1 and "in use (32)" in blocked[0] and str(U.FOLDER) not in blocked[0]
+
+
 def test_a_virus_scanner_that_takes_it_away_later(github, monkeypatch):
     github.release("2.0.3")
     u = _updates(monkeypatch)

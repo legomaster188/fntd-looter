@@ -48,6 +48,9 @@ it remembers what you click there and picks the same after Play Again.
 You don't need certain units: it plays with the ones in the bar at the bottom of the game and reads what they cost. Slots 1
 to 5 are on. In Settings you can switch on a sixth, or switch off a unit it shouldn't place.
 
+It reads the words and numbers of the game, so Roblox should be in English and has to have its own font. Bloxstrap is fine, but
+a custom font from there is not: with that one it doesn't even see that a match is running.
+
 The game doesn't have to be full screen, a normal window will do. But the screen has to stay on and the computer unlocked,
 or it can't see or click anything. On Windows it keeps them awake while it plays, on a Mac you have to set that yourself.
 
@@ -65,7 +68,8 @@ In every match it then:
   next match it looks there early on. If it finds none on the two nearest sides, it first spends its money and then looks at
   the others
 - buys units first and upgrades them with what is left over: for the same money another unit does more than twice as much.
-  With enough for both it takes turns, until the game allows no more units and all of them are at level 4
+  With enough for both it takes turns, until the game allows no more units and all of them are at level 4. The cheapest
+  upgrade comes first while money is short, and the dearest one when there is plenty
 - puts units that only make others stronger, such as Endo, between your other units: once the first of those are down and
   it pays off, at the spot from which it reaches most of them. A second one goes to those that have none yet. It knows Endo
   by the picture on its card. Another one it learns the first time it opens that unit's card, if the window is big enough
@@ -88,11 +92,13 @@ with you, the run goes on until their units are gone, too. It never sells at any
 or Notify Me.
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it, and the macro waits until you have
-left it alone for 5 seconds. While **Play Again?** is on the screen it only waits 1, because that is gone after 10.
+left it alone for 5 seconds. Only **Play Again?** can't wait, because that is gone after 10. So it presses YES as soon as you rest
+for a second, or else after about 3, and right after that your mouse and your window are back where you had them.
 It only clicks and types while Roblox is in front, never into another window. **F1** stops it.
 
 On some Windows computers Roblox flashes white whenever a picture is taken of it. The app notices that and copies the picture
-from your screen instead (**Stop white flashes** in Settings).
+from your screen instead (**Stop white flashes** in Settings). Then it can only see a window that nothing lies over. If yours
+overlap, they come to the front in turn, so it plays best with your Roblox windows side by side.
 
 ## Auto enchant
 
@@ -120,7 +126,7 @@ spends the Souls you have and never buys any.
   that is how the app knows that two of your accounts play the same match. Both stay on your computer. A window without
   such a file is called Account 1, 2 and so on.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
-  them.
+  them. With **Stop white flashes** on, side by side is faster.
 
 ## Keys
 

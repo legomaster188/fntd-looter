@@ -116,6 +116,23 @@ class Desk:
             self.pressed, game = True, self.games[self.in_front]
             game.on_click(*game.inside(*self.at))
 
+    def press(self, x, y, hold):
+        self.pressed, game = True, self.games[self.in_front]
+        game.on_click(*game.inside(x, y))
+        self.clock.sleep(hold)
+
+    def comes_back(self):
+        before = self.in_front, self.cursor()
+
+        def back():
+            self.in_front, self.at = before
+            self.switches.append((self.clock.now, before[0]))
+            self.clock.sleep(0.15)
+        return back
+
+    def under(self, hwnd):
+        return False
+
     def clicked(self):
         pressed, self.pressed = self.pressed, False
         return pressed
@@ -2554,7 +2571,6 @@ def test_something_on_top_of_yes_does_not_stop_the_others(desk):
     desk.covered = lambda hwnd, x, y: hwnd == 1 and abs(y - 605) < 30
     _go_on(desk, runner, 120)
     assert busy.units and _clicks(stays) == []
-    assert runner.hands.pause_s == runner.hands.PAUSE_S      # the mouse is yours for as long as ever
     desk.covered = lambda hwnd, x, y: False
     _go_on(desk, runner, 12, until=lambda: stays.yes)
     assert stays.yes
@@ -3180,9 +3196,10 @@ def test_a_report_from_the_lobby_says_what_became_of_play_again(desk, deaf, away
 @pytest.mark.parametrize("busy, why, told", [
     ("your mouse", inputs.YOURS, "you used the mouse while Play Again was there"),
     ("a window in front", "Another window is in front of this one", "another window was in front of Play Again")])
-@pytest.mark.parametrize("rests", [(2, 4), (6, 8), (7.5, 9.5), (99, 99)], ids=["early", "in the middle", "late", "never"])
+@pytest.mark.parametrize("rests", [(1, 2.5), (6, 8), (7.5, 9.5), (99, 99)], ids=["early", "in the middle", "late", "never"])
 def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why, told):
-    """You are doing something else. The end screen is there for ten seconds, and it needs only a moment of them."""
+    """You are doing something else. The end screen is there for ten seconds, and it needs only a moment of them. For the mouse it
+    waits until you rest, but not for long: a tester who went on with it got sent to the lobby, night after night."""
     game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
     _until(desk, runner, lambda: game.since and desk.clock.now > game.since + 44)
     over = game.since + 45
@@ -3196,13 +3213,135 @@ def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why, told):
         desk.cursor = cursor
     else:
         desk.covered = lambda hwnd, x, y: not rest()
+    before, moves = desk.in_front, len(desk.switches)
+    _until(desk, runner, lambda: game.screen == "end")
+    if busy == "your mouse":
+        desk.in_front = before = 77                          # your own window
+        while desk.clock.now < over + 9 and not game.yes:
+            _play(desk, runner, 0.1)
+        assert game.yes and desk.clock.now - over < min(rests[0] + 2, 4.5) and len(desk.switches) <= moves + 2
+        assert desk.in_front == before                       # that one is in front again
     _play(desk, runner, 14)
-    if rests[1] < 10:
+    if rests[1] < 10 or busy == "your mouse":
         assert game.screen != "lobby" and wrong == []
     else:
         story = runner.bots[1].story()[0]
         assert wrong == [("back in the lobby after a match", "Account 1", "")] and "YES: 0 clicks, the last look at it: waiting. " + why in story
         assert runner.said[-1][1] == f"back in the lobby: {told}"
+
+
+def _busy(desk):
+    """You use the mouse without a break, in a window of your own."""
+    def cursor():
+        desk.at = 100 + round(desk.clock.now * 997) % 900, 300
+        return desk.at
+    desk.cursor, desk.in_front = cursor, 77
+
+
+def test_takes_your_mouse_for_nothing_but_play_again(desk):
+    """Three accounts are done with their night at the same time. You go on in your own window, and that is where you always are again."""
+    games = [desk.open(hwnd, Game("night", NIGHT, seconds=15)) for hwnd in (1, 2, 3)]
+    runner = _runner(all_windows=True, vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _go_on(desk, runner, 25)
+    _busy(desk)
+    did, moves = [len(game.events) for game in games], len(desk.switches)
+    _go_on(desk, runner, 40, until=lambda: any(game.screen == "end" for game in games))
+    assert [len(game.events) for game in games] == did and len(desk.switches) == moves
+    ended = desk.clock.now
+    _go_on(desk, runner, 12)
+    assert all(game.screen not in ("end", "lobby") for game in games) and desk.in_front == 77
+    assert [len(_clicks(game)) for game in games] == [1 + sum(e[0] == "click" for e in game.events[:n]) for game, n in zip(games, did)]
+    away = [when for when, hwnd in desk.switches[moves:]]
+    assert away[-1] - away[0] < 2 and away[-1] - ended < 7
+
+
+def _overlapping(desk, monkeypatch, last=4, seconds=30):
+    """Three windows of which each lies over a part of the others, and the pictures come from the screen: only the one in front can be
+    seen. The nights have so many waves."""
+    grab, read = desk.grab, B.WaveReader.read
+    desk.grab = lambda win: grab(win) if desk.in_front == win.hwnd else None
+    desk.under = lambda hwnd: desk.in_front != hwnd
+    monkeypatch.setattr(B.WaveReader, "read", lambda self, img: (got := read(self, img)) and (got[0], last))
+    games = [desk.open(hwnd, Game("night", NIGHT, seconds=seconds)) for hwnd in (1, 2, 3)]
+    runner = _runner(all_windows=True, vote_steps=_steps(), from_screen=True)
+    runner.refresh(), runner.toggle()
+    return games, runner
+
+
+def test_plays_in_windows_that_lie_over_each_other(desk, monkeypatch):
+    """A tester's three accounts lay like that with "Stop white flashes" on. The app looked at none but the one in front, and the others
+    placed nothing, missed Play Again and stood in the lobby. Now each comes to the front in its turn."""
+    games, runner = _overlapping(desk, monkeypatch, seconds=20)
+    _go_on(desk, runner, 55)
+    assert all(len(game.units) >= 3 for game in games), [game.units for game in games]
+    _go_on(desk, runner, 180)
+    assert all(game.runs >= 3 for game in games), ([game.runs for game in games], runner.said)
+    assert not [text for _, text in runner.said if "lobby" in text or "can't see" in text], runner.said
+
+
+def test_looks_at_them_for_the_end_while_you_use_the_mouse(desk, monkeypatch):
+    """Not before the night may be over, and then only now and then."""
+    games, runner = _overlapping(desk, monkeypatch, last=5)
+    _go_on(desk, runner, 58)
+    _busy(desk)
+    moves = len(desk.switches)
+    _go_on(desk, runner, 6)
+    assert len(desk.switches) == moves                       # they were at wave 3 of 5 when they were last seen
+    _go_on(desk, runner, 60, until=lambda: all(game.yes or game.screen not in ("match", "end") for game in games))
+    assert all(game.yes or game.screen not in ("match", "end", "lobby") for game in games), [game.screen for game in games]
+    assert desk.in_front == 77 and len(desk.switches) - moves < 40, desk.switches[moves:]
+
+
+class Busy(Game):
+    """There is always a unit to place or a level to buy."""
+    CAP, PAYS = 40, 600
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only there the pictures can come from the screen")
+def test_a_night_that_can_be_seen_in_part_behind_two_busy_accounts(desk, monkeypatch):
+    """Such a window is asked for its picture only now and then, because it flashes. One part of the app saw that Play Again was there,
+    and when the one that presses it looked, there was no picture. So a tester's account stood in the lobby, and before that it had
+    placed nothing at all in some of its nights."""
+    from looter import windows
+    grab, shown = desk.grab, []
+    monkeypatch.setattr(windows, "time", desk.clock)
+    monkeypatch.setattr(windows, "_in_front", lambda hwnd, x, y: None if desk.in_front == hwnd or x < 200 else desk.in_front)
+    monkeypatch.setattr(windows, "_of_this_app", lambda hwnd: False)
+    monkeypatch.setattr(windows, "_copy", lambda w, h, at: grab(desk.games[desk.in_front].win))
+    monkeypatch.setattr(windows, "_ask", lambda hwnd, w, h: shown.append((desk.clock.now, hwnd)) or grab(desk.games[hwnd].win))
+    desk.grab = lambda win: windows._on_the_screen(win.hwnd, 0, 0, *win.size, windows.SOON_S if win.soon else windows.ASK_S)
+    desk.under = windows.under
+    night = desk.open(1, Game("night", NIGHT, seconds=20))
+    for hwnd in 2, 3:
+        desk.open(hwnd, Busy("endless", ENDLESS, seconds=4000)).money = 5000
+    desk.in_front = 3
+    runner = _runner(all_windows=True, vote_steps=_steps(), from_screen=True)
+    runner.refresh(), runner.toggle()
+    placed, pressed = [], []
+    while desk.clock.now < 1330:
+        runner.turn()
+        if night.screen == "match" and night.runs > len(placed) and night.units:
+            placed.append(desk.clock.now - night.since)
+        if night.screen == "end" and night.runs > len(pressed) and night.yes:
+            pressed.append(desk.clock.now - night.since)
+        desk.clock.sleep(runner.pause())
+    assert len(pressed) >= night.runs - 1 and max(pressed) < 3, pressed
+    assert night.runs >= 4 and night.screen != "lobby", (night.runs, placed, runner.said)
+    assert len(placed) >= night.runs - 1 and max(placed) < 11, placed
+    asked = [when for when, hwnd in shown if hwnd == 1]
+    assert min(b - a for a, b in zip(asked, asked[1:])) >= windows.SOON_S
+
+
+def test_a_window_that_is_always_on_top_of_it(desk, monkeypatch):
+    """Then coming to the front is no help, and the others must not wait for it all the time."""
+    (covered, busy, _), runner = _overlapping(desk, monkeypatch)
+    grab = desk.grab
+    desk.grab = lambda win: None if win.hwnd == 1 else grab(win)
+    desk.under = lambda hwnd: hwnd == 1 or desk.in_front != hwnd
+    _go_on(desk, runner, 80)
+    assert len(busy.units) >= 4
+    assert [text for _, text in runner.said if "can't see this window" in text]
 
 
 def test_the_lobby_is_no_problem_when_you_went_there(desk):
@@ -3428,6 +3567,63 @@ def test_a_report_says_how_long_looking_takes(desk, monkeypatch):
     monkeypatch.setattr(B.Bot, "observe", lambda self: desk.clock.sleep(0.7) or observe(self))
     _play(desk, runner, 10)
     assert "a look takes 0.70 s" in runner.bots[1].story()[0]
+
+
+@pytest.mark.parametrize("shot, most", [("lobby_1", 9), ("loading_waiting", 13), ("end_lost_1", 16)])
+def test_takes_your_window_away_less_and_less_often_for_nothing(desk, shot, most):
+    """You type in your own window. The game under it gives no picture there, and has nothing for the app to do. For an account that stood
+    in the lobby it came to the front every five seconds, for hours."""
+    desk.open(1, Idle(shot))
+    grab, desk.in_front = desk.grab, 77
+    desk.grab = lambda win: grab(win) if desk.in_front == win.hwnd else None
+    desk.under = lambda hwnd: desk.in_front != hwnd
+    runner, taken = _runner(all_windows=True, vote_steps=_steps(), from_screen=True), []
+    runner.refresh(), runner.toggle()
+    while desk.clock.now < 1300:
+        runner.turn()
+        if desk.in_front == 1:
+            desk.in_front = 77
+            taken.append(desk.clock.now)
+        desk.clock.sleep(runner.pause())
+    assert 2 <= len(taken) <= most and taken[-1] - taken[-2] > 45, taken
+    assert len([text for _, text in runner.said if "can't see this window" in text]) == 1, runner.said
+
+
+def test_opens_a_minimized_window_only_once(desk):
+    """After that it can take some seconds until it gives a picture. It was opened again at every look, with a line in the log each time."""
+    game = desk.open(1, Idle("lobby_1"))
+    grab, focus, back = desk.grab, desk.focus, []
+
+    def comes(hwnd):
+        if game.win.hidden:
+            game.win.hidden = back.append(desk.clock.now)
+        return focus(hwnd)
+    desk.focus, desk.grab = comes, lambda win: grab(win) if back and desk.clock.now - back[0] > 5 else None
+    game.win.hidden = True
+    runner = _runner(all_windows=True, vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _go_on(desk, runner, 20)
+    assert [text for _, text in runner.said if "minimized" in text] == ["opened the minimized window again"]
+    assert runner.bots[1].screen == "lobby"
+
+
+def test_a_report_says_what_it_did_last(desk):
+    """An account that is back in the lobby although it pressed Play Again: the picture and the log don't tell what came in between."""
+    game, runner, _ = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    _until(desk, runner, lambda: runner.bots[1].screen == "votes", 200)
+    line = next(line for line in runner.bots[1].story()[0].split("\n") if line.startswith("the last things: "))
+    did = [one.split(" s ", 1) for one in line[17:].split(" | ")]
+    ago = [float(when) for when, _ in did]
+    assert ago == sorted(ago, reverse=True) and 0 <= ago[-1] < 2 and len(did) <= B.THINGS
+    end = [what for _, what in did].index("end")
+    x, y = Game.VOTES[1]
+    assert [what for _, what in did][end:] == ["end", "click 0.42 0.84", "loading", "choose", "click 0.52 0.38", "loading",
+                                              f"click {x / 1280:.2f} {y / 720:.2f}", "votes"], did       # its second page has no title
+    assert {"1", "E"} & {what for _, what in did[:end]} or end == 0
+    game.go("match")
+    _play(desk, runner, 25)
+    line = next(line for line in runner.bots[1].story()[0].split("\n") if line.startswith("the last things: "))
+    assert " s 1 | " in line and " s click " in line
 
 
 @pytest.mark.parametrize("why, does", [

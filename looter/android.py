@@ -213,8 +213,18 @@ def covered(hwnd, x, y) -> bool:
     return bool(bridge.covered(*_on_screen(x, y)))
 
 
+def under(hwnd) -> bool:
+    """Whether others lie over the game, so that there is no picture of it. Here there is one whenever it is in front."""
+    return False
+
+
 def cursor():
     return 0, 0
+
+
+def comes_back():
+    """There is no mouse to give back, and no window."""
+    return lambda: None
 
 
 def clicked() -> bool:

@@ -147,6 +147,14 @@ def test_a_card_that_does_not_close_holds_nothing_up(app, monkeypatch):
     assert math.dist((x0, y0), (x / wide, y / high)) < 0.04 and math.dist((x1, y1), ((x + w) / wide, (y + h) / high)) < 0.04, said
 
 
+def test_a_unit_whose_own_card_does_not_close_gets_its_levels(app, monkeypatch):
+    """A tap on it shows the same card again. With no other unit there to tap in between, that looked every time as if the tap had got lost."""
+    world = Stays([NIGHT_1], money=1500, income=180, caps={**TWO, "2": 1, "3": 0, "5": 0})
+    world.stays = 0.0
+    play(app, monkeypatch, world, 60, lambda: levels(world) == [4])
+    assert fine(world) and levels(world) == [4] and world.selected, (world.units, world.wrong, world.said)
+
+
 def test_no_level_goes_to_the_unit_whose_card_does_not_close(app, monkeypatch):
     """A tap on another one can get lost under what keeps the card open. Then that card is still there, and it isn't that one's."""
     world = Stays([NIGHT_1], money=1500, income=180, caps=TWO)
@@ -419,6 +427,19 @@ def test_no_tap_on_a_unit_hits_a_button(app, monkeypatch, size, point, side):
     assert tapped > 10000
 
 
+def test_nor_does_one_that_goes_past_the_unit_in_front(app, monkeypatch):
+    """That is up to 3.4 studs beside the unit. On every phone the buttons are somewhere else in those parts of the screen."""
+    B, bot, past = app.bot, play(app, monkeypatch, PhoneMap([FRONT]), 1).bot, 0
+    for x, y in (0.15, 0.2003), (0.3, 0.3403), (0.5, 0.3303), (0.8897, 0.4), (0.8, 0.6997), (0.7197, 0.75), (0.1303, 0.76):
+        for aside in -0.03, 0, 0.03:
+            u = B.Unit(x, y, "1")
+            bot.match.units = [u, B.Unit(x + aside, y + 0.05, "2")]
+            place = bot._past_others(u, 0, 0)
+            assert not place or not app.layout.inside(x + place[0], y + place[1], app.layout.now.hud), (x, y, aside, place)
+            past += bool(place)
+    assert past > 10
+
+
 class Crowd(Reaching, PhoneMap):
     """A touch opens a unit as a click does in the real game: the one in front, also up to four studs beside it and seven above its feet."""
 
@@ -430,8 +451,8 @@ def stand(app, world, *places):
         world.units.append({"x": x, "z": z, "slot": slot, "level": 1})
         (at_x, at_y, _), (box, stud, _) = world.to_screen(x, 0, z), world._body(x, z, slot)
         body = np.argwhere(np.ones((box[3] - box[1], box[2] - box[0]))) + (box[1], box[0])
-        m.units.append(B.Unit(at_x / world.w, at_y / world.h, slot, last_cost=world.PRICES[slot], side=m.at,
-                              aims=B._aims(body, at_x, at_y, world.w, world.h, stud)))
+        seen = body, at_x, at_y, world.w, world.h, stud
+        m.units.append(B.Unit(at_x / world.w, at_y / world.h, slot, last_cost=world.PRICES[slot], side=m.at, aims=B._aims(*seen), body=B._on_body(*seen)))
 
 
 def test_units_far_away_get_their_levels_with_another_one_in_front_of_them(app, monkeypatch):
@@ -450,21 +471,40 @@ HIDDEN = {"TECNO": (1624, 27.2, (-32.5, 6.6, "5"), (-24.6, 4.7, "3"), (-22.6, 0.
           "A55": (1560, 28.3, (-21.2, 29.0, "3"), (-26.8, 24.9, "2"), (-9.6, 6.9, "3"))}
 
 
+@pytest.mark.parametrize("beside, high", [(3.9, 7.4), (2.4, 6.5)], ids=["as on PCs", "from closer"])
 @pytest.mark.parametrize("phones", HIDDEN)
-def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones):
+def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones, beside, high):
     """Every tap for that one opened the one in front, and that got its levels. So it stayed at level 1 for the whole match, or couldn't be opened,
-    with money for all of them there, because it seemed to be at the top."""
+    with money for all of them there, because it seemed to be at the top. beside, high: so many studs beside a unit and above its feet a tap still
+    opens it. On PCs some units weren't opened by a click 2 or 3 studs beside them."""
     wide, down, *places = HIDDEN[phones]
-    world = play(app, monkeypatch, Crowd([FRONT], size=(wide, 720), down=down), 3, slots=[])
+    world = Crowd([FRONT], size=(wide, 720), down=down)
+    world.BESIDE, world.HIGH = beside, high
+    play(app, monkeypatch, world, 3, slots=[])
     world.bot.match.eye = app.camera.Eye(down)
     stand(app, world, *places)
     up, known = [], world.bot.match.units
-    monkeypatch.setattr(world.bot, "_went_up", lambda u, cost, real=world.bot._went_up: (up.append([*(one["level"] for one in world.units)]),
-                                                                                       real(u, cost), up.append([one.level for one in known]))[1])
+    monkeypatch.setattr(world.bot, "_went_up", lambda *what, real=world.bot._went_up: (up.append([*(one["level"] for one in world.units)]),
+                                                                                     real(*what), up.append([one.level for one in known]))[1])
     world.money = 30000
     play(app, monkeypatch, world, 60, lambda: levels(world) == [4] * 3)
     assert fine(world) and levels(world) == [4] * 3 and world.now < 45, (world.now, world.units, known, world.wrong, world.said)
     assert up[::2] == up[1::2], (up, world.said)         # after each level what it knows is what is there
+
+
+@pytest.mark.parametrize("beside, high", [(1.1, 6), (2.0, 6), (3.0, 7)])
+@pytest.mark.parametrize("phones", HIDDEN)
+def test_a_unit_gets_its_levels_where_a_tap_does_not_reach_that_far(app, monkeypatch, phones, beside, high):
+    """How far beside a unit a click opens it was measured on a PC. If that is less on a phone, a tap beside all of those in front opens nobody."""
+    wide, down, *places = HIDDEN[phones]
+    monkeypatch.setattr(Crowd, "BESIDE", beside)
+    monkeypatch.setattr(Crowd, "HIGH", high)
+    world = play(app, monkeypatch, Crowd([FRONT], size=(wide, 720), down=down), 3, slots=[])
+    world.bot.match.eye = app.camera.Eye(down)
+    stand(app, world, *places)
+    world.money = 30000
+    play(app, monkeypatch, world, 60, lambda: levels(world) == [4] * 3)
+    assert fine(world) and levels(world) == [4] * 3, (world.now, world.units, world.bot.match.units, world.wrong, world.said)
 
 
 def test_a_unit_far_away_gets_its_levels_after_a_turn(app, monkeypatch):
@@ -519,11 +559,41 @@ def test_a_hidden_unit_does_not_hold_up_the_others(app, monkeypatch):
     stand(app, world, (0, 26), (0, 20), (-5, 24), (5, 24))
     world.money, units = 1700, world.bot.match.units
     play(app, monkeypatch, world, 10)
-    assert [u["level"] for u in world.units] == [u.level for u in units], (world.units, units, world.said)
-    world.money, before = 30000, len(world.bridge.done)
-    play(app, monkeypatch, world, 60, lambda: all(u.maxed for u in units))
-    taps = len(world.bridge.done) - before
-    assert fine(world) and [u["level"] for u in world.units] == [1, 4, 4, 4] and taps <= 30, (taps, world.units, units, world.wrong, world.said)
+    assert [u["level"] for u in world.units] == [u.level for u in units] and levels(world) != [1] * 4, (world.units, units, world.said)
+    world.money = 30000
+    play(app, monkeypatch, world, 20, lambda: levels(world) == [1, 4, 4, 4])
+    assert fine(world) and levels(world) == [1, 4, 4, 4], (world.units, units, world.wrong, world.said)
+
+
+def test_a_unit_gets_its_levels_when_they_went_to_the_one_behind_it(app, monkeypatch):
+    """After a turn of the camera a tap for one can open the one behind it. It was believed to have those levels, and stayed at level 1 for the whole match."""
+    world = play(app, monkeypatch, Crowd([FRONT], income=0), 3, slots=[])
+    stand(app, world, (0, 26), (5, 22))
+    units, world.money = world.bot.match.units, 30000
+    world.units[0]["level"] = units[1].level = 4
+    play(app, monkeypatch, world, 40, lambda: levels(world) == [4] * 2)
+    assert fine(world) and levels(world) == [4] * 2, (world.units, units, world.wrong, world.said)
+
+
+def test_a_hidden_unit_only_waits_for_one_that_gets_levels_by_itself(app, monkeypatch):
+    """Else it could wait for the whole match. That is one that has all of them, is too dear by far, doesn't open, was lost sight of, only makes others
+    stronger, stands behind a button, behind it, beside it, or on another side. Nor does it wait after a tap that opened nobody: then none is in front."""
+    world, taps, waits, B = PhoneMap([FRONT]), [], [], app.bot
+    play(app, monkeypatch, world, 5, lambda: world.bot.match, slots=[])
+    bot, hands = world.bot, SimpleNamespace(key=lambda k: None, covered=lambda x, y: False)
+    bot._slot("5").booster = True
+    monkeypatch.setattr(bot, "_click", lambda hands, x, y: taps.append((x, y)))
+    monkeypatch.setattr(bot, "_card", lambda wanted: (None, None))
+    fronts = [{}, {"level": 4}, {"last_cost": 5000}, {"misses": 3}, {"again_at": math.inf}, {"slot": "5"}, {"fx": 0.892}, {"fy": 0.39}, {"fx": 0.54},
+              {"side": 1}]
+    for front, blind in [(front, False) for front in fronts] + [({}, True)]:
+        other = B.Unit(**{"fx": 0.5, "fy": 0.42, "slot": "2", "last_cost": 600, **front})
+        unit = B.Unit(0.888 if other.fx > 0.8 else 0.5, 0.4, "2", last_cost=600, blind=blind)
+        bot.match.units, before = [other, unit], len(taps)
+        bot._upgrade(hands, unit, 3000, world.now)
+        if len(taps) == before:
+            waits.append((front, blind, round(unit.again_at - world.now)))
+    assert waits == [({}, False, 20)], waits
 
 
 def test_learns_nothing_from_the_card_of_a_unit_from_before(app, monkeypatch, tmp_path):

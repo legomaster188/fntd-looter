@@ -365,8 +365,8 @@ def test_a_view_that_hardly_fits_does_not_tell_that(app, monkeypatch):
     """All later turns go by it, and the map finds itself again also where it isn't that sure."""
     find = app.maps.Map.find
 
-    def hardly(self, img, last, still=True):
-        view = find(self, img, last, still)
+    def hardly(self, img, last, *more):
+        view = find(self, img, last, *more)
         return view if view is None or view is last else dataclasses.replace(view, fits=0.47)
     monkeypatch.setattr(app.maps.Map, "find", hardly)
     world = PhoneNight(known(app, "Christmas 1-1"), 130, money=1500, begins=14, far=0.6)
@@ -523,6 +523,28 @@ def test_does_not_look_round_for_ever(app, monkeypatch):
     assert len(world.units) > 1 and world.now < 40 and world.bot.match.view is None, (world.now, world.swiped, world.said)
     assert 4 <= len(told) <= 5, told                   # once round, or until it sees them
     assert re.fullmatch(r"can't see the path of Game 1, Night 1, so it turns the camera \(fits 0\.[4-9]\d at 4\d degrees\)", told[0]), told
+
+
+def test_looks_on_for_the_map_after_a_tap_on_the_game(app, monkeypatch):
+    """It took its own turns to find the map for ones to the enemies. So with your finger on the game between two of them it gave up the map, and
+    the first unit was down 22 seconds after that."""
+    world = begins(app, monkeypatch, "Game 1, Night 1", 150)
+    play(app, monkeypatch, world, 10, lambda: world.swiped and world.bot.match.looked)
+    world.bridge.yours = world.now
+    done = play(app, monkeypatch, world, 40, lambda: world.units).now - world.bridge.yours
+    assert world.bot.match.view and world.off(world.bot.match.view) < 0.04 and world.units and done < 16, (done, world.swiped, world.said)
+
+
+@pytest.mark.parametrize("name, looks", [("Game 1, Night 2", 185), ("Game 2, Night 1", 175), ("Christmas 1-1", 150)])
+def test_a_game_that_hangs_at_the_beginning_does_not_cost_the_night(app, monkeypatch, name, looks):
+    """While it loads the map a swipe can come to nothing. It believed for the whole match then that the camera can't be turned: with nothing of the
+    path in sight its units stood 20 to 60 studs beside it."""
+    world = begins(app, monkeypatch, name, looks)
+    swipe = world.on_swipe
+    world.on_swipe = lambda *at: swipe(*at) if world.now > 6 else None
+    play(app, monkeypatch, world, 40, lambda: world.units, christmas=name.startswith("Christmas"))
+    assert world.units and world.now < 20 and world.away(world.units[0]) < 10 and not world.wrong, (world.now, world.units, world.swiped, world.said)
+    assert world.bot.match.view and world.bot.nowhere is None, world.said
 
 
 def test_measures_the_map_anew_after_its_own_turn(app, monkeypatch):
@@ -768,6 +790,98 @@ def test_the_first_unit_stands_at_the_path_and_not_at_a_lamp(app, monkeypatch, f
     play(app, monkeypatch, world, 40, lambda: world.units)
     late = world.now - world.begins
     assert world.reaches(world.units[0], 0) >= 13 and world.away(world.units[0]) < 9 and late < 8 and not world.swiped, (late, world.units, world.said)
+
+
+class FarOut(PhoneMap):
+    """The first enemies come out so far away that nothing fits there. The path is only in sight where it comes near, and the tap on Confirm does
+    nothing so many times."""
+    WALL = 175.0
+
+    def __init__(self, vain=0, **more):
+        path = [(84, 66), (70, 74), (58, 66), (33, 50), (22, 36), (4, 47), (-14, 40), (-30, 52), (-60, 40)]
+        super().__init__([path], size=(1560, 720), down=28.5, drawn=(20, 20, 200), money=2500, **more)
+        self.ground[:], self.vain = (225, 229, 233), vain
+        cv2.polylines(self.ground, [np.int32((np.array(path[3:]) / self.WALL + 1) * 511)], False, self.drawn, 15)
+
+    def free(self, spot):
+        return super().free(spot) and math.hypot(*spot) < 68
+
+    def on_tap(self, x, y):
+        if self.vain and self.holding and self.hits("confirm", x, y):
+            self.vain, self.holding = self.vain - 1, None
+        else:
+            super().on_tap(x, y)
+
+
+@pytest.mark.parametrize("vain, most", [(0, 3), (1, 8)], ids=["at once", "nothing comes of Confirm"])
+def test_the_first_unit_does_not_wait_because_the_first_enemies_are_far_away(app, monkeypatch, vain, most):
+    """It cost a night. Ten places more than 100 studs away were red, then nothing came of Confirm, and after that it left the only unit it had enough
+    money for alone for six seconds. The path was in sight all the time, much nearer."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = FarOut(vain)
+    play(app, monkeypatch, world, 60, lambda: world.units, christmas=True, slots=["2"])
+    first = next((t for t, text in world.said if text.startswith("placed a unit")), math.inf) - world.begins
+    assert first < most and world.reaches(world.units[0], 0) >= 10, (first, world.units, world.said)
+    assert (world.now - world.begins) / len(world.units) < first + 1, world.said                    # nor do the next ones
+
+
+class OneWayFirst(PhoneNight):
+    """The first two waves take the first of the two ways only, as they do in the game on this map."""
+
+    def _step(self, dt):
+        super()._step(dt)
+        if self.wave < 3:
+            self.enemies = [one for one in self.enemies if one[0] is not self.paths[1]]
+
+
+@pytest.mark.parametrize("beside", [0, -60, 120])
+def test_the_first_units_go_where_the_first_waves_walk(app, monkeypatch, beside):
+    """A player lost this night five times out of five, on Easy: the first unit and the third one stood beside the way that nobody takes before
+    the third wave."""
+    world = play(app, monkeypatch, OneWayFirst(known(app, "Christmas 1-3"), beside, money=1000, income=40), 0.05, christmas=True, slots=["3"])
+    world.bot.plays = 1, 3
+    there = lambda: [sum(world.reaches(u, way) > 10 for u in world.units) for way in (0, 1)]
+    play(app, monkeypatch, world, 60, lambda: world.wave == 2)
+    first, nobody = there()
+    assert first >= 2 and not nobody, (there(), world.units, world.said)
+    play(app, monkeypatch, world, 60, lambda: world.wave == 3)
+    assert there()[1] >= 1, (there(), world.units, world.said)                   # they come there now
+    play(app, monkeypatch, world, 60, lambda: world.wave == 6)
+    assert min(there()) >= 3, (there(), world.units, world.said)
+
+
+TRACKS = {"behind the other one": ([(-60, 70), (-30, 62), (0, 58), (30, 60), (60, 52)], [(-50, 24), (-20, 20), (10, 24), (45, 18)]),
+          "beside it": ([(-70, 60), (-45, 50), (-30, 34), (-34, 16), (-50, 0)], [(20, 60), (26, 40), (22, 24), (40, 14)]),
+          "far away at first": ([(84, 66), (70, 74), (58, 66), (33, 60), (12, 56), (-14, 60), (-40, 66)], [(-50, 30), (-20, 24), (10, 28), (45, 22)])}
+
+
+class TwoTracks(PhoneMap):
+    """There is a second track on the floor, and no enemy ever takes it."""
+    WALL = 110.0
+
+    def __init__(self, used, other, **more):
+        super().__init__([used], size=(1560, 720), down=28.5, drawn=(20, 20, 200), money=2500, **more)
+        self.ground[:], self.other = (225, 229, 233), np.array(other, float)
+        for path in *self.paths, self.other:
+            cv2.polylines(self.ground, [np.int32((path / self.WALL + 1) * 511)], False, self.drawn, 24)
+
+    def wasted(self, u):
+        """Whether it shoots at that other one, and not where they walk."""
+        track, self.paths = self.paths, [self.other]
+        there = self.reaches(u, 0)
+        self.paths = track
+        return there > self.reaches(u, 0)
+
+
+@pytest.mark.parametrize("christmas", [True, False], ids=["Christmas", "another night"])
+@pytest.mark.parametrize("track", TRACKS)
+def test_no_unit_goes_to_a_track_where_nobody_walks(app, monkeypatch, track, christmas):
+    """A player saw that. It took every track on the floor for theirs as soon as the good places at the one they walked on were taken."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = TwoTracks(*TRACKS[track])
+    play(app, monkeypatch, world, 40, lambda: len(world.units) >= 4, christmas=christmas, slots=["2"])
+    first = next((t for t, text in world.said if text.startswith("placed a unit")), math.inf) - world.begins
+    assert len(world.units) >= 3 and first < 5 and not any(map(world.wasted, world.units)), (first, world.units, world.said)
 
 
 @pytest.mark.parametrize("path, seen, turns, most", [([at(-150, 62), at(-75, 34), at(0, 30), at(40, 45)], None, False, 17),

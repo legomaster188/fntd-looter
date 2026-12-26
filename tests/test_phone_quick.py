@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import phone  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
+from test_phone_practice import Behind  # noqa: E402
 
 NIGHT_1 = [(-3, 53), (19, 34), (-11, 16), (-30, 37)]
 TWO = {**dict.fromkeys(PhoneMap.PRICES, 2), "1": 0, "4": 0}
@@ -91,6 +92,32 @@ def test_taps_on_upgrade_that_get_lost(app, monkeypatch):
     assert said.count("the first tap on Upgrade did nothing, but the second one did") == 1 and world.bot.match.pushed == 0, said
 
 
+class Rich(PhoneMap):
+    """Late in a night as much money comes in as a level costs, before the next picture. The card says another price at every level, as in the game."""
+
+    def on_key(self, k):
+        had = self.money
+        super().on_key(k)
+        self.money = had if k == "E" else self.money
+
+    def frame(self):
+        img = super().frame()
+        if self.selected and self.selected["level"] == 3:
+            phone.priced(img, ["$ 2000"], *self.box("card_1200")[:2], self._size("card_1200"))
+        return img
+
+
+def test_sees_on_the_card_that_a_level_was_bought_when_the_money_does_not_tell(app, monkeypatch):
+    """There is no less money than before. So it took the tap for one in vain, tapped a second time, and then the same unit at other places."""
+    world = Rich([NIGHT_1], money=40000, income=30, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 2, "3": 1})
+    play(app, monkeypatch, world, 60, lambda: sorted(u["level"] for u in world.units) == [4] * 3, slots=["2", "3"])
+    play(app, monkeypatch, world, 3)
+    said = [text for _, text in world.said]
+    assert sorted(u["level"] for u in world.units) == [4] * 3 and not world.wrong, (world.units, world.wrong, said)
+    assert sorted(u.level for u in world.bot.match.units) == [4] * 3 and world.bot.match.ups == 9 and not world.bot.match.vain, said
+    assert sum("for about $" in text for text in said) >= 6 and "the first tap on Upgrade did nothing, but the second one did" not in said, said
+
+
 class LateCard(PhoneMap):
     """The money is gone first, and a moment later the unit's card shows what the next level costs."""
     LATE = 0.3
@@ -122,26 +149,9 @@ def test_a_card_that_shows_the_new_level_a_little_later(app, monkeypatch, late):
     assert [(u.slot, u.level) for u in world.bot.match.units] == [(u["slot"], u["level"]) for u in world.units], world.said
 
 
-class Answers(PhoneMap):
-    """What a tap does shows only a moment later, because it goes to the game's server and back."""
-    LATE = 0.3
-
-    def __init__(self, *what, **more):
-        super().__init__(*what, **more)
-        self.due = []
-
-    def on_tap(self, x, y):
-        self.due.append((self.now + self.LATE, x, y))
-
-    def _step(self, dt):
-        super()._step(dt)
-        while self.due and self.due[0][0] <= self.now:
-            super().on_tap(*self.due.pop(0)[1:])
-
-
 def test_a_game_that_answers_every_tap_a_little_later(app, monkeypatch):
     """A picture takes a third of a second. With 0.3 each level took four then, about as long as in the logs of real phones. Two are enough."""
-    world = Answers([NIGHT_1], money=40000, income=30, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 2, "3": 1})
+    world = Behind([NIGHT_1], money=40000, income=30, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 2, "3": 1})
     play(app, monkeypatch, world, 60, lambda: sorted(u["level"] for u in world.units) == [4] * 3, slots=["2", "3"])
     assert sorted(u["level"] for u in world.units) == [4] * 3 and not world.wrong, (world.units, world.wrong, world.said)
     levels = [(now, int(text.split("level ")[1].split()[0])) for now, text in world.said if "upgraded a" in text]

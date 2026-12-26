@@ -375,16 +375,15 @@ def test_cancelled_tap_is_yours(app, holds):
     assert hands.user_active() and hands.waits() == app.inputs.YOURS and "touched" in app.inputs.YOURS
 
 
-def test_waits_5_s_and_1_s(holds):
+def test_waits_5_s(holds):
     hands, bridge = holds(phone.Shown("calm"))
     world = bridge.world
     assert not hands.user_active()
-    for pause, before, after in (hands.PAUSE_S, 4.9, 0.2), (hands.SHORT_S, 0.9, 0.2):
-        hands.pause_s, bridge.yours = pause, world.now
-        world.advance(before)
-        assert hands.user_active()
-        world.advance(after)
-        assert not hands.user_active()
+    bridge.yours = world.now
+    world.advance(4.9)
+    assert hands.user_active() and hands.rests() == pytest.approx(4.9, abs=0.05)
+    world.advance(0.2)
+    assert not hands.user_active()
     bridge.yours = world.now
     hands.begin()                                        # you have pressed START right after that
     assert not hands.user_active()
@@ -531,11 +530,15 @@ def test_signs_of_life_only_in_a_match(app, holds, img, gives):
     assert bool(bridge.done) == gives and all(what == "swipe" and abs(x1 - x0) < 20 for what, x0, _, x1, _ in bridge.done), bridge.done
 
 
-def test_a_samsung_never_waits_long_enough_to_lock_the_game(app, holds):
+@pytest.mark.parametrize("waits", [False, True], ids=["nothing to do", "a hidden unit waits"])
+def test_a_samsung_never_waits_long_enough_to_lock_the_game(app, holds, waits):
     """Its Touch protection does that after 3 minutes without a touch, unless you change that."""
     bot, hands, bridge, said = bot_with(app, holds, "calm", slots=[], speed=False)
+    looks(bot, hands, bridge, 5)
+    front, hidden = (app.bot.Unit(0.5, y, "2", last_cost=5, needs=needs) for y, needs in ((0.42, 1e9), (0.4, 0)))
+    bot.match.units, before = [front, hidden] if waits else [], len(bridge.done)
     looks(bot, hands, bridge, 170, apart=5)
-    assert bridge.done
+    assert len(bridge.done) > before and (not waits or hidden.again_at > 0 == hidden.misses), (bridge.done, hidden, said)
 
 
 def test_nothing_while_the_game_is_away(app, holds):
@@ -605,11 +608,13 @@ def test_what_it_leaves_to_you(app, holds, comes, state, says):
 @pytest.mark.parametrize("comes, why", [("your finger", "you touched the game while Play Again was there"),
                                         ("a message", "something else was in front of Play Again")])
 def test_why_you_are_in_the_lobby_again(app, monkeypatch, comes, why):
-    """The end screen goes away by itself."""
+    """The end screen goes away by itself. A tap can't get through as long as your finger is on the screen."""
     world = phone.play(app, monkeypatch, phone.Shown("calm"), 2)
     world.all, done = [phone.shot("end_lost")], len(world.bridge.done)
     if comes == "a message":
         world.bridge.above = [(500, 570, 780, 670)]
+    else:
+        world.bridge.cancels = 99
     for _ in range(8):
         world.bridge.yours = world.now if comes == "your finger" else world.bridge.yours
         phone.play(app, monkeypatch, world, 0.5)

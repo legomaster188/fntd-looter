@@ -33,7 +33,8 @@ STILL_S, OWN_AGAIN_S = 5.0, 10.0        # a copied picture that doesn't change f
 ALIKE, FLAT = 6.0, 4.0                  # so far apart the brightness of two pictures of the same game can be, and with less contrast
 #                                         than that there is nothing to compare
 FLASHED, WITHIN_S, WHITE = 3, 60.0, 250  # white pictures in how many seconds mean that Roblox flashes here, and how bright those are
-ASK_S = 3.0                             # a window that flashes is asked no more often than that while it can be seen
+ASK_S, SOON_S = 3.0, 1.0                # a window that flashes is asked no more often than that while it can be seen, and at the end of a
+#                                         night, when Play Again can come up any moment
 ANSWER_S = 3.0                          # so long it waits for a window to answer. One that hangs doesn't
 ROBLOX = "robloxplayerbeta.exe"
 LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
@@ -83,6 +84,7 @@ class Window:
     hwnd: int
     pid: int
     title: str
+    soon: bool = False                  # whether there is something in it now that must not be missed
 
     def alive(self) -> bool:
         return bool(u32.IsWindow(self.hwnd))
@@ -151,6 +153,7 @@ class Own:
 _own, _screen = {}, False                            # window -> Own, and whether pictures come from the screen
 _asked, _flashed = {}, []                            # window -> when it was asked for its picture, and when one was white instead
 _waiting = {}                                        # window that hangs -> the thread that still waits for its picture
+_under = set()                                       # windows that others lay over when their picture was to be copied from the screen
 _apart = set()                                       # windows of this app that stay open while it plays
 
 
@@ -159,8 +162,14 @@ def from_screen(on):
     now and then if a part of it can be seen."""
     global _screen
     if not on and _screen:
-        _flashed.clear()
+        _flashed.clear(), _under.clear()
     _screen = on
+
+
+def under(hwnd) -> bool:
+    """Whether its picture can't be copied from the screen, because windows of other programs or other games lie over it. Then it is
+    only seen now and then, or not at all, until it comes to the front."""
+    return hwnd in _under
 
 
 def apart(frame):
@@ -186,24 +195,26 @@ def grab(win: Window):
     x, y, w, h = win.client_rect()
     if w < 100 or h < 100:
         return None
-    img = _on_the_screen(win.hwnd, x, y, w, h) if _screen else _its_picture(win.hwnd, w, h)
+    img = _on_the_screen(win.hwnd, x, y, w, h, SOON_S if win.soon else ASK_S) if _screen else _its_picture(win.hwnd, w, h)
     if img is None or img.max() < 8:                 # a black frame: the window isn't drawing
         return None
     return img
 
 
-def _on_the_screen(hwnd, x, y, w, h):
+def _on_the_screen(hwnd, x, y, w, h, every=ASK_S):
     """What this app's own windows cover is black in it: before Start they are in front of the game. But not one that stays open
     while it plays, see apart."""
     over = [_in_front(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16)]
     ours = [one not in _apart and _of_this_app(one) for one in set(over) if one]
     if None in over and all(ours):
+        _under.discard(hwnd)
         img = _copy(w, h, at=(x, y))
         for left, top, right, bottom in ours if img is not None else ():
             img[max(0, top - y):max(0, bottom - y), max(0, left - x):max(0, right - x)] = 0
         return img
+    _under.add(hwnd)
     now = time.monotonic()
-    if None in over and now - _asked.get(hwnd, -ASK_S) < ASK_S:
+    if None in over and now - _asked.get(hwnd, -every) < every:
         return None
     _asked[hwnd] = now
     return _ask(hwnd, w, h)
@@ -558,22 +569,52 @@ def focus(hwnd) -> bool:
     return False
 
 
-def move(x, y):
-    """The cursor to a spot in screen pixels."""
+def comes_back():
+    """Takes note of where the cursor is and which window is in front. What it returns brings both back."""
+    hwnd, (x, y) = u32.GetForegroundWindow(), cursor()
+
+    def back():
+        u32.SetCursorPos(x, y)
+        if hwnd:
+            focus(hwnd)
+    return back
+
+
+def _to(x, y):
     vx, vy = u32.GetSystemMetrics(76), u32.GetSystemMetrics(77)
     vw, vh = u32.GetSystemMetrics(78), u32.GetSystemMetrics(79)
     ax = int((x - vx) * 65535 / max(1, vw - 1))
     ay = int((y - vy) * 65535 / max(1, vh - 1))
-    _send(_mouse(MOVE | ABSOLUTE | VDESK, ax, ay))
+    return _mouse(MOVE | ABSOLUTE | VDESK, ax, ay)
+
+
+def move(x, y):
+    """The cursor to a spot in screen pixels."""
+    _send(_to(x, y))
     time.sleep(0.02)
     _send(_mouse(MOVE, 1, 0))                        # a relative nudge: Roblox updates hover on a real move
     time.sleep(0.02)
     _send(_mouse(MOVE, -1, 0))
 
 
+def _main(down):
+    return _mouse((RDOWN if down else RUP) if swapped() else LDOWN if down else LUP)
+
+
 def button(down):
     """The main mouse button, down or up."""
-    _send(_mouse((RDOWN if down else RUP) if swapped() else LDOWN if down else LUP))
+    _send(_main(down))
+
+
+def press(x, y, hold):
+    """A click there, for so many seconds, that also lands while somebody moves the mouse. What is sent in one go nothing can get in
+    between of, so the cursor goes there again together with the button, and stays until that is up."""
+    _send(_to(x, y), _main(True))
+    until = time.monotonic() + hold
+    while time.monotonic() < until:
+        time.sleep(0.01)
+        _send(_to(x, y))
+    _send(_to(x, y), _main(False))
 
 
 def key(name, down):

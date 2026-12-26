@@ -121,6 +121,26 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
   line of its own at the top, and by its red every night was lost (`TITLE_BY_TOUCH`). An end screen that goes dark is no trouble that anybody has to hear of (`_goes_dark`).
 - A unit's card can still show behind the end screen, where nothing reacts to a touch. 0.3 tried to close it before each tap on YES until the ten seconds were over
   (`TouchHands.over`).
+- A tap opens the unit in front, up to four studs beside it and seven above its feet, and a card at the side of the screen doesn't tell whose it is. So each unit is tapped
+  where none of its units in front of it opens (`_past_others`), and one that is hidden completely waits until those have their levels (`_waits`). When it has opened one
+  of another player there, it tries every place: where those stand it doesn't know (`Unit.theirs`). How far a tap reaches was measured on PCs, so after one that opened
+  nobody the next comes closer (`CLOSER`).
+- Trying a place for a unit costs a phone about a second, a PC a quarter of that. A night on an unknown map was lost that way: the first enemies came out more than 100
+  studs away, ten places there were red, nothing came of Confirm, and then the slot rested. So until the first unit stands, places more than 90 studs away come last
+  (`FAR`), it tries fewer of them in a row (`FEW_SPOTS`), and no slot rests longer than a second. At Christmas the floor shows the path however far away it is, so the
+  part in sight counts although the enemies are still somewhere else. On other nights the track nearby can be one that nobody takes.
+- A map can have a second track on which nobody comes for a long time, or ever. 0.4 took everything drawn on the floor for the enemies' path when no good place was left
+  where they walked, so units stood where nobody came. Now only the track next to where they walked counts (`Side.track`). And on Christmas 1-3 the first two waves only
+  take one of the two ways (`Map.since`), so the first units stand there. On PCs they still go to both from the start: five of five nights were lost there, on Easy.
+- A card that doesn't close is like something of another app in front of the game: what is behind it waits, and the rest goes on (`TouchHands.stays`).
+- YES gets its tap as on a PC: a second after your last touch, or after three at the latest (`Runner._anyway`). A finger that is still on the screen can cancel it, so then it
+  tries again.
+- Whether the camera stands as it did before keeps a wrong view of the map out (`camera.Sight`, `Bot._surely`). It leaves out where a phone has the chat and the list of players.
+  In 97 of 99 pairs of real phone pictures in which the camera had stood still it said so.
+- When a tap on Upgrade took no money, it looks at the card's price, twice, because a new one means a level, too (`_by_its_card`). That is two more pictures, so it only does
+  that with plenty of money, when as much can come in as a level costs.
+- In the lobby nothing goes on until somebody walks into an elevator. So it only looks every 2.5 seconds there (`Player.pause`).
+- On tablets and on open folding phones the units' bar goes by the width of the screen, so it is small and higher up (`layout.fit`).
 - One lost tap says nothing about a unit's limit, an open chat or a place, and neither does the time in which it couldn't look.
 - The Enchant page (`looter/enchant.py`) is the same on a PC and on a phone. Right beside ENCHANT Souls are sold for Robux, so it taps nothing there but ENCHANT, and YES when
   the game asks before a rare enchant goes. The Souls and the new enchant come one after the other, and the button ignores a second after each press: it never presses again

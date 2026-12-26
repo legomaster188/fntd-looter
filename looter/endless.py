@@ -2,6 +2,7 @@
 it is known where all enemies come by before the first one is out: they come in through five doors, and leave through one.
 
 Places on the map are in studs from the exit: x to the right of the long way there, z back along it."""
+import math
 from dataclasses import dataclass, replace
 from functools import cache
 
@@ -19,18 +20,22 @@ middle = 0.0, 22.0                      # the middle of the last stretch, where 
 REACH = NEAR, FAR = 8.0, 15.0                   # a unit reaches all that is this close, and maybe nothing further away than that
 APART = 3.0                             # places for units are so many studs apart
 SURE = 0.75                             # so well the path has to be where it should
-YOU, WALKED = (22.3, 100.0), 3.0        # where you begin, and so many studs beside that you still stand there. On nine real pictures it was 2.4 at most
-THERE = 0.6                             # and so well it has to be for somebody who stands there, once a finger has turned the camera: late in a match
-#                                         units that have the path's colour stand on it. The right view of real pictures was 0.73 then
-ROUND = 4.0, 3.0                        # after that it looks at every so manyth degree all round you, and at every so manyth between the tilts
+THERE, WALKED = 0.6, 3.0                # and so well for somebody who stands where they did, up to so many studs beside that, once a finger has
+#                                         turned the camera: late in a match units that have the path's colour stand on it. The right view of
+#                                         real pictures was 0.73 then
+ROUND, BACK = (4.0, 3.0), 16.0          # after that it looks at every so manyth degree all round you, and at every so manyth between the tilts,
+#                                         from so far behind you, if it doesn't know better
 CHANGED, MOVING = 0.1, 0.02             # and when it fits so much worse than before, the camera may stand somewhere else. Less is
 #                                         enough as long as it hasn't stood still yet
 HIGH = 5.0, 40.0                        # so high above the floor the camera can be
 GOOD = 0.6                              # the places that are worth so much are the ones to have in sight
 STEP = np.array([4, 4, 0.12, 0.05, 1.0])                # how far away it looks for a better view at first
 WEIGHTS = np.array([0.53, 0.28, 0.14, 0.05])            # how much the best four count for where it looks next
+START = 22.7, 100.4                     # where the game puts you. In every picture of a real one you stand there, give or take two studs,
+OFF, SLIPS = 2.0, 0.02                  # and each stud further away than that counts as so much less of a fit
+SURELY, BETTER = 0.92, 0.08             # with such a fit there it doesn't look elsewhere, and that has to fit so much better
 BEGIN = [(x, z, turn, down, 11.0) for turn in np.radians(np.arange(-90, 21, 10)) for x in (22, 28, 34, 40)
-         for z in (103, 109, 115) for down in np.radians((20, 24, 28))]                 # about there it is when a match begins
+         for z in (103, 109, 115) for down in np.radians((20, 24, 28))]                 # and about there it looks if you have walked
 
 
 def _all_seen():
@@ -62,14 +67,10 @@ class View:
     def numbers(self):
         return self.x, self.z, self.turn, self.down, self.high
 
-    def head(self):
-        """Where you stand."""
-        return self.x + np.sin(self.turn) * self.behind, self.z - np.cos(self.turn) * self.behind
-
     def turned(self, turns=None, downs=None):
         """The numbers of the views after it has turned around you, one row for each. downs: and looks that far down then."""
         turns, downs = np.broadcast_arrays(*(np.atleast_1d(old if new is None else new) for new, old in ((turns, self.turn), (downs, self.down))))
-        x, z = self.head()
+        x, z = self.x + np.sin(self.turn) * self.behind, self.z - np.cos(self.turn) * self.behind
         back = self.behind / np.cos(self.down)
         behind = back * np.cos(downs)
         return np.stack([x - np.sin(turns) * behind, z + np.cos(turns) * behind, turns, downs,
@@ -91,6 +92,10 @@ class View:
     def eye(self):
         """How the camera stands, without where that is on the map."""
         return Eye(float(np.degrees(self.down)), float((self.high - HEAD) / np.sin(self.down)))
+
+    def you(self):
+        """Where you stand: it looks at your head."""
+        return _you(self.numbers())
 
     def on_screen(self, x, z, shape):
         """Where that place on the map is in the picture, and how far away. Behind the camera that is less than 1."""
@@ -115,9 +120,6 @@ class View:
         return float((np.degrees(np.arctan2(x - self.x, self.z - z) - self.turn) + 180) % 360 - 180)
 
 
-START = View(YOU[0], YOU[1] + 16 * float(np.cos(np.radians(24))), 0.0, float(np.radians(24)), HEAD + 16 * float(np.sin(np.radians(24))))       # one from there
-
-
 def _on_map(view, x, y, wide):
     at_x, at_z, turn, down, high = view
     sin, cos = np.sin(turn), np.cos(turn)
@@ -126,6 +128,19 @@ def _on_map(view, x, y, wide):
     away = high / np.maximum(slope, 0.04)
     right, ahead = away * right, away * (np.cos(down) - below * np.sin(down))
     return at_x + ahead * sin + right * cos, at_z - ahead * cos + right * sin, slope > 0.04
+
+
+def _you(view):
+    x, z, turn, down, high = view
+    behind = (high - HEAD) / math.tan(down)
+    return x + behind * math.sin(turn), z - behind * math.cos(turn)
+
+
+def _behind(you, downs=(18, 24, 30), backs=(9, 13, 18, 25), every=10):
+    """The views to begin with when somebody stands there: from behind, in every direction."""
+    eyes = [Eye(float(down), back) for down in downs for back in backs]
+    return [(you[0] - eye.behind * math.sin(turn), you[1] + eye.behind * math.cos(turn), turn, math.radians(eye.down), eye.high)
+            for turn in np.radians(np.arange(-180, 180, every)).tolist() for eye in eyes]
 
 
 def _is_path(x, z):
@@ -156,57 +171,60 @@ class Seen:
         return float((should & path).sum() / max(1, ((should | path) & known).sum()))
 
 
-def _closer(seen, view, much, times, chance):
+def _closer(seen, view, much, times, chance, you=None):
     """(how well it fits, the best view near that one). Each time it tries some around the best ones of the time before, and it
-    learns which numbers have to change together."""
-    middle, best, size, form = np.array(view), (seen.fits(view), view), 1.0, np.eye(5)
+    learns which numbers have to change together. you: where you stand, if that is known."""
+    fits = seen.fits if you is None else lambda v: seen.fits(v) - SLIPS * max(0.0, math.dist(_you(v), you) - OFF)
+    middle, best, size, form = np.array(view), (fits(view), view), 1.0, np.eye(5)
     for _ in range(times):
         ways = chance.normal(size=(12, 5)) @ np.linalg.cholesky(form + 1e-9 * np.eye(5)).T
         views = middle + ways * size * much * STEP
-        fits = np.array([seen.fits(tuple(v)) for v in views])
-        first = np.argsort(-fits)[:4]
+        well = np.array([fits(tuple(v)) for v in views])
+        first = np.argsort(-well)[:4]
         middle = middle + WEIGHTS @ ways[first] * size * much * STEP
         form = 0.75 * form + 0.25 * (ways[first].T * WEIGHTS) @ ways[first]
-        if fits[first[0]] > best[0]:
-            best, size = (float(fits[first[0]]), tuple(views[first[0]])), size * 1.05
+        if well[first[0]] > best[0]:
+            best, size = (float(well[first[0]]), tuple(views[first[0]])), size * 1.05
         else:
             size *= 0.86
-        if fits[first[0]] < best[0] - 0.05:
+        if well[first[0]] < best[0] - 0.05:
             middle = np.array(best[1])
     return best
 
 
-def _round(seen, last):
-    """The numbers of the best views from where you stand, however the camera is turned and tilted."""
-    turns, downs = np.arange(-180, 180, ROUND[0]), np.arange(TILTED[0], TILTED[1] + 0.1, ROUND[1])
-    views = last.turned(*(v.ravel() for v in np.meshgrid(np.radians(turns), np.radians(downs))))
-    return sorted(map(tuple, views), key=lambda view: -seen.fits(view, 5))[:3]
+def _best(seen, begin, chance, you=None):
+    """The same, beginning with the best of these views."""
+    best = (0.0, None)
+    for view in begin:
+        best = max(best, _closer(seen, view, 0.6, 14, chance, you), key=lambda one: one[0])
+    return _closer(seen, best[1], 0.35, 40, chance, you) if best[0] > SURE - 0.25 else best
 
 
 def find(img, last=None, still=True, tilts=False, there=None, beside=0.0, *_):
     """The view in this picture, or None if it doesn't show the map. `last` is the one before, and when that is still right it is
     the answer. still: whether the camera has stood still there before. tilts: a finger can have turned the camera any way around you,
     on a phone, and tilted it. there: where it has to look after that, if anything says so, or up to so many degrees beside it."""
-    seen, best = Seen(img), (0.0, None)
-    if seen.known.mean() < 0.3 or seen.path.mean() < 0.03:
+    seen = Seen(img)
+    if seen.known.mean() < 0.3 or seen.path.mean() < 0.02:
         return None
     before = seen.fits(last.numbers()) if last else 0.0
     if last and before > last.fits - (CHANGED if still else MOVING):
         return last
-    begin = [last.numbers()] if last else []
-    begin += sorted(BEGIN, key=lambda view: -seen.fits(view, 5))[:3]
-    chance = np.random.default_rng(1)
-    for view in begin:
-        best = max(best, _closer(seen, view, 0.6, 14, chance), key=lambda one: one[0])
-    if tilts and best[0] < SURE:
-        for view in _round(seen, last or START):
-            best = max(best, _closer(seen, view, 0.35, 14, chance), key=lambda one: one[0])
-    if best[0] > SURE - 0.25:
-        best = _closer(seen, best[1], 0.35, 40, chance)
+    chance, you = np.random.default_rng(1), last.you() if last else START
+    first = lambda views, many: sorted(views, key=lambda view: -seen.fits(view, 5))[:many]
+    best = _best(seen, first(_behind(you), 5), chance, you)            # most likely the camera has only turned
+    if tilts and best[0] < SURE:                       # and been tilted
+        back = last.behind / math.cos(last.down) if last else BACK
+        views = _behind(you, np.arange(TILTED[0], TILTED[1] + 0.1, ROUND[1]), (back,), ROUND[0])
+        best = max(best, _best(seen, first(views, 3), chance, you), key=lambda one: one[0])
+    if best[0] < SURELY:
+        other = _best(seen, ([last.numbers()] if last else []) + first(BEGIN, 3), chance)
+        best = other if other[0] > best[0] + BETTER or best[0] < SURE <= other[0] else best
+    best = _closer(seen, best[1], 0.15, 25, chance) if best[0] >= SURE else best
     if last and still and before > max(SURE, best[0] - CHANGED / 2):    # there is only more in front of it now
         return last
     view = View(*map(float, best[1]), best[0])
-    stands = tilts and np.hypot(*np.subtract(view.head(), (last or START).head())) < WALKED and not (there and abs(view.turn_to(there)) > beside)
+    stands = tilts and math.dist(view.you(), you) < WALKED and not (there and abs(view.turn_to(there)) > beside)
     return view if view.fits >= (THERE if stands else SURE) and HIGH[0] < view.high < HIGH[1] else None
 
 

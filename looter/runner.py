@@ -22,6 +22,9 @@ STUMBLES, SAME_S = ("look", "plan", "step"), 30.0      # in these it can be over
 ROUND_S = 4.0                          # later its looks begin so far apart at most, or as long as they take. Play Again is only
                                        # there for ten seconds
 OVER_S = 15.0                          # so long an end screen goes before everything else. One that is still there then can wait
+REST_S, POLITE_S = 1.0, 3.0            # while you use the mouse, Play Again is pressed once you rest for so long, and after that long at the
+#                                        latest. All that is left of the ten seconds may have to do for several accounts
+PEEK_S = 5.0                           # and so often then it looks at a window it can't see, once the night in there may be over
 VISIT_S = 3.0                          # so long a window in a match may keep the mouse. Four of them share it, and the way to the
                                        # next one hardly counts any more after two or three steps
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
@@ -257,7 +260,6 @@ class Runner(threading.Thread):
             return
         now, playing = time.monotonic(), [b for b in playing if b.win.hwnd in self.chosen]
         ends = [b for b in playing if b.screen == "end" and not self._stays(b) and self._ask(b, b.wants_hands, now)]
-        self.hands.pause_s = self.hands.SHORT_S if ends else self.hands.PAUSE_S
         gone, self.turned = now - self.turned, now
         if self.hands.user_active():
             for b in playing:
@@ -268,16 +270,29 @@ class Runner(threading.Thread):
             for b in ends:
                 if b.last is not None:
                     b.last.held = self.hands.why
+            self._anyway(playing, ends, now)
             for b in playing:
                 self._lost(b, min(gone, self.hands.PAUSE_S))
             return
         ready = ends or [b for b in playing if self._ask(b, b.wants_hands, now)]
-        ready.sort(key=lambda b: self.last_act.get(b.win.hwnd, 0))
+        ready.sort(key=lambda b: (not b.hurries(now), self.last_act.get(b.win.hwnd, 0)))
         for b in ready if ends else ready[:1]:
             came = time.monotonic()
             while self._step(b) and b.screen == "match" and time.monotonic() - came < VISIT_S and self._goes_on(b):
                 pass
             self.acting = None
+
+    def _anyway(self, playing, ends, now):
+        """What can't wait until you leave the mouse alone. After ten seconds without a click on Play Again an account is back in the lobby
+        and plays no more. So it takes the mouse for a moment, and then all is as you had it."""
+        due = [b for b in ends if self.hands.rests() >= REST_S or now - b.since >= POLITE_S]
+        due += [b for b in playing if b not in ends and b.hurries(now, PEEK_S) and self._ask(b, b.wants_hands, now)]
+        if not due:
+            return
+        with self.hands.anyway():
+            for b in sorted(due, key=lambda b: self.last_act.get(b.win.hwnd, 0)):
+                self._step(b)
+        self.acting = None
 
     def _look(self, b):
         began = time.monotonic() - waited()
@@ -313,14 +328,19 @@ class Runner(threading.Thread):
         self.last_act[b.win.hwnd], self.acting = now, b.win.hwnd
         try:
             b.act(self.hands, now)
+            if b.came_at == now:                       # only to be seen, so the step comes now. While you use the mouse that is Play Again
+                self._look(b)
+                if (b.screen == "end" or not self.hands.firm) and self._ask(b, b.wants_hands, time.monotonic()):
+                    b.act(self.hands, time.monotonic())
             b.mistakes = 0
             return True
         except HandsOff as why:                        # it goes on from there later
             if why.args:                               # something is in the way, and maybe only here: then the others go on
                 b.say_once(str(why), str(why))
-                b.next_at = time.monotonic() + self.hands.pause_s
+                pause = REST_S if b.screen == "end" and not self._stays(b) else self.hands.PAUSE_S
+                b.next_at = time.monotonic() + pause
                 if not self.hands.user_active():
-                    self._lost(b, self.hands.pause_s)
+                    self._lost(b, pause)
                 if b.screen == "end" and b.last is not None:
                     b.last.held = self.hands.why
         except Exception as ex:
@@ -332,15 +352,15 @@ class Runner(threading.Thread):
 
     def _goes_on(self, b):
         """Whether a window in a match keeps the mouse for another step. It doesn't when another one needs it more: when a match is
-        over there, or no unit is down yet. Nor on a slow computer, where it looks at the others too rarely for that. Nor when a
-        pop-up has come up: that may still be opening."""
+        over there, or may be and can't be seen, or no unit is down yet. Nor on a slow computer, where it looks at the others too
+        rarely for that. Nor when a pop-up has come up: that may still be opening."""
         if not self.running or self.stop_flag or b.win.hwnd not in self.chosen or self.hands.user_active() or (
                 layout.now.rest * self.looking - self.working > 1):
             return False
         for o in [o for o in list(self.bots.values()) if o is not b and o.win.hwnd in self.chosen]:
             self._look(o)
-            if self._ask(o, o.wants_hands, time.monotonic()) and not (
-                    o.screen == "match" and o.match and (o.match.units or o.match.to_sell is not None)):
+            if self._ask(o, o.wants_hands, time.monotonic()) and (o.hurries(time.monotonic()) or not (
+                    o.screen == "match" and o.match and (o.match.units or o.match.to_sell is not None))):
                 return False
         self._look(b)
         return b.fresh and b.screen == "match" and "popup" not in b.hits and self._ask(b, b.wants_hands, time.monotonic())

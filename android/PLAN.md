@@ -58,7 +58,7 @@ It must never:
 what it is doing. You can move it up and down along that edge, but not into the parts the macro reads. It is there for as long as
 Roblox is in front, and never goes away completely (see "The phone pausing the app").
 
-When you touch the game while it plays, it waits for 5 seconds, and for 1 second at the end of a night, because Play Again is gone after 10. It can only tell when
+When you touch the game while it plays, it waits for 5 seconds. At the end of a night it waits for 1, and never longer than 3, because Play Again is gone after 10. It can only tell when
 a finger goes down, not how long it stays there, so whoever wants to go on alone presses STOP. That always works.
 All texts are in English, as on the PC **(my call)**.
 

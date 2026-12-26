@@ -79,7 +79,7 @@ def no_plan(app, monkeypatch, world):
 def test_the_map_does_not_turn_while_the_camera_stands_still(app, monkeypatch, before):
     """With enough in front of the path another direction can fit better. On a PC it believed for that reason that the camera had turned by 92 degrees,
     clicked beside every unit it had placed and lost the night with $21,744 left. That mustn't happen after the camera did turn, either."""
-    world = play(app, monkeypatch, PhoneNight(known(app, "Game 1, Night 1"), money=700, income=40, caps=THREE), 40)
+    world = play(app, monkeypatch, PhoneNight(known(app, "Game 1, Night 1"), money=700, income=40, caps=THREE), 40, slots=["2", "3"])
     m, yaw = world.bot.match, world.yaw
     if before == "your finger":
         finger(world, 20, 0)
@@ -218,9 +218,10 @@ def test_keeps_its_units_after_a_drag_late_in_a_match(app, monkeypatch, name):
     play(app, monkeypatch, world, 45)
     units = world.bot.match.units
     assert len(units) == 14 and all(u.again_at < math.inf for u in units) and not world.wrong, (world.swiped, world.said)
-    off = [math.dist((u.fx * world.w, u.fy * world.h), at[:2]) / world.h for u, at in zip(units, [world.to_screen(u["x"], 0, u["z"]) for u in world.units])
-           if at and 0 < at[0] < world.w and 0 < at[1] < world.h]
-    assert len(off) >= 5 and max(off) < 0.05, (off, world.swiped)
+    stud = world.bot.match.view.eye().stud
+    off = [math.dist((u.fx * world.w, u.fy * world.h), at[:2]) / world.h / float(stud(u.fy)) for u, at in
+           zip(units, [world.to_screen(u["x"], 0, u["z"]) for u in world.units]) if at and 0 < at[0] < world.w and 0 < at[1] < world.h]
+    assert len(off) >= 5 and max(off) < 3, (off, world.swiped)                    # studs. A tap opens a unit up to four beside it
 
 
 @pytest.mark.parametrize("name", ["Game 1, Night 2", "Game 1, Night 3"])
