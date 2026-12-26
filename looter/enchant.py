@@ -19,16 +19,17 @@ CHANCES = {"Damage I": 16.99, "Range I": 16.99, "Speed I": 16.893, "Damage II": 
 NONE, LONG = "None", "Puppet's Nightmare"       # a unit without one, and the only name that can stand in two lines
 ASKS = 1                                # percent: before one that is as rare as that goes, the game asks
 
-# Where things are on the page, in pixels of a window of 1024 x 576, from the middle of the ENCHANT button. The page keeps its shape in other windows,
-# and it stood a bit higher up before Christmas. So it is found by that button and by its title, which are always there
-BUTTON, TITLE, TITLED = (149, 48), (-105, -145), (139, 40)
+# Where things are on the page, in pixels of a window of 1024 x 576, from the middle of the ENCHANT button. The page keeps its shape in other windows.
+# An update of the game can move all of it, as the one of December 26 did. Then it still finds the title, and says that it can't read the rest
+BUTTON, TITLE, TITLED = (151, 37), (-105, -132.5), (139, 39)
 PRESS = 62, 0                           # it is pressed beside its text, so that the mouse doesn't lie on top of that
-NAME, SOULS = (-228.7, 49.7), (-84, -90)                    # the middle of the enchant's name, and where the number of your Souls ends
-UNIT, CALLED = (-228.5, -16, 74, 74), (0, -41.5, 184, 22)   # the picture of the unit, and its name
-NOBODY = 0, -41.5, 184, 44              # there it says No Tower Selected, in one line or in two
-ROLLED = -102, 94, 330, 14              # "Successfuly Rolled Enchant!", in green, for a second after each roll
-NO, YES, ASKED = (-168, 66), (-39, 66), (70, 58)            # the answers to "Are you sure?", and how far from there they can be
-SIZE, NAMED, NUMBER = 14.6, 15, 15.7    # how wide the letters are in ENCHANT, in the enchant's name and in the number, at most:
+NAME, SOULS = (-228.6, 58.3), (-84.2, -79.6)                # the middle of the enchant's name, and where the number of your Souls ends
+UNIT, CALLED = (-228.8, -6.4, 74, 74), (1, -32.7, 184, 22)  # the picture of the unit, and its name
+NOBODY = 1, -34.5, 184, 34              # there it says No Tower Selected, in one line or in two
+AUTO = 0, 60, 152, 33                   # the game's own auto enchant. While that rolls it is red and says STOP ENCHANTING
+ROLLED = -95, 97, 330, 40               # "Successfuly Rolled Enchant!", in green, for a second after each roll. It is somewhere in there
+NO, YES, ASKED = (-168, 76), (-39, 76), (70, 66)            # the answers to "Are you sure?", and how far from there they can be
+SIZE, TITLES, NAMED, NUMBER = 11.8, 14.9, 15.1, 15.9        # how wide the letters are in ENCHANT, ENCHANTS, the enchant's name and the number, at most:
 SIZES = np.geomspace(1.05, 0.85, 14)    # the game rounds that down, and on a phone in steps of several pixels
 
 FINE = 2                                # a dot of a letter is compared at so many points across and down
@@ -79,6 +80,7 @@ class Page:
     souls: int                          # how many you have. None if that can't be read
     unit: object                        # what the unit looks like, to tell it from another one. None without a unit
     rolled: bool                        # whether it says that there was a roll just now
+    auto: bool = False                  # whether the game rolls by itself. ENCHANT does nothing then
 
 
 @functools.lru_cache(2000)
@@ -190,18 +192,30 @@ def _number(light, x, y, s, most=7):
     return int("".join(str(one.argmax()) for one in best[1][::-1]))
 
 
-def _title(b, g, r, button):
-    """The box with the title above that button, or None if it isn't there."""
-    (wide, high), (x, y) = (button.w / BUTTON[0], button.h / BUTTON[1]), button.center
-    x0, x1 = (max(0, round(x + (TITLE[0] + way * 0.75 * TITLED[0]) * wide)) for way in (-1, 1))
-    y0, y1 = (max(0, round(y + (TITLE[1] + way * 1.1 * TITLED[1]) * high)) for way in (-1, 1))
-    if x1 - x0 < 20 or y1 - y0 < 10:
-        return None
-    white = cv2.inRange(cv2.min(cv2.min(b[y0:y1, x0:x1], g[y0:y1, x0:x1]), r[y0:y1, x0:x1]), 150, 255)
-    for x, y, w, h, _ in cv2.connectedComponentsWithStats(white, connectivity=8)[2][1:]:
-        if 0.85 < w / wide / TITLED[0] < 1.12 and 0.8 < h / high / TITLED[1] < 1.2:
-            return Hit(int(x0 + x), int(y0 + y), int(w), int(h), 1.0)
+def _says(light, text, x, y, size, hidden=0):
+    """Whether that text stands there. hidden: so many of its letters can be behind the mouse."""
+    much, each = max((_likes(_even(_strip(light, x, y, one, len(text) + 2)), text, one) for one in size * SIZES), key=lambda one: one[0])
+    return much >= LIKE - 0.1 and (each < EACH).sum() <= hidden
+
+
+def _title(img):
+    """The white box with ENCHANTS in it, or None."""
+    h, w = img.shape[:2]
+    left, top = int(0.3 * w), int(0.1 * h)
+    part = img[top:int(0.6 * h), left:int(0.7 * w)]
+    white = cv2.inRange(part, (150, 150, 150), (255, 255, 255))
+    for x, y, wide, high, much in cv2.connectedComponentsWithStats(white, connectivity=8)[2][1:].tolist():
+        if wide < 60 or not 0.75 < wide / high / (TITLED[0] / TITLED[1]) < 1.35 or much > 0.5 * wide * high:
+            continue
+        s = min(wide / TITLED[0], high / TITLED[1])
+        if _says(part[y:y + high, x:x + wide].max(axis=2), "ENCHANTS", wide / 2, high / 2 + 2 * s, TITLES * s):
+            return Hit(left + x, top + y, wide, high, 1.0)
     return None
+
+
+def is_open(img):
+    """Whether that page is there, even when it can't be read: its button is behind something, or an update of the game has changed it."""
+    return _title(img) is not None
 
 
 def _part(img, x, y, sx, sy, place):
@@ -213,41 +227,39 @@ def _part(img, x, y, sx, sy, place):
 
 def read(img):
     """What the Enchant page says, or None when it isn't there or its button is behind something."""
-    h, w = img.shape[:2]
-    left, top = int(0.35 * w), int(0.25 * h)
-    b, g, r = cv2.split(img)
-    where = slice(top, int(0.8 * h)), slice(left, int(0.95 * w))
-    blue = cv2.inRange(b[where], 140, 255) & cv2.inRange(cv2.subtract(b[where], r[where]), 90, 255)
-    for x, y, wide, high, much in cv2.connectedComponentsWithStats(blue, connectivity=8)[2][1:]:
-        if wide < 60 or not 2.3 < wide / high < 4.2 or not 0.08 < much / (wide * high) < 0.6:
+    title = _title(img)
+    if title is None:
+        return None
+    tx, ty, wide, high = title.x + title.w / 2, title.y + title.h / 2, title.w / TITLED[0], title.h / TITLED[1]
+    left, right = (max(0, round(tx + (way * BUTTON[0] - TITLE[0]) * wide)) for way in (-1, 1))
+    top, bottom = (max(0, round(ty + (way * 2 * BUTTON[1] - TITLE[1]) * high)) for way in (-1, 1))
+    b, _, r = cv2.split(img[top:bottom, left:right])
+    blue = cv2.inRange(b, 140, 255) & cv2.inRange(cv2.subtract(b, r), 90, 255)
+    for x, y, w, h, much in cv2.connectedComponentsWithStats(blue, connectivity=8)[2][1:].tolist():
+        if not 0.08 < much / (w * h) < 0.6:
             continue
-        button = Hit(int(left + x), int(top + y), int(wide), int(high), 1.0)
-        title = _title(b, g, r, button)
-        if title is None:
-            continue
-        (x, y), (tx, ty) = ((one.x + one.w / 2, one.y + one.h / 2) for one in (button, title))
+        button = Hit(left + x, top + y, w, h, 1.0)
+        x, y = button.x + w / 2, button.y + h / 2
         sx, sy = (x - tx) / -TITLE[0], (y - ty) / -TITLE[1]        # the button can be a bit larger while the mouse is on it
-        if not (0.85 < sx * BUTTON[0] / wide < 1.12 and 0.85 < sy * BUTTON[1] / high < 1.12):
+        if not (0.85 < sx * BUTTON[0] / w < 1.12 and 0.85 < sy * BUTTON[1] / h < 1.12):
             continue
-        x0, y0, s = max(0, int(x - 345 * sx)), max(0, int(y - 180 * sy)), min(sx, sy)
-        there = img[y0:int(y + 115 * sy), x0:int(x + 100 * sx)]
-        light, x, y, tx, ty = there.max(axis=2), x - x0, y - y0, tx - x0, ty - y0
-        words = [max((_likes(_even(_strip(light, *at, size, len(text) + 2)), text, size) for size in SIZE * s * SIZES), key=lambda one: one[0])
-                 for text, at in (("ENCHANTS", (tx, ty)), ("ENCHANT", (x, y)))]
-        if any((each < EACH).sum() > hidden or much < LIKE - 0.1 for (much, each), hidden in zip(words, (0, 3))):    # the mouse can hide some letters
+        x0, y0, s = max(0, int(x - 345 * sx)), max(0, int(y - 165 * sy)), min(sx, sy)
+        there = img[y0:int(y + 120 * sy), x0:int(x + 100 * sx)]
+        light, x, y = there.max(axis=2), x - x0, y - y0
+        if not _says(light, "ENCHANT", x, y, SIZE * s, hidden=3):
             continue
-        green = _part(there, x, y, sx, sy, ROLLED)
+        green, red = (_part(there, x, y, sx, sy, place) for place in (ROLLED, AUTO))
         return Page(button, _name(light, x + NAME[0] * sx, y + NAME[1] * sy, s), _number(light, x + SOULS[0] * sx, y + SOULS[1] * sy, s),
-                    _unit(there, light, x, y, sx, sy), _coloured(green, 1) > 0.06)
+                    _unit(there, light, x, y, sx, sy), _coloured(green, 1) > 0.02, _coloured(red, 2, 150) > 0.06)          # gold is reddish, too
     return None
 
 
-def _coloured(img, which):
-    """How much of that part is green (1) or red (2)."""
+def _coloured(img, which, by=70):
+    """How much of that part is green (1) or red (2): so much brighter than the other two colours."""
     if not img.size:
         return 0.0
     this, one, other = (img[..., i].astype(np.int16) for i in (which, (which + 1) % 3, (which + 2) % 3))
-    return ((this > 130) & (this - np.maximum(one, other) > 70)).mean()
+    return ((this > 130) & (this - np.maximum(one, other) > by)).mean()
 
 
 def _unit(img, light, x, y, sx, sy):
@@ -259,7 +271,11 @@ def _unit(img, light, x, y, sx, sy):
 
 
 def same_unit(a, b):
-    return a is not None and b is not None and all(np.abs(one - other).mean() < SAME for one, other in zip(a, b))
+    if a is None or b is None:
+        return False
+    picture, called = (np.abs(one - other) for one, other in zip(a, b))
+    parts = np.sort(picture.mean(axis=2), axis=None)    # a quarter of it can be behind something, like the button that takes the enchant off
+    return parts[:len(parts) * 3 // 4].mean() < SAME and called.mean() < SAME
 
 
 def asks(img, button):
@@ -331,6 +347,10 @@ class Enchanter:
             if self.waits and self.rare() and now - self.seen_at > AWAY_S - 1:
                 self._ends(ASKS_YOU, "it can't see the answers to the game's question whether you are sure, so press YES yourself and then "
                                                  "Start again", "can't find YES when the game asks before a rare enchant goes")
+            return
+        if page.auto:
+            self._ends("The game rolls", "the game's own auto enchant is on, so it leaves that to the game. To roll with this app, press STOP ENCHANTING "
+                                         "there first, and then Start again")
             return
         self.button, before, self.seen = page.button, self.seen, page
         self.agrees = before is not None and (before.name, before.souls) == (page.name, page.souls)

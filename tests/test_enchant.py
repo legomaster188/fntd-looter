@@ -22,9 +22,8 @@ of_size = pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
 # ---------------------------------------------------------------- reading the page
 
 @of_size
-@pytest.mark.parametrize("old", [False, True], ids=["now", "before Christmas"])
-def test_tells_every_enchant_apart(size, old):
-    read = {name: enchant.read(Enchants(size, name, old=old).image()) for name in ("None", *ALL)}
+def test_tells_every_enchant_apart(size):
+    read = {name: enchant.read(Enchants(size, name).image()) for name in ("None", *ALL)}
     assert {name: page and page.name for name, page in read.items()} == {name: name for name in read}
 
 
@@ -127,13 +126,32 @@ PICTURES = sorted(path for folder in ("screens", "frames", "phone", "nights", "b
 
 @pytest.mark.parametrize("path", PICTURES, ids=lambda p: f"{p.parent.name} {p.stem}")
 def test_no_other_page_is_that_one(path):
-    assert enchant.read(cv2.imread(str(path))) is None
+    img = cv2.imread(str(path))
+    assert enchant.read(img) is None and not enchant.is_open(img)
 
 
 def test_the_page_is_a_screen_of_its_own():
     """It lies over the lobby, and the lobby's button can still be seen beside it."""
     for size in SIZES:
         assert B.classify(Enchants(size).image(), B.Templates())[0] == "enchant", size
+
+
+def changed(page):
+    """The game has made another page of it: where ENCHANT was there is something else."""
+    img = page.image()
+    (x0, y0), (x1, y1) = (tuple(round(v) for v in page.to(x, y)) for x, y in ((20, -10), (200, 60)))
+    img[y0:y1, x0:x1] = 90
+    return img
+
+
+@of_size
+def test_a_page_that_it_cannot_read_is_not_the_lobby(size):
+    """The button of the lobby is there beside it, and from the lobby it walks to an elevator. The game has changed this page before."""
+    screen, hits = B.classify(changed(Enchants(size)), B.Templates())
+    assert screen == "enchant" and "page" not in hits
+    asked = Enchants(size, "Shadow")
+    asked.asks_at = 0.0
+    assert B.classify(asked.image(), B.Templates())[0] == "enchant"
 
 
 @of_size
@@ -316,9 +334,26 @@ def test_what_you_press_yourself_stays_up_to_you(monkeypatch):
     page = Enchants(has="Shadow")
     bot = start(monkeypatch, page, pressed=False)
     goes_on(bot, 5)
-    page.click(*page.to(109.5, 23.5))
+    page.click(*page.to(*page.ENCHANT[:2]))
     goes_on(bot, 60)
     assert [what for _, what in page.did] == ["ENCHANT"] and page.has == "Shadow"
+
+
+def test_says_so_when_an_update_has_changed_the_page(monkeypatch):
+    page, covered = Enchants(), True
+    bot = start(monkeypatch, page)
+    monkeypatch.setattr(B.system, "grab", lambda win: changed(page) if page.open and covered else page.image())
+    goes_on(bot, 60)
+    assert not page.did and bot.state() == "Can't read this page" and bot.problem() == "enchanting: can't read the page"
+    assert sum("can't read" in line for line in bot.said_all) == 1
+    covered = False                                    # so it was only something on top of it
+    goes_on(bot, 5)
+    assert not page.did and bot.state() == "On the Enchant page" and bot.problem() is None
+    page.open, covered = False, True
+    goes_on(bot, 5)
+    page.open = True
+    goes_on(bot, 5)
+    assert bot.state() == "On the Enchant page" and bot.problem() is None, "you only look at it"
 
 
 @pytest.mark.parametrize("want", [[], ["Shadow II"]], ids=["none", "one that there isn't"])
@@ -348,6 +383,28 @@ def test_another_unit_is_not_rolled_for(monkeypatch):
     page.comes = ["Shadow"]
     bot.observe()
     assert goes_on(bot) == "Got Shadow"
+
+
+@pytest.mark.parametrize("x", [(-84, -28), (-155, -28), (-84, 41), (-155, 41), (-52, 6), (-119, 100), (-25, 71)], ids=str)
+def test_the_button_that_takes_an_enchant_off_is_not_another_unit(monkeypatch, x):
+    """It comes with the first enchant, and nobody has seen yet where."""
+    page = Enchants(comes=["Range I", "Damage III", "Speed II", "Shadow"], x=x, unit="Endo 02")
+    bot = start(monkeypatch, page)
+    assert goes_on(bot) == "Got Shadow" and page.rolls == 4
+
+
+def test_leaves_it_to_the_game_when_that_rolls_by_itself(monkeypatch):
+    """It has an auto enchant of its own now, which stops at what you left open there. ENCHANT does nothing meanwhile."""
+    page = Enchants(auto=True, comes=["Withered", "Shadow"])
+    bot = start(monkeypatch, page, ["Shadow"])
+    assert goes_on(bot, 30) == "The game rolls" and not page.did and bot.problem() is None
+    assert any("STOP ENCHANTING" in line for line in bot.said_all)
+    page = Enchants(comes=["Damage I", "Range I", "Damage II", "Withered", "Shadow"])
+    bot = start(monkeypatch, page, ["Shadow"])
+    goes_on(bot, until=lambda: page.rolls == 2)
+    page.auto = True                                   # you press that one meanwhile
+    did = len(page.did)
+    assert goes_on(bot, 30) == "The game rolls" and len(page.did) <= did + 1
 
 
 def test_the_page_closes_in_the_middle(monkeypatch):

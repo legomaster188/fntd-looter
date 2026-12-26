@@ -46,6 +46,7 @@ TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP
          "Choose an enchant": "Choose the ones you want under Auto enchant, below. Then open the Enchant page again, and press STOP and START on the bar.",
          "Choose a unit": "Choose the unit on the Enchant page first, and press STOP and START on the bar while it is there.",
          "ENCHANT does": "Is something on top of that button? If not, press Send a report.",
+         "The game rolls": "Its own auto enchant is on. To roll with this app, press STOP ENCHANTING there, and then STOP and START on the bar.",
          "Can't read": "Is something on top of the Enchant page, like the chat? If not, it may be new to this app: press Send a report.",
          "Press YES": "Then press STOP and START on the bar. And please press Send a report, so that it can do that itself."}
 

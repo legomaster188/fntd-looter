@@ -88,7 +88,7 @@ def test_what_you_tap_yourself_stays_up_to_you(app, monkeypatch, has):
     bridge = rolls(app, monkeypatch, page)
     goes_on(app, bridge, 5)
     page.open = True
-    page.click(*page.to(109.5, 23.5))
+    page.click(*page.to(*page.ENCHANT[:2]))
     goes_on(app, bridge, 60)
     assert [what for _, what in page.did] == ["ENCHANT"] and page.has == has and page.asks_at is not None and not page.swiped
 

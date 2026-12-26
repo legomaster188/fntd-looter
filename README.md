@@ -120,6 +120,9 @@ It stops as soon as the unit has one of them, or a rarer one that you didn't cho
 only if the enchant that would go isn't worth keeping. When it can't read what the unit has, it stops, so that nothing good gets rolled away. It
 spends the Souls you have and never buys any.
 
+The game has an **AUTO ENCHANT** of its own now, which rolls until something comes that you haven't crossed out there. This one also stops at
+whatever is rarer than what you chose, and after as many Souls as you allow. Use only one of them at a time.
+
 ## Several accounts
 
 - Roblox allows one window at a time. The app lifts that by itself while it is open, so you can open the game once for each
