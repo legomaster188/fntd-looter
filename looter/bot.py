@@ -524,7 +524,7 @@ class Match:
     look_at: float = 0.0       # when it may do so again
     known: list = field(default_factory=list)              # directions in which enemies walked in the match before, in degrees
     chat: tuple = (0.0, 0.0)   # up to here from the top left it is known to be covered by the chat, as fractions,
-    silent: int = 0            # and so many touches in a row have shown nothing there
+    silent: list = field(default_factory=list)             # and by touch these spots there, one after the other, have shown nothing
     yes: str = None            # what its end screen showed last, see vision.yes_state,
     asked: int = 0             # how often it has clicked YES there,
     late: float = 0.0          # for how many seconds that had been there at the first click,
@@ -1615,7 +1615,8 @@ class Bot:
             there = view.after(view.turn_to(home) + angle)
             places = [there.on_screen(*u.stands, self.frame.shape)[:2] for u in self.match.units if u.stands]
             return sum(_in_reach(replace(self.match.units[0], fx=x, fy=y)) for x, y in places)
-        return home.after(max(sorted(range(-90, 91, 15), key=abs), key=lambda angle: many(angle) + (not angle)))       # not for only one more
+        here = many(0) > 0                             # then it isn't worth it for only one more
+        return home.after(max(sorted(range(-90, 91, 15), key=abs), key=lambda angle: many(angle) + (here and not angle)))
 
     def _surely(self, view, now):
         """How the camera stands on the map of this night when this is the view that seems to fit, and whether it has turned. With enough in
@@ -3325,6 +3326,8 @@ class Bot:
         if self.chat_open and self._by_the_chat((p[0], p[1] + AIMS[-1][1])):
             return True
         x, y = chat or self.match.chat
+        if len(self.match.silent) >= SILENT:
+            x, y = (max(at) for at in zip((x, y), *self.match.silent))
         return p[0] <= x and p[1] <= y - AIMS[-1][1]
 
     def _keys_back(self, hands):
@@ -3582,7 +3585,7 @@ class Bot:
         time.sleep(0.3)
         red, blind, green, full, chat, sure = [], 0, False, False, None, None
         few = layout.now.touch and not m.view and not m.units and math.hypot(*m.eye.ground(*spots[0], img.shape)) > FAR       # they come closer
-        for p in itertools.islice((p for p in spots if not (chat and self._covered(p, chat))), FEW_SPOTS if few else SPOTS):
+        for p in itertools.islice((p for p in spots if not self._covered(p, chat)), FEW_SPOTS if few else SPOTS):
             if self._gives_way(began):
                 return hands.key("Q")
             x, y = px(p)
@@ -3606,13 +3609,16 @@ class Bot:
             fresh = self.money.read(after) if after is not None else None
             if after is not None and (fresh is None or colour != "red") and self._is_over(after):
                 return hands.key("Q")
-            opens = layout.now.touch and after is not None and unit_card(after)            # that can look like red, too, or like green
+            # A card can look like red, too, or like green. And a unit in its hand can look like a card, beside a blue path and another unit
+            opens = layout.now.touch and after is not None and unit_card(after) and confirm_button(after) is None
             if opens and not hands.stays or colour is None and not red and (
                     blind == BLIND_TRIES or layout.now.touch and after is not None and (opens or blind and confirm_button(after) is None)):
                 break                                    # there is none in your hand: only then does a card open, and Confirm goes away
             tries.spots[p] += 1
-            if layout.now.touch and self._by_the_chat(p):
-                m.silent = 0 if colour else m.silent + 1
+            if layout.now.touch and self._by_the_chat(p) == bool(colour):
+                m.silent.clear()                         # it isn't the chat: that one was seen there, or not even this one elsewhere
+            elif layout.now.touch and not colour:
+                m.silent.append(p)
             if colour == "red":
                 red.append(p)
                 continue
@@ -3641,8 +3647,8 @@ class Bot:
                 self.tints = self.tints or green
                 side.bad.update(red)                     # it could be placed, only not there
                 # nor there: the chat is open, and swallowed the click. A phone closes it before, and one touch can get lost
-                if chat and (not layout.now.touch or m.silent >= SILENT):
-                    m.chat = max(m.chat[0], chat[0]), max(m.chat[1], chat[1])
+                if chat and not layout.now.touch or len(m.silent) >= SILENT:
+                    m.chat = tuple(max(at) for at in zip(m.chat, *m.silent, *([] if layout.now.touch else [chat])))
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for
                 stud = float(m.eye.stud(p[1])) * h

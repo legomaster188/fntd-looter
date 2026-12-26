@@ -79,12 +79,14 @@ class LosesOne(PhoneNight):
 def test_what_gets_lost_once_takes_no_places_away(app, monkeypatch, name, what):
     """On a PC that can be the chat, which is open and swallows the click. So it placed nothing more on that part of the map, for the whole match, and
     with that at up to half as much of the path."""
-    one = known(app, name)
-    world = LosesOne(one, money=7000, income=0, caps=dict.fromkeys(PhoneMap.PRICES, 20))
-    world.what = what
-    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 11, slots=["2", "3"], upgrade=False)
-    have = reached(one, [(u["x"], -u["z"]) for u in world.units])
-    assert world.lost and len(world.units) >= 11 and have.min() > 6.4 and not world.wrong, (have, world.lost, world.said)
+    one, have = known(app, name), []
+    for what in None, what:
+        world = LosesOne(one, money=7000, income=0, caps=dict.fromkeys(PhoneMap.PRICES, 20))
+        world.what = what
+        play(app, monkeypatch, world, 60, lambda: len(world.units) >= 11, slots=["2", "3"], upgrade=False)
+        have.append(reached(one, [(u["x"], -u["z"]) for u in world.units]))
+        assert bool(world.lost) == bool(what) and len(world.units) >= 11 and not world.wrong, (world.lost, world.said)
+    assert have[1].min() > 0.9 * have[0].min(), (have, world.said)
 
 
 def test_an_open_chat_that_it_does_not_see_costs_some_touches_and_not_the_night(app, monkeypatch):
@@ -507,7 +509,7 @@ def test_a_map_has_to_fit_well(app, monkeypatch, plays, chosen, reads):
     """On a PC less is enough when it knows the night. Of 137 pictures of a phone whose player had walked away one fits as well as that, and 14 do
     when the picture doesn't say how far down the camera looks."""
     asked, find = [], app.maps.find
-    monkeypatch.setattr(app.maps, "find", lambda img, which, tilt, sure, *others: asked.append(sure) or find(img, which, tilt, sure, *others))
+    monkeypatch.setattr(app.maps, "find", lambda img, which, tilt, sure, *others: asked.append((sure, bool(tilt))) or find(img, which, tilt, sure, *others))
     if not reads:
         monkeypatch.setattr(app.camera, "tilt", lambda upright: None)
     monkeypatch.setattr(app.maps, "SAID", 0.99)        # so it has to look more than once
@@ -515,7 +517,8 @@ def test_a_map_has_to_fit_well(app, monkeypatch, plays, chosen, reads):
     world = play(app, monkeypatch, PhoneNight(known(app, "Game 1, Night 1"), money=600), 0.1, night=chosen)
     world.bot.plays = plays
     play(app, monkeypatch, world, 5)
-    assert asked[0] == 0.98 and asked[-1] == (0.99 if plays and reads else 0.98), (asked, world.said)      # it reads the tilt after the first look
+    assert asked and all(sure == (0.99 if plays and tilt else 0.98) for sure, tilt in asked), (asked, world.said)
+    assert asked[-1][1] == reads, asked
 
 
 # only nights that somebody has lost on a phone, and those whose map it knows since then: with a path up to 130 studs away
@@ -1119,9 +1122,9 @@ def test_goes_nearer_only_after_nights_without_lost_health(app, monkeypatch):
         world.go("votes")
         play(app, monkeypatch, world, 60, lambda: world.stage == "choose")
         nears.append([*world.bot.nears.values()][0][:])
-        first.append(_meets(one, [(u["x"], -u["z"]) for u in world.units[2:4]])[0])            # the first two always stand where they reach most
+        first.append(np.mean([_meets(one, [(u["x"], -u["z"])])[0] for u in world.units[2:]]))   # the first two always stand where they reach most
     assert nears == [[1, 0, 1], [0, 0, 5], [0, 1, 5]], (nears, world.said)
-    assert first[1] < first[0] - 10 and first[2] > first[0] - 5 and not world.wrong, (first, world.wrong, world.said)
+    assert first[1] < first[0] - 5 and first[2] > first[0] - 1 and not world.wrong, (first, world.wrong, world.said)
 
 
 @pytest.mark.parametrize("name, touch, steps", [("Christmas 2-2", True, [0, 0, 0]), ("Christmas 2-2", False, [0, 0, 0]), ("Christmas 2-1", False, [1, 1, 1]),

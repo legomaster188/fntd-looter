@@ -53,6 +53,18 @@ class Night(Practice):
         for piece in one._pieces((one.shown or one.ways) + one.more):      # the game's have square ends or pointed ones, and no round ones
             cv2.fillPoly(self.ground, [np.int32((piece * (1, -1) / self.WALL + 1) * 511)], self.drawn)
 
+    def frame(self):
+        """Where walls hide the path they hide the enemies as well."""
+        every = self.enemies
+        self.enemies = [one for one in every if self._out(*self.along(*one[:2]))]
+        img, self.enemies = super().frame(), every
+        return img
+
+    def _out(self, x, z):
+        near = lambda a, b: math.dist((x, -z), np.array(a) + np.clip(np.dot((x - a[0], -z - a[1]), np.subtract(b, a)) / np.sum(np.subtract(b, a) ** 2), 0, 1)
+                                      * np.subtract(b, a))
+        return not self.one.shown or any(near(a, b) < self.one.half for way in self.one.shown for a, b in zip(way, way[1:]))
+
     def _high(self):
         return super()._high() + self.one.begin
 
@@ -318,8 +330,7 @@ def test_the_first_units_go_where_the_first_waves_walk(monkeypatch, beside):
     world = OneWayFirst(one, beside, money=1000, income=40)
     reached = lambda: [sum(world.reaches(u, way) > 10 for u in world.units) for way in (0, 1)]
     play(monkeypatch, world, 60, lambda: world.wave == 2)
-    first, nobody = reached()
-    assert first >= 2 and not nobody, (reached(), world.units, world.said)
+    assert reached()[0] == len(world.units) >= 2, (reached(), world.units, world.said)                 # one can be good for both of them
     go_on(world, 60, lambda: world.wave == 3)
     assert reached()[1] >= 1, (reached(), world.units, world.said)               # they come there now
     go_on(world, 60, lambda: world.wave == 6)

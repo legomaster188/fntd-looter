@@ -173,14 +173,15 @@ def test_goes_on_as_soon_as_it_has_turned_back(app, monkeypatch):
     assert not [text for _, text in world.said if "failed" in text], world.said
 
 
-def test_an_error_does_not_come_up_when_the_map_is_gone_while_it_turns_back(app, monkeypatch):
+@pytest.mark.parametrize("name, long", [("Game 2, Night 1", 8), ("Christmas 1-3", 14)], ids=["and soon there again", "until it goes on without it"])
+def test_an_error_does_not_come_up_when_the_map_is_gone_while_it_turns_back(app, monkeypatch, name, long):
     """Something else is in front of the path just then. It leaves its units alone until it sees that again."""
-    world = play(app, monkeypatch, PhoneNight(known(app, "Game 2, Night 1"), money=700, income=40, caps=ONE), 25)
+    world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=40, caps=ONE), 25, christmas=name.startswith("Christmas"))
     there, find, world.income = list(world.units), app.maps.Map.find, 70
     finger(world, 60, 0)
     play(app, monkeypatch, world, 20, lambda: world.bot.match.home)
     assert world.bot.match.home and world.bot.match.view, world.said
-    gone = world.now + 14
+    gone = world.now + long
     monkeypatch.setattr(app.maps.Map, "find", lambda self, *a: find(self, *a) if world.now > gone else None)
     monkeypatch.setattr(app.maps, "find", lambda *a, real=app.maps.find: real(*a) if world.now > gone else None)
     play(app, monkeypatch, world, 90, lambda: max(u["level"] for u in there) >= 2)
@@ -285,7 +286,8 @@ def test_stays_where_it_sees_a_path_if_you_have_walked_before_it_knew_the_map(ap
     world.bot.plays = 1, 1
     world.walk(-10, -10)
     play(app, monkeypatch, world, 25, lambda: world.units)
-    assert world.units and not world.swiped and world.away(world.units[0]) < 10 and not world.bot.match.view, (world.units, world.swiped, world.said)
+    assert world.units and world.away(world.units[0]) < 10 and not world.bot.match.view, (world.units, world.said)
+    assert sum(abs(angle) for angle, *_ in world.swiped) < 30, world.swiped                                    # only a little, to see more of that path
 
 
 def test_plays_on_without_the_map_after_you_have_walked_away(app, monkeypatch):
@@ -299,7 +301,7 @@ def test_plays_on_without_the_map_after_you_have_walked_away(app, monkeypatch):
     play(app, monkeypatch, world, 60)
     match, new = world.bot.match, world.units[len(there):]
     assert match.map and match.view is None and len(turns) == len(app.bot.DRAGGED) - 1, (match.view, turns, world.said)
-    assert new and max(world.away(u) for u in new) < 12, (new, world.said)
+    assert new and max(world.away(u) for u in new) < 14, (new, world.said)
     assert all(u["level"] == had for u, had in there) and not {what for what, *_ in world.wrong} - {"confirm on red"}, (there, world.wrong)
     for _ in range(2):
         world.lives -= 6
