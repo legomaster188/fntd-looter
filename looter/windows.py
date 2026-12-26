@@ -170,6 +170,7 @@ _own, _screen = {}, False                            # window -> Own, and whethe
 _asked, _flashed = {}, []                            # window -> when it was asked for its picture, and when one was white instead
 _waiting = {}                                        # window that hangs -> the thread that still waits for its picture
 _under = set()                                       # windows that others lay over when their picture was to be copied from the screen
+_rest = {}                                           # window in front with something on top of it -> its picture when it was last asked for one
 _apart = set()                                       # windows of this app that stay open while it plays
 
 
@@ -178,7 +179,7 @@ def from_screen(on):
     now and then if a part of it can be seen."""
     global _screen
     if not on and _screen:
-        _flashed.clear(), _under.clear()
+        _flashed.clear(), _under.clear(), _rest.clear()
     _screen = on
 
 
@@ -223,17 +224,42 @@ def _on_the_screen(hwnd, x, y, w, h, every=ASK_S):
     over = [_in_front(hwnd, x + 2 + (w - 5) * i / 15, y + 2 + (h - 5) * j / 11) for j in range(12) for i in range(16)]
     ours = [one not in _apart and _of_this_app(one) for one in set(over) if one]
     if None in over and all(ours):
-        _under.discard(hwnd)
+        _under.discard(hwnd), _rest.pop(hwnd, None)
         img = _copy(w, h, at=(x, y))
         for left, top, right, bottom in ours if img is not None else ():
             img[max(0, top - y):max(0, bottom - y), max(0, left - x):max(0, right - x)] = 0
         return img
+    if None in over and front() == hwnd:
+        _under.discard(hwnd)
+        return _around(hwnd, x, y, w, h, [_where(one) for one in set(over) if one], every)
     _under.add(hwnd)
     now = time.monotonic()
     if None in over and now - _asked.get(hwnd, -every) < every:
         return None
     _asked[hwnd] = now
     return _ask(hwnd, w, h)
+
+
+def _around(hwnd, x, y, w, h, over, every):
+    """The picture of a game that is in front, with windows on top of it that stay there, like a small one with a video. Around them it is copied
+    from the screen. What lies under them is from when the game was last asked for its picture."""
+    now, img = time.monotonic(), _copy(w, h, at=(x, y))              # that comes first, because the game shows white when it is asked
+    if now - _asked.get(hwnd, -every) >= every:
+        _asked[hwnd], got = now, _ask(hwnd, w, h)
+        if got is not None:
+            _rest[hwnd] = got
+            return got.copy()
+    if img is None:
+        return None
+    under = [(slice(max(0, r[1] - y), max(0, r[3] - y)), slice(max(0, r[0] - x), max(0, r[2] - x))) for r in over if r]
+    for part in under:
+        img[part] = 255
+    if img[::8, ::8].min() >= WHITE:                                 # it still does
+        return None
+    rest = _rest.get(hwnd)
+    for part in under:
+        img[part] = rest[part] if rest is not None and rest.shape == img.shape else 0
+    return img
 
 
 def _ask(hwnd, w, h):
@@ -409,11 +435,17 @@ def _shows(hwnd, x, y) -> bool:
     return min(x - all_of_it.left, all_of_it.right - 1 - x, y - all_of_it.top, all_of_it.bottom - 1 - y) >= EDGE
 
 
+def _where(hwnd):
+    """Where a window is on the screen, as (left, top, right, bottom), or None if it is gone."""
+    r = wt.RECT()
+    return (r.left, r.top, r.right, r.bottom) if u32.GetWindowRect(hwnd, ctypes.byref(r)) else None
+
+
 def _of_this_app(hwnd):
-    """Where a window is on the screen if this app has made it, as (left, top, right, bottom), else None."""
-    pid, r = wt.DWORD(), wt.RECT()
+    """The same if this app has made that window, else None."""
+    pid = wt.DWORD()
     u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return (r.left, r.top, r.right, r.bottom) if pid.value == os.getpid() and u32.GetWindowRect(hwnd, ctypes.byref(r)) else None
+    return _where(hwnd) if pid.value == os.getpid() else None
 
 
 # ---------------------------------------------------------------- several Roblox windows

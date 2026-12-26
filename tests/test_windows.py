@@ -429,14 +429,18 @@ class Desk:
         self.now, self.asked, self.into, self.rng = 100.0, 0, draws_into_window, np.random.default_rng(3)
         self.window, self.old, self.white = windows.Window(77, 1, "Roblox"), None, white     # white: which times it gives nothing else
         self.above = {}                                # what is on top of its left (False) and its right part (True)
+        self.front, self.flash = 1, 0.0                # which window is in front, and until when this one shows white because it was asked
         self.next_frame()
         monkeypatch.setattr(windows, "_own", {})
         monkeypatch.setattr(windows, "_asked", {})
         monkeypatch.setattr(windows, "_flashed", [])
+        monkeypatch.setattr(windows, "_rest", {})
         monkeypatch.setattr(windows, "_copy", self.copy)
         monkeypatch.setattr(windows, "_on_top", lambda hwnd, x, y: self.above.get(x >= 700))
         monkeypatch.setattr(windows, "_shows", lambda hwnd, x, y: True)
         monkeypatch.setattr(windows, "_of_this_app", lambda hwnd: (700, 0, 960, 1040) if hwnd == APP else None)
+        monkeypatch.setattr(windows, "_where", lambda hwnd: (700, 0, 960, 1040))
+        monkeypatch.setattr(windows, "front", lambda: self.front)
         monkeypatch.setattr(windows.time, "monotonic", lambda: self.now)
         monkeypatch.setattr(windows.Window, "alive", lambda w: True)
         monkeypatch.setattr(windows.Window, "minimized", lambda w: False)
@@ -447,11 +451,15 @@ class Desk:
 
     def copy(self, w, h, hwnd=None, at=(0, 0), ask=False):
         if ask:
-            self.asked += 1
+            self.asked, self.flash = self.asked + 1, self.now + 0.1
             return np.full((h, w, 3), 255, np.uint8) if self.asked in self.white else self.game.copy()
         if hwnd is None:
             assert at == (300, 200)
-            return self.game.copy()
+            img = self.game.copy()
+            if self.front == 77:
+                img[:] = 255 if self.now < self.flash else img
+                img[:, 400:] = 90 if self.above.get(True) == ANOTHER else img[:, 400:]
+            return img
         return self.game.copy() if self.into else np.full((h, w, 3), 255, np.uint8) if self.old is None else self.old.copy()
 
     def look(self, times=1, every=0.5):
@@ -580,6 +588,33 @@ def test_a_window_that_can_be_seen_in_parts_is_rarely_asked(monkeypatch, screen)
     desk = Desk(monkeypatch)
     desk.above = {True: ANOTHER}
     assert 6 <= sum(desk.look() for _ in range(41)) == desk.asked <= 8                   # in 20 seconds
+
+
+@pytest.mark.parametrize("white", [(), range(1, 100)], ids=["it answers", "it answers white"])
+def test_what_is_always_on_top_hides_only_what_lies_under_it(monkeypatch, screen, white):
+    """The game is in front, and a small window of another program, like one with a video, stays on top of that. The game was only seen every three
+    seconds then. Now that goes for what lies under the video, and nothing of the video itself gets into a picture."""
+    desk = Desk(monkeypatch, white=white)
+    desk.above, desk.front, under = {True: ANOTHER}, 77, np.zeros((360, 240, 3), np.uint8)
+    for _ in range(41):
+        desk.now += 0.5
+        desk.next_frame()
+        asked, img = desk.asked, windows.grab(desk.window)
+        under = desk.game[:, 400:].copy() if desk.asked > asked and not white else under
+        assert np.array_equal(img[:, :400], desk.game[:, :400]) and np.array_equal(img[:, 400:], under)
+    assert 6 <= desk.asked <= 8 and not windows.under(77)
+
+
+def test_a_flash_is_no_picture(monkeypatch, screen):
+    """When the game was asked for its picture it shows white on the screen for a moment."""
+    desk = Desk(monkeypatch)
+    desk.above, desk.front, seen = {True: ANOTHER}, 77, []
+    for _ in range(100):
+        desk.now += 0.05
+        img = windows.grab(desk.window)
+        seen.append(img is not None)
+        assert img is None or np.array_equal(img, desk.game)
+    assert desk.asked == 2 and seen.count(False) == 2, seen
 
 
 def test_near_the_end_of_a_night_it_is_asked_more_often(monkeypatch, screen):

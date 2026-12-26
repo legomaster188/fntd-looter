@@ -3555,6 +3555,7 @@ def test_a_night_that_can_be_seen_in_part_behind_two_busy_accounts(desk, monkeyp
     from looter import windows
     grab, shown = desk.grab, []
     monkeypatch.setattr(windows, "time", desk.clock)
+    monkeypatch.setattr(windows, "_asked", {})
     monkeypatch.setattr(windows, "_in_front", lambda hwnd, x, y: None if desk.in_front == hwnd or x < 200 else desk.in_front)
     monkeypatch.setattr(windows, "_of_this_app", lambda hwnd: False)
     monkeypatch.setattr(windows, "_copy", lambda w, h, at: grab(desk.games[desk.in_front].win))
@@ -3580,6 +3581,46 @@ def test_a_night_that_can_be_seen_in_part_behind_two_busy_accounts(desk, monkeyp
     assert len(placed) >= night.runs - 1 and max(placed) < 11, placed
     asked = [when for when, hwnd in shown if hwnd == 1]
     assert min(b - a for a, b in zip(asked, asked[1:])) >= windows.SOON_S
+
+
+class Slow(Game):
+    """It runs at 1x until somebody clicks on that."""
+
+    def __init__(self, *what, **how):
+        super().__init__(*what, **how)
+        self.image = _shot("match_night_1x")
+
+    def on_click(self, x, y):
+        super().on_click(x, y)
+        if _speed_clicks(self) == 1:
+            self.image = _shot("match_night_15x")
+            self.cache.clear()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only there the pictures can come from the screen")
+def test_plays_with_a_small_window_that_is_always_on_top_of_the_game(desk, monkeypatch):
+    """Somebody had won 23 nights in a row when one came to lie over the game, with "Stop white flashes" on. From then on it was only seen every three
+    seconds. The click on 1.5x, which wants to see the game once more, never came, and all the rest waited for that: ten nights in a row were
+    lost without a unit."""
+    from looter import windows
+    grab = desk.grab
+    monkeypatch.setattr(windows, "time", desk.clock)
+    monkeypatch.setattr(windows, "front", lambda: desk.in_front)
+    monkeypatch.setattr(windows, "_asked", {})
+    monkeypatch.setattr(windows, "_rest", {})
+    monkeypatch.setattr(windows, "_in_front", lambda hwnd, x, y: 99 if x > 1000 and y < 200 else None)
+    monkeypatch.setattr(windows, "_of_this_app", lambda hwnd: None)
+    monkeypatch.setattr(windows, "_where", lambda hwnd: (1000, 0, 1280, 200))
+    monkeypatch.setattr(windows, "_copy", lambda w, h, at: grab(desk.games[1].win))
+    monkeypatch.setattr(windows, "_ask", lambda hwnd, w, h: grab(desk.games[hwnd].win))
+    desk.grab = lambda win: windows._on_the_screen(win.hwnd, 0, 0, *win.size, windows.SOON_S if win.soon else windows.ASK_S)
+    desk.under = windows.under
+    desk.in_front = 1
+    game, runner, wrong = _watched(desk, Slow("night", NIGHT[:1], seconds=60), vote_steps=_steps(), from_screen=True)
+    _go_on(desk, runner, 3)
+    assert _speed_clicks(game) == 1, runner.said
+    _go_on(desk, runner, 9)
+    assert len(game.units) == 3 and not wrong, (game.units, runner.said)
 
 
 def test_a_window_that_is_always_on_top_of_it(desk, monkeypatch):
