@@ -47,10 +47,11 @@ class Eye:
     every match, 18 to 30 degrees and 13 to 19 studs."""
     down: float = 24.0
     back: float = 16.0
+    head: float = HEAD                  # so high above the floor your head is. On some maps you begin on something
 
     def __post_init__(self):
         down = np.radians(self.down)
-        for name, value in (("sin", np.sin(down)), ("cos", np.cos(down)), ("high", HEAD + self.back * np.sin(down)),
+        for name, value in (("sin", np.sin(down)), ("cos", np.cos(down)), ("high", self.head + self.back * np.sin(down)),
                             ("behind", self.back * np.cos(down))):             # so high above the floor, so far behind you
             object.__setattr__(self, name, float(value))
 

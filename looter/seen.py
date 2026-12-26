@@ -240,24 +240,24 @@ def _path(m, seen, shape):
 
 @functools.lru_cache(8)
 def _ways(which):
-    """The ways of the enemies on a map, as rows of places on it: x and z of each."""
+    """The ways of the enemies on a map, as rows of places on it: x and z of each, and how high above the floor it is."""
     if which is endless:
-        ways = ((0, 0), (0, endless.LONG)), *(((0, at), (side * endless.ASIDE, at)) for at, side in endless.DOORS)
+        ways, ups = (((0, 0), (0, endless.LONG)), *(((0, at), (side * endless.ASIDE, at)) for at, side in endless.DOORS)), ()
     else:
-        ways = which.ways
+        ways, ups = which.ways, which.ups
     out = []
-    for way in ways:
+    for k, way in enumerate(ways):
         corners = np.array(way, float)
         far = np.append(0, np.cumsum(np.hypot(*np.diff(corners, axis=0).T)))
         at = np.union1d(np.arange(0, far[-1], STUDS), far)
-        out.append((np.interp(at, far, corners[:, 0]), np.interp(at, far, corners[:, 1])))
+        out.append((np.interp(at, far, corners[:, 0]), np.interp(at, far, corners[:, 1]), np.interp(at, far, ups[k]) if ups else 0.0))
     return out
 
 
 def _lines(m, shape):
     out = []
-    for x, z in _ways(m.map):
-        x, y, away = m.view.on_screen(x, z, shape)
+    for x, z, up in _ways(m.map):
+        x, y, away = m.view.on_screen(x, z, shape, up)
         front = away > 1                               # what is behind the camera would be anywhere in the picture
         for row in np.split(np.arange(len(x)), np.flatnonzero(np.diff(front)) + 1):
             if front[row[0]] and len(row) > 1:

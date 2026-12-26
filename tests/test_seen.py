@@ -188,19 +188,22 @@ def test_shows_the_open_card_of_a_unit(sim, monkeypatch):
     assert np.allclose((x, y, x + w, y + h), (560 / 1280, 300 / 720, 708 / 1280, 320 / 720)) and "card" in snap.caption
 
 
-@pytest.mark.parametrize("which", ["endless", "night"])
+@pytest.mark.parametrize("which", ["endless", "night", "raised"])
 def test_draws_the_path_of_a_map_it_knows(sim, which):
     bot, _, _ = sim
-    m = bot.match
+    m, up = bot.match, 0.0
     if which == "endless":
         m.map, m.view = endless, endless.View(0.0, 109.0, 0.0, float(np.radians(24)), 11.0)
         on = 0.0, 60.0
+    elif which == "raised":                             # there the path lies higher than the floor, and you begin even higher
+        m.map, on, up = next(one for one in plans.LESS_SEEN if one.ups), (-42.1, 0.0), 4.9
+        m.view = maps.Stands(*map(float, maps.stand(np.radians(270), np.radians(24), 16.0, camera.HEAD + m.map.begin)))
     else:
         m.map = plans.MAPS[0]
         m.view = maps.Stands(*map(float, maps.stand(np.radians(40), np.radians(24), 16.0)))
         on = 40.0, -24.6
     snap = look(bot)
-    x, y, away = m.view.on_screen(*on, bot.frame.shape)
+    x, y, away = m.view.on_screen(*on, bot.frame.shape, up)
     assert away > 1 and snap.lines and not len(snap.pieces)
     assert min(np.hypot(*(np.asarray(line) - (x, y)).T).min() for line in snap.lines) < 0.03
     assert all(np.isfinite(line).all() for line in snap.lines)

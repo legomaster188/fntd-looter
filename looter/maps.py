@@ -72,6 +72,8 @@ class Seen:
         """The number of the dot in the picture at which each of these places on the map is, for each of those views."""
         x, z, turn, down, high = (np.float32(v)[:, None] for v in views.T)
         sin, cos, s, c = np.sin(turn), np.cos(turn), np.sin(down), np.cos(down)
+        if len(points) > 2:                                                         # so much nearer to the camera's height they are
+            high = high - points[2]
         dx, dz = points[0] - x, z - points[1]
         right, ahead = dx * cos - dz * sin, dx * sin + dz * cos
         deep = ahead * c + high * s
@@ -92,6 +94,8 @@ class Map:
     half: float = 3.1                   # half of how wide the path is
     since: tuple = ()                   # the first wave that takes each way, where that isn't the first one for all of them
     doors: tuple = ()                   # where else enemies come in, on ways too far off or too often hidden to find the map by them
+    ups: tuple = ()                     # how high above the floor the path is at each corner of each way, where it isn't flat
+    begin: float = 0.0                  # how high above the floor you begin
 
     @cached_property
     def pieces(self):
@@ -101,6 +105,9 @@ class Map:
         for way in self.ways:
             way = np.array(way, float)
             go = np.diff(way, axis=0)
+            if self.ups:                                                        # where only its height changes it goes straight on
+                way = way[[True, *(np.abs(go[:-1, 0] * go[1:, 1] - go[:-1, 1] * go[1:, 0]) > 0.01), True]]
+                go = np.diff(way, axis=0)
             go /= np.hypot(*go.T)[:, None]
             for a, b, before, along, after in zip(way, way[1:], (go[0], *go), go, (*go[1:], go[-1])):
                 piece, across = [], np.array([-along[1], along[0]])
@@ -121,9 +128,20 @@ class Map:
     def is_path(self, x, z):
         return (self._beyond(x, z) <= 0).all(axis=1).any(axis=0)
 
+    def up(self, x, z):
+        """How high above the floor the path is where it is nearest to those places."""
+        near, out = np.full(np.shape(x), np.inf), np.zeros(np.shape(x))
+        for way, ups in zip(self.ways, self.ups):
+            for (ax, az), (bx, bz), low, high in zip(way, way[1:], ups, ups[1:]):
+                along = np.clip(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2), 0, 1)
+                far = np.hypot(ax + along * (bx - ax) - x, az + along * (bz - az) - z)
+                near, out = np.minimum(near, far), np.where(far < near, low + along * (high - low), out)
+        return out
+
     @cache
     def edges(self, away):
-        """Places along the edges of the path, so far from them on it and beside it: (x, z) of each, twice."""
+        """Places along the edges of the path, so far from them on it and beside it: (x, z) of each, twice. And how high the path is there, if
+        it isn't flat."""
         within, beside = [], []
         for piece in self.pieces.tolist():
             for side in zip(piece, piece[1:] + piece[:1]):
@@ -137,7 +155,11 @@ class Map:
         fine = self.is_path(*within) & ~self.is_path(*beside)
         _, one = np.unique(np.round(np.vstack([within, beside])[:, fine] * 4), axis=1, return_index=True)                 # pieces overlap
         one = one[::max(1, round(len(one) / MANY))]
-        return np.float32(within[:, fine][:, one]), np.float32(beside[:, fine][:, one])
+        within, beside = within[:, fine][:, one], beside[:, fine][:, one]
+        if self.ups:
+            up = self.up(*within)
+            within, beside = np.vstack([within, up]), np.vstack([beside, up])
+        return np.float32(within), np.float32(beside)
 
     def fits(self, seen, away, views, few=1):
         """How much of the path's edges is where it should be, for each of those views, 0 to 1. few: only every so manyth place."""
@@ -336,7 +358,7 @@ def stand(turn, down, back, head=HEAD, beside=0.0):
 def _roughly(seen, one, tilt):
     """The best views of that map in this picture, every few degrees: (how well they fit, turn, down, back, head, beside)."""
     downs = (tilt - 0.7, tilt + 0.7) if tilt else (18.5, 21, 23.5, 26, 28.5)
-    every = np.stack(np.meshgrid(np.radians(np.arange(0, 360, 3.0)), np.radians(downs), (13.0, 15.5, 18.0), (HEAD,), (0.0,)), axis=-1)
+    every = np.stack(np.meshgrid(np.radians(np.arange(0, 360, 3.0)), np.radians(downs), (13.0, 15.5, 18.0), (HEAD + one.begin,), (0.0,)), axis=-1)
     every = every.reshape(-1, 5)
     much = one.fits(seen, WIDE, stand(*every.T), 2)
     best = np.argsort(-much)[:12]
@@ -346,8 +368,8 @@ def _roughly(seen, one, tilt):
 def _exactly(seen, one, tilt, best):
     """The best view near those: (how well it fits, that view)."""
     chance, step = np.random.default_rng(1), np.array([np.radians(1.5), np.radians(0.8), 1.2, 0.25, 0.8])
-    low = np.array([-99, np.radians(tilt - 1.3 if tilt else DOWN[0]), BACK[0], HEADS[0], -MOVED])
-    high = np.array([99, np.radians(tilt + 1.3 if tilt else DOWN[1]), BACK[1], HEADS[1], MOVED])
+    low = np.array([-99, np.radians(tilt - 1.3 if tilt else DOWN[0]), BACK[0], HEADS[0] + one.begin, -MOVED])
+    high = np.array([99, np.radians(tilt + 1.3 if tilt else DOWN[1]), BACK[1], HEADS[1] + one.begin, MOVED])
     for k in range(6):
         more = np.repeat(best, 24, axis=0) + chance.normal(size=(24 * len(best), 5)) * step * 0.62 ** k
         every = np.vstack([best, np.clip(more, low, high)])
