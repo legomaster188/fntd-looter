@@ -131,7 +131,7 @@ FAR, FEW_SPOTS = 90.0, 4                # studs: only 1 in 45 units has ever fou
 #                                         for its first unit it tries only so many in a row there
 AT_DOOR, GOES_ON = 4, 6                 # pieces: the drawn path begins that close to where the enemies come out, and up to twice so
 #                                         many of it count beyond the places where some have been
-HIDDEN_S, OUT_S = 2.0, 12.0             # on a phone the base's bar hides some of it, and the enemies there. So it waits no longer than that
+BARRED_S, OUT_S = 2.0, 12.0             # on a phone the base's bar hides some of it, and the enemies there. So it waits no longer than that
 #                                         for somebody on a path that it sees on the floor. After so long they have come out from there
 SPOTS = 10                              # so many spots it tries with a unit, before it does something else,
 SPOTS_S, PATIENT = 1.0, 5               # and goes on so much later, as long as there are good ones it hasn't tried. When that was in
@@ -200,7 +200,7 @@ ENGLISH = ("it doesn't know the words on this page. If Roblox isn't in English, 
            "Language) and join the game again" + ("" if layout.now.touch else
                                                   ". If you gave Roblox another font (Bloxstrap can do that), take that out, too"))
 NO_NIGHT = "the clicks you picked your last night with don't pick one here"
-OPEN_COOL_S = 30.0                      # between tries to open a minimized window
+OPEN_COOL_S, OPENS_SOON = 30.0, 2       # between tries to open a minimized window, but not so often at the end of a night
 SURE = 3                                # looks in a row that must show the same wave
 NO_WAVE_S = 15.0                        # a match whose wave can't be read starts after this long
 SIGNS_S = 4.0                           # but after this long if its money and cards are there and only the counter is hidden, or
@@ -259,7 +259,7 @@ ASKED_S = 60.0                          # a question of Roblox's that nobody ans
 LEFT = "votes", "match", "lobby", "enchant", "end", "error"        # on these, the page for picking a night is gone
 BEGINS = 3                              # looks after Start: the Enchant page has to be there within them. The mouse can hide a part of it at first
 GOES = 3                                # times it goes to an elevator by itself before there has to be a match again
-GONE_S = 3.0                            # when it was somewhere else for so long, it comes into the lobby anew. That is where everybody does
+ELSEWHERE_S = 3.0                       # when it was somewhere else for so long, it comes into the lobby anew. That is where everybody does
 FRONT_S = 60.0                          # and so is a window that can't be brought to the front for so long
 SHUT = 523, 524                         # error numbers: Roblox doesn't let the account onto that server, most often after Reconnect,
 ELSEWHERE, OUT = (264, 273), (267, 268)  # you opened it on another device, the game threw it out,
@@ -625,6 +625,7 @@ class Bot:
         self.peeks = 0                             # a row there was nothing to do then
         self.trail = deque(maxlen=THINGS)          # what it did and what it saw last, and when
         self.speed_at = self.vote_at = self.open_at = 0.0
+        self.opened = 0                            # how often it has opened a minimized window at the end of a night
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
@@ -1220,7 +1221,7 @@ class Bot:
     def _now_on(self, screen, hits):
         self.hits = hits
         if screen == "lobby":
-            if self.gone_at and time.monotonic() - self.gone_at > GONE_S:
+            if self.gone_at and time.monotonic() - self.gone_at > ELSEWHERE_S:
                 self.goes, self.way = self.goes - bool(self.way and self.way.spot), None          # not one that never began
             self.gone_at = None
         elif screen not in ("hidden", "question"):     # behind these you still stand where you did
@@ -1617,6 +1618,7 @@ class Bot:
         self.speed_left = max(self.speed_left, SPEED_AGAIN)
         self.speed_at = min(self.speed_at, time.monotonic() + SPEED_COOL_S)        # it may just have clicked there
         self.lately.clear()                            # the camera may have looked somewhere else in the match before
+        self.opened = 0
         self.log(self.name, "match started, window %d x %d" % img.shape[1::-1])
 
     # ------------------------------------------------------------ deciding (still no input)
@@ -1627,12 +1629,16 @@ class Bot:
         if now >= self.next_at:
             if not (self.old and self.decided):
                 self.plan, self.decided = self._next(now), True
-            m = self.match
-            early = self.screen == "match" and (not m or not (m.endless or m.units) and now - m.started < EARLY_S)
-            unseen = self.hurries(now) or self._is_under(now, HIDDEN_S if early else UNDER_S)
+            soon = self.frame is None or self.is_early(now)                        # it hasn't seen it at all yet, or no unit is down
+            unseen = self.hurries(now) or self._is_under(now, HIDDEN_S if soon else UNDER_S)
             unseen = unseen or self.plan and self.old and system.front() != self.win.hwnd
             self.todo = self._come_forward if unseen and not self.win.minimized() else self.plan
         return self.todo is not None
+
+    def is_early(self, now, seconds=EARLY_S):
+        """Whether a night has begun not longer ago than that, and no unit is down yet."""
+        m = self.match
+        return self.screen == "match" and (not m or not (m.endless or m.units) and now - m.started < seconds)
 
     def _next(self, now):
         """The next step, as a function that takes the hands and the time, or None."""
@@ -1809,7 +1815,7 @@ class Bot:
         if m.looked and not m.turns and not m.stuck and not side.trail and side.middle is None and abs(back) > 5:
             return back                                # it hasn't found any path. Most likely it begins where the match does
         long = NOTHING_S * (3 if not self.christmas and not m.turns else 2 if side.middle else 1)
-        if now - m.came < (HIDDEN_S if layout.now.touch and in_view else long) or self._awaits_map(now):
+        if now - m.came < (BARRED_S if layout.now.touch and in_view else long) or self._awaits_map(now):
             return None                                # they may still have to walk to where it is in sight
         return camera.SIDE if m.turns < TURNS and not side.trail and not in_view else 0
 
@@ -2235,7 +2241,7 @@ class Bot:
             self.say_once("front", f"couldn't bring the window to the front: {who or 'the lock screen or a question from the system'} "
                                    "stays there, so it keeps trying")
             self.next_at = now + (1 if self.screen == "end" else 3)
-            self.open_at = now + OPEN_COOL_S
+            self._opens_later(now)
             return
         self.said.discard("front")
         self.behind_at = None
@@ -2286,8 +2292,14 @@ class Bot:
     def _open(self, hands, now):
         """The window was minimized, and act() just brought it back."""
         self.log(self.name, "opened the minimized window again")
-        self.open_at, self.came_at = now + OPEN_COOL_S, now          # the runner has a look at it right away, while it is in front
+        self._opens_later(now)
+        self.came_at = now                             # the runner has a look at it right away, while it is in front
         hands.notices()
+
+    def _opens_later(self, now):
+        """When it may open a minimized window again. Play Again doesn't wait for that long. But if you minimize it once more, you want that."""
+        soon = self.opened < OPENS_SOON and self._may_be_over(now)
+        self.open_at, self.opened = now + (UNDER_S if soon else OPEN_COOL_S), self.opened + soon
 
     def _come_forward(self, hands, now):
         """Others lay over the window, so there was no new picture of it. act() has just brought it to the front, and that is all."""
