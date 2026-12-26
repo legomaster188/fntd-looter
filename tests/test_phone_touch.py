@@ -695,6 +695,14 @@ def test_says_that_it_reconnects(app, holds):
     assert len(taps(bridge)) == 2 and len(said) == 2 and bot.state() == "Reconnecting", (said, bridge.done)
 
 
+@pytest.mark.parametrize("number, taps_it", [(277, 0), (276, 0), (292, 1)])
+def test_reconnecting_can_be_switched_off(app, holds, number, taps_it):
+    """292 is no lost connection. Roblox says that the phone is low on memory, and that box goes away by itself in no other way."""
+    bot, hands, bridge, said = bot_with(app, holds, shapes.error(phone.shot("calm"), number, phone.POINT), slots=[], reconnect=False)
+    looks(bot, hands, bridge, 15)
+    assert len(taps(bridge)) == taps_it and ("Reconnect is switched off in Settings" in said[-1]) == (not taps_it), (said, bridge.done)
+
+
 def test_leaves_an_account_alone_that_you_have_opened_on_another_device(app, holds):
     """You play with it there. Reconnect would throw you out of that game."""
     bot, hands, bridge, said = bot_with(app, holds, shapes.error(phone.shot("calm"), 273, phone.POINT), slots=[])

@@ -3040,6 +3040,17 @@ def test_the_lobby_after_a_match_is_a_problem(desk):
     assert wrong[1:] == [("couldn't tell where it stands in the lobby", "Account 1", "")]
 
 
+@pytest.mark.parametrize("lift, own, goes", [("", {}, "night"), ("", {"played": "endless"}, "endless"), ("christmas endless", {"played": "endless"}, "christmas endless"),
+                                             ("night", {"played": "christmas"}, "night"), ("one of next year", {"played": "endless"}, "endless")])
+def test_goes_to_the_elevator_that_you_have_chosen(desk, lift, own, goes):
+    game, runner, _ = _watched(desk, Idle("lobby_1"), lift=lift)
+    bot = runner.bots[1]
+    bot.own.update(own)
+    assert bot.elevator() == goes
+    runner.cfg["elevator"] = False
+    assert bot.elevator() is None
+
+
 @pytest.mark.parametrize("own", [{}, {"played": "christmas"}], ids=["switched off", "an elevator it doesn't know"])
 def test_the_lobby_after_a_match_is_one_problem_when_it_stays_there(desk, monkeypatch, own):
     monkeypatch.delitem(lobby.WAYS, "christmas")         # as it is with the next event
@@ -3063,6 +3074,15 @@ def test_keeps_how_the_match_looked_last(desk):
 
 def _clicks(game):
     return [at for what, *at in game.events if what == "click"]
+
+
+def test_stays_out_when_reconnecting_is_switched_off(desk):
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[], reconnect=False)
+    _play(desk, runner, 5)
+    game.image = shapes.error(_shot("match_night_15x"), 277)
+    _play(desk, runner, 60)
+    assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
+    assert ["Reconnect is switched off in Settings" in text for _, text in runner.said].count(True) == 1, runner.said
 
 
 @pytest.mark.parametrize("number", [277, 276])

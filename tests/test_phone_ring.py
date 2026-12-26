@@ -65,7 +65,7 @@ def beside(world):
 @pytest.mark.parametrize("you, looks", [BESIDE_THE_TREE, AT_THE_WAY_OUT], ids=["beside the tree", "at the way out"])
 def test_a_run_by_touch(app, monkeypatch, you, looks):
     world = play(app, monkeypatch, start(you, looks), 110)
-    assert fine(world) and not world.votes and not world.spoiled, (world.wrong, world.votes, world.said)
+    assert fine(world) and world.votes == [1] and not world.spoiled, (world.wrong, world.votes, world.said)
     assert any("knows this map: Christmas Endless" in text for _, text in world.said), world.said
     assert len(world.units) >= 6 and sorted(beside(world))[2] < 12 and all(map(world.covered, range(5))), (beside(world), world.said)
     assert world.lives > 95 and sum(level > 1 for level in levels(world)) >= 3, (world.lives, world.units, world.said)
@@ -74,7 +74,7 @@ def test_a_run_by_touch(app, monkeypatch, you, looks):
 @pytest.mark.parametrize("screen", SCREENS)
 def test_a_run_on_other_phones(app, monkeypatch, screen):
     world = play(app, monkeypatch, start(*BETWEEN_TWO_HOUSES, **SCREENS[screen]), 80)
-    assert fine(world) and not world.votes and not world.spoiled, (world.wrong, world.votes, world.said)
+    assert fine(world) and world.votes == [1] and not world.spoiled, (world.wrong, world.votes, world.said)
     assert world.bot.match.view and len(world.units) >= 4 and sorted(beside(world))[2] < 12, (beside(world), world.said)
 
 

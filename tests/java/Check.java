@@ -1267,6 +1267,19 @@ public final class Check {
         must(!bridge.walk(400, 700, 400, 500, 900), "none after STOP");
     }
 
+    /** Up to Android 10 a finger of the app only moves every tenth of a second, and that is all a short step takes. Until it has moved you don't walk. */
+    static void android9ShortSteps() {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> !Fingers.stopped);
+        for (int ms : new int[] {60, 100, 130, 170, 300, 900}) {
+            must(goes(() -> bridge.walk(400, 700, 400, 500, ms)), "it walks");
+            long all = Phone.asked.stroke.ms, at = 0;
+            while (at < all && 700 - Phone.where(at)[1] < 140) at += 100;
+            must(Math.abs(all - at - (ms - 30)) <= 10, "with " + ms + " ms you walk for " + (all - at) + " ms, and on newer phones for about " + (ms - 30));
+        }
+    }
+
     /** The bar lets those through, but only a moment later. They never press its STOP, also when it gets another text or the phone is busy. */
     static void tapsBelowTheBar() throws Exception {
         ready();
@@ -1787,6 +1800,10 @@ public final class Check {
         choose("Units it may place", "6", "change [slots, [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]]");
         choose("Units it may place", "2", "change [slots, [\"1\",\"3\",\"4\",\"5\",\"6\"]]");
         choose("Upgrade units", "Off", "change [upgrade, false]");
+        choose("Which elevator", "Christmas Endless", "change [lift, \"christmas endless\"]");
+        choose("Which elevator", "Last played", "change [lift, \"\"]");
+        choose("Reconnect", "Off", "change [reconnect, false]");
+        choose("Vote Naughty", "On", "change [naughty, true]");
         choose("Units on Endless", "2", "change [endless_slots, [\"1\",\"3\",\"4\",\"5\"]]");
         choose("On Endless sell everything at wave", "Never", "change [endless_end, 0]");
         must(see(page.root, "Endless runs") == null, "there was none yet");

@@ -42,9 +42,12 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "endless_steps": [],             # and how you did it on Endless, that has another page for it
             "enchants": [],                  # the ones to roll for on the Enchant page, by their names there
             "enchant_souls": 100,            # and how many Souls that may cost at most each time, 0 for all of them
-            "elevator": True,                # go back into an elevator when a night ends in the lobby
+            "elevator": True,                # go from the lobby into an elevator
+            "lift": "",                      # and which one that is, one of lobby.WAYS. Empty: the one it played in last
+            "reconnect": True,               # press Reconnect when the connection was lost
             "faster": True,                  # once a night went well, place units nearer to where the enemies come in
-            "played": "",                    # what was played last, because each has its own: "night", "endless", "christmas" or "christmas endless"
+            "naughty": False,                # when Christmas Endless asks, vote for naughty and not for nice
+            "played": "",                    # what was played last, because each has its own: one of lobby.WAYS
             "maps": [],
             "turn": None,                    # on a phone: how many times as far as it should a swipe turns the camera
             "voted": None,                   # and what the votes said last: whether it is a night of Christmas, game, night, how hard, and when
@@ -52,7 +55,8 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
 #                                              settings, how you picked a night in its window}
 FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play
 # what they can be
-PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "faster", "elevator", "endless_end", "night", "vote_steps", "steps_before", "endless_steps")
+PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "faster", "elevator", "lift", "reconnect", "endless_end", "naughty", "night", "vote_steps",
+               "steps_before", "endless_steps")
 
 
 def night_of(cfg):

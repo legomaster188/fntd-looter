@@ -93,11 +93,37 @@ def test_puts_the_units_where_all_enemies_come_by(monkeypatch, n):
     world = Christmas(ring.STARTS[n], LOOKS[n], "fog", money=2000, income=40, caps=(6, 3), begins=27, asks=20, down=21, back=14,
                       first=(ring.STARTS[n - 4], LOOKS[n - 2]))
     play(monkeypatch, world, 75, **SLOTS)
-    assert not world.votes and any("naughty or nice" in text for _, text in world.said)
+    assert world.votes == [1] and any("votes for nice" in text for _, text in world.said)
     assert any("knows this map: Christmas Endless" in text for _, text in world.said), world.said
     come_by = [ways_by(world, u) for u in world.units]
     assert min(come_by[:2]) >= 5 and sum(n >= 4 for n in come_by) >= 6, (come_by, world.said)      # all that go down first stand well
     assert world.bot.plays_in() == "christmas endless"
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (816, 638), (1561, 720)], ids="{0[0]}x{0[1]}".format)
+@pytest.mark.parametrize("naughty", [False, True], ids=["nice", "naughty"])
+def test_votes_as_it_is_set(monkeypatch, naughty, size):
+    """Without an answer the game waits for 20 seconds. It first puts you somewhere else, and only then this has an answer for it."""
+    world = Christmas(ring.STARTS[0], LOOKS[0], "fog", asks=21.5, begins=30, first=(ring.STARTS[4], LOOKS[4]), down=21, back=14, size=size)
+    play(monkeypatch, world, 20, until=lambda: world.votes, naughty=naughty, **SLOTS)
+    assert world.votes == [0 if naughty else 1] and world.MOVES < world.now < 8, (world.votes, world.now)
+    go_on(world, 14)
+    assert len(world.votes) == 1 and world.bot.match.view and world.units, world.said
+
+
+def test_votes_again_when_a_click_got_lost(monkeypatch):
+    world = Christmas(ring.STARTS[0], LOOKS[0], asks=21.5, begins=30, first=(ring.STARTS[4], LOOKS[4]), down=21, back=14, deaf=1)
+    play(monkeypatch, world, 14, **SLOTS)
+    assert world.votes == [1]
+
+
+def test_waits_for_friends_who_take_their_time(monkeypatch):
+    """The question stays until everybody has an answer. No unit can go down before that, and no other click may change your vote."""
+    world = Christmas(ring.STARTS[0], LOOKS[0], asks=18, begins=25, first=(ring.STARTS[4], LOOKS[4]), down=21, back=14, friends=True)
+    play(monkeypatch, world, 18, **SLOTS)
+    assert set(world.votes) == {1} and len(world.votes) <= 3 and not world.units and not world.bot.match.view, (world.votes, world.said)
+    go_on(world, 12)
+    assert world.bot.match.view and world.units, world.said
 
 
 def test_still_knows_the_map_after_the_next_match_has_begun(monkeypatch):

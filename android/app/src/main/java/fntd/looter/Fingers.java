@@ -3,6 +3,7 @@ package fntd.looter;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
@@ -23,6 +24,8 @@ final class Fingers {
     private static final long AWAY_MS = 80;                     // so long it takes until taps go through the bar
     private static final long OLD_MS = 10_000;                  // so long it remembers its own touches: a busy phone tells late of them
     private static final float BACK = 0.25f;                    // so much of its way out the finger goes back while it walks
+    private static final int WAITS_MS = Build.VERSION.SDK_INT < 30 ? 70 : 0;                    // up to Android 10 the game hears only every tenth of a second
+    //                                                             where the finger is, so there you start to walk so much later
 
     private static final class Mine {
         final long from = SystemClock.uptimeMillis();
@@ -57,7 +60,8 @@ final class Fingers {
     /** Walks: holds Roblox's thumbstick, which is wherever a touch on the left begins. The finger goes from there to the second place in a tenth of a
      *  second and stays about there. In a gesture it moves at the same speed all the time, so there it goes a bit back and out again until the time
      *  is up: to the stick all of that is as far out as it gets, and always the same way. */
-    boolean walk(int x0, int y0, int x1, int y1, int ms) {
+    boolean walk(int x0, int y0, int x1, int y1, int asked) {
+        int ms = asked + WAITS_MS;
         Path way = new Path();
         way.moveTo(x0, y0);
         way.lineTo(x1, y1);

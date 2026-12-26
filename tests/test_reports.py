@@ -184,6 +184,18 @@ def test_a_report_has_the_settings_and_which_copy_it_is_from(receiver):
     assert re.fullmatch("[0-9a-f]{4}", copy) and copy.encode() in one["about"] and copy.encode() in two["about"]
 
 
+def test_a_report_says_that_the_account_has_settings_of_its_own(receiver):
+    """Then the night on the first page isn't the one it plays."""
+    r = _reports()
+    b = _window(night={"game": 1, "night": 1, "level": "Easy"})
+    r.wrong("stuck", b)
+    b.own, r.cfg["night"] = {"own": True}, {"game": 2, "night": 3, "level": "Easy"}
+    r.wrong("lost the night", b)
+    one, two = sorted(_wait(receiver, 2), key=lambda parts: parts["what"], reverse=True)
+    assert b"night of all" not in one["log"] and b'"own": false' in one["log"]
+    assert b'"own": true' in two["log"] and b'"night of all": {"game": 2, "night": 3, "level": "Easy"}' in two["log"]
+
+
 def test_says_that_it_has_reported_something(receiver):
     r = _reports()
     r.wrong("stuck", _window())

@@ -17,7 +17,7 @@ numpy 1.26.2, opencv-python-headless 4.5.1.48, pytest.
 - The emulated phone is not used at all ("Build without emulator"). The first tester's phone is the first real run, so nothing may fail without a trace:
   every part writes what goes wrong into the log, and the log can be sent and shared even if Python never started.
 - The tests of the PC version pass without being changed. On a PC nothing behaves differently.
-- Android 12 (API 31) and newer, target 36, `arm64-v8a` only, landscape, one Roblox window. Packages `com.roblox.client` and `com.roblox.client.vnggames`.
+- Android 9 (API 28) and newer, target 36, `arm64-v8a` only, landscape, one Roblox window. Packages `com.roblox.client` and `com.roblox.client.vnggames`.
 - Never buys, never taps blind, never taps in another app, never sends a picture of anything but the game. No several accounts, no marked spots.
 - With one of Roblox's boxes in front it taps nothing, says so in the bar and reports it.
 - Pictures are read 720 high. At most 3 a second.

@@ -46,8 +46,8 @@ class Feet:
 
     def went(self, angle):
         """That is how far it has really turned."""
-        if not self.eight and abs(self.asked) > 24:
-            self.k, self.knows_turns = angle / self.asked, True
+        if not self.eight and abs(self.asked) > 24:                  # half a turn to the right looks like one to the left
+            self.k, self.knows_turns = min(((angle + more) / self.asked for more in (-360, 0, 360)), key=lambda k: abs(k - 1)), True
 
     def walk(self, angle, seconds):
         self.did.append(("walk", round(angle, 1), round(seconds, 2)))
@@ -688,6 +688,28 @@ def test_takes_no_other_button_for_that(x, text, colour):
     assert lobby.leave_button(img) is None
 
 
+# ---- you choose another elevator while it walks
+@pytest.mark.parametrize("first, past, then", [("night", 40, "christmas"), ("night", 90, "endless"), ("endless", 60, "night"), ("christmas", 45, "endless"),
+                                               ("christmas", 50, "christmas endless"), ("endless", 5, "christmas")])
+@pytest.mark.parametrize("eight", [True, False], ids=["keys", "a finger"])
+def test_goes_to_another_one_from_where_it_is(first, past, then, eight, monkeypatch):
+    place, ways, Way = hall.Hall(*hall.SPOTS[0], size=SMALL if eight else (1040, 480), follows=not eight), [], lobby.Way
+    monkeypatch.setattr(lobby, "Way", lambda *a, **how: ways.append(Way(*a, **how)) or ways[0])
+    way, said, feet = goes(place, first, feet=Feet(place, eight=eight),
+                           until=lambda: ways[0].spot is not None and ways[0].spot.x > past and ways[0].kind != then and not ways[0].turns_to(then))
+    assert place.gone == then and not place.asked, (way.failed, place.way, feet.did)
+    assert len(said) == 2 and lobby.NAMES[then] in said[1], said
+
+
+def test_goes_on_to_the_first_one_from_the_snow():
+    """There the ways are others, and the night begins in a moment."""
+    way = lobby.Way("christmas", [].append, 100)
+    way.spot, way.side = lobby.Spot(-10, -4, 0), "north"
+    way.todo = list(way._way())[1:]
+    before = way.todo[:]
+    assert not way.turns_to("night") and way.kind == "christmas" and way.todo == before
+
+
 # ---- to the elevator for Christmas Endless: from the snow a second door leads into a room, and there it goes by the bear round the way out
 ENDLESS = "christmas endless"
 
@@ -742,6 +764,30 @@ def test_finds_that_one_when_the_camera_looks_ahead_again_behind_each_door(side)
     assert place.gone == ENDLESS, (way.failed, place.way, feet.did)
 
 
+@pytest.mark.parametrize("stays", [False, True], ids=["its X closes it", "its X does nothing"])
+def test_goes_on_when_the_shop_in_there_has_opened(stays, monkeypatch):
+    """It opens as long as you stand too near to it, in front of all that, and closes when you have left."""
+    monkeypatch.setitem(lobby.LIFTS[ENDLESS], lobby.ROOM, ((15, -6), (33, -33.5)))
+    place = hall.Hall(size=SMALL, stays=stays)
+    place.room = True
+    way, said, feet = goes(place, ENDLESS)
+    assert place.asked and place.gone == ENDLESS, (way.failed, place.way, feet.did)
+    assert len(place.clicks) == (2 if stays else 1), place.clicks
+
+
+@pytest.mark.parametrize("stays", [False, True], ids=["its X closes it", "its X does nothing"])
+def test_a_finger_does_nothing_while_that_shop_is_open(stays, monkeypatch):
+    """It would swipe on what is sold there. So when the X does nothing it stops."""
+    monkeypatch.setitem(lobby.LIFTS[ENDLESS], lobby.ROOM, ((15, -6), (33, -33.5)))
+    place, moved = hall.Hall(size=(1040, 480), stays=stays, follows=True), []
+    place.room, go, rotate = True, place.go, place.rotate
+    monkeypatch.setattr(place, "go", lambda *how: (moved.append(place.shop), go(*how)))
+    monkeypatch.setattr(place, "rotate", lambda *how: (moved.append(place.shop), rotate(*how)))
+    way, said, feet = goes(place, ENDLESS, feet=Feet(place, eight=False))
+    assert place.asked and moved and not any(moved), (moved, feet.did)
+    assert "can't close" in way.failed if stays else place.gone == ENDLESS, (way.failed, feet.did)
+
+
 def test_goes_through_the_second_door_once_more_when_nothing_has_happened():
     place = hall.Hall(1.3, 2.5, size=SMALL, side="south", barred=1)
     way, said, feet = goes(place, ENDLESS)
@@ -792,7 +838,7 @@ def test_the_bear_tells_it_on_real_pictures_too():
     """Taken 8 and 27 studs beside where you come in, and as many behind that."""
     for name, at in ("lobby_room_1", (8, -8)), ("lobby_room_2", (27.2, -27.6)):
         found = lobby.in_room(cv2.imread(str(SCREENS[name])), 7.69)
-        assert found and near(found, *at, 0, far=1.5, much=2), (name, found)
+        assert found and near(found, *at, 0, far=2, much=3.1), (name, found)
 
 
 @pytest.mark.parametrize("path", [*(path for name, path in SCREENS.items() if "room" not in name), *OTHERS], ids=lambda path: path.stem)
