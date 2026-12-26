@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from looter import bot as B, camera, endless, maps  # noqa: E402
-from looter.plans import MAPS, ON_PHONES  # noqa: E402
+from looter.plans import LESS_SEEN, MAPS  # noqa: E402
 from practice import Endless, Practice  # noqa: E402
 from test_sides import TWO, _chat, _in_a_match, go_on, play, turned  # noqa: E402
 
@@ -204,7 +204,7 @@ def _meets(one, units, far=20.0):
     return out
 
 
-@pytest.mark.parametrize("one", MAPS + ON_PHONES, ids=lambda one: one.name)
+@pytest.mark.parametrize("one", MAPS + LESS_SEEN, ids=lambda one: one.name)
 def test_units_nearer_to_the_entrance_meet_the_enemies_sooner(one):
     """And they don't reach much less of the ways all the same: a night isn't won sooner that is lost."""
     before, *nearer = (_placed(one, near) for near in range(len(maps.NEARER)))
@@ -468,7 +468,8 @@ def test_a_wrong_direction_that_got_in_does_not_stay(monkeypatch, size):
     assert _levels(world) >= before + 6, (before, world.said)
 
 
-def test_units_keep_the_place_they_were_placed_at_when_the_direction_was_wrong(monkeypatch):
+@pytest.mark.parametrize("by", ["this picture", "a look before it"])
+def test_units_keep_the_place_they_were_placed_at_when_the_direction_was_wrong(monkeypatch, by):
     """Where one stands on the map is only known by the direction it was placed under. The first one here is from before the wrong one, so
     it is where it always was, and the second one is where it has clicked meanwhile."""
     one = MAPS[0]
@@ -479,10 +480,12 @@ def test_units_keep_the_place_they_were_placed_at_when_the_direction_was_wrong(m
     first.under, first.stands = right, tuple(map(float, right.on_map(0.4, 0.5, bot.frame.shape)))
     second.under, second.stands = wrong, tuple(map(float, wrong.on_map(0.6, 0.6, bot.frame.shape)))
     monkeypatch.setattr(maps.Map, "find", lambda self, img, last, still=True: last)
+    if by != "this picture":
+        monkeypatch.setattr(maps, "find", lambda *a: None)
     bot._see_map(100.0)
-    assert m.view is right
-    assert (first.fx, first.fy, second.fx, second.fy) == pytest.approx((0.4, 0.5, 0.6, 0.6))
-    assert second.stands == pytest.approx(right.on_map(0.6, 0.6, bot.frame.shape))
+    assert m.view is right if by != "this picture" else bot._alike(m.view, right)
+    assert (first.fx, first.fy, second.fx, second.fy) == pytest.approx((0.4, 0.5, 0.6, 0.6), abs=0.02)
+    assert second.stands == pytest.approx(m.view.on_map(0.6, 0.6, bot.frame.shape))
 
 
 @pytest.mark.parametrize("size", [(801, 599), (958, 599)], ids=["small", "half a screen"])
@@ -680,13 +683,16 @@ def test_knows_the_chosen_night_first(monkeypatch):
     assert set(calls) == {1} and world.bot.match.map is one, (calls, world.said)
 
 
-def test_a_pc_only_goes_by_the_maps_that_were_tried_on_one(monkeypatch):
-    """Phones know a few more."""
-    one = ON_PHONES[0]
-    world = play(monkeypatch, Night(one, 60), 0.05, christmas=one.nights[0][0])
-    world.bot.plays = one.nights[0][1:]
-    play(monkeypatch, world, 5)
-    assert world.bot.match.map is None and maps.nearest(world.frame(), [one])[0][0] > maps.SAID, world.said
+@pytest.mark.parametrize("one", LESS_SEEN, ids=lambda one: one.name)
+@pytest.mark.parametrize("said", [True, False], ids=["the votes said which night", "nobody did"])
+def test_goes_by_a_map_from_a_few_pictures_only_when_it_has_to_be_that_one(monkeypatch, one, said):
+    """Testers' accounts lost Christmas 1-2 on PCs again and again: only phones knew that map."""
+    event, game, night = one.nights[0]
+    world = play(monkeypatch, Night(one, 60, money=600), 0.05, night={"game": game, "night": night, "level": "Easy"})
+    world.bot.christmas, world.bot.plays = event, (game, night) if said else None
+    go_on(world, 6)
+    assert world.bot.match.map is (one if said else None) and maps.nearest(world.frame(), [one])[0][0] > maps.SAID, world.said
+    assert not said or world.units and max(map(world.away, world.units)) < 10, (world.units, world.said)
 
 
 def test_looks_for_no_other_map_if_it_knows_the_night(monkeypatch):

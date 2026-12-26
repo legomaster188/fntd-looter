@@ -72,6 +72,15 @@ class Eye:
         x, y = right / away / (HALF_HIGH * w / h), (self.high * self.cos - ahead * self.sin) / away / HALF_HIGH
         return (x + 1) / 2, (y + 1) / 2
 
+    def passes(self, x, y, fx, fy, shape, tall):
+        """How close, in studs, the line of sight through that place of the picture passes the middle of something as tall as that, which stands
+        upright at (fx, fy). And how far away from the camera that is, over the floor. x and y can be many at once. In the picture it only looks
+        upright in the middle: further out it leans outwards, because the camera looks down."""
+        (floor, ahead), (right, deep) = self.ground(x, y, shape), self.ground(fx, fy, shape)
+        top, far = 1 - tall / self.high, floor * floor + ahead * ahead         # there the line is as high up as the top of it
+        at = np.clip((right * floor + deep * ahead) / far, top, 1)
+        return np.hypot(right - floor * at, deep - ahead * at), np.sqrt(far) * at
+
     def direction(self, right, ahead):
         """How far the camera has to turn to the right to have that place on the floor in the middle."""
         return float(np.degrees(np.arctan2(right, ahead - self.behind)))

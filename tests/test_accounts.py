@@ -872,7 +872,7 @@ def test_a_slow_computer_gets_longer_breaks(desk, monkeypatch):
     desk.open(1, Idle("lobby_1")), desk.open(2, Idle("lobby_1"))
     runner = _runner(all_windows=True)
     runner.refresh(), runner.toggle()
-    desk.clock.sleep(5)                                      # not in the first moments after Start
+    desk.clock.sleep(R.BEGIN_S)                              # not in the first moments after Start
     runner.turn()
     assert runner.pause() == 0.15
     monkeypatch.setattr(B.Bot, "observe", lambda self: desk.clock.sleep(0.2))
@@ -3866,6 +3866,21 @@ def test_a_report_says_what_it_did_last(desk):
     _play(desk, runner, 25)
     line = next(line for line in runner.bots[1].story()[0].split("\n") if line.startswith("the last things: "))
     assert " s 1 | " in line and " s click " in line
+
+
+@pytest.mark.parametrize("names, says", [
+    ([""], []), (["", ""], ["2 Roblox windows are open"]), (["Blockfan", "Towerfan"], ["2 Roblox windows are open"]),
+    (["Blockfan", "Towerfan", "Blockfan"], ["3 Roblox windows are open, 2 of them with this account"])])
+def test_a_report_says_whether_an_account_is_open_twice(desk, names, says):
+    """The game throws out the one that was there first. From the report of somebody whom that happened to again and again nobody could
+    tell whether it was another window of the same computer. It never says a name."""
+    for hwnd, name in enumerate(names, 1):
+        desk.open(hwnd, Idle("lobby_1"))
+        if name:
+            desk.sign_in(hwnd, name)
+    runner = _runner(all_windows=True, vote_steps=_steps())
+    runner.refresh()
+    assert [line for line in runner.bots[1].story()[0].split("\n") if "Roblox window" in line] == says
 
 
 @pytest.mark.parametrize("why, does", [

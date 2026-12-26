@@ -962,23 +962,31 @@ def test_asks_for_the_pictures_only_when_there_are_cards():
 
 
 class Reaching(Practice):
-    """A click opens a unit as in the real game: also up to 3.9 studs beside it, and 7.4 above its feet. With several there it is the one
-    in front. That is measured on 84 clicks in two recorded matches, and each of them opened somebody."""
-    BESIDE, HIGH = 3.9, 7.4
+    """A click opens a unit as in the real game: the first one whose box the line of sight through the mouse goes through. The boxes are
+    oblong, and turn with the units, that look at the enemies."""
+    BOX = 4.7, 2.9, 7.0                                 # studs: how wide, how deep and how tall
 
     def _body(self, x, z, slot):
         return self._box(x, z, 6, 2.2)
 
+    def _meets(self, x, y, u):
+        """How far away the line of sight through that place of the picture meets the box of a unit, or None if it goes past it."""
+        eye, ahead, right, up = self._camera()
+        turn = math.radians(37 * int(u["x"] + 3 * u["z"]) + 47 * int(self.now / 4))
+        sight, away = ahead + (x - self.w / 2) / self.lens * right - (y - self.h / 2) / self.lens * up, eye - (u["x"], self.BOX[2] / 2, u["z"])
+        near, far = 0.0, math.inf
+        for side, large in zip([(math.cos(turn), 0, math.sin(turn)), (-math.sin(turn), 0, math.cos(turn)), (0, 1, 0)], self.BOX):
+            goes, at = float(sight @ side) or 1e-9, float(away @ side)
+            enters, leaves = sorted(((-large / 2 - at) / goes, (large / 2 - at) / goes))
+            near, far = max(near, enters), min(far, leaves)
+        return near if near <= far else None
+
     def on_click(self):
-        held, (x, y), there = self.holding, self.cursor, []
+        held, (x, y) = self.holding, self.cursor
         super().on_click()                              # that may also place one
-        if held or self.writing:
-            return
-        for u in self.units:
-            box, stud, deep = self._box(u["x"], u["z"], self.HIGH, 0) or ((0, 0, 0, 0), 1, 0)
-            if deep and abs(x - box[0]) <= self.BESIDE * stud and box[1] <= y <= box[3]:
-                there.append((deep, u))
-        self.selected = min(there, key=lambda t: t[0])[1] if there else None
+        if not held and not self.writing:
+            there = [(far, i) for i, u in enumerate(self.units) for far in [self._meets(x, y, u)] if far is not None]
+            self.selected = self.units[min(there)[1]] if there else None
 
     def card(self):
         """It is as large as things are where the unit stands, and right above it."""
@@ -986,6 +994,7 @@ class Reaching(Practice):
         if not card:
             return None
         (x, y, _), stud = self.to_screen(self.selected["x"], 0, self.selected["z"]), self._box(self.selected["x"], self.selected["z"], 5, 2)[1]
+        stud *= B.CARD_STUD
         wide, high = 2.85 * stud, 0.8 * stud
         left = x + 0.7 * stud - wide / 2
         return replace(card, buttons=(left - 1.05 * wide, left, left + 1.05 * wide, y - 5.4 * stud - high / 2, wide, high))
@@ -1008,6 +1017,74 @@ def test_the_first_click_on_a_unit_in_the_middle_opens_that_one(down, back):
     assert all(opened), opened
 
 
+@pytest.mark.parametrize("down, back", [(18, 19), (24, 16), (30, 13)], ids=["flat", "medium", "steep"])
+def test_how_close_a_line_of_sight_passes_a_unit(down, back):
+    """At the side of the picture an upright unit leans outwards. So a click right above its feet can open one that stands four studs further in."""
+    world, eye, rng = Reaching([FRONT], down=down, back=back), B.camera.Eye(down, back), np.random.default_rng(5)
+    from_, ahead, right, up = world._camera()
+    for _ in range(300):
+        (ux, uz), (x, y) = (rng.uniform(-25, 25), rng.uniform(5, 40)), rng.uniform((0.05, 0.3), (0.95, 0.9))
+        sight = ahead + (x - 0.5) * world.w / world.lens * right - (y - 0.5) * world.h / world.lens * up
+        points = from_ + sight * np.linspace(0, from_[1] / -sight[1], 4000)[:, None]
+        points = points[points[:, 1] <= 7]
+        close = np.hypot(points[:, 0] - ux, points[:, 2] - uz)
+        fx, fy, _ = world.to_screen(ux, 0, uz)
+        passes, far = eye.passes(x, y, fx / world.w, fy / world.h, (world.h, world.w), 7.0)
+        assert passes == pytest.approx(close.min(), abs=0.05) or min(passes, close.min()) > 9, (ux, uz, x, y)
+        assert far == pytest.approx(np.hypot(*(points[close.argmin()] - from_)[[0, 2]]), abs=0.2) or passes > 9, (ux, uz, x, y)
+
+
+# Where the units of a real night stood, in a window of 1366 x 705: slot and place in the picture
+STOOD = [("3", .21, .49), ("1", .35, .45), ("1", .84, .53), ("1", .27, .54), ("1", .66, .43), ("3", .14, .46), ("2", .47, .42), ("3", .31, .41),
+         ("2", .09, .62), ("5", .76, .61), ("2", .39, .51), ("5", .62, .44), ("5", .51, .42), ("4", .58, .39), ("4", .17, .47)]
+
+
+@pytest.mark.parametrize("down, back", [(18, 19), (24, 16), (30, 13)], ids=["flat", "medium", "steep"])
+def test_the_first_click_on_a_unit_goes_past_those_in_front_of_it(down, back):
+    """In that night the clicks for some of the units opened others that had all their levels already: for 36 seconds in a row nothing was
+    bought, and $100,000 were left in the end."""
+    bot, right = _in_a_match({key: (600, False) for key in "12345"}, 10 ** 6, [(slot, x, y, 0, 1) for slot, x, y in STOOD]), []
+    world, bot.match.eye = Reaching([FRONT], size=(1366, 705), down=down, back=back), B.camera.Eye(down, back)
+    bot.frame = np.zeros((705, 1366, 3), np.uint8)
+    for _, x, y in STOOD:
+        a, b = world._camera()[1:3], bot.match.eye.ground(x, y, bot.frame.shape)
+        spot = world._camera()[0] + a[0] * [1, 0, 1] / np.hypot(*a[0][[0, 2]]) * float(b[1]) + a[1] * float(b[0])
+        world.units.append({"x": float(spot[0]), "z": float(spot[2]), "slot": "1", "level": 1})
+    for world.now in range(0, 40, 4):                    # they turn meanwhile
+        for u, there in zip(bot.match.units, world.units):
+            beside, above = bot._own_place(u, 0)
+            world.cursor = (u.fx + beside) * world.w, (u.fy + above) * world.h
+            world.on_click()
+            right.append(world.selected is there)
+    assert np.mean(right) > 0.93, np.reshape(right, (10, -1)).mean(axis=0)
+
+
+@pytest.mark.parametrize("down, back", [(18, 19), (24, 16), (30, 13)], ids=["flat", "medium", "steep"])
+def test_every_unit_that_can_be_opened_gets_its_levels_soon(monkeypatch, down, back):
+    """Ten of them close together. One or two may be hidden by those in front: there is nothing to click for them, and it has to know that."""
+    world = play(monkeypatch, Reaching([FRONT], money=9000, income=0, caps=(5, 5), down=down, back=back), 45, upgrade=False)
+    world.bot.cfg["upgrade"], world.money = True, 10 ** 6
+    go_on(world, 25)
+    levels, thinks = [u["level"] for u in world.units], [u.level for u in world.bot.match.units]
+    assert len(levels) == 10 and levels == thinks and levels.count(4) >= 8, (
+        levels, thinks, [(round(u.fx, 3), round(u.fy, 3), u.tried) for u in world.bot.match.units])
+
+
+def test_the_one_whose_click_opened_another_unit_is_clicked_again(monkeypatch):
+    """The card of the unit in front says MAX, although it has bought no level for it: they were for the one behind. It blamed the one that was
+    closest to it, clicked that one six times, then blamed the next one, and so on: nothing was bought for a minute."""
+    bot = _in_a_match({key: (600, False) for key in "123"}, 10 ** 6, [("1", .50, .50, 0, 1), ("2", .52, .44, 0, 4), ("3", .43, .50, 0, 4)])
+    front, behind, beside = bot.match.units
+    behind.hit, beside.hit, front.ahead = (-.02, -.08), (0, -.08), frozenset(map(id, (behind, beside)))
+    bot._levels_went_there(front)
+    assert front.level == 4 and front.sure and behind.level == 1 and beside.level == 4
+    aimed = bot._own_place(behind, 0)
+    assert bot._meets(behind.fx + aimed[0], behind.fy + aimed[1], front.fx, front.fy)[0] < 0.1       # and now somewhere else
+    beside.level, front.level, front.sure, front.ahead = 4, 1, False, frozenset([id(beside)])
+    bot._levels_went_there(front)
+    assert front.level == 4 and beside.level == 4        # no click for that one can have opened it. Then somebody else has bought them
+
+
 def test_levels_count_for_the_unit_that_got_them(monkeypatch):
     """A click on one opened another one in front of it, and that one got the levels. The one behind was believed to be at its highest
     level, and stayed at level 1 for the whole night."""
@@ -1028,13 +1105,15 @@ def _card_above(x, y, up=5.4, stud=20.0):
 
 def test_a_card_only_tells_whose_it_is_once_such_a_unit_was_seen_under_its_own():
     """How far above a unit its card is can differ from one kind to the next, and with how the camera looks down in this match."""
-    bot = _in_a_match({"1": (600, False), "2": (800, False)}, 5000, [("1", 0.5, 0.5, 0, 1), ("1", 0.5, 0.6, 0, 1), ("2", 0.6, 0.6, 0, 1)])
-    behind, front, other = bot.match.units
+    bot = _in_a_match({"1": (600, False), "2": (800, False)}, 5000, [("1", 0.5, 0.5, 0, 1), ("1", 0.5, 0.6, 0, 1), ("2", 0.51, 0.52, 0, 1),
+                                                                      ("2", 0.6, 0.6, 0, 1)])
+    behind, front, other, beside = bot.match.units
     card = _card_above(640, 432)                        # the one of the unit in front
     assert not bot._is_in_front(card, behind)           # nobody knows yet where the cards of those are
     assert not bot._is_in_front(card, front)            # now it does: this one is where it has to be for the unit it clicked
     assert bot._is_in_front(card, behind) and not bot._is_in_front(_card_above(640, 360), behind)
-    assert not bot._is_in_front(card, other)            # but of the other kind it has seen none: its own may be anywhere
+    assert not bot._is_in_front(card, other)            # but of the other kind it has seen none: its own may be higher up, or lower
+    assert bot._is_in_front(card, beside)               # though not that far to the left
     bot.match = B.Match(0.0, slots=bot.match.slots, units=bot.match.units)
     assert not bot._is_in_front(card, behind)           # and in the next match the camera looks down differently
 

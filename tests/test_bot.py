@@ -2500,6 +2500,22 @@ def test_the_first_units_come_before_upgrades_unless_there_is_money_for_all_of_t
         assert thinks.does(100000) == m.turn
 
 
+@pytest.mark.parametrize("price, ago, does", [
+    (9000, None, None), (9000, 5, "upgrade"), (9000, 60, None),              # nothing gets through, something just did, long ago
+    (1000, 5, None)])                                                        # a unit that is soon there and does more for the money
+def test_does_not_save_for_a_dear_unit_while_enemies_get_through(thinks, price, ago, does):
+    """In five of a tester's nights $6,800 to $9,800 lay there when the base died. It was for a unit that costs $9,000, and all the others
+    were still at their first level."""
+    m = thinks.match
+    m.slots["1"].capped, m.slots["2"], thinks.cfg["slots"] = True, B.Slot("2", price=price), ["1", "2"]
+    m.cards.add("2")
+    m.units += [B.Unit(x, .5, "1", last_cost=300) for x in (.2, .35, .5, .65, .8)]
+    m.slots["1"].price = 300
+    m.got.append((90.0, .03 * price))                    # so there is enough for it in 13 seconds
+    m.hurt = [] if ago is None else [(100.0 - ago, .8)]
+    assert thinks.does(.45 * price) == does
+
+
 def test_saves_for_an_upgrade_when_only_poor_places_are_left(thinks):
     m = thinks.match
     m.units += [B.Unit(x, .5, "1", last_cost=200) for x in (.2, .35, .5, .65, .8)]
@@ -2729,8 +2745,8 @@ def test_levels_that_went_to_the_unit_in_front_are_taken_from_one_that_had_more_
     """That one was clicked, and the one in front of it got them. Whoever got more only after that has nothing to do with it."""
     front, behind, later = thinks.match.units = [B.Unit(.5, .5, "1", level=1, last_cost=200), B.Unit(.5, .45, "1", level=3, last_cost=900),
                                                  B.Unit(.5, .48, "1", level=4, last_cost=900)]
-    front.ahead = frozenset({id(behind)})
-    thinks._levels_went_there(front, 720 / 1280)
+    front.ahead, behind.hit, later.hit = frozenset({id(behind)}), (0, -.08), (0, -.05)
+    thinks._levels_went_there(front)
     assert front.maxed and front.sure and (behind.level, behind.last_cost, later.level) == (1, 200, 4)
 
 

@@ -58,7 +58,7 @@ or it can't see or click anything. On Windows it keeps them awake while it plays
 In every match it then:
 - closes Roblox's pop-ups and turns on 1.5x speed, if your account has unlocked that
 - reads from the picture how far down the camera looks, because that is different in every match
-- knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3, 1-5 and 2-3: there it sees how
+- knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-2, 1-3, 1-5, 2-1 and 2-3: there it sees how
   the camera stands, and so where the whole path is, before anybody walks on it. If there are several paths, it covers all
 - on other maps it finds the path by its floor and watches where the enemies walk on it
 - places units on the free spots next to the path from which they reach most of it. It only clicks where the unit's range
