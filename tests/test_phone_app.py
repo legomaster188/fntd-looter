@@ -1,4 +1,5 @@
 """What the app on a phone calls (looter/phone.py), and whether both languages mean the same by it."""
+import ast
 import inspect
 import itertools
 import json
@@ -653,3 +654,16 @@ def test_the_phones_opencv_has_all_that_the_macro_asks_for():
     asked = {(name, p.name) for p in (here / "looter").glob("*.py") if p.stem not in only_pcs
              for name in re.findall(r"\bcv2\.([A-Za-z_]\w*)", p.read_text(encoding="utf-8"))}
     assert not [one for one in asked if not hasattr(cv2, one[0])]
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in (ROOT / "looter").glob("*.py")))
+def test_no_number_is_set_twice(name):
+    """Two of the versions for phones had one with the name of another that a new version for PCs brought along. Git sees nothing wrong in that, and the
+    one further down holds for both."""
+    found = {}
+    for part in ast.parse(python(name)).body:
+        if isinstance(part, ast.Assign) and not isinstance(part.value, (ast.BinOp, ast.Compare)):              # those are made in several steps
+            for to in part.targets:
+                for one in to.elts if isinstance(to, ast.Tuple) else [to]:
+                    found.setdefault(getattr(one, "id", None), []).append(part.lineno)
+    assert not {one: lines for one, lines in found.items() if one and len(lines) > 1}
