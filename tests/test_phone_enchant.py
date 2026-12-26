@@ -29,13 +29,15 @@ class OnPhone(Enchants):
         self.swiped.append(at)
 
 
-def rolls(app, monkeypatch, page, want=RARE, slow=0.0, most=0):
-    """START was pressed on its bar while that page is open."""
+def rolls(app, monkeypatch, page, want=RARE, slow=0.0, most=0, again=False):
+    """START was pressed on its bar while that page is open. again: or it goes on by itself, because Android had closed it."""
     monkeypatch.setattr(time, "sleep", lambda s: page.advance(max(0.001, s)))
     monkeypatch.setattr(time, "monotonic", lambda: page.now)
     bridge = begin(app, False, page)
     bridge.slow, bridge.wrong, app.phone.runner.wrong = slow, [], lambda what, *_: bridge.wrong.append(what)
     app.phone.change("enchants", json.dumps(list(want))), app.phone.change("enchant_souls", str(most))
+    if again:
+        app.phone.again()
     app.phone.play(True)
     return bridge
 
@@ -57,6 +59,15 @@ def test_rolls_until_the_unit_has_one_of_them(app, monkeypatch, slow):
 def test_spends_no_more_than_you_allow(app, monkeypatch):
     page = OnPhone(souls=2970)
     bridge = rolls(app, monkeypatch, page, most=25)
+    assert goes_on(app, bridge, 90) == "Spent 25 Souls" and page.rolls == 25 and only_there(page, bridge)
+
+
+def test_does_not_begin_anew_when_android_has_closed_the_app(app, monkeypatch):
+    """It goes on by itself then, and nobody has pressed START: else it would spend as many Souls once more."""
+    page = OnPhone(souls=2970)
+    bridge = rolls(app, monkeypatch, page, most=25, again=True)
+    assert goes_on(app, bridge, 60) == "On the Enchant page" and not page.did
+    app.phone.play(False), app.phone.play(True)                               # and that is you
     assert goes_on(app, bridge, 90) == "Spent 25 Souls" and page.rolls == 25 and only_there(page, bridge)
 
 
