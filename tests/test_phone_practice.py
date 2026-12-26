@@ -255,7 +255,7 @@ def test_a_slot_is_free_again_once_one_of_its_units_is_down(app, monkeypatch):
         when.extend([world.now] * (len(world.units) - len(when)))
         return len(when) >= 3
     play(app, monkeypatch, world, 130, until, slots=["5"], upgrade=False)
-    assert fine(world) and len(when) >= 3 and when[0] > 74 and when[2] - when[0] < 8, (when, world.said)
+    assert fine(world) and len(when) >= 3 and when[0] > 74 and when[2] < 74 + 16, (when, world.said)
 
 
 class Shared(PhoneMap):

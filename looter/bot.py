@@ -155,6 +155,8 @@ FULL = 2                                # times in a row nothing comes of a clic
 #                                         its limit. Most of the time the game says so right away
 KNOWN, TRUSTED = 2, 5                   # so many matches in a row the game has to say the same limit before it goes by that without a vain try,
 #                                         and after so many more it tries again
+LOST = 3                                # by touch: a swipe can get lost. So many in a row, and the camera can't be turned
+LOADS_S = 40.0                          # by touch: a turn while the game hangs doesn't count so soon after a match has begun
 HANGS = 4                               # by touch: before any of the others is down, one that only makes others stronger waits until each of
 #                                         those was tried in vain so often. A phone can hang for half a minute when a match begins
 NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
@@ -241,7 +243,7 @@ BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit
 CARD_STUD = 0.89                        # the size of a stud that a card tells this way, compared with one on the floor under it
 FAR_BACK = 12.0, 20.0                   # studs: so far behind you the camera is at least and at most
 OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
-AROUND, OFTEN, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one whose box the line of sight goes through. Those are so many studs
+AROUND, FADES, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one whose box the line of sight goes through. Those are so many studs
 #                                         high, oblong, and turn with the units. So half of the lines that pass one's middle this close meet it,
 CLOSER, WIDER = 0.5, 0.8                # and more than 9 of 10 that are 0.7 closer. After a click that opened nobody it takes them for so much
 #                                         smaller, and for larger after one that has opened another one
@@ -477,7 +479,8 @@ class Match:
     within: float = 999.0      # and how far away from there units can be placed
     at: int = 0                # the side it looks at. They are counted from where it looked when the first unit was placed
     sides: dict = field(default_factory=lambda: {0: Side(walked=True)})
-    stuck: bool = False        # the camera can't be turned here
+    stuck: bool = False        # the camera can't be turned here,
+    unmoved: int = 0           # and so many turns in a row have come to nothing
     health: float = None       # what the base has left, 0 to 1
     glance: float = None       # the same at the last look: only when two agree, it counts
     losses: float = 0          # how often it has lost some since it last looked round
@@ -525,7 +528,7 @@ class Match:
     longest: float = 0.0       # and how long the longest one has taken so far
     total: int = None          # waves this night has; None on Endless
     joined: bool = False       # it was going on already, so units of yours can stand here that it doesn't know
-    rests: bool = True         # on a phone: Roblox's thumbstick may still be in its corner, where Confirm comes up
+    rests: int = 3             # on a phone: Roblox's thumbstick may still be in its corner, where Confirm comes up. So often it moves that away
     to_sell: list = None       # where to click to end an Endless run, once it is time
     sold: int = 0              # units, in this run
     searches: int = 0          # how often it has looked for all of them,
@@ -990,7 +993,10 @@ class Bot:
         screen, hits = classify(img, self.T, self.games)
         if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
             screen, hits = "loading", {k: v for k, v in hits.items() if k == "popup"}
-        wave = self.waves.read(img) if screen == "match" else None
+        hidden = layout.now.touch and screen == "loading" and bool(layout.others_on(img))         # maybe the button by which it knows a match
+        wave = self.waves.read(img) if screen == "match" or hidden else None
+        if hidden and wave:
+            screen, hits["speed"] = "match", ("no", None)
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"strange": True} if layout.now.touch else {"yes": yes_place(img), "strange": True}
         if self.enchanter or self.begins or screen == "enchant":
@@ -1564,7 +1570,9 @@ class Bot:
         (x, y), wide = self._chat(), self.frame.shape[1]
         size, players = camera.WIDE / wide, layout.now.players * (wide if layout.now.touch else system.zoom(self.win))
         over = (0, 0, x, y), (wide - players, 0, wide, y), *(layout.others_on(self.frame) or ())
-        return camera.Sight(camera.small(self.frame), np.maximum(np.multiply(over, size), 0))
+        over, small = np.maximum(np.multiply(over, size), 0), camera.small(self.frame)
+        return camera.Sight(small, over[1:], over[0, 2:]) if layout.now.touch else camera.Sight(small, over)         # there it is mostly closed, and
+        #                                                                         where it can be is a quarter of the screen
 
     def _see_floor(self, img):
         """How the camera looks down on the floor, and where the path is. When it has just come to a stop, the first looks at that come one
@@ -1939,7 +1947,7 @@ class Bot:
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
         m, after, done, seeks = self.match, self._turn_by(hands, angle), now + camera.hold(angle), why is SEEKS
-        m.sought += seeks
+        had, m.sought = (m.looked, m.turns, m.came), m.sought + seeks
         m.still = m.still and not layout.now.touch     # else it takes the old view for the right one if it doesn't find the new one, and turns on
         if m.came is None:
             m.looked += not seeks
@@ -1949,11 +1957,19 @@ class Bot:
         if after is not None and not has_turned(self.frame, after, m.read_eye()):
             if layout.now.touch and (m.came is None or not why):               # the game can hang while it still loads the map
                 m.facing -= angle
-            else:                                      # it can't be turned here
+                hangs = now - m.started < LOADS_S and self.frame.shape == after.shape and cv2.absdiff(self.frame, after).mean() < 1
+                m.unmoved += not hangs                 # else nothing moves at all, and it needs all of its turns after that
+                if hangs or m.unmoved < LOST:
+                    m.looked, m.turns, _ = had
+            elif self._is_stuck(m):                    # it can't be turned here
                 m.turns = TURNS
-                self._is_stuck(m)
-        elif why and (m.sought if seeks else m.looked + m.turns) == 1:
-            self.log(self.name, why)
+            else:                                      # that swipe got lost, so it does the same once more
+                m.facing -= angle
+                m.looked, m.turns, m.came = had
+        else:
+            m.unmoved = 0
+            if why and (m.sought if seeks else m.looked + m.turns) == 1:
+                self.log(self.name, why)
         m.sides = {0: Side(walked=True)}               # nothing was tried here yet
         self.lately.clear()
         for s in m.slots.values():
@@ -1961,9 +1977,12 @@ class Bot:
         self.next_at = done + 0.3
 
     def _is_stuck(self, m):
-        m.stuck = True
-        if layout.now.touch:                           # on a PC it is known why: you hold the camera's button, or lock it with Shift
+        """A turn has come to nothing. Whether the camera can't be turned here."""
+        m.unmoved += 1
+        m.stuck = not layout.now.touch or m.unmoved >= LOST
+        if layout.now.touch and m.stuck:               # on a PC it is known why: you hold the camera's button, or lock it with Shift
             self.log(self.name, "a swipe didn't turn the camera, so it stays as it is")
+        return m.stuck
 
     def _aside(self, hands, now):
         """Turns the camera a little, so that something else is behind the money. The units stay in sight."""
@@ -1983,7 +2002,7 @@ class Bot:
                 side.picture, side.astray = camera.small(self.frame), True
                 return
             if has_turned(self.frame, img, m.read_eye()):
-                m.turns += 1
+                m.turns, m.unmoved = m.turns + 1, 0
                 m.sides[m.at] = Side(side.walked, time.monotonic())                        # all of it is somewhere else now
                 if layout.now.touch and m.view:        # units and enemies can hide so much of the path that it doesn't find that turn by itself
                     m.view = m.view.after(angle)
@@ -2020,6 +2039,9 @@ class Bot:
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
         time.sleep(0.5 if layout.now.touch else 0.2)   # a slow phone shows the end of a swipe later
         img = self._shot()
+        if layout.now.touch and img is not None and self.frame is not None and not has_turned(self.frame, img, hands.eye):
+            time.sleep(0.5)                            # or later still
+            img = self._shot()
         if layout.now.touch and img is not None and unit_card(img):            # there was one that it doesn't know of
             hands.key("Q")
             time.sleep(0.2)
@@ -2106,10 +2128,10 @@ class Bot:
         m.side.picture = camera.small(self.frame)
         steps = (to - m.at + camera.SIDES // 2) % camera.SIDES - camera.SIDES // 2
         img = self._turn_by(hands, steps * camera.SIDE)
-        if len(m.sides) == 1 and img is not None and not has_turned(self.frame, img, m.read_eye()):                    # the very first time
-            self._is_stuck(m)
+        if img is not None and not has_turned(self.frame, img, m.read_eye()) and (self._stands(img) if layout.now.touch else len(m.sides) == 1):
+            self._is_stuck(m)                          # on a PC that is only looked at the very first time. By touch any swipe can get lost
             return
-        m.at = to
+        m.at, m.unmoved = to, 0
         if m.round and to in m.round:
             m.round.remove(to)
         side = m.sides.setdefault(to, Side())
@@ -2119,6 +2141,12 @@ class Bot:
         if side.picture is not None:
             side.astray = True
             self._find_back(hands, side, img)
+
+    def _stands(self, img):
+        """Whether the camera stands there as it does on the last picture. In the dark two directions can look alike, and with much open at its edges."""
+        before, was, self.frame = self._sight(), self.frame, img
+        now, self.frame = self._sight(), was
+        return now.stays(before)
 
     def touched_by_you(self, since):
         """On a phone: your finger is on the game since then. It may have turned the camera, so afterwards it looks where its units are
@@ -2213,7 +2241,9 @@ class Bot:
             one = self._told()[0]
             _, view, _ = maps.nearest(self.frame, [one], camera.tilt(sum(m.upright.values())) if m.upright else None)[0]
             self.log(self.name, f"can't see the path of {one.name}, so it turns the camera{self._fits(view)}")
+            had = m.looked + m.turns
             self._turn(hands, camera.SIDE, now, None)
+            m.around -= m.looked + m.turns == had
             m.missed, m.view_at = 0, 0.0
             return
         self._turn_by(hands, DRAGGED[m.around])
@@ -3396,8 +3426,9 @@ class Bot:
             fresh = self.money.read(after) if after is not None else None
             if after is not None and (fresh is None or colour != "red") and self._is_over(after):
                 return hands.key("Q")
-            if colour is None and not red and (blind == BLIND_TRIES or layout.now.touch and after is not None and (
-                    unit_card(after) or blind and confirm_button(after) is None)):
+            opens = layout.now.touch and after is not None and unit_card(after)            # that can look like red, too, or like green
+            if opens and not hands.stays or colour is None and not red and (
+                    blind == BLIND_TRIES or layout.now.touch and after is not None and (opens or blind and confirm_button(after) is None)):
                 break                                    # there is none in your hand: only then does a card open, and Confirm goes away
             tries.spots[p] += 1
             if layout.now.touch and self._by_the_chat(p):
@@ -3416,9 +3447,13 @@ class Bot:
             money = money if fresh is None else fresh
             sure = hands.click()
             if sure is False and green and m.rests:      # by touch: something lies on Confirm
-                m.rests, sure = False, hands.uncover(x, y)
+                sure = hands.uncover(x, y)
+                m.rests = 0 if sure else m.rests - 1     # a touch can get lost
             self.seen.click(self, x, y)
             cost, down, full = self._placed(money, before, after, body, slot.price)
+            down = down and (sure is not False or cost > 0)          # without a tap on Confirm it is still in its hand, and only looks as if it stood there
+            if layout.now.touch and sure and not (down or full) and hands.click():         # Confirm is still there, so that tap got lost
+                cost, down, full = self._placed(money, before, after, body, slot.price)
             if down:
                 slot.price = max(slot.price, cost)
                 slot.refused = tries.refused = tries.vain = side.full = 0
@@ -3441,11 +3476,13 @@ class Bot:
                 self.next_at = now + 0.4
                 self._at_known_limit(slot)
                 return
-            if full or green and (chat or not self._by_the_chat(p)):
+            if full or green and (chat or layout.now.touch or not self._by_the_chat(p)):       # by touch there is none in its hand any more
                 break
             chat = p if green else chat                  # that may be why. Tries it somewhere else
         if chat and not layout.now.touch:                # takes the keys back from it
             self._keys_back(hands)
+        img = self._now() if layout.now.touch and green else None
+        lost = img is not None and confirm_button(img) is not None         # it is in its hand yet, so the game hasn't refused it
         hands.key("Q")                                   # let go of the preview
         if layout.now.touch:                             # nobody has seen most kinds of phones play, so a report has to tell this
             why = (FULL_UP if full else "no money went after Confirm" if sure else "it didn't see Confirm" if sure is False
@@ -3469,7 +3506,7 @@ class Bot:
                 tries.cool_until = now + min(SLOT_COOL_MAX_S, SPOTS_S * 2 ** max(0, tries.vain - PATIENT))         # the next ones
                 return
             side.full += 1
-        vain, had = green and sure is not False and slot.price and money >= slot.price, slot.had
+        vain, had = green and sure is not False and not lost and slot.price and money >= slot.price, slot.had
         img = self._now() if layout.now.touch and vain else None                   # it can have moved once more before the connection went
         slot.had = img is not None and self.money.read(img) or money if vain else had
         if layout.now.touch and vain and had in (None, money):           # that alone doesn't tell. If the money stands still as well, the connection
@@ -3702,7 +3739,7 @@ class Bot:
         m = self.match
         eye = camera.Eye(m.eye.down, float(np.median(m.backs))) if m.backs and not m.view else m.eye
         close, far = eye.passes(x, y, fx, fy, self.frame.shape, TALL_ONE)
-        return 1 / (1 + np.exp(np.clip((close - around) / OFTEN, -50, 50))), far
+        return 1 / (1 + np.exp(np.clip((close - around) / FADES, -50, 50))), far
 
     def _past_others(self, u, right, down):
         """Where to click a unit: so far from its spot as is given, or close to there where it is more likely that the game opens this one and none
@@ -3721,7 +3758,7 @@ class Bot:
             place = (o.fx, o.fy) if o.side == u.side else eye.from_side(o.fx, o.fy, self.frame.shape, u.side - o.side)
             if o is not u and place:
                 meets, there = self._meets(x, y, *place, others)
-                chance = chance * (1 - meets / (1 + np.exp(np.clip((there - far) / OFTEN, -50, 50))))              # and is it met first?
+                chance = chance * (1 - meets / (1 + np.exp(np.clip((there - far) / FADES, -50, 50))))              # and is it met first?
         i = int((chance - 0.01 * np.hypot((x - x[0]) * w / h, y - y[0]) / stud).argmax())
         return (float(x[i]) - u.fx, float(y[i]) - u.fy) if chance[i] > 0.1 else None
 
@@ -3813,7 +3850,7 @@ class Bot:
         def likely(o):
             place = o.fx + o.hit[0], o.fy + o.hit[1]
             (meets, near), (_, far) = self._meets(*place, u.fx, u.fy), self._meets(*place, o.fx, o.fy)
-            return float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / OFTEN)))
+            return float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / FADES)))
         o = max((o for o in self.match.units if o.side == u.side and o.level > had and o.hit and id(o) in u.ahead and not o.sure), key=likely, default=None)
         if o and likely(o) > 0.1:
             o.level, o.last_cost, o.needs, o.most, o.misses, o.aim = had, u.last_cost, 0, 0, max(1, o.misses), (o.aim + 1) % len(AIMS)
