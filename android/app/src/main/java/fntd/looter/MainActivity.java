@@ -267,6 +267,8 @@ public class MainActivity extends Activity {
         choose(play, "Units it may place, by their slot", "slots", all.getJSONArray("slots"), 6);
         choose(play, "Upgrade units", "upgrade", new JSONArray().put(true).put(false), 6);
         choose(play, "1.5x speed", "speed", new JSONArray().put(true).put(false), 6);
+        choose(play, "Faster nights", "faster", new JSONArray().put(true).put(false), 6);
+        add(play, text("After a night without lost health it places units closer to where the enemies come in. If the base gets hurt, it goes back again.", 13, DIM, false), 8);
         choose(play, "Go to the elevator by itself", "elevator", new JSONArray().put(true).put(false), 6);
         add(play, text("When you are back in the lobby, it goes to the elevator that you played in last: one for nights, for Endless or for Christmas nights.", 13, DIM, false), 8);
         add(play, text("For Endless walk into its own elevator the first time. There only the game counts of what you chose above, and not the night.", 13, DIM, false), 14);
