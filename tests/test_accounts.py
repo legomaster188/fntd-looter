@@ -3268,7 +3268,7 @@ def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why, told):
     else:
         story = runner.bots[1].story()[0]
         assert wrong == [("back in the lobby after a match", "Account 1", "")] and "YES: 0 clicks, the last look at it: waiting. " + why in story
-        assert runner.said[-1][1] == f"back in the lobby: {told}"
+        assert runner.said[-1][1] == f"back in the lobby: {told}. Walk into an elevator"
 
 
 def _busy(desk):
