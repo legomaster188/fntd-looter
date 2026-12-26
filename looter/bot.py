@@ -12,6 +12,7 @@ Match policy (this is how 3,700+ logged nights were won):
   - money that can't be read has something of the same green behind it. A small turn puts something else there
   - spots: the ones you marked for this map first, then the free ones from which a unit reaches most of the enemies' path.
     Where that is, the bars over their heads tell, and until there were enough of them, what moves while the camera stands still
+  - after a night without lost health units go nearer to where the enemies come in, on maps it knows: that makes nights shorter
   - a spot is only clicked when the unit's range preview there turns green; a placement or an
     upgrade only counts when the money on the HUD drops
   - the top left corner comes last: Roblox's chat window is there, and a click on it opens the chat
@@ -79,6 +80,8 @@ AWAITED_S = 12.0                        # when the votes have named a night whos
 FINE = 0.55                             # if it fits less than that, how far down the camera looks may have been read wrong
 BESIDE_IT = 3, 2                        # on a phone it turns the camera after so many looks if it can't see the map that the votes have told,
 #                                         and on after so many more
+FIRST_ONES = 2                          # so many units of a night stand where they reach most, before any goes nearer to the entrance
+NEW, LONGEST = (0, 0, 1), 10 ** 4       # what it knows about a night it hasn't played yet, see Bot.nears
 BEST, POOR = 0.9, 2                     # some places that are worth so much have to be in sight, and those worth less than so many
 #                                         fifths of the best one are poor,
 HIDES = 1.5                             # on Endless one where a unit hides another is as good as a clear one that is worth so many fifths less,
@@ -630,7 +633,10 @@ class Bot:
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
-        self.plays = None                          # (game, night) that gets played, by the page with the votes
+        self.plays = None                          # (game, night) that gets played, by the page with the votes,
+        self.level = None                          # and how hard it is
+        self.nears = {}                            # (map, how hard): how near to the entrance units go there, how many nights in a row have
+        #                                            gone well like that, and after how many they go nearer
         self.before = None                         # the picker that was on this page before it
         self.came_up = False                       # whether it has brought this page to the front only to see all of it. "due": it will
         self.chat_open = False                     # whether Roblox's chat is known to lie open over the top left corner in this match
@@ -759,6 +765,8 @@ class Bot:
                          + (f". Wrong directions: {', '.join(f'{n} {what}' for what, n in m.strayed.items())}" if m.strayed else "")
                          + (", you stand at {:.0f} {:.0f}, it looks {:.0f} degrees round".format(*m.view.you(), math.degrees(m.view.turn))
                             if m.view and m.map is endless else ""))
+        lines += [f"units nearer to the entrance on {name}, {level}: step {step}, {good} good nights in a row, the next step after {needs}"
+                  for (name, level), (step, good, needs) in self.nears.items()]
         if m.upright or m.seen_at:
             sure = m.seen_at or camera.tilt(sum(m.upright.values()))
             lines.append(f"the camera looks down {m.eye.down:.3g} degrees" + ("" if sure else ", but that is a guess"))
@@ -1180,7 +1188,7 @@ class Bot:
                 self.log(self.name, f"that happened {self.other_nights} times in a row, so from now on it plays the one you picked last. Press Start "
                          "again to go back to the night chosen in the app")
         if here:
-            self.plays = here["game"], here["night"]
+            self.plays, self.level = (here["game"], here["night"]), here["level"]
         if night or game or self.screen != "votes":
             self.asked = None
 
@@ -2380,6 +2388,8 @@ class Bot:
             s["lost_in_a_row"] = s["lost_in_a_row"] + 1 if how == "losses" else 0
             self.log(self.name, f"{'lost' if how == 'losses' else 'won'}, playing again ({s['wins']} won, {s['losses']} lost)"
                      + (f". {self._went(m)}" if m is not None else ""))
+            if m is not None:
+                self._comes_nearer(m, how == "wins")
 
     @staticmethod
     def _went(m):
@@ -3105,7 +3115,7 @@ class Bot:
         if m.view:
             x, y, away, which = self._in_sight()
             best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in self._hitters() if u.stands],
-                                                                          m.wave if layout.now.touch else None)
+                                                                          m.wave if layout.now.touch else None, self._nearer())
             near = [one for one in zip(x.tolist(), y.tolist(), away.tolist(), best[which].tolist()) if one[2] < m.within]
             most = max((best for *_, best in near), default=1)
             worth = {(x, y): (round(5 * best / most), -away, 0) for x, y, away, best in near}     # as good ones: the nearest first
@@ -3137,6 +3147,30 @@ class Bot:
             if not track <= path:
                 return self._spots(marked, slot, path | track)
         return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
+
+    def _nearer(self):
+        """How near to where the enemies come in the next unit goes: the step of maps.NEARER. The first ones stand where they reach most, and
+        so do all others once the base has lost health in this night."""
+        m = self.match
+        if len(m.units) < FIRST_ONES or m.hurt or not self.cfg.get("faster", True):
+            return 0
+        return self.nears.get((m.map.name, self.level), NEW)[0]
+
+    def _comes_nearer(self, m, won):
+        """What this night says about the next one like it. Only a map that it knows has places that are nearer."""
+        if not m.map or m.map is endless or m.joined or won and m.health is None:
+            return
+        night, went_well = (m.map.name, self.level), won and not m.hurt
+        before, good, needs = self.nears.get(night, NEW)
+        step, good = before, (good + 1) * went_well
+        if not went_well:
+            step, needs = max(0, before - 1), min(LONGEST, needs * maps.PATIENCE)
+        elif good >= needs and before + 1 < len(maps.NEARER):
+            step, good = before + 1, 0
+        self.nears[night] = [step, good, needs]
+        if step != before and self.cfg.get("faster", True):
+            self.log(self.name, "the base lost no health, so in the next night like this units go nearer to where the enemies come in" if went_well
+                     else "in the next night like this units go further away from where the enemies come in again")
 
     def _floor(self, x, y):
         """Where on the floor these places in the picture are, in studs."""

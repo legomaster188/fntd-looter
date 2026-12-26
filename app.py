@@ -213,6 +213,8 @@ class Options(tk.Frame):
         self._slots("Unit slots for Endless", "endless slot", "endless_slots", "on Endless")
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
                                  ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts."),
+                                 ("faster", "Faster nights", "After a night without lost health it places units closer to where the "
+                                                             "enemies come in. If the base gets hurt, it goes back again."),
                                  ("elevator", "Back to the elevator", "When you are back in the lobby, it goes to the elevator you played in "
                                                                       "last: for nights, Endless or Christmas nights.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
@@ -275,7 +277,7 @@ class Options(tk.Frame):
         for name, key in (("slot", "slots"), ("endless slot", "endless_slots")):
             for k in "123456":
                 self.controls[f"{name} {k}"].set(look="picked" if k in cfg[key] else "plain")
-        for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("elevator", "elevator"), ("endless", "endless_end")):
+        for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("faster", "faster"), ("elevator", "elevator"), ("endless", "endless_end")):
             self.controls[name].set(on=bool(cfg[key]))
         if self.night:
             self.night.set(below=night_in_words(cfg))
