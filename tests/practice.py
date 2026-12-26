@@ -346,7 +346,7 @@ class Practice:
             if self.free(spot) and self.money >= self.PRICES[k]:
                 if sum(u["slot"] == k for u in self.units) < self.cap[k]:
                     self.money -= self.PRICES[k]
-                    self.units.append({"x": spot[0], "z": spot[1], "slot": k, "level": 1})
+                    self.units.append({"x": spot[0], "z": spot[1], "slot": k, "level": 1, "born": self.now})
                     self.placed = self.now
                 else:
                     self.told.append(self.now)          # and it is out of your hand

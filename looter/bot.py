@@ -74,6 +74,9 @@ MAP_CHECK_S, SIGHTS = 32.0, 4           # and so often it checks whether the cam
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
 MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so soon which map that is, and so often if it is none it
 #                                         knows, each time so much later
+AWAITED_S = 12.0                        # when the votes have named a night whose map it knows, that has to be there: maybe it only loads slowly. So it
+#                                         doesn't look somewhere else before so long after the match has begun, and doesn't stop looking for it
+FINE = 0.55                             # if it fits less than that, how far down the camera looks may have been read wrong
 BESIDE_IT = 3, 2                        # on a phone it turns the camera after so many looks if it can't see the map that the votes have told,
 #                                         and on after so many more
 BEST, POOR = 0.9, 2                     # some places that are worth so much have to be in sight, and those worth less than so many
@@ -449,6 +452,9 @@ class Match:
     check_at: float = 0.0      # when it compares that with what it sees now,
     check_s: float = MAP_AGAIN_S                           # and how long after that it does so again,
     strayed: Counter = field(default_factory=Counter)      # how often another direction was wrong, though it had fitted better,
+    instead: object = None     # the view that is right after all, when it was wrong about how the camera stands from the beginning,
+    anew_at: float = 0.0       # when it looks for one like that again,
+    anew_s: float = MAP_AGAIN_S                            # and how long after that once more,
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
     fingered: bool = False     # on a phone: your finger was on the game since it last knew that, so the camera may be tilted now,
@@ -1309,6 +1315,11 @@ class Bot:
         night = self.christmas, *(self.plays or ())
         return [one for one in (MAPS + ON_PHONES if layout.now.touch else MAPS) if night in one.nights]
 
+    def _map_comes(self):
+        """Whether the map of this night can't be seen yet, but has to come up any moment. On a phone it looks round for it instead."""
+        m = self.match
+        return bool(not layout.now.touch and self.plays and not m.map and not m.endless and m.view_at < math.inf and self._told())
+
     def _which_map(self):
         """Where the camera stands on the map of this night, if that is one it knows. The page with the votes says which night it is.
         Without that it is the chosen one most of the time, else maybe any other."""
@@ -1318,15 +1329,19 @@ class Bot:
         tilt = camera.tilt(camera.upright(self.frame) if moved else sum(m.upright.values())) if m.upright else None
         first = [m.map] if m.map else [one for one in MAPS if this in one.nights] or self._told()
         sure = maps.SAID if self.plays else maps.SURE
-        if layout.now.touch and (moved or not tilt or not self.plays):             # you may have walked, or units hide much of it
+        if layout.now.touch and (moved or not tilt or not self.plays) or m.units:             # you may have walked, or units hide much of it
             sure = maps.SURER
         found = maps.find(self.frame, first, tilt, sure)
+        if tilt and not layout.now.touch and (not found or found[1].fits < FINE):
+            found = max(filter(None, (found, maps.find(self.frame, first, None, maps.SURER))), key=lambda one: one[1].fits, default=None)
         if not found and not m.map and not self.plays:
             found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER)
         if not found:
             return None
         if not m.map:
-            self.log(self.name, f"knows this map: {found[0].name}" + (self._fits(found[1]) if layout.now.touch else ""))
+            late = time.monotonic() - m.started
+            self.log(self.name, f"knows this map: {found[0].name}" + (
+                self._fits(found[1]) if layout.now.touch else f", but it only saw that after {late:.0f} seconds" if late > 4 else ""))
         m.map, view = found
         self.nowhere = None
         return view
@@ -1350,12 +1365,41 @@ class Bot:
         nearer = 1 + np.linspace(-TALLER, TALLER, 9) / m.view.high                  # or further away, on the line from the camera to there
         m.proven = float(np.median([min(m.map.away(m.view.x + k * a, m.view.z + k * b) for k in nearer) for a, b in zip(x, z)])) < OFF_MAP
         if not m.proven:
-            self._not_this_map("the enemies walk somewhere else, so it goes by that")
+            self._not_this_map("the enemies walk somewhere else", "it goes by that")
 
-    def _not_this_map(self, why):
-        """It goes on like on a map that it doesn't know."""
-        self.log(self.name, why)
-        self.match.map, self.match.view, self.match.view_at = None, None, math.inf
+    def _not_this_map(self, why, so):
+        """It goes on like on a map that it doesn't know. But when the votes have named the night, it can only have been wrong about how the
+        camera stands, as long as some other view of that map fits. Whether to go on: not before that one is there."""
+        m = self.match
+        found = not layout.now.touch and self._told() and maps.find(self.frame, [m.map], None, maps.SURER)
+        if found and not self._alike(found[1], m.view):
+            m.instead, m.view_at = found[1], 0.0
+            for s in m.slots.values():                 # what it thought there says nothing about the right places
+                s.refused = 0
+            m.side.tries.clear()
+            return False
+        self.log(self.name, f"{why}, so {so}")
+        m.map, m.view, m.view_at = None, None, math.inf
+        return True
+
+    @staticmethod
+    def _alike(a, b):
+        """Whether these views are about the same."""
+        return math.dist((a.x, a.z, a.high), (b.x, b.z, b.high)) < 2.5 and abs(a.turn_to(b)) < 4
+
+    def _better(self, view, now):
+        """The view, or the right one if that was wrong from the beginning: the map had only loaded half, or how far down the camera looks was
+        read wrong. It fits less than any real one then, and the right one better than it ever did."""
+        m = self.match
+        instead, m.instead = m.instead, None
+        if instead or view is not m.view or now < m.anew_at:
+            return instead or view
+        if view.fits >= FINE and m.map.fits(maps.Seen(self.frame), maps.CLOSE, view.turned())[0] >= maps.KEEPS * view.fits:
+            m.anew_at, m.anew_s = now + MAP_AGAIN_S, MAP_AGAIN_S
+            return view
+        m.anew_at, m.anew_s = now + m.anew_s, min(2 * m.anew_s, MAP_CHECK_S)
+        found = maps.find(self.frame, [m.map], None, max(maps.SURER, view.fits))
+        return found[1] if found and not self._alike(found[1], view) else view
 
     def _see_map(self, now):
         """On Endless, and on the maps of nights that it knows: where the camera stands. Whether it can go on: not while that changes,
@@ -1366,7 +1410,8 @@ class Bot:
         if self.looks == m.map_in or now < m.view_at:
             return m.view is None and not self._is_away() or m.still
         # Without the waves it could be Endless, unless the page with the votes said which night it is
-        if m.map is None and (m.wave is None and not self.plays or m.units or m.missed >= MAP_TRIES):
+        comes = self._map_comes()
+        if m.map is None and not comes and (m.wave is None and not self.plays or m.units or m.missed >= MAP_TRIES):
             return True
         m.map_in = self.looks
         before, turned = m.view, True
@@ -1379,14 +1424,21 @@ class Bot:
         else:
             finger = (True,) if layout.now.touch and m.endless else ()        # maybe before it has seen the map for the first time
             view = m.map.find(self.frame, before, m.still, *finger) if before or m.endless else self._which_map()
+            better = before and not m.endless and not layout.now.touch and self._better(view, now)
+            wrong, view = bool(better) and better is not view, better or view
+            if wrong:                                  # and so were all the other views, that it had by turning from this one
+                self.log(self.name, "was wrong about where the camera looks on this map, and has found that out now")
+                m.sights, m.proven = [], False
             if before and layout.now.touch and not m.endless and (view is None or view is not before and not m.units):
                 anew = self._which_map()               # the one before was a little off, and after a turn that is more
                 view = max((one for one in (view, anew) if one), key=lambda one: one.fits, default=None)
             if m.map and m.map is not endless:
                 view, turned = self._surely(view, now)
+                turned = turned and not wrong          # the units are where it has clicked, and not where it thought
         if view is None:
             m.still, m.missed = False, m.missed + 1
-            m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
+            m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else
+                               min(MAP_SOON_S * m.missed, MAP_AGAIN_S * (1 + min(3, m.missed // 10))) if comes else MAP_SOON_S * m.missed)
             late = now - m.seen_at > MAP_S
             if m.around == len(DRAGGED) - 1 if m.fingered else late and m.home:
                 self._walked_away(now)
@@ -1404,6 +1456,10 @@ class Bot:
         if view is not before:
             m.view = view
             self._set_eye(view.eye(), moved)
+            if comes:                                  # those that are down already
+                for u in m.units:
+                    u.stands = tuple(map(float, view.after((u.side - m.at) * camera.SIDE).on_map(u.fx, u.fy, self.frame.shape)))
+                    u.under = view
             for u in m.units:
                 if not turned and u.under is before and u.side == m.at:       # the view was wrong then, and not where it has clicked
                     u.stands, u.under = tuple(map(float, view.on_map(u.fx, u.fy, self.frame.shape))), view
@@ -1670,8 +1726,8 @@ class Bot:
         # by touch it can happen that no unit gets into its hand for a while. Only what was red tells something about the place then
         if not m.units and not (m.view and m.map is endless) and sum(s.refused * (not layout.now.touch) + m.side.tries[k].vain
                                                                      for k, s in m.slots.items() if 0 < s.price <= money) >= NO_PLACE:
-            if m.view:
-                self._not_this_map("nothing fits where this map has room, so it must be another one")
+            if m.view and not self._not_this_map("nothing fits where this map has room", "it must be another one"):
+                return None
             if m.turns < TURNS:
                 return lambda hands, now: self._turn(hands, camera.SIDE, now, "found no place for a unit, so it turned the camera")
         to = self._where(money, now) if m.units and not m.stuck and not m.view else m.at
@@ -1737,7 +1793,7 @@ class Bot:
                 return 0
             if in_view or m.stuck or m.looked >= TURNS or not side.middle and not self.christmas:      # not every map has one
                 return None                            # it goes on by where they walk, so that can't be a wall or a shadow
-            if not m.looked and (now - m.started < LANDED_S or not side.heat.still):
+            if not m.looked and (now - m.started < LANDED_S or not side.heat.still) or not side.middle and self._awaits_map(now):
                 return None                            # on a slow computer it takes longer
             return m.eye.direction(*side.middle) if side.middle else camera.SIDE
         path, (x, y) = side.path() if side.trail else (), max(_grid(0.5, 0.5), key=lambda p: side.heat.score(*p))
@@ -1753,9 +1809,13 @@ class Bot:
         if m.looked and not m.turns and not m.stuck and not side.trail and side.middle is None and abs(back) > 5:
             return back                                # it hasn't found any path. Most likely it begins where the match does
         long = NOTHING_S * (3 if not self.christmas and not m.turns else 2 if side.middle else 1)
-        if now - m.came < (HIDDEN_S if layout.now.touch and in_view else long):          # they may still have to walk to where it is in sight
-            return None
+        if now - m.came < (HIDDEN_S if layout.now.touch and in_view else long) or self._awaits_map(now):
+            return None                                # they may still have to walk to where it is in sight
         return camera.SIDE if m.turns < TURNS and not side.trail and not in_view else 0
+
+    def _awaits_map(self, now):
+        """Whether it goes on looking the way the match began, because the map of this night should come up there."""
+        return now - self.match.started < AWAITED_S and self._map_comes()
 
     def _come_in(self):
         """Whether the enemies come nearer to the middle. A phone is so wide that it sees them while they are still beside you."""
