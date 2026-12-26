@@ -2199,7 +2199,7 @@ class Bot:
         """A picture of its window in the middle of a step, or None. When the night is over in it, the step ends right there: Play Again is
         gone after ten seconds, and with a card open a slow computer was still busy with that one for nine of them."""
         img = system.grab(self.win)
-        if img is not None and self.screen == "match" and is_over(img):
+        if img is not None and (yes_button(img) if layout.now.touch else self.screen == "match" and is_over(img)):
             raise HandsOff
         return img
 
@@ -2722,13 +2722,6 @@ class Bot:
         (h, w), (_, x, _, y, wide, high) = self.frame.shape[:2], card.buttons
         stud = wide / BUTTON_WIDE
         return math.dist((u.fx * w, u.fy * h), (x + wide / 2 + UNDER[0] * stud, y + high / 2 + UNDER[1] * stud)) / stud
-
-    def _shot(self):
-        """A new picture in the middle of a step. On a phone the step ends with the night: Play Again is only there for ten seconds."""
-        img = system.grab(self.win)
-        if layout.now.touch and img is not None and yes_button(img):
-            raise HandsOff
-        return img
 
     def _card(self, wanted, seconds=CARD_S):
         """Waits a moment for a unit's card to open (or to close). The card or None, and the last picture. At the side of the screen

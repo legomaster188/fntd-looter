@@ -726,17 +726,22 @@ def test_there_is_advice_for_every_line_that_needs_you():
         assert app.next_step([None], set(), True, [("Kiki_77", line)]), line
 
 
+@pytest.mark.parametrize("line, says", [("Can't read its font", "Bloxstrap"), ("Can't read the enchant", "Enchant page"), ("Can't read your Souls", "Enchant page")])
+def test_the_advice_is_about_what_it_can_not_read(line, says):
+    assert says in app.next_step([None], set(), True, [("Kiki_77", line)])
+
+
 def test_says_what_to_do_about_another_font_also_before_start(desk, monkeypatch):
     monkeypatch.setattr(app.system, "grab", lambda win: np.zeros_like(FRAME))        # it can read nothing there
     desk.open, desk.fonts = [7], [7]
     desk.look()
     w = desk.window
     shown = lambda: (w.accounts[7].below, w.accounts[7].alarm, w.hint["text"])
-    assert shown() == ("Can't read its font", True, app.ADVICE["Can't read"])
+    assert shown() == ("Can't read its font", True, app.ADVICE["Can't read its"])
     w.runner.running, w.runner.bots[7].screen = True, "lobby"              # walking into an elevator wouldn't help
     w.refresh()
     w.runner.running = False
-    assert shown() == ("Can't read its font", True, app.ADVICE["Can't read"])
+    assert shown() == ("Can't read its font", True, app.ADVICE["Can't read its"])
 
 
 def test_says_how_an_account_gets_its_own_night(desk):
