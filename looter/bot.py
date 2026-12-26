@@ -752,6 +752,10 @@ class Bot:
         first = [*self._picking_story(), *(self.enchanter.story() if self.enchanter else []), *(self.way.story() if self.way else [])]
         if self.trail:
             first.append("the last things: " + " | ".join(f"{now - when:.1f} s {what}" for when, what in self.trail))
+        names = [o.name for o in (self, *self.others())]
+        if len(names) > 1:                               # the game throws an account out when it is opened once more
+            first.append(f"{len(names)} Roblox windows are open"
+                         + (f", {names.count(self.name)} of them with this account" if names.count(self.name) > 1 else ""))
         if m is None:
             return "\n".join(first), []
         many = Counter(u.side for u in m.units)
