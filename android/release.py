@@ -1,7 +1,7 @@
 """Builds the Android app and checks it: python android/release.py "what is new in it"
 
-What people get ends up in android/dist: the APK, and version.json, which tells the app on their phones about it. Both belong into the release "android" on
-GitHub. python android/release.py --publish puts them there, and from then on every copy of the app offers the update.
+What people get ends up in android/dist: the APK, the same app for Chromebooks, and version.json, which tells the app on their phones about it. They belong into
+the release "android" on GitHub. python android/release.py --publish puts them there, and from then on every copy of the app offers the update.
 
 The version stands in app/build.gradle. What is different on every PC stands in local.properties, which isn't in the repo:
 
@@ -24,6 +24,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT, DIST = HERE.parent, HERE / "dist"
 APK, ABOUT = DIST / "FNTD-Looter-2.apk", DIST / "version.json"          # Updater.java looks for these names
+CHROMEBOOK = DIST / "FNTD-Looter-2-Chromebook.apk"                      # apart, because the second chip makes it nearly twice as large
+CHIPS = {APK: ["arm64-v8a"], CHROMEBOOK: ["arm64-v8a", "x86_64"]}
 REPO, RELEASE = "legomaster188/fntd-looter", "android"
 OWN = dict(re.findall(r"^([\w.]+)=(.*)$", (HERE / "local.properties").read_text(encoding="utf-8").replace("\\:", ":"), re.M))
 ENV = {"OPENCV_FOR_THREADS_NUM": "2", **os.environ, **{name: value for name, value in OWN.items() if name.isupper()}}
@@ -56,37 +58,39 @@ def test():
     must("tests: " + result, "skipped" not in result)
 
 
-def build():
+def build(apk):
     DIST.mkdir(exist_ok=True)
     gradle = HERE / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    run(gradle, ":app:lintRelease", ":app:assembleRelease", "--console=plain",
+    run(gradle, ":app:lintRelease", ":app:assembleRelease", "--console=plain", *(["-Pchromebook"] if apk == CHROMEBOOK else []),
         creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))     # else the PC is good for nothing else. The tests can't wait, they have to be in time
     must("Android's own check for mistakes", "No issues found" in (HERE / "app/build/reports/lint-results-release.txt").read_text(encoding="utf-8"))
-    APK.write_bytes((HERE / "app/build/outputs/apk/release/app-release.apk").read_bytes())
+    apk.write_bytes((HERE / "app/build/outputs/apk/release/app-release.apk").read_bytes())
 
 
-def look():
+def look(apk):
     """The version of the APK, once everything about it is as it should be."""
-    said = run(TOOLS / f"apksigner{BAT}", "verify", "--verbose", "--print-certs", APK)
+    said = run(TOOLS / f"apksigner{BAT}", "verify", "--verbose", "--print-certs", apk)
     must("signed with the right key", re.findall(r"^Signer #\d+ certificate SHA-256 digest: (\w+)$", said, re.M) == [SIGNED])
 
-    said = run(TOOLS / f"aapt2{EXE}", "dump", "badging", APK)
+    said = run(TOOLS / f"aapt2{EXE}", "dump", "badging", apk)
     app, code, name = re.search(r"^package: name='(\S+)' versionCode='(\d+)' versionName='(\S+)'", said, re.M).groups()
     must(f"{app} {name}, number {code}", app == "fntd.looter")
-    must("for Android 12 and newer, on the phones that there are", "\nminSdkVersion:'31'" in said and "\nnative-code: 'arm64-v8a'\n" in said)
+    chips = "".join(f" '{chip}'" for chip in CHIPS[apk])
+    must(f"for Android 12 and newer, on{chips}", "\nminSdkVersion:'31'" in said and f"\nnative-code:{chips}\n" in said)
     must("asks for nothing more than it needs", {p.split(".")[-1] for p in re.findall(r"^uses-permission: name='(\S+)'", said, re.M)} == MAY)
     must("nobody can look into it with a debugger", "application-debuggable" not in said)
 
-    said = run(TOOLS / f"aapt2{EXE}", "dump", "xmltree", APK, "--file", "AndroidManifest.xml")
+    said = run(TOOLS / f"aapt2{EXE}", "dump", "xmltree", apk, "--file", "AndroidManifest.xml")
     must("its libraries load where memory pages are larger, too", "pageSizeCompat(0x010106ab)=32" in said)
 
-    open_ = lambda name: zipfile.ZipFile(io.BytesIO(zipfile.ZipFile(APK).read(f"assets/chaquopy/{name}.imy")))
-    parts, libraries = open_("app"), open_("requirements-common")
+    open_ = lambda name: zipfile.ZipFile(io.BytesIO(zipfile.ZipFile(apk).read(f"assets/chaquopy/{name}.imy")))
+    parts = open_("app")
     modules = {Path(n).stem for n in parts.namelist() if n.startswith("looter/") and n.endswith(".pyc")}       # a .py is one that Python 3.10 can't read
     must("all of the macro is in it", modules == {p.stem for p in (ROOT / "looter").glob("*.py")} - NOT_IN_IT)
     asked = {n for m in modules for n in re.findall(r"\bcv2\.([A-Za-z_]\w*)", (ROOT / "looter" / f"{m}.py").read_text(encoding="utf-8"))}
-    opencv = libraries.read("cv2/cv2.so")
-    must("the app's OpenCV has all that it asks for", not [n for n in asked if b"\0" + n.encode() + b"\0" not in opencv])
+    for chip in CHIPS[apk]:
+        opencv = open_("requirements-" + (chip if len(CHIPS[apk]) > 1 else "common")).read("cv2/cv2.so")
+        must(f"its OpenCV for {chip} has all that it asks for", not [n for n in asked if b"\0" + n.encode() + b"\0" not in opencv])
     reads = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in [*(ROOT / "assets").rglob("*"), ROOT / "data/nights.json"] if p.is_file() and p.stem != "icon"}
     must("and all that it reads with", reads == {n: parts.read(n) for n in parts.namelist() if n.startswith(("assets/", "data/")) and not n.endswith("/")})
     names = [n.encode() for n in {Path.home().name, os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")} if len(n) > 3]
@@ -108,7 +112,8 @@ def published():
 
 def publish():
     about = json.loads(ABOUT.read_text(encoding="utf-8"))
-    must("it is the one that was checked", hashlib.sha256(APK.read_bytes()).hexdigest() == about["sha256"] and look() == (about["code"], about["name"]))
+    for apk, sum_ in (APK, about["sha256"]), (CHROMEBOOK, about["chromebook"]):
+        must(f"{apk.name} is the one that was checked", hashlib.sha256(apk.read_bytes()).hexdigest() == sum_ and look(apk) == (about["code"], about["name"]))
     must("everybody can see its code", run("git", "branch", "-r", "--contains", about["commit"]).strip())
     must("it is newer than the one that is there", about["code"] > published())
     new = subprocess.run(["gh", "release", "view", RELEASE, "--repo", REPO], capture_output=True).returncode
@@ -118,7 +123,7 @@ def publish():
     must("its text leads to the code of this version", about["commit"] in for_players)      # the tag stays where the first version was
     run("gh", "release", "create" if new else "edit", RELEASE, "--repo", REPO, *(["--target", about["commit"]] if new else []), "--title",
         "FNTD Looter 2 for Android (test)", "--notes-file", "-", "--prerelease", "--latest=false", input=for_players)   # PCs take their updates from the latest one
-    for file in APK, ABOUT:                                             # in this order: nobody hears of an update that isn't there yet
+    for file in APK, CHROMEBOOK, ABOUT:                                 # in this order: nobody hears of an update that isn't there yet
         run("gh", "release", "upload", RELEASE, file, "--clobber", "--repo", REPO)
     must("it is there", published() == about["code"])
 
@@ -127,11 +132,12 @@ def main(news):
     must("everything is committed", not run("git", "status", "--porcelain", "--", ".", "../looter", "../assets", "../data", "../tests"))
     commit = run("git", "rev-parse", "HEAD").strip()
     test()
-    build()
-    code, name = look()
+    for apk in APK, CHROMEBOOK:
+        build(apk)
+        code, name = look(apk)
     data = APK.read_bytes()
-    ABOUT.write_text(json.dumps({"code": code, "name": name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "news": news, "commit": commit}, indent=1),
-                     encoding="utf-8")
+    ABOUT.write_text(json.dumps({"code": code, "name": name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "news": news, "commit": commit,
+                                 "chromebook": hashlib.sha256(CHROMEBOOK.read_bytes()).hexdigest()}, indent=1), encoding="utf-8")
     print(f"{APK}  {len(data) / 1e6:.0f} MB")
 
 

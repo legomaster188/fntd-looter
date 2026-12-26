@@ -1825,6 +1825,16 @@ public final class Check {
         until("it says so", () -> see(page.root, "There isn't enough room on your phone.") != null);
     }
 
+    /** What is announced is the phones' app, and Android there takes none from this app. */
+    static void updateOnAChromebook() throws Exception {
+        Phone.chromebook = true;
+        published(6, APK, APK);
+        until("the page says so", () -> see(page.root, "Version 0.6") != null);
+        press("Update");
+        until("it says how to do it by hand", () -> see(page.root, "adb install -r") != null);
+        must(Phone.opened.isEmpty() && PackageInstaller.given == null && PackageInstaller.sessions.isEmpty(), "and it neither downloads anything nor opens a page");
+    }
+
     static void mayNotInstall() throws Exception {
         Phone.mayInstall = false;
         published(6, APK, APK);
