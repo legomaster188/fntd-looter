@@ -125,7 +125,7 @@ SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alo
 SLOT_COOL_MAX_S = 300.0
 MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
 BLIND_TRIES = 3                         # clicks on spots whose preview tint could not be read
-HURRY_S = 2.0                           # how often it looks at the other windows while it searches a spot
+HURRY_S = 2.0                           # how often it looks at the other windows during a step that takes long
 FULL = 2                                # times in a row nothing comes of a click on a green spot, before the unit counts as being at
 #                                         its limit. Most of the time the game says so right away
 KNOWN, TRUSTED = 2, 5                   # so many matches in a row the game has to say the same limit before it goes by that without a vain try,
@@ -526,7 +526,8 @@ class Bot:
         self.looks, self.looked_at = 0, time.monotonic()    # how often it has seen something here, and when it last did
         self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
-        self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait
+        self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait,
+        self.others_at = 0.0                       # and when a step last asked for that
         self.others = lambda: ()                   # those of your other accounts
         self.server = ""                           # which of the game's servers this window is on, if Roblox's log says so
         self.said = set()
@@ -750,7 +751,7 @@ class Bot:
 
     def hurries(self, now, seconds=HIDDEN_S):
         """The same when its night may be over by now, or when it is minimized then. That can't wait for its turn."""
-        return self._may_be_over(now) and (self.screen == "hidden" or self._is_under(now, seconds))
+        return self._may_be_over(now) and (self.win.minimized() or self._is_under(now, seconds))
 
     def _newest(self):
         """A picture of its window, or None. One that others lie over gives a new one only now and then, no matter who asks. So whoever
@@ -1252,14 +1253,14 @@ class Bot:
             early = self.screen == "match" and (not m or not (m.endless or m.units) and now - m.started < EARLY_S)
             unseen = self.hurries(now) or self._is_under(now, HIDDEN_S if early else UNDER_S)
             unseen = unseen or self.plan and self.old and system.front() != self.win.hwnd
-            self.todo = self._come_forward if unseen and self.screen != "hidden" else self.plan
+            self.todo = self._come_forward if unseen and not self.win.minimized() else self.plan
         return self.todo is not None
 
     def _next(self, now):
         """The next step, as a function that takes the hands and the time, or None."""
         s, todo = self.screen, None
-        if s == "hidden":
-            return self._open if now >= self.open_at else None
+        if s == "hidden":                              # or it was, and has given no picture since
+            return self._open if self.win.minimized() and now >= self.open_at else None
         if self.frame is None:
             return None
         if s == "question":
@@ -1637,7 +1638,7 @@ class Bot:
     def _open(self, hands, now):
         """The window was minimized, and act() just brought it back."""
         self.log(self.name, "opened the minimized window again")
-        self.open_at = now + OPEN_COOL_S
+        self.open_at, self.came_at = now + OPEN_COOL_S, now          # the runner has a look at it right away, while it is in front
         hands.notices()
 
     def _come_forward(self, hands, now):
@@ -2543,12 +2544,10 @@ class Bot:
         before = system.grab(self.win)
         hands.key(slot.key)
         time.sleep(0.3)
-        red, blind, green, full, asked, chat = [], 0, False, False, began, None
+        red, blind, green, full, chat = [], 0, False, False, None
         for p in itertools.islice((p for p in spots if not (chat and self._covered(p, chat))), SPOTS):
-            if time.monotonic() - asked >= HURRY_S:
-                if self.hurry():
-                    return hands.key("Q")
-                asked = time.monotonic()
+            if self._gives_way(began):
+                return hands.key("Q")
             x, y = px(p)
             self._move(hands, x, y)
             colour, body, after = None, (), None
@@ -2674,6 +2673,13 @@ class Bot:
         screen, hits = classify(img, self.T)
         return screen not in ("match", "loading") or "popup" in hits
 
+    def _gives_way(self, began):
+        """Whether an end screen in another window can't wait for the rest of a step that began then. That takes a look at all of them."""
+        if time.monotonic() - max(began, self.others_at) < HURRY_S:
+            return False
+        waits, self.others_at = self.hurry(), time.monotonic()
+        return waits
+
     def _upgrade(self, hands, u, money, now):
         """Clicks a unit, so that its card opens, and presses E unless it says there that this is in vain. It goes on with the next
         level for as long as the card tells what that costs and there is enough for it."""
@@ -2724,10 +2730,10 @@ class Bot:
             elif theirs:
                 u.vain = money
             more = (cost and card is not None and not front and card.price and money is not None
-                    and u.next_cost <= self._spare(money, time.monotonic()))
+                    and u.next_cost <= self._spare(money, time.monotonic()) and not self._gives_way(now))
         plenty = (card is not None and money is not None and not card.most         # the money may be unreadable right after a level
                   and (money >= 10 * card.price > 0 or money >= most > 0))
-        if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES:
+        if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES and not self._gives_way(now):
             clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
             about = self._by_its_card(u, card, money) if clicked and not cost else 0

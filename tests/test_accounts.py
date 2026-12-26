@@ -2490,6 +2490,22 @@ def test_a_match_ends_while_it_places_a_unit(desk, which):
     assert game.missed == 0 and desk.clock.now - ended < 6
 
 
+@pytest.mark.parametrize("vain", [False, True], ids=["level after level", "in vain"])
+def test_a_long_upgrade_gives_way_to_play_again_in_another_window(desk, vain):
+    """The other night ends just when a unit's card opens. On a slow computer all that came after it took nearly the ten seconds."""
+    (first, second), runner = _rich(desk, windows=2, look=0.4, CAP=9)
+    opens, on_key, ended = first.on_map, first.on_key, []
+
+    def on_map(x, y):
+        before = first.card
+        opens(x, y)
+        if first.card and first.card is not before and not ended and second.screen == "match":
+            ended.append(desk.clock.now), second.go("end")
+    first.on_map, first.on_key = on_map, lambda k: None if vain and k == "E" else on_key(k)
+    _go_on(desk, runner, 150, until=lambda: ended and (second.yes or second.screen != "end"))
+    assert second.yes and desk.clock.now - ended[0] < 7
+
+
 def test_only_an_unanswered_end_screen_cannot_wait(desk):
     """Once YES is pressed, that screen stays for the rest of its ten seconds, and the others go on meanwhile."""
     first, second = desk.open(1, Game("night", NIGHT, seconds=60)), desk.open(2, Game("night", NIGHT, seconds=60))
@@ -3360,6 +3376,27 @@ def test_opens_a_minimized_game_for_play_again_while_you_use_the_mouse(desk, mon
     assert len(desk.switches) == moves and game.win.hidden
     _go_on(desk, runner, 60, until=lambda: game.yes or game.screen == "lobby")
     assert game.yes and desk.clock.now - over < 9 and desk.in_front == 77 and len(desk.switches) - moves < 8
+
+
+@pytest.mark.parametrize("draws", [0, 1], ids=["at once", "a second later"])
+def test_a_game_that_was_minimized_once_gets_play_again_under_your_window_too(desk, monkeypatch, draws):
+    """Open again it lies under yours, where it has no picture. It counted as minimized from then on, so nobody looked at it in front."""
+    read, focus, grab, opened = B.WaveReader.read, desk.focus, desk.grab, []
+    monkeypatch.setattr(B.WaveReader, "read", lambda self, img: (got := read(self, img)) and (got[0], 4))
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=30), vote_steps=_steps(), from_screen=True)
+
+    def opens(hwnd):
+        if game.win.hidden:
+            game.win.hidden = opened.append(desk.clock.now)
+        return focus(hwnd)
+    desk.focus, desk.under = opens, lambda hwnd: desk.in_front != hwnd
+    desk.grab = lambda win: grab(win) if desk.in_front == win.hwnd and not (opened and desk.clock.now - opened[0] < draws) else None
+    _until(desk, runner, lambda: game.since and desk.clock.now > game.since + 40)           # at wave 3 of 4
+    game.win.hidden = True
+    _busy(desk)
+    _go_on(desk, runner, 80, until=lambda: game.yes or game.screen == "lobby")
+    assert game.yes and desk.in_front == 77 and len(opened) == 1
+    assert len([text for _, text in runner.said if "minimized" in text]) == 1, runner.said
 
 
 def _overlapping(desk, monkeypatch, last=4, seconds=30):
