@@ -797,6 +797,20 @@ def test_a_booster_comes_last_and_goes_between_the_others(app, monkeypatch, more
     assert world.near()[0] >= 2 and world.between() > 0.7, (world.near(), world.units, world.said)             # the second one is for the rest
 
 
+def test_a_booster_does_not_come_as_soon_as_there_is_money_for_it(app, monkeypatch):
+    """For a while there was too little for any of them, then a wave ended and there was enough for the booster: it came at once. A tester
+    lost 119 nights like that on a PC."""
+    class Bonus(Boosted):
+        def _step(self, dt):
+            self.money += 900 * (self.now < 40 <= self.now + dt)
+            super()._step(dt)
+    world = Bonus([NIGHT_1], money=1300, income=8, caps={**TWO, "1": 5, "2": 2, "5": 1})
+    play(app, monkeypatch, world, 55, slots=["1", "2", "5"], upgrade=False)
+    assert [u["slot"] for u in world.units] == ["2", "2"] and world.money > 1000, (world.units, world.said)
+    play(app, monkeypatch, world, 30, lambda: len(world.units) > 2)
+    assert fine(world) and [u["slot"] for u in world.units] == ["2", "2", "5"], (world.units, world.said)
+
+
 def test_a_booster_without_a_good_place_does_not_hold_up_the_others(app, monkeypatch):
     """Everything beside the first unit is known to be red. That ended in an error at every look for as long as the bar at the top may still hide
     some of the path, on a map that it doesn't know."""
