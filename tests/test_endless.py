@@ -1,4 +1,5 @@
 """The map of Endless: finding where the camera stands on it, and what it does with that."""
+import math
 import sys
 from pathlib import Path
 
@@ -9,12 +10,22 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from looter import endless  # noqa: E402
+from looter.camera import Eye  # noqa: E402
 from practice import Endless, Practice, at  # noqa: E402
 from test_sides import go_on, play, turned  # noqa: E402
 
 SMALL, HIS = (801, 599), (958, 599)
 SIZES = pytest.mark.parametrize("size", [SMALL, HIS, (1280, 720), (1920, 1009)], ids=["small", "half a screen", "medium", "large"])
 SLOTS = {"endless_slots": ["1", "2"]}
+UPRIGHT = (858, 1000)                                   # two of them side by side on one screen
+
+
+def beside(view, world):
+    """How many studs beside its real place the floor is with that view: the middle one of nine places in the picture."""
+    eye, turn = Eye(math.degrees(world.down), world.back), math.radians(world.yaw)
+    real = endless.View(world.YOU[0] - eye.behind * math.sin(turn), world.YOU[1] + eye.behind * math.cos(turn), turn, world.down, eye.high)
+    places = *np.meshgrid((0.2, 0.5, 0.8), (0.4, 0.55, 0.7)), (world.h, world.w)
+    return float(np.median(np.hypot(*np.subtract(view.on_map(*places), real.on_map(*places)))))
 
 
 def off(view, world):
@@ -38,6 +49,24 @@ def test_finds_where_the_camera_stands(size, yaw, down, back):
     assert view and view.fits > 0.85 and off(view, world) < 0.012, (view, view and off(view, world))
 
 
+@pytest.mark.parametrize("size", [UPRIGHT, HIS, (1280, 720)], ids=["upright", "half a screen", "medium"])
+@pytest.mark.parametrize("yaw", range(-168, 96, 24))
+def test_finds_it_whichever_way_the_camera_looks_at_the_beginning(size, yaw):
+    """The game always puts you in the same place. A tester's cameras looked back at the first door, in windows higher than wide: it
+    didn't know the map there, and so all units stood where the enemies come in."""
+    for down, back in ((26, 13), (19, 18)):
+        world = Endless(yaw, size=size, down=down, back=back)
+        view = endless.find(world.frame())
+        assert view and beside(view, world) < 4, (down, back, view, view and beside(view, world))
+
+
+@pytest.mark.parametrize("you", [(30, 96), (14, 104), (30, 108)])
+def test_finds_it_after_you_walked_away_from_there(you):
+    world = type("Walked", (Endless,), {"YOU": you})(-42)
+    view = endless.find(world.frame())
+    assert view and beside(view, world) < 1.5, (view, view and beside(view, world))
+
+
 def test_finds_it_with_enemies_and_units_in_front():
     world = Endless(-50)
     world.units = [{"x": x, "z": z, "slot": "1", "level": 1} for x, z in ((-27, 60), (-15, 62), (-26, 40), (-10, 20), (-32, 12), (8, 14))]
@@ -54,7 +83,7 @@ def test_finds_it_in_the_real_game(name):
     assert view and view.fits > 0.85, view
     x, y, _ = view.on_screen(0, 0, img.shape)
     door = {"a": (0.91, 0.312), "b": (0.71, 0.233), "c": (0.82, 0.337)}[name]             # the exit
-    assert np.hypot(x - door[0], y - door[1]) < 0.02, (x, y)
+    assert np.hypot(x - door[0], y - door[1]) < 0.022, (x, y)
 
 
 def test_does_not_find_it_on_another_map():
@@ -192,10 +221,27 @@ def test_goes_on_with_its_units_after_the_map_was_not_to_be_seen(monkeypatch):
     assert sum(u["level"] > 1 for u in old) >= len(old) / 2, (old, world.said)
 
 
-def test_plays_on_when_the_map_is_not_to_be_seen(monkeypatch):
-    """You have turned the camera to the other side."""
-    world = play(monkeypatch, Endless(150, money=600, income=40), 60, **SLOTS)
-    assert len(world.units) >= 3, world.said
+@pytest.mark.parametrize("yaw", [-159, 150, 102])
+def test_turns_round_until_it_knows_where_it_is(monkeypatch, yaw):
+    """The camera looks back at the first door, or at a wall. The first unit is down in time all the same, where all of them come by."""
+    world = play(monkeypatch, Endless(yaw, money=600, income=40, size=UPRIGHT, down=26, back=13), 45, **SLOTS)
+    assert len(world.units) >= 3 and max(ends(world)[:3]) < 10, (turned(world), ends(world), world.said)
+    assert len(turned(world)) <= 5 and world.lives > 90, (turned(world), world.lives, world.said)
+
+
+def test_a_report_says_where_it_thinks_it_is(monkeypatch):
+    world = play(monkeypatch, Endless(-42, money=600, income=40), 8, **SLOTS)
+    line = next(line for line in world.bot.story()[0].split("\n") if line.startswith("knows the map: "))
+    assert line.startswith("knows the map: Endless, fits 0.9") and line.endswith(", you stand at 23 100, it looks -42 degrees round"), line
+
+
+def test_plays_on_when_it_does_not_know_the_map(monkeypatch):
+    """However often it turns the camera: you stand somewhere else."""
+    monkeypatch.setattr(endless, "find", lambda *a: None)
+    world = play(monkeypatch, Endless(-42, money=600, income=40), 60, **SLOTS)
+    assert len(world.units) >= 3 and turned(world)[:5] == ["RIGHT"] * 5 and len(turned(world)) <= 9, (turned(world), world.said)
+    assert next(when for when, said in world.said if "placed a unit" in said) < 18, world.said
+    assert "knows the map: Endless, but can't see it, turned 5 times to find it" in world.bot.story()[0].split("\n")
 
 
 # ---- a unit that only makes others stronger

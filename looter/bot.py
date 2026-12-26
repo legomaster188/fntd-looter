@@ -58,6 +58,7 @@ CLEAR = 400                             # so much has moved around the best spot
 # On the Christmas maps the path is often out of sight, but it is drawn on the floor.
 LANDED_S = 1.0                          # after a match has begun it takes at least so long until the camera stands still: you fall from
 #                                         above, and see no path until then
+SEEKS = "looks round to find out where on the map it is"
 NOTHING_S, TURNS = 4.0, camera.SIDES    # how long without anybody before it turns the camera, and how often: once round
 VIEW = 51.0                             # degrees from the middle of the picture to its edge
 # On Endless it knows the map, and those of some nights.
@@ -375,6 +376,7 @@ class Match:
     night: object = None       # what it plays, if that was chosen in the app
     came: float = None         # since when enemies are out, or since the camera was turned after that
     looked: int = 0            # how often it was turned before that, to find the path,
+    sought: int = 0            # and so often on Endless, until it could see where on its map it is
     turns: int = 0             # and after it, before the first unit was down
     facing: float = 0.0        # how far it has turned until then
     eye: object = camera.Eye()                             # how the camera stands,
@@ -1231,9 +1233,10 @@ class Bot:
             m.got.popleft()
         marked = [] if m.looked or m.turns or m.at else self._marked_spots()           # they are for the view it began with
         if not marked and not m.units:
-            angle = self._watch(now)
+            seeks = m.map is endless and not (m.view or m.stuck) and m.view_at < math.inf and m.sought < camera.SIDES
+            angle = self._seek(now) if seeks else self._watch(now)
             if angle != 0:                             # watching where the enemies walk
-                return angle and (lambda hands, now: self._turn(hands, angle, now))
+                return angle and (lambda hands, now: self._turn(hands, angle, now, *[SEEKS] * seeks))
         self._read_prices(now)
         self._tell_too_dear()
         if not m.units and not (m.view and m.map is endless) and sum(s.refused + m.side.tries[k].vain for k, s in m.slots.items()
@@ -1264,6 +1267,13 @@ class Bot:
         if slot and not (ups and self._pick_upgrade(self._soon(money, now), now)):
             return lambda hands, now: self._place(hands, slot, spots, money, now, good)
         return None
+
+    def _seek(self, now):
+        """The same as long as it doesn't know where on the map of Endless it is. That one is always the same, so it looks into every
+        direction: by where the first enemies walk, all units would stand at the door these come in through."""
+        m = self.match
+        looked = now < m.view_at and (m.missed > 1 or m.sought)                # the first time you may still have been falling
+        return camera.SIDE if looked and now - m.started >= LANDED_S and m.side.heat.still else None
 
     def _watch(self, now):
         """How many degrees to turn the camera (less than 0: to the left) so that it shows where the enemies walk. 0 when the
@@ -1304,15 +1314,16 @@ class Bot:
 
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
-        m, after, done = self.match, self._turn_by(hands, angle), now + camera.hold(angle)
+        m, after, done, seeks = self.match, self._turn_by(hands, angle), now + camera.hold(angle), why is SEEKS
+        m.sought += seeks
         if m.came is None:
-            m.looked += 1
+            m.looked += not seeks
         else:
-            m.turns, m.came = m.turns + 1, done
+            m.turns, m.came = m.turns + (not seeks), done
         m.facing += angle
         if after is not None and not has_turned(self.frame, after):            # it can't be turned here
             m.turns, m.stuck = TURNS, True
-        elif m.looked + m.turns == 1:
+        elif (m.sought if seeks else m.looked + m.turns) == 1:
             self.log(self.name, why)
         m.sides = {0: Side(walked=True)}               # nothing was tried here yet
         for s in m.slots.values():
