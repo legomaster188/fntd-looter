@@ -19,7 +19,7 @@ Match policy (this is how 3,700+ logged nights were won):
   - every unit is upgraded until it is maxed
   - 1.5x speed on, "Play Again? YES" at the end, Roblox's pop-ups closed, Reconnect when the connection was lost
   - then the night chosen in the app (picker.py), or the clicks you picked your last one with
-  - Endless pays nothing special after wave 150 and only ends by losing: at that wave (you can change it)
+  - Endless pays nothing special after wave 150 and only ends by losing (Christmas Endless goes on paying): at that wave (you can change it)
     every unit is sold, so the run ends and the next one starts
   - a click also opens units of other players. Whose it is stands above the card, so those are left alone. A unit counts as sold
     when it is gone
@@ -33,7 +33,7 @@ from dataclasses import dataclass, field, replace
 import cv2
 import numpy as np
 
-from . import camera, config, enchant, endless, layout, lobby, maps, system
+from . import camera, config, enchant, endless, layout, lobby, maps, ring, system
 from .config import night_of
 from .inputs import YOURS, HandsOff, Unseen
 from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
@@ -61,6 +61,7 @@ CLEAR = 400                             # so much has moved around the best spot
 # On the Christmas maps the path is often out of sight, but it is drawn on the floor.
 LANDED_S = 1.0                          # after a match has begun it takes at least so long until the camera stands still: you fall from
 #                                         above, and see no path until then
+ASKS_S = 5.0                            # and so long until Christmas Endless has asked whether you are naughty or nice
 SEEKS = "looks round to find out where on the map it is"
 NOTHING_S, TURNS = 4.0, camera.SIDES    # how long without anybody before it turns the camera, and how often: once round
 VIEW = 51.0                             # degrees from the middle of the picture to its edge
@@ -489,6 +490,8 @@ class Match:
     still: bool = False        # whether the camera stood still there,
     missed: int = 0            # how often in a row it didn't find it,
     within: float = 999.0      # and how far away from there units can be placed
+    ring: object = None        # what it has seen so far of the map of Christmas Endless, until it knows where on it you are,
+    asked: float = 0.0         # and when the game last asked what only that one asks
     at: int = 0                # the side it looks at. They are counted from where it looked when the first unit was placed
     sides: dict = field(default_factory=lambda: {0: Side(walked=True)})
     stuck: bool = False        # the camera can't be turned here
@@ -711,7 +714,9 @@ class Bot:
         m = self.match
         if self.screen != "match" or m is None or m.wave is None:
             return None
-        return "christmas" if self.christmas else "endless" if m.endless else "night"
+        if m.endless:
+            return "christmas endless" if m.asked or m.map and m.map is not endless else "endless"
+        return "christmas" if self.christmas else "night"
 
     def _to_elevator(self, now):
         kind = self.elevator()
@@ -1371,7 +1376,7 @@ class Bot:
         if tilt and not layout.now.touch and (not found or found[1].fits < FINE):
             found = max(filter(None, (found, maps.find(self.frame, first, None, maps.SURER))), key=lambda one: one[1].fits, default=None)
         if not found and not m.map and not self.plays:
-            found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER)
+            found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER, LESS_SEEN)
         if not found:
             return None
         if not m.map:
@@ -1382,6 +1387,17 @@ class Bot:
         self.nowhere = None
         return view
 
+    def _by_the_tree(self):
+        """Where the camera stands on the map of Christmas Endless, once that is sure, or else when it has looked into every direction."""
+        m, tilt = self.match, camera.tilt(camera.upright(self.frame))
+        view = m.ring.look(self.frame, tilt, m.facing, not m.wave) or (m.ring.guess(m.facing) if m.sought >= m.ring.looks() or m.stuck or m.units else None)
+        if not view:
+            return None
+        m.map, view = ring.here(view)
+        x, z, *_ = m.map.tree
+        self.log(self.name, f"knows this map: {m.map.name}, {math.hypot(x, z):.0f} studs from the tree{self._fits(view)}")
+        return view
+
     @staticmethod
     def _fits(view):
         """For the log: how well that view fits, and where the camera looks."""
@@ -1390,7 +1406,7 @@ class Bot:
     def _check_map(self):
         """Gives up the map if the enemies walk somewhere else."""
         m = self.match
-        if m.proven or not m.view or m.map is endless or len(m.side.trail) < SEEN_ON_MAP:
+        if m.proven or not m.view or m.endless or len(m.side.trail) < SEEN_ON_MAP:
             return
         right, ahead = np.array(list(m.side.trail)).T * CELL
         fine = np.hypot(right, ahead) <= TOO_FLAT * m.view.high
@@ -1450,8 +1466,8 @@ class Bot:
         """On Endless, and on the maps of nights that it knows: where the camera stands. Whether it can go on: not while that changes,
         or while something is in front of the map. When it has changed, the units are somewhere else in the picture."""
         m = self.match
-        if m.endless and m.map is not endless:
-            m.map, m.view, m.view_at, m.missed = endless, None, 0.0, 0
+        if m.endless and not m.ring:                   # it is one of the two, and there is something to be seen of both in every direction
+            m.map, m.view, m.view_at, m.missed, m.ring = endless, None, 0.0, 0, ring.Ring()
         if self.looks == m.map_in or now < m.view_at:
             return m.view is None and not self._is_away() or m.still
         # Without the waves it could be Endless, unless the page with the votes said which night it is
@@ -1467,16 +1483,18 @@ class Bot:
             if view is None and m.fingered:            # nothing of the path is in sight there, but it can turn back
                 view = there
         else:
-            finger = (True,) if layout.now.touch and m.endless else ()        # maybe before it has seen the map for the first time
-            view = m.map.find(self.frame, before, m.still, *finger) if before or m.endless else self._which_map()
-            better = before and not m.endless and not layout.now.touch and self._better(view, now)
+            finger = (True,) if layout.now.touch and m.map is endless else ()        # maybe before it has seen the map for the first time
+            view = m.map.find(self.frame, before, m.still, *finger) if before or m.map is endless else self._which_map()
+            if not view and not before and m.map is endless and not self._moves_you(now):
+                view = self._by_the_tree()
+            better = before and m.map is not endless and not layout.now.touch and self._better(view, now)
             if before and not m.view:
                 return False                           # that wasn't right
             wrong, view = bool(better) and better is not view, better or view
             if wrong:                                  # and so were all the other views, that it had by turning from this one
                 self.log(self.name, "was wrong about where the camera looks on this map, and has found that out now")
                 m.sights, m.proven = [], False
-            if before and layout.now.touch and not m.endless and (view is None or view is not before and not m.units):
+            if before and layout.now.touch and m.map is not endless and (view is None or view is not before and not m.units):
                 anew = self._which_map()               # the one before was a little off, and after a turn that is more
                 view = max((one for one in (view, anew) if one), key=lambda one: one.fits, default=None)
             if m.map and m.map is not endless:
@@ -1739,6 +1757,10 @@ class Bot:
             self.say_once("speed", NO_SPEED)
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
+        if not m.wave and not m.units and self.T.find(self.frame, "naughty_or_nice"):       # any click there would be a vote
+            self.say_once("naughty", "the game asks whether you are naughty or nice. That is up to you, and without an answer it goes on with nice")
+            m.asked, m.ring, m.sought = now, None, 0   # and you stand somewhere else now
+            return None
         if not self._see_map(now):
             return self._look_around if self._is_away() and (m.fingered or m.missed >= BESIDE_IT[1]) else None
         if m.home and m.view:
@@ -1770,7 +1792,7 @@ class Bot:
             m.got.popleft()
         marked = [] if m.looked or m.turns or m.at else self._marked_spots()           # they are for the view it began with
         if not marked and not m.units:
-            seeks = m.map is endless and not (m.view or m.stuck) and m.view_at < math.inf and m.sought < camera.SIDES
+            seeks = m.map is endless and not (m.view or m.stuck) and m.view_at < math.inf and m.sought < m.ring.looks()
             angle = self._seek(now) if seeks else self._watch(now)
             if angle != 0:                             # watching where the enemies walk
                 return angle and (lambda hands, now: self._turn(hands, angle, now, *[SEEKS] * seeks))
@@ -1826,7 +1848,13 @@ class Bot:
         direction: by where the first enemies walk, all units would stand at the door these come in through."""
         m = self.match
         looked = now < m.view_at and (m.missed > 1 or m.sought)                # the first time you may still have been falling
-        return camera.SIDE if looked and now - m.started >= LANDED_S and m.side.heat.still else None
+        landed = now - m.started >= LANDED_S and not self._moves_you(now)
+        return m.ring.turns(m.facing) if looked and landed and m.side.heat.still else None
+
+    def _moves_you(self, now):
+        """Whether Christmas Endless has just put you somewhere else on its map, or still may: it does that when it asks its question."""
+        m = self.match
+        return now - m.asked < LANDED_S if m.asked else not (m.wave or m.units) and now - m.started < ASKS_S
 
     def _watch(self, now):
         """How many degrees to turn the camera (less than 0: to the left) so that it shows where the enemies walk. 0 when the
@@ -2108,7 +2136,7 @@ class Bot:
         if m.known and m.came is not None and now - m.came > KNOWN_S:
             known, m.known, m.all_round = {round((a - m.facing) / camera.SIDE) % camera.SIDES for a in m.known}, [], False
             return [s for s in others if s in known]
-        lost = m.losses >= LOSSES and (layout.now.touch or not m.map or m.map is endless)      # on a night it knows, it knows where they walk
+        lost = m.losses >= LOSSES and (layout.now.touch or not m.map or m.endless)      # on a night it knows, it knows where they walk
         if now < m.look_at or not lost and (m.side.full < NO_PLACE or not m.hurt):
             return None                                # while nobody gets through, more units would only stand around
         if not lost and self._pick_upgrade(money, now + SOON_S):
@@ -2275,6 +2303,9 @@ class Bot:
         goes on, it looks for units that are left again and again, but less and less often."""
         m, at = self.match, self.cfg.get("endless_end", 0)
         if not at or not m.endless or m.wave < at:
+            return False
+        if self.plays_in() == "christmas endless":
+            self.say_once("goes on", "every tenth wave of Christmas Endless pays, so it goes on until that is lost")
             return False
         if m.to_sell is None:
             self.log(self.name, f"Endless wave {m.wave}: selling every unit, so the run ends and a new one can start")
@@ -3323,12 +3354,14 @@ class Bot:
     def _in_sight(self, view=None):
         """The places on the map where a unit can stand, those in the picture: x and y there, how far away each is, and which of all
         of them it is. view: how the camera stands, if that isn't how it does now."""
-        x, z, _ = self.match.map.places()
-        x, y, away = (view or self.match.view).on_screen(x, z, self.frame.shape)
+        there = self.match.map.places()[:2]
+        x, y, away = (view or self.match.view).on_screen(*there, self.frame.shape)
         x0, y0, x1, y1 = layout.now.play
         fine = (away > 1) & (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
         for x0, y0, x1, y1 in layout.now.hud:
             fine &= (x < x0) | (x > x1) | (y < y0) | (y > y1)
+        if self.match.map is not endless and self.match.map.tree:
+            fine &= ~self.match.map.hidden(there, [(view or self.match.view).numbers()])[0]
         return x[fine], y[fine], away[fine], np.flatnonzero(fine)
 
     def _worth(self, spots, path):
@@ -3466,7 +3499,7 @@ class Bot:
         now += time.monotonic() - began
         slot.floor, slot.tried_at = max(slot.floor, money), now
         self.next_at = now + 0.4
-        if m.view and m.map is endless and not m.units:  # maybe that is too far away. Then it tries nearer places right away
+        if m.view and m.endless and not m.units:         # maybe that is too far away. Then it tries nearer places right away
             m.within = NEARER * min(m.view.away(*p, img.shape) for p in tries.spots if tries.spots[p])
             if m.within < TOO_NEAR:
                 m.view, m.view_at = None, math.inf       # that isn't it either, so it goes on as on any other map

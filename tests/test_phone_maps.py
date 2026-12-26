@@ -358,7 +358,7 @@ def test_the_turns_to_find_the_map_do_not_count_as_those_to_a_clear_view(app, mo
 
 @pytest.mark.parametrize("name, beside, far", [("Game 1, Night 1", -40, 0.7), ("Game 1, Night 1", 60, 0.7), ("Christmas 2-3", 25, 0.7), ("Christmas 1-3", 20, 1.0)])
 def test_measures_the_first_turn_on_a_dark_map(app, monkeypatch, name, beside, far):
-    """Two pictures of it have no more than 20 to 40 things in common, and all of them say the same. With fewer it measures the next one."""
+    """Two pictures of it have no more than 20 to 40 things in common, and all of them say the same. With fewer it measures the next turn."""
     world = PhoneNight(known(app, name), beside, far=far)
     world.advance(9)
     monkeypatch.setattr(time, "sleep", world.advance)
@@ -369,6 +369,10 @@ def test_measures_the_first_turn_on_a_dark_map(app, monkeypatch, name, beside, f
     app.android.grab()
     assert hands.focus(app.android.GAME.hwnd)
     hands.key("RIGHT", app.camera.hold(72))
+    if not hands.cfg["turn"]:
+        world.advance(app.touch.AGAIN_S)
+        begins = world.yaw
+        hands.key("RIGHT", app.camera.hold(72))
     assert hands.cfg["turn"] == pytest.approx(far, rel=0.04) and world.yaw - begins == pytest.approx(72, abs=4)
 
 
@@ -412,7 +416,7 @@ def test_what_another_app_shows_is_not_the_map(app, monkeypatch, name, at):
 def test_what_another_app_shows_does_not_tell_whether_the_camera_has_turned(app, monkeypatch, at):
     """It stays where it is when the camera turns. The other two places are at the very edge."""
     monkeypatch.setattr(Film, "AT", at)
-    world = play(app, monkeypatch, Film(known(app, "Game 1, Night 3"), money=600), 0.1)
+    world = play(app, monkeypatch, Film(known(app, "Game 2, Night 2"), money=600), 0.1)       # that one shows about 50 things
     world.bridge.above = [at]
     play(app, monkeypatch, world, 1)
     seen, (x0, y0, x1, y1) = world.bot._sight().things[0], (n * app.camera.WIDE / 1561 for n in at)
@@ -958,7 +962,7 @@ def test_does_not_turn_while_nobody_gets_through(app, monkeypatch):
     play(app, monkeypatch, world, 40)
     assert world.lives == had and not world.swiped, (world.lives, world.swiped, world.said)
     world.lives -= 3
-    play(app, monkeypatch, world, 40)
+    play(app, monkeypatch, world, 60)                  # there is one more level to save for, and that helps for sure
     assert world.swiped, world.said
 
 

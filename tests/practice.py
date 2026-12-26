@@ -2,10 +2,13 @@
 game: what is far away moves a lot in the picture, what is next to you hardly at all. Enemies walk along paths, units stand
 where they were put, and the base loses health for everybody who gets through. Sizes are studs, angles are degrees."""
 import math
+from dataclasses import replace
 
 import cv2
 import numpy as np
 
+from looter import ring
+from looter.maps import Stands
 from looter.vision import ASSETS, Card, load
 
 EYES = 4.5                                              # the camera turns round your head
@@ -422,3 +425,95 @@ class Endless(Practice):
         """(how far that unit is from the last stretch, where all of them come by, how far it is from the exit)."""
         a, b = self.on_map(u["x"], u["z"])
         return math.hypot(a, b - min(45.4, max(0, b))), math.hypot(a, b)
+
+
+class Christmas(Practice):
+    """The map of Christmas Endless in its real size: a ring round a tree, and a door at each of its six corners. You can begin anywhere on
+    it. `one` is that map with the middle of it where you stand."""
+    WALL = 140.0
+    LIGHT = {"dark": 0.55, "fog": 0.65, "bright": 1.0}
+    OPENS, MOVES = 1.5, 3.0                             # when it asks, and when it puts you somewhere else, if it does
+    CARDS = (0.273, 0.353, 0.481, 0.69), (0.517, 0.353, 0.728, 0.69)      # what a click on them means is a vote, as long as the game asks
+
+    def __init__(self, you=(45, -27), looks=238.0, light="bright", asks=0.0, first=None, **more):
+        self.first = Christmas(*first, light, **more) if first else None          # where the game puts you until it asks
+        self.one = ring.here(Stands(*you, 0.0, 0.4, 5.0, 1.0, 0.0))[0]
+        self.light, self.asks, self.votes = light, asks, []
+        super().__init__([[(x, -z) for x, z in way] for way in self.one.ways], **{"on": (86, 100, 146), "drawn": (66, 95, 58), **more})
+        self.yaw, self.waves = looks, None
+        for grow, colour in (0.55, (55, 45, 150)), (0.0, (66, 95, 58)):         # a thin red border runs along the carpet
+            for piece in replace(self.one, half=self.one.half + grow).pieces:
+                cv2.fillPoly(self.ground, [np.int32((piece * (1, -1) / self.WALL + 1) * 511)], colour)
+        if self.first:
+            self._swap()
+
+    def _doors(self, img):
+        super()._doors(img)
+        x0, z0, wide, high = self.one.tree
+        things = [(self._flat(x, z, high, corner, side, red), (x, z)) for red in (0, 1) for corner in range(6) if red == (corner == ring.OUT)
+                  for side in (-1, 1) for far, aside, high in [ring.DOTS[red]] for x, z in [ring._at(corner, far, side * aside)]]
+        things = [(door, math.dist((x + x0, z + z0), self._eye())) for door, (x, z) in things]
+        a = math.radians(self.yaw)
+        cone = [self.to_screen(x0 + k * wide * math.cos(a), y, -z0 - k * wide * math.sin(a)) for k, y in ((-1, 1.5), (0, high), (1, 1.5))]
+        things.append(([(cone, (60, 125, 50))], math.dist((x0, z0), self._eye())))
+        fog = self.light == "fog"
+        if fog:
+            img[:] = (img * 0.8 + np.float32((20, 15, 12))).astype(np.uint8)
+        for parts, away in sorted(things, key=lambda it: -it[1]):
+            hides = min(0.6, away / 170) if fog else 0.0            # the further away, the more fog is in front of it
+            for corners, colour in parts:
+                if all(corners):
+                    cv2.fillPoly(img, [np.int32([c[:2] for c in corners])], tuple(c * (1 - hides) + f * hides for c, f in zip(colour, (105, 85, 70))))
+        img[:] = (img * self.LIGHT[self.light]).astype(np.uint8)
+
+    def _eye(self):
+        x, _, z = self._camera()[0]
+        return x, -z
+
+    def _flat(self, x, z, high, corner, side, red):
+        """Half of a door with a dot on it: the corners of both in the picture, and their colours."""
+        x0, z0, *_ = self.one.tree
+        turn = math.radians(60 * corner + 45 * side)    # the doors stand open
+        there = lambda aside, y: self.to_screen(x0 + x - aside * math.sin(turn), y, -(z0 + z + aside * math.cos(turn)))
+        door = [there(a, high + b) for a, b in ((-3.4, -high), (3.4, -high), (3.4, 4), (-3.4, 4))]
+        dot = [there(1.75 * math.cos(t), high + 1.75 * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 24)]
+        return [(door, (212, 208, 206)), (dot, (62, 42, 252) if red else (225, 150, 6))]
+
+    def frame(self):
+        img = super().frame()
+        if self.asking():
+            img[:] = img // 2
+            for x0, y0, x1, y1 in self.CARDS:
+                cv2.rectangle(img, (round(x0 * self.w), round(y0 * self.h)), (round(x1 * self.w), round(y1 * self.h)), (8, 8, 8), -1)
+            title = cv2.resize(load(ASSETS / "templates" / "naughty_or_nice.png"), None, fx=self.k, fy=self.k)
+            x, y = self._hud(463, 200)
+            img[y:y + title.shape[0], x:x + title.shape[1]] = title
+        return img
+
+    def asking(self):
+        return self.OPENS * bool(self.first) <= self.now < self.asks
+
+    def _step(self, dt):
+        super()._step(dt)
+        if self.first and self.now >= self.MOVES:
+            self._swap()
+            self.first = None
+
+    def _swap(self):
+        for name in "one", "ground", "paths", "yaw":
+            mine, other = getattr(self, name), getattr(self.first, name)
+            setattr(self, name, other)
+            setattr(self.first, name, mine)
+        self.seen = {}
+
+    def on_click(self):
+        x, y = self.cursor[0] / self.w, self.cursor[1] / self.h
+        if self.asking():
+            self.votes += [i for i, (x0, y0, x1, y1) in enumerate(self.CARDS) if x0 < x < x1 and y0 < y < y1]
+        else:
+            super().on_click()
+
+    def free(self, spot):
+        x0, z0, *_ = self.one.tree
+        return (super().free(spot) and self.one.away(spot[0], -spot[1]) > self.one.half + 0.8 and not self.one.is_path(spot[0], -spot[1]).any()
+                and math.hypot(spot[0] - x0, -spot[1] - z0) > 11.5 and max(abs(spot[0] - x0), abs(-spot[1] - z0)) < 48)

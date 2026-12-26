@@ -25,6 +25,7 @@ LITTLE = 0.15                           # with so much of all edges in sight hal
 SAID, SURE, SURER, CLEARLY = 0.4, 0.45, 0.53, 1.3    # it is that map if so much of its edges is where it should be: when the page with the
 #                                         votes said so, when only that night was chosen, and when nobody knows. Then also so many times more
 #                                         than on any other map. On 311 pictures that was so for the right one of ten on 200, never for a wrong one
+AS_WELL = 1.15                          # and so many times more than on any map that says too little by itself. That costs one of those 200
 HIDDEN = 0.4                            # after a finger it still stands like that if it is so much of what it was before: in 295 moves the old
 #                                         view was 0.39 of that at most, and with units and enemies in front of the path never less than 0.4
 TILTS, ALONE, APART_BY, SAME = 0.3, 1.5, (8, 4), 0.9    # on a phone a finger tilts it as well. A tilted view only has to fit so much, with
@@ -95,6 +96,7 @@ class Map:
     up: float = 0.0                     # you begin on something that is so high
     squares: float = 0.0                # the floor has light and dark squares that are so wide, and looks says how the path differs from the mean
     first: float = 0.0                  # hardly anything of the path is in sight where you begin: so far the camera has to turn to the right
+    tree: tuple = ()                    # something large stands there: x, z, how far it reaches to the sides, and how high it is, like a cone
 
     @cached_property
     def pieces(self):
@@ -120,6 +122,15 @@ class Map:
         go = np.roll(self.pieces, -1, axis=1) - self.pieces
         go /= np.linalg.norm(go, axis=2, keepdims=True)
         return go[..., 1:] * (x - self.pieces[..., :1]) - go[..., :1] * (z - self.pieces[..., 1:])
+
+    def hidden(self, points, views):
+        """Which of these places on the floor are behind the tree, one row for each of those views."""
+        x, z, wide, high = self.tree
+        x0, z0, _, _, up = (np.float32(v)[:, None] for v in np.asarray(views).T)
+        a, b, x0, z0 = np.float32(points[0]) - x0, np.float32(points[1]) - z0, x0 - np.float32(x), z0 - np.float32(z)
+        k = np.clip(-(x0 * a + z0 * b) / np.maximum(1e-6, a * a + b * b), 0, 1)                 # there the line to that place is nearest to it
+        reach = np.maximum(0, wide * (1 - up * (1 - k) / high))
+        return (x0 + k * a) ** 2 + (z0 + k * b) ** 2 < reach * reach
 
     def is_path(self, x, z):
         return (self._beyond(x, z) <= 0).all(axis=1).any(axis=0)
@@ -149,6 +160,8 @@ class Map:
         within, beside = (side[:, ::few] for side in self.edges(away))
         a, b = seen.places(within, views), seen.places(beside, views)
         there, floor = seen.fine[a] & seen.fine[b], seen.look.take(b, axis=0)
+        if self.tree:
+            there &= ~self.hidden(within, views)
         if self.squares:                                # there and on the next square
             c = seen.places(beside + (beside - within)[::-1] * np.float32([[-1], [1]]) * self.squares / (2 * away), views)
             there, floor = there & seen.fine[c], (floor + seen.look.take(c, axis=0)) / 2
@@ -374,11 +387,14 @@ def nearest(img, maps, tilt=None):
     return sorted(((*_exactly(seen, one, tilt, best), one) for _, best, one in rough[:2]), key=lambda it: -it[0])
 
 
-def find(img, maps, tilt=None, sure=SURE):
-    """(which of these maps the picture shows, how the camera stands on it), or None. sure: how well it has to fit."""
+def find(img, maps, tilt=None, sure=SURE, others=()):
+    """(which of these maps the picture shows, how the camera stands on it), or None. sure: how well it has to fit. others: maps that it
+    can show just as well, but that say too little by themselves."""
     if not maps:
         return None
     found = nearest(img, maps, tilt)
     if found[0][0] < sure or len(found) > 1 and found[0][0] < CLEARLY * found[1][0]:
+        return None
+    if others and found[0][0] < AS_WELL * nearest(img, others, tilt)[0][0]:
         return None
     return found[0][2], found[0][1]

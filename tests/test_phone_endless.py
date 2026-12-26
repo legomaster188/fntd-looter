@@ -11,9 +11,12 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import phone  # noqa: E402
 import shapes  # noqa: E402
-from phone import PhoneEndless, play  # noqa: E402
+from phone import PhoneChristmas, PhoneEndless, play  # noqa: E402
 from test_phone_finger import finger  # noqa: E402
 from test_phone_practice import Night  # noqa: E402
+from test_ring import LOOKS, ways_by  # noqa: E402
+
+from looter import ring  # noqa: E402
 
 TWO = {**dict.fromkeys(PhoneEndless.PRICES, 3), "1": 0, "4": 0}            # so many of each unit can stand there
 SCREENS = {"16 to 9": dict(size=(1280, 720), point=2.0, side=0), "21 to 9": dict(size=(1680, 720), point=1.6, side=60),
@@ -54,6 +57,16 @@ def test_a_run_on_other_phones(app, monkeypatch, screen):
     world = play(app, monkeypatch, PhoneEndless(-42, money=1500, income=120, caps=TWO, **SCREENS[screen]), 70)
     assert fine(world), (world.wrong, world.said)
     assert world.bot.match.view and len(world.units) >= 4 and max(ends(world)[:4]) < 12, (ends(world), world.said)
+
+
+@pytest.mark.parametrize("n", range(len(ring.STARTS)))
+def test_christmas_endless_by_touch(app, monkeypatch, n):
+    """It waits until the game has put it down for the second time, finds out where that is, and lets you vote."""
+    world = PhoneChristmas(ring.STARTS[n], looks=LOOKS[n], light="fog", first=(ring.STARTS[n - 4], LOOKS[n - 2]), asks=12, begins=19, money=1500, income=120, caps=TWO)
+    play(app, monkeypatch, world, 80)
+    assert fine(world) and not world.votes and any("knows this map: Christmas Endless" in text for _, text in world.said), (world.wrong, world.said)
+    come_by = [ways_by(world, u) for u in world.units]
+    assert min(come_by[:2]) >= 5 and sum(n >= 4 for n in come_by) >= 5, (come_by, world.said)
 
 
 @pytest.mark.parametrize("turn, tilt", [(25, 2), (-30, 6), (0, 8), (90, 4), (170, 0)])
