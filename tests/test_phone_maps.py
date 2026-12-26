@@ -20,7 +20,8 @@ import shapes  # noqa: E402
 import test_phone_practice  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
 from practice import at  # noqa: E402
-from test_maps import LESS_SEEN, MAPS, START, Jumping, Night, Tall, reached  # noqa: E402
+from test_maps import LESS_SEEN, MAPS, START, Jumping, Night, Tall, _meets, reached  # noqa: E402
+from test_phone_end import ended  # noqa: E402
 
 FRONT, RIGHT, BACK = [at(-45, 45), at(-15, 20), at(40, 24)], [at(80, 42), at(105, 18), at(140, 40)], [at(140, 42), at(185, 18), at(225, 40)]
 SCREENS = {"16 to 9": dict(size=(1280, 720), point=2.0, side=0), "19.5 to 9": {}, "20 to 9": dict(size=(1600, 720), point=2.33, side=50),
@@ -1040,6 +1041,63 @@ def test_the_first_units_go_where_the_first_waves_walk(app, monkeypatch, beside)
     assert there()[1] >= 1, (there(), world.units, world.said)                   # they come there now
     play(app, monkeypatch, world, 60, lambda: world.wave == 6)
     assert min(there()) >= 3, (there(), world.units, world.said)
+
+
+class Nights(Voted):
+    """One night after the other, and all of them are won. But in some the base loses health."""
+    LONG, hurts = 12, ()
+
+    def go(self, stage):
+        super().go(stage)
+        self.lives = 100.0
+        if stage == "match":
+            self.money = 4000
+
+    def frame(self):
+        return cv2.resize(ended(True), (self.w, self.h)) if self.stage == "end" else super().frame()
+
+    def _step(self, dt):
+        super()._step(dt)
+        if self.stage == "match" and self.now - self.since > 10 and self.stages.count("match") in self.hurts:
+            self.lives = 80.0
+
+
+def test_goes_nearer_only_after_nights_without_lost_health(app, monkeypatch):
+    """And back again after one in which that has cost some."""
+    one = known(app, "Game 1, Night 1")
+    world, nears, first = Nights(one), [], []
+    world.hurts = {2}
+    for _ in range(3):
+        world.go("votes")
+        play(app, monkeypatch, world, 60, lambda: world.stage == "choose")
+        nears.append([*world.bot.nears.values()][0][:])
+        first.append(_meets(one, [(u["x"], -u["z"]) for u in world.units[2:4]])[0])            # the first two always stand where they reach most
+    assert nears == [[1, 0, 1], [0, 0, 5], [0, 1, 5]], (nears, world.said)
+    assert first[1] < first[0] - 10 and first[2] > first[0] - 5 and not world.wrong, (first, world.wrong, world.said)
+
+
+@pytest.mark.parametrize("name, touch, steps", [("Christmas 2-2", True, [0, 0, 0]), ("Christmas 2-2", False, [1, 2, 2]), ("Christmas 2-1", True, [1, 2, 2])],
+                         ids=["two short ways", "on a PC", "another map"])
+def test_goes_nearer_only_on_maps_where_that_makes_sense(app, monkeypatch, name, touch, steps):
+    """In pretend nights of Christmas 2-2 that saved three seconds, and one in five of those that went well before lost nearly all health or were lost."""
+    monkeypatch.setattr(app.layout, "now", app.layout.PHONE if touch else app.layout.PC)
+    bot, m, went = app.bot.Bot(None, dict(app.config.DEFAULTS), lambda *a: None), app.bot.Match(0.0, map=known(app, name), health=1.0), []
+    for _ in steps:
+        bot._comes_nearer(m, True)
+        went += [step for step, *_ in bot.nears.values()]
+    assert went == steps
+
+
+def test_the_first_units_reach_the_short_ways_before_somebody_comes_there(app):
+    """At Christmas 2-5 nobody takes those before the third wave. All but one of the first five units stood where hardly any of them is in reach, and
+    in pretend nights that cost a weak account health in the seventh wave, or the whole night."""
+    one, units = known(app, "Christmas 2-5"), []
+    x, z, _ = one.places()
+    for _ in range(5):                                                           # they stand before the first wave comes
+        free = [all(np.hypot(a - c, b - d) > 4 for c, d, _ in units) for a, b in zip(x, z)]
+        i = int(np.argmax(np.where(free, one.worth(units, 0), 0)))
+        units.append((x[i], z[i], 1))
+    assert reached(one, [unit[:2] for unit in units])[2:4].min() > 2.5, units
 
 
 TRACKS = {"behind the other one": ([(-60, 70), (-30, 62), (0, 58), (30, 60), (60, 52)], [(-50, 24), (-20, 20), (10, 24), (45, 18)]),

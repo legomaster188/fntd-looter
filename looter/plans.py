@@ -92,7 +92,8 @@ LESS_SEEN = (
         floor=((15.1, -14.1, 32.4, 3.2), (-4, -21, 8.9, 9.4), (10, -29, 36, -20.3), (38.6, -16, 43, 3.2), (43, -3, 52, 2),
                (9, 9.4, 31, 28), (40, 9.4, 50, 26)),
         doors=(((84, -20), (58, 6.3), (52, 6.3)), ((80, 50), (55, 27), (55, 6.3)), ((35.5, 50), (35.5, 6.3)))),
-    # There you begin on a heap of presents, and the ways go down from a deck to the floor. They end here where a door or the deck hides them
+    # There you begin on a heap of presents, and the ways go down from a deck to the floor. They end here where a door or the deck hides them.
+    # Nobody takes the two short ones before the third wave. They count from the beginning all the same (no since), else enemies get through there
     Map("Christmas 2-5", ((True, 2, 5),),
         (((-42.1, 29.5), (-42.1, 13), (-35.3, 13), (-21.7, 13), (-14.1, 13), (-14.1, 25.6), (-11.5, 25.6)),
          ((-42.1, 29.5), (-42.1, -9.9), (-35.3, -9.9), (-21.7, -9.9), (-14.1, -9.9), (-14.1, -22.5), (-11.5, -22.5)),
@@ -103,7 +104,6 @@ LESS_SEEN = (
         floor=((-36.6, -4.8, -18.7, 7.9), (-15.1, -4.8, -9.7, 7.9), (-35.1, 22.3, -31.1, 23.2), (-31.1, 20.3, -18.5, 23.2), (-26.6,
                18.4, -18.5, 20.3), (-36.6, -23.2, -18.5, -17.7), (-31.1, -17.7, -18.5, -15.1), (-36.6, -29.2, -29.1, -23.2), (-9.7,
                14.1, 0.9, 16.3), (-9.7, -14.2, -5.1, -8.6)),
-        since=(1, 2, 3, 3, 12),
         ups=((4.9, 4.9, 4.9, 0, 0, 0, 0), (4.9, 4.9, 4.9, 0, 0, 0, 0), (4.9, 4.9, 0, 0), (4.9, 4.9, 4.9), (4.9, 4.9, 4.9)),
         begin=8.0),
     # Two of its ways come down from a deck behind the place where you begin. Its colours are from one blurred picture
@@ -117,5 +117,6 @@ LESS_SEEN = (
                53.8, 8.4), (28.6, 8.4, 53.8, 23.8), (-57.4, -34.5, -5.1, -19), (1.3, -34.5, 53.6, -19), (-57.4, -93, -5.1, -40.9),
                (1.3, -93, 53.6, -40.9)),
         since=(1, 2, 3, 3),
-        ups=((0, 0, 0), (4.9, 4.9, 0, 0, 0, 0), (4.9, 4.9, 0, 0, 0, 0), (0, 0, 0))),
+        ups=((0, 0, 0), (4.9, 4.9, 0, 0, 0, 0), (4.9, 4.9, 0, 0, 0, 0), (0, 0, 0)),
+        nearer=0),                      # nearer to the doors units reach less of the two short ways, and fast enemies get through there
 )

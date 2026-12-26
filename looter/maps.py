@@ -97,6 +97,7 @@ class Map:
     doors: tuple = ()                   # where else enemies come in, too far away for a unit
     ups: tuple = ()                     # how high above the floor the path is at each corner of each way, where it isn't flat
     begin: float = 0.0                  # how high above the floor you begin
+    nearer: int = len(NEARER) - 1       # by touch: the last step of NEARER that makes sense there
 
     @cached_property
     def pieces(self):
