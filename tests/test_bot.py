@@ -726,7 +726,7 @@ def test_learns_its_name_only_from_what_it_has_paid_for(monkeypatch, world, lear
     """A level that only the card tells of can be one that another player has bought right then for a unit of their own."""
     monkeypatch.setattr(B, "owner", lambda img, card: "the letters on it")
     monkeypatch.setattr(B, "is_name", lambda letters, name: name == "Somebody" if letters else None)
-    monkeypatch.setattr(B, "name_in", lambda letters: letters and "Somebody")
+    monkeypatch.setattr(B, "name_in", lambda letters, *_: letters and "Somebody")
     _, bot, _ = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=20, world=world)
     assert bot.match.ups > 3 and (bot.mine == "Somebody") == learns
 
