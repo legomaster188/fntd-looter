@@ -137,6 +137,7 @@ KEPT_S = 3.0                            # one that others lie over is only asked
 UNDER_S, HIDDEN_S = 4.0, 1.0            # and after that long without a new one it comes to the front, or already after that long when its
 WAVE_S = 8.0                            # night may be over by now. No wave is shorter than this. Or when it has just begun, and nothing stands
 EARLY_S = 60.0                          # there yet: every second counts then
+RARELY_S = 60.0                         # for a window with nothing to do in it these waits get longer and longer, up to this
 STILL_S = 300.0                         # and so is a wave that takes this long: none does
 CASH_S = 15.0                           # so often it takes down the money, for a report
 LOST_S = 20.0                           # and this much time in which nothing could be done is worth a word in the log
@@ -525,7 +526,8 @@ class Bot:
         self.server = ""                           # which of the game's servers this window is on, if Roblox's log says so
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
-        self.came_at = -100.0                      # and when it last came to the front only so that it could be seen
+        self.came_at = -100.0                      # and when it last came to the front only so that it could be seen, and how often in
+        self.peeks = 0                             # a row there was nothing to do then
         self.trail = deque(maxlen=THINGS)          # what it did and what it saw last, and when
         self.speed_at = self.vote_at = self.open_at = 0.0
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
@@ -725,8 +727,17 @@ class Bot:
     def _is_under(self, now, seconds):
         """Whether it has had no new picture of this window for so long because others lie over it. In front only something that always
         stays on top can do that, and then there is no use in bringing it there."""
-        return (self.dark is not None and now - max(self.dark, self.came_at) >= seconds
+        return (self.dark is not None and now - max(self.dark, self.came_at) >= self._patience(now, seconds)
                 and system.under(self.win.hwnd) and system.front() != self.win.hwnd)
+
+    def _patience(self, now, seconds):
+        """That time doubles with every look in front that was for nothing: it takes your own window away. It stays short in a match, where
+        money comes in, and while the next page has to come up any moment."""
+        if self.screen == "match":
+            longest = 4 * UNDER_S if seconds >= UNDER_S and not self._may_be_over(now) else UNDER_S
+        else:
+            longest = 2 * UNDER_S if self.screen in ("end", "loading", "choose", "votes") and now - self.since < EARLY_S else RARELY_S
+        return min(seconds * 2 ** min(self.peeks, 9), max(seconds, longest))
 
     def hurries(self, now, seconds=HIDDEN_S):
         """The same when its night may be over by now. Then it can't wait for its turn."""
@@ -749,7 +760,7 @@ class Bot:
             self.old, self.dark, self.frame, self.got_at = False, None, None, time.monotonic()
             self._now_on("hidden", {})
             return
-        self.frame, same = img, self.old and img is before
+        self.frame, same = img, self.old and img is not None and img is before
         self.decided = self.decided and same
         if img is None:
             if self._unseen():
@@ -759,7 +770,8 @@ class Bot:
             return
         if same:                                       # it knows that one
             return
-        self.said.discard("unseen")
+        if not self.peeks:                             # else that one is from the front, and it is under the others again right after
+            self.said.discard("unseen")
         self.looks += 1
         screen, hits = classify(img, self.T, self.games)
         if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
@@ -960,7 +972,7 @@ class Bot:
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
             self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick", "stuck")}
-            self.asks = 0
+            self.asks = self.peeks = 0
 
     page = None                                # the last end screen, or page for picking a night, that it has come from
     signs = None                               # since when there is a counter, or money and cards, while no match has begun
@@ -1567,6 +1579,7 @@ class Bot:
         self.behind_at = None
         if self.todo != self._come_forward:            # that is no input
             self.touched, self.got = now, None         # from here on it no longer looks as it did
+            self.peeks = 0 if self.asks < 2 else self.peeks          # an end screen that takes no YES is nothing new
         if self.cut_short:
             hands.key("Q")                             # a unit may still be in hand, or a card open
         self.cut_short = True
@@ -1600,7 +1613,7 @@ class Bot:
 
     def _come_forward(self, hands, now):
         """Others lay over the window, so there was no new picture of it. act() has just brought it to the front, and that is all."""
-        self.came_at = now
+        self.came_at, self.peeks = now, self.peeks + 1
 
     def _stay_connected(self, hands, now):
         hands.key("Q")                                 # lets go of nothing: just a sign of life
