@@ -384,15 +384,28 @@ class Film(PhoneNight):
         return img
 
 
-@pytest.mark.parametrize("name", ["Game 1, Night 3", "Christmas 1-1", "Christmas 1-3", "Christmas 1-5"])
-def test_what_another_app_shows_is_not_the_map(app, monkeypatch, name):
-    """It knows where that is, and goes by the rest."""
+@pytest.mark.parametrize("name, at", [(name, Film.AT) for name in ("Game 1, Night 3", "Christmas 1-1", "Christmas 1-3", "Christmas 1-5")]
+                                     + [("Game 1, Night 3", (0, 252, 422, 446)), ("Christmas 1-5", (0, 252, 422, 446))])
+def test_what_another_app_shows_is_not_the_map(app, monkeypatch, name, at):
+    """It knows where that is, and goes by the rest. The second place is at the very edge."""
     one = known(app, name)
+    monkeypatch.setattr(Film, "AT", at)
     world = play(app, monkeypatch, Film(one, money=600), 0.1)
     world.bridge.above = [Film.AT]
     play(app, monkeypatch, world, 10, lambda: world.units)
     assert any("knows this map" in text for _, text in world.said) and not world.wrong, (world.wrong, world.said)
     assert world.units and one.away(world.units[0]["x"], -world.units[0]["z"]) < 10, world.said
+
+
+@pytest.mark.parametrize("at", [Film.AT, (0, 252, 422, 446), (1139, 0, 1561, 194)])
+def test_what_another_app_shows_does_not_tell_whether_the_camera_has_turned(app, monkeypatch, at):
+    """It stays where it is when the camera turns. The other two places are at the very edge."""
+    monkeypatch.setattr(Film, "AT", at)
+    world = play(app, monkeypatch, Film(known(app, "Game 1, Night 3"), money=600), 0.1)
+    world.bridge.above = [at]
+    play(app, monkeypatch, world, 1)
+    seen, (x0, y0, x1, y1) = world.bot._sight().things[0], (n * app.camera.WIDE / 1561 for n in at)
+    assert seen and not any(x0 < k.pt[0] < x1 and y0 < k.pt[1] < y1 for k in seen)
 
 
 def test_goes_on_after_your_finger_has_turned_the_camera(app, monkeypatch):
