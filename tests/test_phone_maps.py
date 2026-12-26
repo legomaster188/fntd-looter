@@ -712,6 +712,16 @@ def test_does_not_go_by_votes_from_another_time(app, monkeypatch, ago, seen, pla
     assert (bot.plays, bot.christmas) == (plays, plays is not None)
 
 
+@pytest.mark.parametrize("name", ["Game 1, Night 2", "Christmas 1-1"])
+def test_finds_the_map_of_a_night_that_you_have_picked_while_it_was_closed(app, monkeypatch, name):
+    """The votes that it remembers were for the one before. It looked for the map of that night only, and played on one that it knows as if it had never
+    seen it: its first unit stood after 16 and 20 seconds."""
+    world = PhoneNight(known(app, name), 5, money=1500, income=30, begins=8)
+    play(app, monkeypatch, world, 40, lambda: world.units, voted=[False, 1, 1, "Easy", time.time() - 200])
+    bot = world.bot
+    assert world.units and world.now < 8 and bot.match.map and bot.match.map.name == name and not bot.plays, (world.now, bot.plays, world.said)
+
+
 def test_looks_round_only_once_for_a_map_that_the_game_has_changed(app, monkeypatch):
     """Else every match would begin with five turns for nothing. When it knows the map again, it looks round the next time as well."""
     find, matches = app.maps.find, lambda: world.stages.count("match")

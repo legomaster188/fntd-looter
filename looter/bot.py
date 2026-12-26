@@ -36,7 +36,7 @@ import numpy as np
 from . import camera, config, enchant, endless, layout, lobby, maps, system
 from .config import night_of
 from .inputs import YOURS, HandsOff, Unseen
-from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
+from .picker import CLICKS, COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
@@ -1210,7 +1210,7 @@ class Bot:
                          "again to go back to the night chosen in the app")
         if here:
             self.plays, self.level = (here["game"], here["night"]), here["level"]
-            self.voted = [self.christmas, *self.plays, self.level]
+            self.voted, self.recalled = [self.christmas, *self.plays, self.level], False
         if night or game or self.screen != "votes":
             self.asked = None
 
@@ -1351,7 +1351,9 @@ class Bot:
         """Which night this is, when Android has closed the app since the votes. If it has seen any other page after that, it is another one."""
         voted, seen = self.cfg.get("voted"), {what for _, what in self.trail}
         if voted and self.last is None and not seen & {"choose", *LEFT} - {"match"} and 0 <= time.time() - voted[-1] < RECALLS_S:
-            self.christmas, self.plays, self.level = voted[0], tuple(voted[1:3]), voted[3]
+            self.christmas, self.plays, self.level, self.recalled = voted[0], tuple(voted[1:3]), voted[3], True
+
+    recalled = False                           # it only remembers those votes, and you can have picked another night while it was closed
 
     def _told(self):
         """The maps of the night that the page with the votes has named: one or none."""
@@ -1377,8 +1379,10 @@ class Bot:
         found = maps.find(self.frame, first, tilt, sure)
         if tilt and not layout.now.touch and (not found or found[1].fits < FINE):
             found = max(filter(None, (found, maps.find(self.frame, first, None, maps.SURER))), key=lambda one: one[1].fits, default=None)
-        if not found and not m.map and not self.plays:
+        if not found and not m.map and (not self.plays or self.recalled):
             found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER)
+            if found and self.recalled:                # so it is another one, as if it had never seen those votes
+                self.christmas, self.plays, self.level = False, None, None
         if not found:
             return None
         if not m.map:
@@ -2485,7 +2489,8 @@ class Bot:
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
-        if self.picker.failed and not self.picker.tries and self._is_covered((0.25, 0.2, 0.9, 0.9)):
+        given_up = sum(self.picker.clicks.values()) >= CLICKS            # it was going back and forth, and no window is to blame for that
+        if self.picker.failed and not self.picker.tries and not given_up and self._is_covered((0.25, 0.2, 0.9, 0.9)):
             self.say_once("pick", "another app is in front of the nights, so it waits until that is gone")
             self.before, self.picker = self.picker, None                   # by touch only: it has clicked nothing, and goes on right after that
             return None

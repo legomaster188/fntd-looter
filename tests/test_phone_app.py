@@ -452,6 +452,22 @@ def test_counts_on_when_android_has_closed_it_in_the_middle_of_a_night(tmp_path)
     assert seen == [(3, 1, 150), (6, 2, 150), (9, 3, 150), (3, 1, 147)]
 
 
+def test_knows_after_that_how_near_to_the_entrance_units_may_go(tmp_path):
+    """A night went wrong with units closer to where the enemies come in, so it tries that again after five good ones. Each time that Android closed the app
+    it tried it again after the first one, and the base lost health once more."""
+    night, seen = ("Christmas 2-1", None), []
+    for by_itself in False, True, True, False:
+        with phone.on_android(tmp_path) as app:
+            begin(app, thread=False)
+            if by_itself:
+                app.phone.again()
+            app.phone.play(True)
+            seen.append(app.phone.bot.nears.get(night))
+            app.phone.bot.nears[night] = [0, len(seen), 5]
+            app.phone.runner.turn()
+    assert seen == [None, [0, 1, 5], [0, 2, 5], None]
+
+
 @pytest.mark.parametrize("stage, there", [("match", 20), ("end", 1)])
 def test_goes_on_from_where_android_has_closed_it(tmp_path, monkeypatch, stage, there):
     """The new one knows nothing of what was before, and nobody is there to help it."""

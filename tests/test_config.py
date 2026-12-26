@@ -85,7 +85,8 @@ def test_a_broken_file_does_not_stop_it(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("name, value", [("slots", 7), ("slots", None), ("slots", [1, 2]), ("vote_steps", None), ("endless_end", "150"),
                                          ("endless_end", None), ("night", {"game": 1}), ("night", "Easy"), ("maps", {}), ("speed", None),
-                                         ("enchants", "Shadow"), ("enchants", [1]), ("enchant_souls", "all"), ("enchant_souls", True)])
+                                         ("enchants", "Shadow"), ("enchants", [1]), ("enchant_souls", "all"), ("enchant_souls", True), ("voted", 5),
+                                         ("voted", [True, 1, 1, "Easy", None])])
 def test_one_damaged_setting_costs_no_other(monkeypatch, tmp_path, name, value):
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     fine = {"upgrade": False, "copy": "ab12"}

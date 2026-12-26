@@ -81,6 +81,8 @@ def _usable(kept, account=False):
         fine = usual is None or isinstance(value, type(usual)) and not (isinstance(value, bool) and type(usual) is int)
         if name == "night" and value:
             fine = isinstance(value, dict) and value.keys() >= FIRST.keys()
+        if name == "voted" and value:
+            fine = isinstance(value, list) and len(value) == 5 and isinstance(value[-1], float)
         if name in ("slots", "endless_slots", "enchants"):
             fine = fine and all(isinstance(key, str) for key in value)
         if fine:

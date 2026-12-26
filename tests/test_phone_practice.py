@@ -1178,6 +1178,37 @@ def test_picks_the_night_soon_after_a_window_in_front_of_that_page_is_gone(app, 
     assert world.stage != "choose" and not world.wrong, (world.now - world.since, world.wrong, world.said)
 
 
+class BesideThem(Beside):
+    """A video plays in a small window beside the nights, for as long as you are away. Nightmare isn't unlocked, so the arrows go round without it."""
+    at, colours, taps = (1180, 150, 1480, 320), {"Easy": (79, 255, 66), "Medium": (57, 255, 252), "Hard": (45, 41, 255)}, 0
+
+    def on(self):
+        return True
+
+    def frame(self):
+        img = super().frame()
+        if self.stage == "choose" and self.level != "Easy":
+            part = img[484:516, 990:1172]
+            green = part[..., 1] > part[..., 2] + 40.0
+            part[green] = (part[green][:, 1:2] / 255 * self.colours[self.level]).astype(np.uint8)
+        return img
+
+    def on_tap(self, x, y):
+        way = 0 if self.stage != "choose" or abs(y - 500) > 17 else 1 if abs(x - 1161) < 15 else -1 if abs(x - 1003) < 15 else 0
+        if way:
+            levels = list(self.colours)
+            self.level, self.taps = levels[(levels.index(self.level) + way) % 3], self.taps + 1
+        else:
+            super().on_tap(x, y)
+
+
+def test_a_window_beside_the_nights_is_not_why_it_cannot_pick_one(app, monkeypatch):
+    """It took that for the reason, and tapped the arrows all night long."""
+    world = BesideThem([NIGHT_1])
+    play(app, monkeypatch, world, 150, night={"game": 1, "night": 1, "level": "Nightmare"})
+    assert 0 < world.taps <= 16 and any("Nightmare can't be picked" in text for _, text in world.said), (world.taps, world.wrong, world.said)
+
+
 class OverYes(Beside):
     """That window stays over YES. After eleven seconds the game goes on without an answer."""
     at = (500, 500, 922, 694)

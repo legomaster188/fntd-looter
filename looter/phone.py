@@ -268,9 +268,9 @@ def _bubbles(img):
 
 def _keep_count():
     """For the case that Android closes the app in the middle of a night."""
-    now = {name: bot.stats[name] for name in (*COUNTS, "lost_in_a_row")}
-    if cfg.get("counted") != now:
-        cfg["counted"] = now
+    now, nears = {name: bot.stats[name] for name in (*COUNTS, "lost_in_a_row")}, [[*night, *how] for night, how in bot.nears.items()]
+    if (cfg.get("counted"), cfg.get("nears")) != (now, nears):
+        cfg["counted"], cfg["nears"] = now, nears
         _save()
 
 
@@ -344,6 +344,7 @@ def play(on):
 def again():
     """Android had closed the app in the middle of a night, and now it goes on. So it counts on, too."""
     bot.stats.update(cfg.get("counted") or {})
+    bot.nears.update({(name, level): how for name, level, *how in cfg.get("nears") or ()})          # else each time it would try anew what went wrong
 
 
 def doing():
