@@ -948,6 +948,7 @@ public final class Check {
         finger.join();
         Phone.lift();
         until("STOP counts", () -> Fingers.stopped && button(window().root, "START") != null);
+        drawn();                                                                // by then the bar takes touches again
         bar("START");
         until("it plays again", () -> !Fingers.stopped && button(window().root, "STOP") != null);
         whileItWaits(x, y, () -> Brain.play(false));                            // you press STOP just then
