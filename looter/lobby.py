@@ -46,10 +46,11 @@ SPEED, MOST = 24.0, 17.5                # you walk so fast, or less when the gam
 STEPPING, REACH = (2.7, 2.0), (4.2, 2.8)                # in the lobby so far, and it must never get further than REACH: else it can end on a square that
 #                                         looks like the one it came from. The second ones are for when it goes across the squares: there the next one is nearer
 UNEVEN = 1.3                            # it can begin to walk earlier still than it ever did in the last few steps, by so many times what that was earlier
-SHORT, ASIDE = (1.5, 2.5), (2.5, 3.5)   # a place is reached when it isn't further ahead than that, or not further away. The second ones are for the snow:
-BY = 0.6, 1.5                           # there is more room, and it knows less well where it is. And it may go past it by so much
+SHORT, ASIDE = (1.5, 2.5, 4), (2.5, 3.5, 5)             # a place is reached when it isn't further ahead than that, or not further away. The second ones are for the snow:
+BY = 0.6, 1.5                           # there is more room, and it knows less well where it is. And it may go past it by so much. The last ones are for the
+#                                         room behind that: there only the direction of its first steps matters
 OFF, FINE, WORST = 6.0, 3.0, 8.0        # it turns when it looks so far past where it has to go, on a phone and on a computer. When that didn't help twice,
-#                                         so much will do
+#                                         so much will do, and after four times twice as much: what it reads can change a little with where it looks
 TRY, LEAST, FURTHEST = 30.0, 0.4, 2.5   # the first turn on a phone, and how many times as far or less far that can go
 REST_S, LOOKS_S = 0.4, 0.7              # after a step the picture has to stand still. When it isn't sure what it sees, it looks again after so long
 CROSS = np.eye(5, dtype=bool) | np.eye(5, dtype=bool)[::-1]              # an X in the game's letters
@@ -89,7 +90,8 @@ ROOM = "room"
 # the tree: who comes too near to that gets a window in front of all this. It ends up some steps, behind the door
 LIFTS = {"christmas": {"north": ((-17, 2.5), (-33.8, 4.9)), "south": ((17, -2.4), (34.8, -5))},
          "christmas endless": {"north": ((-20, -8.5), (-29.5, -28), (-39, -42.5), (-56, -48.7), (-77, -48.7)),
-                               "south": ((-15, 6), (-27.2, 25), (-39.7, 34.7), (-56, 43.3), (-77, 43.3)), ROOM: ((19, -19), (33, -33.5))}}
+                               "south": ((-15, 6), (-27.2, 25), (-39.7, 34.7), (-56, 43.3), (-77, 43.3)),
+                               ROOM: ((9.5, -15), (20, -23.5), (33, -33.5))}}             # between some presents and Santa's shop, which opens a window, too
 HOUSE, MIDST = 10.5, {"north": (-6, 14), "south": (3, 17), ROOM: (-2, 15.7)}               # nearer to the last one you are in it. MIDST: round there most
 LOOKS, ROUGH = 8.0, 26.0                # of the planks lie, and there the bear is. With the camera turned so far both elevators in the snow are straight to
 #                                         the side, and all of that in sight. With so much more or less it still is
@@ -99,7 +101,7 @@ BEAR = ((-1.7, 1.5, 16.5, 0, 38), (-1.7, 1.5, 16.5, 71, 111), (-1.7, 1.5, 16.5, 
         (-1.5, 1.4, 10.65, 0, 181))
 BEAR_Z, ORANGE = 15.7, ((6, 131, 151), (18, 255, 255))                 # so far ahead it is, and of that hue, fullness and light
 FITS = 0.55, 0.3, 50                    # so much of the line has to be there, so much more than beside it, and so many studs of it in sight
-INDOORS = tuple((i, -i) for i in (0, 9, 18, 27))                       # round these places you can stand in there, or round those when that door has
+INDOORS = (0, 0), (5, -8), (10, -15), (18, -22), (27, -29)             # round these places you can stand in there, or round those when that door has
 STRAYED = tuple((i, 0) for i in (-20, -10, 0, 10))                     # let you in as you were already walking on
 USUAL = 8.09                            # so high the camera is for most: for when you have walked in there yourself
 WOOD = 0.345, 0.38, 0.475               # so much blue, green and red the planks have of what the snow round them has, whatever the light is
@@ -512,6 +514,20 @@ class Way:
     def _way(self):
         return LIFTS[self.kind][self.side] if self.side else WAYS[self.kind]
 
+    def turns_to(self, kind):
+        """You have chosen another elevator, and it is on its way. In the lobby it goes back as far as both ways are the same, and on from there. Gives
+        whether that can be done from where it is."""
+        old, new = WAYS[self.kind], WAYS[kind]
+        been = old[:len(old) - len(self.todo)]
+        if self.side or self.failed or self.refused or self.in_at or self.out_at or [*old[len(been):]] != self.todo:
+            return False
+        if old != new:
+            same = next((i for i, (a, b) in enumerate(zip(been, new)) if a != b), len(been))
+            self.todo, self.from_ = [*been[max(same - 1, 0):][::-1], *new[same:]], (self.spot.x, self.spot.z)
+        self.kind = kind
+        self.say(f"goes to the elevator for {NAMES[kind]} instead")
+        return True
+
     def _to_a_door(self):
         """Whether the way ends behind a door here, and not in an elevator."""
         return self.kind in LIFTS and (self.side is None or self.side != ROOM and ROOM in LIFTS[self.kind])
@@ -548,15 +564,17 @@ class Way:
     def step(self, hands, img, now):
         """A look at the floor, then a turn or some steps. hands: see inputs.Hands. img: a picture from after the last step."""
         button = close_button(img)
-        if button or self.spot is None:
+        if self.spot is None or button and not (self.side == ROOM and CLOSES - 1 <= self.closed < CLOSES + 3):
             return self._shuts(hands, button, now)
-        self.closed, dots = 0, img[::16, ::16].copy()
-        self.same = self.same + 1 if self.went and self.saw is not None and np.array_equal(dots, self.saw) else 0
+        self.closed, dots = self.closed + 1 if button else 0, img[::16, ::16].copy()
+        self.same = self.same + 1 if self.went and self.saw is not None and np.array_equal(dots, self.saw) and not button else 0
         if 0 < self.same < AGAIN:
             self.next_at = now + LOOKS_S                # the game stands still, so this picture is from before the step
             return
         self.saw = dots
-        if self.out_at is not None:
+        if button:                                      # Santa's shop, which is open as long as you stand near it. Its X hasn't helped twice, so it walks on
+            self.blind, self.went = self.blind + self.went, 0.0
+        elif self.out_at is not None:
             self._not_out(hands, img, now)
         elif self.in_at is not None:
             self._not_in(hands, img, now)
@@ -616,10 +634,11 @@ class Way:
 
     def _next(self, hands):
         """("turn", how many degrees, 0) or ("walk", how many degrees beside where the camera looks, how far), and whether that takes it in."""
+        where = 0 if not self.side else 2 if self.side == ROOM else 1
         while len(self.todo) > 1:
             (x, z), leg = self.todo[0], math.dist(self.todo[0], self.from_)
             ahead = ((x - self.spot.x) * (x - self.from_[0]) + (z - self.spot.z) * (z - self.from_[1])) / max(leg, 1e-6)
-            if ahead > SHORT[bool(self.side)] and math.dist((x, z), (self.spot.x, self.spot.z)) > ASIDE[bool(self.side)]:
+            if ahead > SHORT[where] and math.dist((x, z), (self.spot.x, self.spot.z)) > ASIDE[where]:
                 break
             self.from_ = self.todo.pop(0)
         far, angle = self.spot.way_to(*self.todo[0])
@@ -629,7 +648,8 @@ class Way:
             if abs(off + angle - walk) > ROUGH:         # that way the camera would look too far beside them
                 walk = 45 * round((angle + off) / 45) if hands.eight else angle + off
             turn = angle - walk
-        if abs(turn) > max(WORST if self.turns >= 2 else FINE if hands.eight else OFF, math.degrees(math.atan2(BY[bool(self.side)], far))):
+        fine = WORST * (self.turns // 2) if self.turns >= 2 else FINE if hands.eight else OFF
+        if abs(turn) > max(fine, math.degrees(math.atan2(BY[bool(self.side)], far))):
             if self.turns >= 5:
                 self._fails("the camera doesn't turn as it should")
             return "turn", turn, 0.0, False

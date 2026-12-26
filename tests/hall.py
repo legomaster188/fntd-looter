@@ -47,7 +47,9 @@ ROCKS = [[(-60, -18), (-48.3, -13), (-35.5, -18.5), (-39.5, -36), (-58, -38)],  
 STAIRS = -70.1, -11.4, -55.7, 6                         # the steps to the second door. Each is 2.4 deep and a stud high
 POSTS = -70.0, -7.4, 1.6                                # and that door is between two posts
 # and in the room behind it from where you come in
-SHOP, WAY_OUT = (24, -2, 9), 15.7                       # who comes so near to that place is asked what they want to buy. The bear is so far ahead
+SHOP, TABLE, WAY_OUT = ((9.4, -9.7), (33.9, -14.1), (36.7, 1.6), (12.2, 5.9)), (24, -2, 9), 15.7        # who comes in between these gets the window of the
+#                                                         shop in front of all that until they leave. It is round that place. The bear is so far ahead
+PRESENTS = [(-5, -13.5, -1.9, -10.3), (-0.1, -15.5, 3.9, -11.5), (-4.7, -18.1, 0.7, -12.7), (-1, -20.1, 2.3, -16.9), (-7.6, -19, -4.4, -15.8)]      # they lie there
 BEAR = [(-1.7, 1.5, 16.5, 0, 38), (-1.7, 1.5, 16.5, 71, 111), (-1.7, 1.5, 16.5, 142, 180), (-13, 16.8, 5.3, 0, 251), (9, 16.8, 5.3, -70, 180), (-1.5, 1.4, 10.6, 0, 180)]
 GATES = [("christmas endless", 34.1, -33.7, 135), ("two", 13, -50.9, 150), ("three", -17, -51.7, 215), ("four", -37, -33.7, 225)]    # and which way they go in
 
@@ -144,7 +146,7 @@ def _boards():
     img[:] = 52, 62, 80
     img[:, ::24] = 38, 46, 60
     dot = lambda x, z: (round((x - x0) * FINE), round((z1 - z) * FINE))
-    for x, z, wide in SHOP, *((*at[1:3], 9) for at in GATES):
+    for x, z, wide in TABLE, *((*at[1:3], 9) for at in GATES):
         cv2.circle(img, dot(x, z), round(wide * FINE), (36, 30, 120), -1)
         cv2.circle(img, dot(x, z), round((wide - 0.8) * FINE), (45, 66, 44), -1)
         cv2.circle(img, dot(x, z), round((wide - 3) * FINE), (214, 205, 38), 10)
@@ -171,7 +173,7 @@ def _indoors():
         (x, z), a = _gone_in(x, z, turn, 15), math.radians(turn)
         corner = lambda i, j: (x + 8 * (i * math.sin(a) + j * math.cos(a)), z + 8 * (i * math.cos(a) - j * math.sin(a)))
         out += _round(20, RED, corner(-1, -1), corner(-1, 1), corner(1, 1), corner(1, -1))
-    return out
+    return out + [side for x0, z0, x1, z1 in PRESENTS for side in _box(x0, z0, x1, z1, 2.7, GREEN)]
 
 
 @functools.lru_cache
@@ -217,7 +219,8 @@ class Hall:
         self.gone, self.way = None, [(x, z)]            # which elevator has taken you, and where you were after each walk
         self.snow, self.side, self.slow, self.keeps, self.closed, self.leaves = False, side, slow, keeps, closed, None
         self.room, self.barred = False, barred          # whether you are in the room behind the second door
-        self.asked = False                              # whether it was ever asked what it wants to buy, or has opened the calendar
+        self.asked, self.shop = False, None             # whether it was ever asked what it wants to buy, or has opened the calendar. And that window
+#                                                         of the shop: None when you aren't there, True when it is open, False when you have closed it
         self.news, self.stays, self.clicks = news, stays, []
         self.pitch, self.shown = DOWN, (None, None)
 
@@ -255,8 +258,9 @@ class Hall:
                 if not self.blocked(self.x + dx, self.z + dz):
                     self.x, self.z = self.x + dx, self.z + dz
                     break
-            self.asked |= (math.dist(SHOP[:2], (self.x, self.z)) < SHOP[2] if self.room else
-                           cv2.pointPolygonTest(np.float32(CALENDAR if self.snow else STALL), (self.x, self.z), True) > -1)
+            there = cv2.pointPolygonTest(np.float32(SHOP if self.room else CALENDAR if self.snow else STALL), (self.x, self.z), True) > (-1, 0)[self.room]
+            self.asked |= there
+            self.shop = (self.shop is not False if there else None) if self.room else None
         self.way.append((round(self.x, 1), round(self.z, 1)))
         if self.barred and self.snow and math.dist((POSTS[0], sum(POSTS[1:]) / 2), (self.x, self.z)) < 4.5:
             self.barred -= 1
@@ -266,8 +270,8 @@ class Hall:
     def click(self, x, y):
         self.clicks.append((x, y))
         (h, w), size = self.size[::-1], self.size[1] / 720
-        if self.now >= self.news and not self.stays and math.dist((x, y), (w / 2 + 321 * size, h / 2 - 201 * size)) < 24 * size:
-            self.news = math.inf
+        if (self.shop or self.now >= self.news) and not self.stays and math.dist((x, y), (w / 2 + 321 * size, h / 2 - 201 * size)) < 24 * size:
+            self.news, self.shop = math.inf, self.shop and False
 
     def at_second(self):
         return self.snow and not self.barred and self.x < POSTS[0] + 0.8 and POSTS[1] + 0.8 < self.z < POSTS[2] - 0.8
@@ -335,7 +339,7 @@ class Hall:
     def frame(self):
         """The same picture as before as long as nothing in there has changed."""
         what = (self.x, self.z, self.turn, self.light, self.inside is None, len(self.shut()), len(self.people), self.snow, self.room, self.closed,
-                self.now >= self.news)
+                self.now >= self.news, self.shop)
         if what != self.shown[0]:
             self.shown = what, self._drawn()
         return self.shown[1]
@@ -375,7 +379,7 @@ class Hall:
             side, floor = (1.3 * cos, -1.3 * sin), self.height()
             self._draw(out, turn, lens, (x, high, z), [(px + s * side[0], floor + up, pz + s * side[1]) for s, up in ((-1, 0), (1, 0), (1, 5), (-1, 5))], colour)
         out = np.clip(out * self.light + np.random.default_rng(int(self.now * 100)).normal(0, 2.5, out.shape), 0, 255).astype(np.uint8)
-        if self.now >= self.news:                       # all behind it is blurred
+        if self.shop or self.now >= self.news:          # all behind it is blurred
             out = cv2.resize(cv2.resize(out, (w // 40, h // 40), interpolation=cv2.INTER_AREA), (w, h), interpolation=cv2.INTER_CUBIC)
         self._buttons(out)
         return out
@@ -414,7 +418,7 @@ class Hall:
             button = cv2.resize(_swords(), None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_LINEAR)
             (bh, bw), left, top = button.shape[:2], round(self.swords[0] * w - 50 * size), round(self.swords[1] * h - 48 * size)
             out[top:top + bh, left:left + bw] = button[:h - top, :w - left]
-        if self.now >= self.news:
+        if self.shop or self.now >= self.news:
             news(out)
         if self.inside is not None:
             leave(out, start=True)

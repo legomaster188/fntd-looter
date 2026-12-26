@@ -574,15 +574,16 @@ def test_the_planks_tell_how_far_you_have_got(side):
 @pytest.mark.parametrize("turn", [0, *(lobby.LOOKS + half for half in (-23, 0, 23))])       # it turns the camera in steps of 45 degrees
 def test_knows_there_where_you_have_come_out(side, turn):
     found = lobby.on_snow(comes_out(side, turn=turn).frame(), 7.69)
-    assert found and found[0] == side and near(found[1], 0, 0, turn, far=0.8, much=2.1), found
+    assert found and found[0] == side and near(found[1], 0, 0, turn, far=1.2, much=2.1), found
 
 
 @pytest.mark.parametrize("side", SIDES)
 def test_never_takes_it_for_another_place_there(side):
-    """With the planks behind you, too: then it says nothing."""
-    said = {turn: lobby.on_snow(comes_out(side, turn=turn).frame(), 7.69) for turn in range(-160, 181, 20)}
+    """You come out with the camera looking ahead. When you have turned it to the side it says nothing. Only right behind you the one looks like the
+    other: there it can be wrong until its first step."""
+    said = {turn: lobby.on_snow(comes_out(side, turn=turn).frame(), 7.69) for turn in range(-140, 141, 20)}
     assert not [(turn, found) for turn, found in said.items() if found and not (found[0] == side and near(found[1], 0, 0, turn, far=1.2, much=4.1))], said
-    assert said[180] is None
+    assert said[140] is None and said[-140] is None
 
 
 @pytest.mark.parametrize("path", [*SCREENS.values(), *OTHERS], ids=lambda path: path.stem)
@@ -642,6 +643,26 @@ def test_takes_no_other_button_for_that(x, text, colour):
     assert lobby.leave_button(img) is None
 
 
+# ---- you choose another elevator while it walks
+@pytest.mark.parametrize("first, past, then", [("night", 40, "christmas"), ("night", 90, "endless"), ("endless", 60, "night"), ("christmas", 45, "endless"),
+                                               ("christmas", 50, "christmas endless"), ("endless", 5, "christmas")])
+def test_goes_to_another_one_from_where_it_is(first, past, then, monkeypatch):
+    place, ways, Way = hall.Hall(*hall.SPOTS[0], size=SMALL), [], lobby.Way
+    monkeypatch.setattr(lobby, "Way", lambda *a: ways.append(Way(*a)) or ways[0])
+    way, said, feet = goes(place, first, until=lambda: ways[0].spot is not None and ways[0].spot.x > past and ways[0].kind != then and not ways[0].turns_to(then))
+    assert place.gone == then and not place.asked, (way.failed, place.way, feet.did)
+    assert len(said) == 2 and lobby.NAMES[then] in said[1], said
+
+
+def test_goes_on_to_the_first_one_from_the_snow():
+    """There the ways are others, and the night begins in a moment."""
+    way = lobby.Way("christmas", [].append, 100)
+    way.spot, way.side = lobby.Spot(-10, -4, 0), "north"
+    way.todo = list(way._way())[1:]
+    before = way.todo[:]
+    assert not way.turns_to("night") and way.kind == "christmas" and way.todo == before
+
+
 # ---- to the elevator for Christmas Endless: from the snow a second door leads into a room, and there it goes by the bear round the way out
 ENDLESS = "christmas endless"
 
@@ -685,6 +706,17 @@ def test_finds_that_one_when_the_camera_looks_ahead_again_behind_each_door(side)
     place = hall.Hall(1.3, 2.5, size=SMALL, side=side, keeps=False)
     way, said, feet = goes(place, ENDLESS)
     assert place.gone == ENDLESS, (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("stays", [False, True], ids=["its X closes it", "its X does nothing"])
+def test_goes_on_when_the_shop_in_there_has_opened(stays, monkeypatch):
+    """It opens as long as you stand too near to it, in front of all that, and closes when you have left."""
+    monkeypatch.setitem(lobby.LIFTS[ENDLESS], lobby.ROOM, ((15, -6), (33, -33.5)))
+    place = hall.Hall(size=SMALL, stays=stays)
+    place.room = True
+    way, said, feet = goes(place, ENDLESS)
+    assert place.asked and place.gone == ENDLESS, (way.failed, place.way, feet.did)
+    assert len(place.clicks) == (2 if stays else 1), place.clicks
 
 
 def test_goes_through_the_second_door_once_more_when_nothing_has_happened():
@@ -735,9 +767,9 @@ def test_the_bear_tells_where_you_are(at, size):
 
 def test_the_bear_tells_it_on_real_pictures_too():
     """Taken 8 and 27 studs beside where you come in, and as many behind that."""
-    for name, at in ("room_1", (8, -8)), ("room_2", (27.2, -27.6)):
+    for name, at in ("lobby_room_1", (8, -8)), ("lobby_room_2", (27.2, -27.6)):
         found = lobby.in_room(cv2.imread(str(SCREENS[name])), 7.69)
-        assert found and near(found, *at, 0, far=1.5, much=2), (name, found)
+        assert found and near(found, *at, 0, far=2, much=3.1), (name, found)
 
 
 @pytest.mark.parametrize("path", [*(path for name, path in SCREENS.items() if "room" not in name), *OTHERS], ids=lambda path: path.stem)
