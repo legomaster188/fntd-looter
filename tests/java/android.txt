@@ -22,7 +22,7 @@ public final class Phone {
     public static volatile Throwable crash;
     public static volatile Set<String> apps = Set.of("com.roblox.client");
     public static AccessibilityService service;
-    public static boolean battery, saves, mayInstall = true, frontRefused, locked, dark;
+    public static boolean battery, saves, mayInstall = true, frontRefused, locked, dark, chromebook;
     public static final List<Integer> sounds = new CopyOnWriteArrayList<>();    // what kinds of sound can be heard now
     public static volatile long busy;                                           // until then other apps don't say whose a window is
     public static volatile String enabled;                                      // what is switched on under Accessibility, as the settings have it
@@ -780,6 +780,7 @@ public final class PackageManager {
     public PackageInfo getPackageInfo(String app, int f) throws NameNotFoundException { PackageInfo i = new PackageInfo(); i.code = 5; i.versionName = app.equals("fntd.looter") ? "0.5" : "2.700"; if (!app.equals("fntd.looter") && !app.equals("com.roblox.client")) throw new NameNotFoundException(); return i; }
     public android.content.Intent getLaunchIntentForPackage(String app) { return sim.Phone.apps.contains(app) ? new android.content.Intent("open " + app) : null; }
     public boolean canRequestPackageInstalls() { return sim.Phone.mayInstall; }
+    public boolean hasSystemFeature(String name) { return sim.Phone.chromebook && name.equals("org.chromium.arc"); }
     public PackageInstaller getPackageInstaller() { return new PackageInstaller(); }
 }
 

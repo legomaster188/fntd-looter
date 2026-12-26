@@ -32,6 +32,24 @@ STOP. All of its code is here.
   and USB debugging `adb shell cmd appops set fntd.looter ACCESS_RESTRICTED_SETTINGS allow` does it, too.
 - **Advanced Protection** (Android 16 and newer) doesn't allow such apps at all. With **Family Link** a parent has to allow "Apps from unknown sources".
 
+### On a Chromebook
+
+**Nobody has tried this yet.** It installs there, but whether a Chromebook lets the app see and tap Roblox isn't known. It needs a Chromebook of your own with Android 12 or
+newer: one from school or work doesn't allow it, and many older ones have Android 11. The number stands in the Chromebook's Android settings under About device.
+
+Leave developer mode off: turning it on erases everything on the Chromebook. This way does without it, but **switching ADB debugging off again later erases everything, too**.
+
+1. In the Chromebook's settings, under **Developers**, set up the **Linux development environment**.
+2. Open **Develop Android apps** there and switch on **ADB debugging**. The Chromebook restarts.
+3. Download [**FNTD-Looter-2-Chromebook.apk**](https://github.com/legomaster188/fntd-looter/releases/download/android/FNTD-Looter-2-Chromebook.apk) and move it into **Linux files** in the Files app.
+4. Open the Terminal and enter these one after the other. When a window asks whether to allow debugging, allow it.
+
+       sudo apt install adb
+       adb connect arc
+       adb install FNTD-Looter-2-Chromebook.apk
+
+5. Go on with step 3 of **Set it up**. For an update do the same with `adb install -r`: a Chromebook doesn't let the app do that itself.
+
 ## Play
 
 1. Open the game. At the right edge there is a small bar now. You can move it up and down. Close small windows and chat bubbles of other apps: it can't tap through them.
