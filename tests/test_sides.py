@@ -499,6 +499,13 @@ def test_the_camera_stands_as_it_did_whatever_has_come_in_front_of_it():
     assert not any(first.stays(camera.Sight(img)) for img in (np.full_like(before, 90), before[:300]))
 
 
+def test_what_does_not_count_may_lie_beyond_the_edge():
+    """So do windows of other apps on a phone. Then the part of them that is on the picture still doesn't count."""
+    img = np.random.default_rng(1).integers(0, 255, (360, 640, 3), np.uint8)
+    there = [key.pt for key in camera.Sight(img, [(-1.2, 100, 170, 180), (500, -3, 641, 60), (300, 340, 400, 372)]).things[0]]
+    assert there and not any(x < 168 and 102 < y < 178 or x > 502 and y < 58 or 302 < x < 398 and y > 342 for x, y in there)
+
+
 def test_does_not_make_up_an_angle():
     world = Practice([FRONT])
     before = camera.small(world.frame())

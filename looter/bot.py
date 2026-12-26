@@ -1452,10 +1452,12 @@ class Bot:
         return view, turned
 
     def _sight(self):
-        """What the camera sees now, to compare it with other times. Roblox's chat and its list of players don't belong to that."""
+        """What the camera sees now, to compare it with other times. Roblox's chat and its list of players don't belong to that, and neither does
+        what other apps show over the game on a phone: all of that stays in its place."""
         (x, y), wide = self._chat(), self.frame.shape[1]
         size, players = camera.WIDE / wide, layout.now.players * (wide if layout.now.touch else system.zoom(self.win))
-        return camera.Sight(camera.small(self.frame), ((0, 0, x * size, y * size), (camera.WIDE - players * size, 0, camera.WIDE, y * size)))
+        others = (tuple(place * size for place in one) for one in layout.others_on(self.frame) or ())
+        return camera.Sight(camera.small(self.frame), ((0, 0, x * size, y * size), (camera.WIDE - players * size, 0, camera.WIDE, y * size), *others))
 
     def _see_floor(self, img):
         """How the camera looks down on the floor, and where the path is. When it has just come to a stop, the first looks at that come one

@@ -384,12 +384,14 @@ class Film(PhoneNight):
         return img
 
 
-@pytest.mark.parametrize("name", ["Game 1, Night 3", "Christmas 1-1", "Christmas 1-3", "Christmas 1-5"])
-def test_what_another_app_shows_is_not_the_map(app, monkeypatch, name):
-    """It knows where that is, and goes by the rest."""
-    one = known(app, name)
-    world = play(app, monkeypatch, Film(one, money=600), 0.1)
-    world.bridge.above = [Film.AT]
+@pytest.mark.parametrize("name, at", [("Game 1, Night 3", Film.AT), ("Game 1, Night 3", (0, 252, 422, 446)), ("Christmas 1-1", Film.AT), ("Christmas 1-3", Film.AT),
+                                      ("Christmas 1-5", Film.AT)], ids=lambda value: value if isinstance(value, str) else "at the edge" if not value[0] else "")
+def test_what_another_app_shows_is_not_the_map(app, monkeypatch, name, at):
+    """It knows where that is, and goes by the rest. It never moves, but that doesn't mean that the camera hasn't turned."""
+    one, film = known(app, name), Film(known(app, name), money=600)
+    film.AT = at
+    world = play(app, monkeypatch, film, 0.1)
+    world.bridge.above = [at]
     play(app, monkeypatch, world, 10, lambda: world.units)
     assert any("knows this map" in text for _, text in world.said) and not world.wrong, (world.wrong, world.said)
     assert world.units and one.away(world.units[0]["x"], -world.units[0]["z"]) < 10, world.said

@@ -200,7 +200,7 @@ def tilt(speaks):
 def _things(img, over=()):
     mask = _moves(img.shape)
     for x0, y0, x1, y1 in over:
-        mask[round(y0):round(y1), round(x0):round(x1)] = 0
+        mask[max(0, round(y0)):max(0, round(y1)), max(0, round(x0)):max(0, round(x1))] = 0
     return cv2.SIFT_create(1500, contrastThreshold=0.015).detectAndCompute(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), mask)
 
 
