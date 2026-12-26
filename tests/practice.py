@@ -235,6 +235,10 @@ class Practice:
     def _paint(self, img, x, z, floor):
         """What else is on the ground. x and z are the places in the picture at half its size."""
 
+    def _up(self, x, z):
+        """How high above the floor the enemies walk there."""
+        return 0.0
+
     def _box(self, x, z, tall, wide, above=0.0):
         """The rectangle something that stands there fills in the picture, and how large a stud is there."""
         foot, head = self.to_screen(x, above, z), self.to_screen(x, above + tall, z)
@@ -263,7 +267,8 @@ class Practice:
             body = self._body(*spot, self.holding) if spot else ([over[0] - 9, over[1] - 40, over[0] + 9, over[1]], 8, 60)
             things.append((body, (40, 225, 30) if self.free(spot) else (25, 20, 235), False))
         for path, far, hit in self.enemies:
-            things.append((self._box(*self.along(path, far), 6.2, 2.6), (25, 215, 235), True))
+            at = self.along(path, far)
+            things.append((self._box(*at, 6.2, 2.6, self._up(*at)), (25, 215, 235), True))
         if self.lamp:
             things.append((self._box(*self.lamp, 6, 5), (235, 190, 90) if round(self.now * 5) % 2 else (70, 50, 40), False))
         for (box, stud, deep), colour, enemy in sorted([t for t in things if t[0]], key=lambda t: -t[0][2]):

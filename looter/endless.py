@@ -17,6 +17,7 @@ ASIDE = 50.5                            # how long those are
 FLOOR = ((-34, 10, -4, 61), (-40, 69, -4, 102), (-18, 110, -4, 132), (4, 11, 14, 41), (14, 29, 39, 41), (9, 11, 39, 18),
          (4, 50, 39, 83), (4, 91, 37, 111), (4, 111, 22, 132))         # where units can stand: x and z of two corners
 middle = 0.0, 22.0                      # the middle of the last stretch, where all of them come by
+begin = 0.0                             # how high above the floor you begin
 REACH = NEAR, FAR = 8.0, 15.0                   # a unit reaches all that is this close, and maybe nothing further away than that
 APART = 3.0                             # places for units are so many studs apart
 SURE = 0.75                             # so well the path has to be where it should
@@ -57,22 +58,22 @@ class View:
     def numbers(self):
         return self.x, self.z, self.turn, self.down, self.high
 
-    def eye(self):
-        """How the camera stands, without where that is on the map."""
-        return Eye(float(np.degrees(self.down)), float((self.high - HEAD) / np.sin(self.down)))
+    def eye(self, begin=0.0):
+        """How the camera stands, without where that is on the map. begin: how high above the floor you do."""
+        return Eye(float(np.degrees(self.down)), float((self.high - HEAD - begin) / np.sin(self.down)), HEAD + begin)
 
     def you(self):
         """Where you stand: it looks at your head."""
         return _you(self.numbers())
 
-    def on_screen(self, x, z, shape):
-        """Where that place on the map is in the picture, and how far away. Behind the camera that is less than 1."""
+    def on_screen(self, x, z, shape, up=0.0):
+        """Where that place on the map, so high above the floor, is in the picture, and how far away. Behind the camera that is less than 1."""
         h, w = shape[:2]
         x, z, sin, cos = np.asarray(x) - self.x, self.z - np.asarray(z), np.sin(self.turn), np.cos(self.turn)
-        right, ahead = x * cos - z * sin, x * sin + z * cos
-        away = ahead * np.cos(self.down) + self.high * np.sin(self.down)
+        right, ahead, high = x * cos - z * sin, x * sin + z * cos, self.high - up
+        away = ahead * np.cos(self.down) + high * np.sin(self.down)
         deep = np.maximum(away, 1.0)
-        below = (self.high * np.cos(self.down) - ahead * np.sin(self.down)) / deep
+        below = (high * np.cos(self.down) - ahead * np.sin(self.down)) / deep
         return (right / deep / (HALF_HIGH * w / h) + 1) / 2, (below / HALF_HIGH + 1) / 2, away
 
     def on_map(self, x, y, shape):

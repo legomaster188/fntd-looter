@@ -1225,7 +1225,8 @@ class Bot:
             return
         right, ahead = right[fine], ahead[fine]
         x, z = ahead * math.sin(m.view.turn) + right * math.cos(m.view.turn), right * math.sin(m.view.turn) - ahead * math.cos(m.view.turn)
-        nearer = 1 + np.linspace(-TALLER, TALLER, 9) / m.view.high                  # or further away, on the line from the camera to there
+        up = max(map(max, m.map.ups), default=0.0)     # as far above the floor as they walk, they seem to be further away
+        nearer = 1 + np.linspace(-TALLER - up, TALLER, 9) / m.view.high             # or further away, on the line from the camera to there
         m.proven = float(np.median([min(m.map.away(m.view.x + k * a, m.view.z + k * b) for k in nearer) for a, b in zip(x, z)])) < OFF_MAP
         if not m.proven:
             self._not_this_map("the enemies walk somewhere else, so it goes by that")
@@ -1280,7 +1281,7 @@ class Bot:
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
             m.view = view
-            self._set_eye(view.eye(), moved)
+            self._set_eye(view.eye(m.map.begin), moved)
             for u in m.units:
                 if not turned and u.under is before and u.side == m.at:       # the view was wrong then, and not where it has clicked
                     u.stands, u.under = tuple(map(float, view.on_map(u.fx, u.fy, self.frame.shape))), view
@@ -1371,15 +1372,17 @@ class Bot:
         m, side = self.match, self.match.side
         m.upright[round(m.facing)] = camera.upright(img)
         down = camera.tilt(sum(m.upright.values()))
-        side.agrees = side.agrees + 1 if down and abs(down - m.eye.down) < 1 else 0
+        begin = max((one.begin for one in self._told()), default=0.0)                   # in some nights you begin on something
+        head = m.eye.head if m.read_eye() else camera.HEAD + begin
+        side.agrees = side.agrees + 1 if down and abs(down - m.eye.down) < 1 and head == m.eye.head else 0
         if down and not side.agrees:
-            self._set_eye(camera.Eye(down))
+            self._set_eye(camera.Eye(down, head=head))
 
     def _set_eye(self, eye, turned=False):
         """Keeps how the camera stands. If it went by something else until now, all it knew about the floor was somewhere else. So it was if
         the camera has turned."""
         m, side = self.match, self.match.side
-        if turned or abs(eye.down - m.eye.down) >= 1:
+        if turned or abs(eye.down - m.eye.down) >= 1 or eye.head != m.eye.head:
             side.trail, side.leaving, side.drawn, side.middle, side.new = {}, [], set(), None, set()
             side.seen.clear()
         m.eye = eye
@@ -1388,7 +1391,7 @@ class Bot:
         """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it. Enemies on it or a chequered
         floor can hide some of it or all, but not from a little lower and higher as well. So the last few looks count together."""
         m, side = self.match, self.match.side
-        eye = camera.Eye(m.eye.down + WAVERS[side.glances % len(WAVERS)])
+        eye = camera.Eye(m.eye.down + WAVERS[side.glances % len(WAVERS)], head=m.eye.head)
         side.glances += 1
         right, ahead, sure = (drawn_path if self.christmas else carpet)(img, eye)
         side.seen.append((*m.eye.ground(*eye.on_screen(right, ahead, img.shape), img.shape), sure))
@@ -1948,7 +1951,8 @@ class Bot:
             self._moved(change, self.match.at)
         if finger:                                     # a finger tilts the camera as well. And where it couldn't turn back, all it knew
             down = camera.tilt(camera.upright(img))    # about the floor is somewhere else now
-            self._set_eye(camera.Eye(down, self.match.eye.back) if down else self.match.eye, turned=change.angle is None)
+            eye = self.match.eye
+            self._set_eye(replace(eye, down=down) if down else eye, turned=change.angle is None)
         side.astray = side.finger = False
 
     def _same_floor(self, change):
@@ -1994,7 +1998,7 @@ class Bot:
         m, down = self.match, camera.tilt(camera.upright(self.frame))
         m.view, m.view_at, m.home, m.around = None, m.view_at if m.map else math.inf, None, m.around + 1
         m.sides[m.at] = Side(True, now)                # all of it is somewhere else now
-        self._set_eye(camera.Eye(down, m.eye.back) if down else m.eye)
+        self._set_eye(camera.Eye(down or m.eye.down, m.eye.back) if down or m.read_eye() else m.eye)     # you stand on the floor there
         if m.units:
             self._lost_sight()
 

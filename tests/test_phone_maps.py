@@ -528,6 +528,10 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     m, first = world.bot.match, next((t for t, text in world.said if text.startswith("placed a unit")), math.inf)
     assert m.map is known(app, name) and world.off(m.view) < 0.04, (m.map, world.yaw, world.said)
     assert first < 12 and len(world.units) > 2 and max(map(world.away, world.units)) < 10 and not world.wrong, (first, world.units, world.wrong, world.said)
+    off = [math.dist(unit.stands, (real["x"], -real["z"])) for unit, real in zip(m.units, world.units)]
+    assert max(off) < 1.5, (off, world.units)           # they stand on the floor, however high the path is
+    x, _, z = world._camera()[0]                        # so far behind you the camera is: that tells how far the next swipe turns it
+    assert m.eye.behind == pytest.approx(math.hypot(x, z), abs=2), m.eye
 
 
 def test_does_not_know_them_if_nobody_has_said_which_night_it_is(app, monkeypatch):
@@ -795,6 +799,28 @@ def test_sees_the_path_however_the_camera_stands(app, monkeypatch, floor, down, 
     assert np.median(off) < 2, off
     play(app, monkeypatch, world, 12, lambda: world.units)
     assert world.units and world.away(world.units[0]) < 9 and world.now - world.begins < 4, (world.now - world.begins, world.units, world.said)
+
+
+def test_what_it_saw_from_another_height_was_somewhere_else(app):
+    """As long as it can't read how far down the camera looks it doesn't know yet how high up you are, either."""
+    bot = app.bot.Bot(None, {"slots": ["1"], "maps": []}, lambda *a: None)
+    bot.match = app.bot.Match(0.0)
+    bot.match.side.trail = {(0, 5): 1.0}
+    bot._set_eye(app.camera.Eye(24.4, 14.0))
+    assert bot.match.side.trail
+    bot._set_eye(app.camera.Eye(24.4, 14.0, app.camera.HEAD + 8))
+    assert not bot.match.side.trail
+
+
+def test_you_stand_on_the_floor_after_you_have_walked_away(app):
+    """And no longer on the heap of presents, also where the picture doesn't tell how far down the camera looks."""
+    bot = app.bot.Bot(None, {"slots": ["1"], "maps": []}, lambda *a: None)
+    bot.match, bot.frame = app.bot.Match(0.0), np.zeros((720, 1280, 3), np.uint8)
+    bot._walked_away(0.0)
+    assert bot.match.read_eye() is None                 # nothing has told that yet
+    bot.match.eye = app.camera.Eye(27.0, 14.0, app.camera.HEAD + 8)
+    bot._walked_away(0.0)
+    assert bot.match.eye == app.camera.Eye(27.0, 14.0)
 
 
 @pytest.mark.parametrize("screen", SCREENS)
