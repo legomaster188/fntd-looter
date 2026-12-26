@@ -46,6 +46,8 @@ ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the E
           "Can't see the": f"Is something on top of the money in the game? Move it away. {SEND_IT}",
           "Can't see it": f"Leave the game open with nothing on top of it. {SEND_IT}",
           "Can't reconnect": "Check your internet, then join the game again.",
+          "Can't read": "Bloxstrap has put another font into this Roblox. Take it out there under Mods > Use custom font, then start "
+                        "Roblox again.",
           "Disconnected": "The game window says why. Most often you can just join again.",
           "Roblox": "Answer it in the game window, then this goes on.",
           "Pick a": "Pick the night in the game yourself, then this goes on.",
@@ -539,7 +541,7 @@ class App(tk.Tk):
         for hwnd, b in bots.items():
             row, plays = self.accounts[hwnd], hwnd in r.chosen
             line = doing(b, row.fits)
-            if plays and r.running and b.screen == "lobby":
+            if plays and r.running and b.screen == "lobby" and not b.odd_font:
                 line = "Walk into an elevator"
             elif plays and r.running and b.screen != "hidden" and not line.startswith((*NEEDS_YOU, "Waits")):
                 line = trouble(b) or line

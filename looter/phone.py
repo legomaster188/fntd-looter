@@ -154,6 +154,7 @@ class Mail(Reports):
         if time.monotonic() - self.day >= DAY_S:
             self.day, self.count = time.monotonic(), 0
         super().wrong(*more)
+        self.missed = None              # here the pages that it didn't know go along without names and other apps, see _shown()
 
     def _computer(self):
         return about

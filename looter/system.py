@@ -4,12 +4,12 @@ import sys
 
 if hasattr(sys, "getandroidapilevel"):
     from .android import (clicked, comes_back, covered, cursor, flashes, focus, from_screen, front, front_program, grab, log_of,  # noqa: F401
-                          now, roblox_windows, several_windows, stay_awake, swapped, under, waited, zoom)
+                          now, other_font, roblox_windows, several_windows, stay_awake, swapped, under, waited, zoom)
 elif sys.platform == "darwin":
     from .mac import (already_running, apart, button, clicked, comes_back, covered, cursor, flashes, focus, from_screen, front,  # noqa: F401
-                      front_program, grab, hotkeys, key, let_the_game_go_first, log_of, move, press, roblox_windows, sell,
-                      several_windows, stay_awake, swapped, to_allow, under, undisturbed, work_area, zoom)
+                      front_program, grab, hotkeys, key, let_the_game_go_first, log_of, move, other_font, press, roblox_windows,
+                      sell, several_windows, stay_awake, swapped, to_allow, under, undisturbed, work_area, zoom)
 else:
     from .windows import (already_running, apart, button, clicked, comes_back, covered, cursor, flashes, focus, from_screen, front,  # noqa: F401
-                          front_program, grab, hotkeys, key, let_the_game_go_first, log_of, move, press, roblox_windows, sell,
-                          several_windows, stay_awake, swapped, to_allow, under, undisturbed, work_area, zoom)
+                          front_program, grab, hotkeys, key, let_the_game_go_first, log_of, move, other_font, press,
+                          roblox_windows, sell, several_windows, stay_awake, swapped, to_allow, under, undisturbed, work_area, zoom)

@@ -101,10 +101,11 @@ def test_a_report_from_the_apps_page_shows_the_game(app, begin, receiver, name, 
     assert re.search(rb", the picture is \d+ s old and shows: (match|votes|end)$", report["about"])
 
 
+@pytest.mark.parametrize("told", [False, True], ids=["it passed by", "it was a problem before"])
 @pytest.mark.parametrize("name", ["end_lost", "votes_game1"])
-def test_a_page_it_did_not_know_is_in_a_report(app, begin, receiver, name):
+def test_a_page_it_did_not_know_is_in_a_report(app, begin, receiver, name, told):
     """It passes, and when somebody sends one, the lobby or the next match is there. It is a third as large: that shows what kind of page it is,
-    and it can be one of Roblox's own, with your friends on it."""
+    and it can be one of Roblox's own, with your friends on it. On a PC only one that was a problem is kept, and not like this."""
     bridge, page = begin("calm"), cv2.resize(cv2.flip(phone.shot(name), 1), phone.SIZE)       # nothing on it is where or how it looks for it
     assert app.bot.classify(page, app.bot.Templates())[0] in ("loading", "question")
     for img in CALM, page, CALM:
@@ -112,9 +113,13 @@ def test_a_page_it_did_not_know_is_in_a_report(app, begin, receiver, name):
         app.phone.bot.observe()
         app.phone.bot.since -= 2
         looks(app, 5)
+        if told and img is page:
+            app.phone.bot.screen = "loading"
+            app.phone.wrong("stuck on a screen it doesn't know")
+            assert "picture" in got(receiver)
     bridge.there = False
     assert app.phone.report("sent by hand")
-    report = got(receiver)
+    report = got(receiver, 1 + told)
     sent, small = picture(report, "before"), lambda img: cv2.resize(img, (160, 74), interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
     assert sent.shape[:2] == (720 + 239, 1561) and np.corrcoef(small(sent[720:, :520]), small(page))[0, 1] > 0.8
     assert report["about"].endswith(b", 1 pages it didn't know, the last one 0 minutes ago")
