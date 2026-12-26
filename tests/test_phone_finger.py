@@ -323,6 +323,17 @@ def test_knows_its_units_again_when_you_have_walked_back(app, monkeypatch):
     assert max(u["level"] for u in there) >= 2 and not world.wrong, (there, world.wrong, world.said)
 
 
+@pytest.mark.parametrize("name, turn, tilt", [("Christmas 1-1", 25, 4), ("Game 2, Night 1", -30, 6), ("Game 1, Night 1", -30, 6), ("", 25, 4), ("", 0, 8)])
+def test_a_unit_that_a_tilt_has_brought_behind_the_bar_at_the_top_gets_its_levels(app, monkeypatch, name, turn, tilt):
+    """No tap gets at it there. It stayed at level 1 for the whole match, while the others had all of theirs and the money was left over."""
+    world = PhoneNight(known(app, name), money=700, income=40, caps=ONE) if name else PhoneMap([FRONT], money=700, income=40, caps=ONE)
+    play(app, monkeypatch, world, 30 if name else 45)
+    there, world.income = list(world.units), 400
+    finger(world, turn, tilt)
+    play(app, monkeypatch, world, 70, lambda: len(world.units) == 3 and all(u["level"] == 4 for u in world.units))
+    assert len(there) == 2 and [u["level"] for u in world.units] == [4] * 3 and not world.wrong, (world.units, world.wrong, world.said)
+
+
 # ---- on a map it has no plan of
 @pytest.mark.parametrize("turn, tilt", [(25, 0), (25, 3), (-30, 6), (0, 8), (45, 3), (-60, 5), (150, 4)], ids=[
     "turned", "turned, hardly tilted", "turned and tilted", "only tilted", "a short drag", "a drag", "to the other side"])

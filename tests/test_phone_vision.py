@@ -17,7 +17,8 @@ from looter import bot as B, camera, layout, picker, vision as V  # noqa: E402
 
 PHONE = {path.stem: path for path in sorted((ROOT / "tests" / "phone").glob("*.jpg"))}
 MATCHES = {"calm": ((1, 15), 240, 1.0), "card_1200": ((4, 15), 502, 0.8), "card_800": ((3, 15), 245, 0.8), "christmas": ((2, 15), 632, 1.0),
-           "enemies": ((15, 15), 14735, 0.8), "green": ((1, 15), 48, 1.0), "no_money": ((0, 15), 300, 1.0), "red": ((0, 15), 0, 1.0)}
+           "enemies": ((15, 15), 14735, 0.8), "green": ((1, 15), 48, 1.0), "no_money": ((0, 15), 300, 1.0), "red": ((0, 15), 0, 1.0),
+           "start_christmas": ((0, 15), 600, 1.0), "start_game1": ((0, 15), 300, 1.0)}
 T = V.Templates()
 
 

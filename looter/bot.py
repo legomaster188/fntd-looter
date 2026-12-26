@@ -581,6 +581,7 @@ class Match:
     blind: float = None        # since when its money can't be read
     aside: float = 0.0         # how far it has turned because of that,
     aside_at: float = 0.0      # and when it may do so again
+    freed: int = 0             # how often it has turned to get at a unit that was behind the game's buttons
     dear: int = 0              # what the cheapest unit costs, as long as none is down in the first wave
 
     def no_unit(self):
@@ -1835,7 +1836,8 @@ class Bot:
             m.side.full += 1
             m.side.tries[slot.key].cool_until, slot = now + 20, None
         ups = self.cfg.get("upgrade", True)
-        up = self._pick_upgrade(self._spare(money, now, {slot.key: good} if slot else {}), now) if ups else None
+        spare = self._spare(money, now, {slot.key: good} if slot else {}) if ups else 0
+        up = self._pick_upgrade(spare, now) if ups else None
         self.seen.weighed(self, slot, spots, good, up)
         first = slot and not slot.price and not slot.refused and not m.side.tries[slot.key].vain         # to learn its price
         # by touch each try with one that may well be at its top or hidden takes long. With money for it and for the dearest unit that is still
@@ -1846,9 +1848,11 @@ class Bot:
             return lambda hands, now: self._place(hands, slot, spots, money, now, good)
         if up:                                         # that is better than a poor place, also if there is enough for one soon
             return lambda hands, now: self._upgrade(hands, up, money, now)
-        if slot and not (ups and self._pick_upgrade(self._soon(money, now), now)):
+        soon = ups and (slot or layout.now.touch) and self._pick_upgrade(self._soon(money, now), now)
+        if slot and not soon:
             return lambda hands, now: self._place(hands, slot, spots, money, now, good)
-        return None
+        angle = self._to_the_hidden(spare) if layout.now.touch and ups and not (slot or soon or m.stuck) else 0
+        return (lambda hands, now: self._aside(hands, now, angle)) if angle else None
 
     def _hides_some(self, now):
         """Whether the base's bar may still be in front of the first enemies, on a phone. On a map that it knows that is all the same."""
@@ -2051,12 +2055,35 @@ class Bot:
             self.log(self.name, "a swipe didn't turn the camera, so it stays as it is")
         return m.stuck
 
-    def _aside(self, hands, now):
-        """Turns the camera a little, so that something else is behind the money. The units stay in sight."""
+    def _to_the_hidden(self, money):
+        """How many degrees to turn the camera on a phone, so that a unit that is behind the game's buttons comes out beside them, or 0. A tilt by
+        your finger can bring one there, and then no tap gets at it. That is only worth a turn when nobody else needs this money."""
+        m, shape = self.match, self.frame.shape
+        hidden = [u for u in m.units if u.side == m.at and not (u.maxed or u.misses or _in_reach(u)) and max(u.needs, u.next_cost) <= money
+                  and u.again_at < math.inf]
+        if not hidden or m.freed >= OFTEN:
+            return 0
+
+        def gets_at(u, angle):
+            x, y = m.eye.after(u.fx, u.fy, shape, angle)
+            return _in_reach(replace(u, fx=float(x), fy=float(y)))
+
+        def many(angle):
+            """How many of them it gets at, also if that swipe goes a little wrong."""
+            off = OFF + MISSES * abs(angle)
+            return sum(all(gets_at(u, angle + more) for more in (-off, 0, off)) for u in hidden)
+        best = max((angle for angle in range(-ROUND, ROUND + 1, EVERY) if abs(angle) >= LITTLE), key=lambda angle: (many(angle), -abs(angle)))
+        return best if many(best) else 0              # a shorter swipe would be hardly more than a tap
+
+    def _aside(self, hands, now, to=0):
+        """Turns the camera a little, so that something else is behind the money, or `to` so many degrees, where it gets at a unit that was behind
+        the buttons. The units stay in sight."""
         m, side, why = self.match, self.match.side, "couldn't read the money there, so it turned the camera a little"
-        units = [u for u in m.units if u.side == m.at]
-        angle = math.copysign(ASIDE, m.aside or sum(u.fx - 0.5 for u in units))
-        if layout.now.touch and not m.aside:           # there the other way can be the better one: the base's bar hides a lot of the map
+        units, m.freed = [u for u in m.units if u.side == m.at], m.freed + bool(to)
+        if to:
+            why = "a unit was behind the game's buttons, so it turned the camera a little"
+        angle = to or math.copysign(ASIDE, m.aside or sum(u.fx - 0.5 for u in units))
+        if layout.now.touch and not (m.aside or to):   # there the other way can be the better one: the base's bar hides a lot of the map
 
             def left(angle):
                 return sum(_in_reach(replace(u, fx=x, fy=y)) for u in units for x, y in [m.eye.after(u.fx, u.fy, self.frame.shape, angle)])
@@ -2075,11 +2102,15 @@ class Bot:
                     m.view = m.view.after(angle)
                 self._moved(camera.Change(camera.small(self.frame), camera.small(img), m.read_eye()), m.at, layout.now.touch and m.view)
                 self.lately.clear()                    # else it takes this turn for one by your finger
-                if not m.aside:
+                if to or not m.aside:
                     self.log(self.name, why)
+                for u in units:
+                    if to and not u.misses and u.again_at < math.inf and _in_reach(u):
+                        u.again_at = 0.0
             elif len(m.sides) == 1:
                 self._is_stuck(m)
-        m.aside, m.aside_at = m.aside + angle, time.monotonic() + ASIDE_AGAIN_S
+        if not to:
+            m.aside, m.aside_at = m.aside + angle, time.monotonic() + ASIDE_AGAIN_S
 
     def _moved(self, change, at, view=None):
         """Where the units of that side are now. That is less exact than before, so where their cards are has to be seen anew. view: how the
