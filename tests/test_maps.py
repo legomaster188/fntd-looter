@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from looter import bot as B, camera, endless, maps  # noqa: E402
 from looter.plans import MAPS  # noqa: E402
 from practice import Endless, Practice  # noqa: E402
-from test_sides import TWO, _in_a_match, go_on, play, turned  # noqa: E402
+from test_sides import TWO, _chat, _in_a_match, go_on, play, turned  # noqa: E402
 
 RED = dict(drawn=(24, 16, 52), on=(46, 34, 28))
 
@@ -310,13 +310,113 @@ def test_the_map_does_not_turn_while_the_camera_stands_still(monkeypatch):
     one = next(one for one in MAPS if one.name == "Game 2, Night 1")
     world = play(monkeypatch, Night(one, money=700, income=40, caps=(4, 2)), 30)
     m = world.bot.match
-    view, places, before = m.view, [(u.fx, u.fy) for u in m.units], sum(u["level"] for u in world.units)
-    other = maps.Stands(*map(float, view.turned(np.array([view.turn - math.radians(92)]))[0]), 0.7 * view.fits, view.behind)
+    view, places, before = m.view, [(u.fx, u.fy) for u in m.units], _levels(world)
+    other = _other_way(view, 92, 0.7)
     monkeypatch.setattr(maps.Map, "find", lambda self, img, last, still=True: other if last is view else last)
     world.income = 200
     go_on(world, 40)
     assert m.view is view and [(u.fx, u.fy) for u in m.units][:len(places)] == places
-    assert sum(u["level"] for u in world.units) >= before + 6, (before, world.said)
+    assert _levels(world) >= before + 6, (before, world.said)
+
+
+def _levels(world):
+    return sum(u["level"] for u in world.units)
+
+
+def _other_way(view, degrees, fits):
+    """You stand at the same place, but look so many degrees further to the left, and the path fits so much as well there."""
+    return maps.Stands(*map(float, view.turned(np.array([view.turn - math.radians(degrees)]))[0]), fits * view.fits, view.behind)
+
+
+def _right_behind(img):
+    """Somebody huge stands right in front of the camera, and nothing of the map can be seen."""
+    h, w = img.shape[:2]
+    rough = np.random.default_rng(3).integers(60, 255, (h // 16, w // 16, 3), np.uint8)
+    return cv2.resize(rough, (w, h), interpolation=cv2.INTER_CUBIC)
+
+
+def test_a_wrong_direction_goes_when_it_does_not_fit_any_more(monkeypatch):
+    """For a moment it fitted as well as the right one ever has."""
+    world = play(monkeypatch, Night(MAPS[0], money=700, income=40, caps=(4, 2)), 30)
+    m, clear, find = world.bot.match, world.frame, maps.Map.find
+    view, places = m.view, [(u.fx, u.fy) for u in m.units]
+    other = _other_way(view, 92, 1.05)
+    monkeypatch.setattr(maps.Map, "find", lambda self, img, last, still=True: other)
+    world.frame = lambda: _right_behind(clear())
+    go_on(world, 1)
+    assert m.view is other
+    m.sights = [(v, m.sights[0][1]) for v, _ in m.sights]                      # as if nothing had been in front of it then
+    monkeypatch.setattr(maps.Map, "find", find)
+    world.frame = clear
+    go_on(world, 5)
+    assert world.off(m.view) < 0.03 and np.allclose([(u.fx, u.fy) for u in m.units][:len(places)], places, atol=1e-6)
+
+
+@pytest.mark.parametrize("size", [None, (958, 599)], ids=["as it was", "in another window size"])
+def test_a_wrong_direction_that_got_in_does_not_stay(monkeypatch, size):
+    """For a moment there was too much in front of the map to tell that the camera stood still. The wrong direction fitted on and on
+    after that, because a dark pillar at the edge never moves. So nobody it had placed got another level, and the night was lost."""
+    one = next(one for one in MAPS if one.name == "Game 2, Night 1")
+    world = play(monkeypatch, Night(one, money=700, income=40, caps=(4, 2)), 30)
+    if size:
+        world.resize(size)
+        go_on(world, 5)
+    m, clear = world.bot.match, world.frame
+    view, places, before = m.view, [(u.fx, u.fy) for u in m.units], _levels(world)
+    other = _other_way(view, 92, 0.7)
+    monkeypatch.setattr(maps.Map, "find", lambda self, img, last, still=True: other if last is view else last)
+    world.frame = lambda: _right_behind(clear())
+    go_on(world, 1)
+    assert m.view is other and [(u.fx, u.fy) for u in m.units][:len(places)] != places
+    world.frame, world.income = clear, 200
+    go_on(world, 60)
+    assert m.view is view and np.allclose([(u.fx, u.fy) for u in m.units][:len(places)], places, atol=1e-6)
+    assert _levels(world) >= before + 6, (before, world.said)
+
+
+def test_units_keep_the_place_they_were_placed_at_when_the_direction_was_wrong(monkeypatch):
+    """Where one stands on the map is only known by the direction it was placed under. The first one here is from before the wrong one, so
+    it is where it always was, and the second one is where it has clicked meanwhile."""
+    one = MAPS[0]
+    world, bot = Night(one), _in_a_match({"1": (300, False)}, 0, [("1", 0.9, 0.3, 0, 1), ("1", 0.6, 0.6, 0, 1)])
+    m, bot.frame, bot.looks, right = bot.match, world.frame(), 1, look(world)[1]
+    wrong, (first, second) = _other_way(right, 92, 0.7), m.units
+    m.map, m.view, m.still, m.sights = one, wrong, True, [(right, bot._sight()), (wrong, camera.Sight(np.zeros((360, 640, 3), np.uint8)))]
+    first.under, first.stands = right, tuple(map(float, right.on_map(0.4, 0.5, bot.frame.shape)))
+    second.under, second.stands = wrong, tuple(map(float, wrong.on_map(0.6, 0.6, bot.frame.shape)))
+    monkeypatch.setattr(maps.Map, "find", lambda self, img, last, still=True: last)
+    bot._see_map(100.0)
+    assert m.view is right
+    assert (first.fx, first.fy, second.fx, second.fy) == pytest.approx((0.4, 0.5, 0.6, 0.6))
+    assert second.stands == pytest.approx(right.on_map(0.6, 0.6, bot.frame.shape))
+
+
+@pytest.mark.parametrize("size", [(801, 599), (958, 599)], ids=["small", "half a screen"])
+@pytest.mark.parametrize("turn", [12, -25])
+def test_an_open_chat_hides_no_turn_of_the_camera(size, turn):
+    """The chat stays where it is, and in a small window it is so large that it was most of what could be compared."""
+    one = next(one for one in MAPS if one.name == "Christmas 1-1")
+    world, bot = Night(one, -5, size=size), _in_a_match({"1": (300, False)}, 0, [("1", 0.6, 0.6, 0, 1)])
+    m, bot.looks, view = bot.match, 1, look(world)[1]
+    bot.frame = _chat(world.frame())
+    m.map, m.view, m.still, m.sights = one, view, True, [(view, bot._sight())]
+    m.units[0].stands = tuple(map(float, view.on_map(0.6, 0.6, bot.frame.shape)))
+    world.yaw += turn
+    bot.frame, bot.looks = _chat(world.frame()), 2
+    bot._see_map(100.0)
+    assert world.off(m.view) < 0.03, world.off(m.view)
+
+
+def test_looks_less_and_less_often_whether_it_has_turned_back(monkeypatch):
+    """After you have turned the camera it takes time, and most of the time it is in vain."""
+    seen, sight, world = [], B.Bot._sight, Night(MAPS[0], money=700, income=40, caps=(4, 2))
+    monkeypatch.setattr(B.Bot, "_sight", lambda self: seen.append(round(world.now, 1)) or sight(self))
+    play(monkeypatch, world, 30)
+    view = world.bot.match.view
+    seen.clear()
+    world.yaw += 25
+    go_on(world, 120)
+    assert world.bot.match.view is not view and world.off(world.bot.match.view) < 0.03 and 3 <= len(seen) <= 9, seen
 
 
 def test_a_direction_that_fits_far_better_is_right_without_a_turn():
@@ -325,7 +425,7 @@ def test_a_direction_that_fits_far_better_is_right_without_a_turn():
     world, bot = Night(one), _in_a_match({"1": (300, False)}, 0, [("1", 0.4, 0.5, 0, 1)])
     m, bot.frame, bot.looks, right = bot.match, world.frame(), 1, look(world)[1]
     wrong = maps.Stands(*map(float, right.turned(np.array([right.turn + 2]))[0]), 0.45, right.behind)
-    m.map, m.view, m.view_in, m.still = one, wrong, camera.small(bot.frame), True
+    m.map, m.view, m.still, m.sights, m.units[0].under = one, wrong, True, [(wrong, bot._sight())], wrong
     m.units[0].stands = tuple(map(float, wrong.on_map(0.4, 0.5, bot.frame.shape)))
     bot._see_map(100.0)
     assert world.off(m.view) < 0.03 and (m.units[0].fx, m.units[0].fy) == (0.4, 0.5)
@@ -362,7 +462,7 @@ def test_keeps_the_map_when_the_first_enemies_are_far_away(monkeypatch, kind, na
     """Seen from so low, a little more height is many studs on the floor there."""
     one = next(one for one in MAPS if one.name == name)
     world = play(monkeypatch, kind(one, money=300, income=10, begins=3, down=20, strong=False), 40)
-    assert world.bot.match.map is one and world.bot.match.proven, world.said
+    assert world.bot.match.map is one and world.bot.match.proven, world.said
 
 
 def test_does_not_look_away_when_the_base_loses_health_on_a_map_it_knows():
@@ -371,7 +471,7 @@ def test_does_not_look_away_when_the_base_loses_health_on_a_map_it_knows():
     bot = _in_a_match({"1": (600, False)}, 100, TWO, losses=B.LOSSES, hurt=[(50.0, 0.6)])
     assert bot._to_look_at(100, 100.0)                  # on any other map that is how it finds out where they come from
     bot.match.map, bot.match.round = MAPS[0], None
-    assert bot._to_look_at(100, 100.0) is None
+    assert bot._to_look_at(100, 100.0) is None
 
 
 def test_an_unknown_map_costs_little(monkeypatch):

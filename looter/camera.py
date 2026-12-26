@@ -14,6 +14,9 @@ WIDE = 640                              # pictures are compared at this width
 FIXED = ((0, 0, 1, 0.08), (0.27, 0, 0.73, 0.27), (0, 0.73, 0.08, 1), (0.28, 0.79, 0.72, 1), (0.8, 0.9, 1, 1), (0.43, 0.3, 0.57, 0.8))
 ENOUGH = 20                             # so many things have to agree. By chance up to 14 did, on two different maps
 NEAR = 8                                # and so many around a place tell where it is now
+STILL = 2.0                             # what has moved by less than so many dots hasn't. That is half a degree
+STAYS = 8, 0.4, 0.2                     # the camera stands as it did when so many things are where they were, so much of all that it finds
+#                                         again, and in so much of the picture. When it has turned at most two were
 HEAD = 4.5                              # it looks at your head, so many studs above the floor
 FAR = 0.08                              # so little below the horizon a place is as far away as it gets
 ANGLES = np.arange(10, 45.1, 0.5)       # how far it could look down, in degrees,
@@ -135,8 +138,42 @@ def tilt(speaks):
     return float(ANGLES[best]) if much[best] >= max(SPEAKS[0], SPEAKS[1] * np.median(much)) else None
 
 
-def _things(img):
-    return cv2.SIFT_create(1500, contrastThreshold=0.015).detectAndCompute(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), _moves(img.shape))
+def _things(img, over=()):
+    mask = _moves(img.shape)
+    for x0, y0, x1, y1 in over:
+        mask[round(y0):round(y1), round(x0):round(x1)] = 0
+    return cv2.SIFT_create(1500, contrastThreshold=0.015).detectAndCompute(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), mask)
+
+
+def _pairs(a, b):
+    """The things of the first picture that are on the second one, too: where they are on both."""
+    (ka, da), (kb, db) = a, b
+    pairs = [] if da is None or db is None or len(kb) < 2 else [
+        m[0] for m in cv2.BFMatcher().knnMatch(da, db, k=2) if m[0].distance < 0.75 * m[1].distance]
+    return tuple(np.float64([k[i].pt for i in which]).reshape(-1, 2)
+                 for k, which in ((ka, [m.queryIdx for m in pairs]), (kb, [m.trainIdx for m in pairs])))
+
+
+def _parts(places, wide):
+    """In how many parts of a picture that is so wide there are some of these places."""
+    return len(np.unique(np.reshape(places, (-1, 2)) // (wide / 8), axis=0))
+
+
+class Sight:
+    """What a small picture shows, to find out later whether the camera stands as it did there, whatever has come in front of it until
+    then. over: parts of the picture (x0, y0, x1, y1) that don't count, because what is there stays in its place, like an open chat."""
+
+    def __init__(self, img, over=()):
+        self.shape, self.things = img.shape, _things(img, over)
+
+    def stays(self, other):
+        """Whether the camera stands there as it does here."""
+        if self.shape != other.shape:
+            return False
+        at, to = _pairs(self.things, other.things)
+        still, (least, much, parts) = at[np.linalg.norm(at - to, axis=1) < STILL], STAYS
+        return (len(still) >= max(least, much * len(at))
+                and _parts(still, self.shape[1]) >= parts * _parts([k.pt for k in self.things[0]], self.shape[1]))
 
 
 class Change:
@@ -145,15 +182,12 @@ class Change:
 
     def __init__(self, a, b):
         self.angle, self.size, self.at = None, (a.shape[1], a.shape[0]), np.zeros((0, 2))
-        (ka, da), (kb, db) = _things(a), _things(b)
-        if a.shape != b.shape or da is None or db is None or len(kb) < 2:
+        things = _things(a), _things(b)
+        at, to = _pairs(*things)
+        if a.shape != b.shape or len(at) < 15:
             return
-        pairs = [m[0] for m in cv2.BFMatcher().knnMatch(da, db, k=2) if m[0].distance < 0.75 * m[1].distance]
-        if len(pairs) < 15:
-            return
-        at, to = np.float64([ka[m.queryIdx].pt for m in pairs]), np.float64([kb[m.trainIdx].pt for m in pairs])
-        still = np.linalg.norm(at - to, axis=1) < 2.0  # that is half a degree
-        if self._spread(at[still]) > 0.5 * self._spread([k.pt for k in ka]):
+        still = np.linalg.norm(at - to, axis=1) < STILL
+        if _parts(at[still], a.shape[1]) > 0.5 * _parts([k.pt for k in things[0][0]], a.shape[1]):
             self.angle = 0.0
             return
         at, to = at[~still], to[~still]                # what is left of those isn't on the map: an open chat, a list of players
@@ -173,10 +207,6 @@ class Change:
         self.angle = float(angle if axis[1] < 0 else -angle)
         fits = fits.ravel() > 0
         self.at, self.moved = at[fits], (to - at)[fits]
-
-    def _spread(self, places):
-        """In how many parts of the picture there are some of these places."""
-        return len(np.unique(np.reshape(places, (-1, 2)) // (self.size[0] / 8), axis=0))
 
     def place(self, x, y):
         """Where a place is on the second picture that was at (x, y) on the first one, as fractions."""

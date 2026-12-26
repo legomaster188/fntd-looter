@@ -64,6 +64,7 @@ VIEW = 51.0                             # degrees from the middle of the picture
 TO = 0.74                               # there it wants the best places in the picture, if most of them are beside it.
 #                                         Not in the middle, where the money is in front of it
 MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in sight again, and between tries to find it
+MAP_CHECK_S, SIGHTS = 32.0, 4           # and so often it checks whether the camera stands as it did before, at least, with so many pictures
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
 MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so soon which map that is, and so often if it is none it
 #                                         knows, each time so much later
@@ -248,7 +249,8 @@ class Unit:
     last_cost: int = 0
     needs: int = 0             # so much money there has to be before another try
     side: int = 0              # where the camera looked when it was placed
-    stands: tuple = None       # where it is on the map of Endless
+    stands: tuple = None       # where it is on the map of Endless, or of the night,
+    under: object = None       # and how the camera stood there, as far as it knew, when it found that out
     aims: tuple = AIMS         # where to click it when others are in front of it,
     body: tuple = ()           # and where when nothing opens there, if its body was seen
     blind: bool = False        # whether the last click in vain opened nothing
@@ -380,8 +382,11 @@ class Match:
     map: object = None         # the map of Endless, or of the night if it knows that one,
     proven: bool = False       # whether enemies walk where the path is on it,
     view: object = None        # where the camera stands on it,
-    view_in: object = None     # the small picture it saw that in,
     view_at: float = 0.0       # when it may look for that again,
+    sights: list = field(default_factory=list)             # what it saw when it found out how it stood, the last times: (view, sight),
+    check_at: float = 0.0      # when it compares that with what it sees now,
+    check_s: float = MAP_AGAIN_S                           # and how long after that it does so again,
+    strayed: Counter = field(default_factory=Counter)      # how often another direction was wrong, though it had fitted better,
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
     still: bool = False        # whether the camera stood still there,
@@ -584,7 +589,8 @@ class Bot:
         lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
                   + (f", missed {u.misses}" if u.misses else "") + (f", clicks: {'; '.join(u.tried)}" if u.tried else "") for u in m.units]
         if m.map and m.map is not endless:
-            lines.append(f"knows the map: {m.map.name}" + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it"))
+            lines.append(f"knows the map: {m.map.name}" + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it")
+                         + (f". Wrong directions: {', '.join(f'{n} {what}' for what, n in m.strayed.items())}" if m.strayed else ""))
         if m.upright or m.seen_at:
             sure = m.seen_at or camera.tilt(sum(m.upright.values()))
             lines.append(f"the camera looks down {m.eye.down:.3g} degrees" + ("" if sure else ", but that is a guess"))
@@ -943,6 +949,7 @@ class Bot:
             for tries in side.tries.values():
                 tries.spots.clear()
         m.chat = 0.0, 0.0
+        m.sights, m.check_at = [], time.monotonic() + MAP_AGAIN_S              # those are for the other size
 
     def _see_health(self, img):
         """Notices when the base loses health. Before the first unit is down that is no surprise."""
@@ -1010,10 +1017,8 @@ class Bot:
         m.map_in = self.looks
         before, turned = m.view, True
         view = m.map.find(self.frame, before, m.still) if before or m.endless else self._which_map()
-        if before and view and view is not before and m.map is not endless:
-            turned = camera.Change(m.view_in, camera.small(self.frame)).angle != 0
-            if not turned and view.fits < maps.CLEARLY * before.fits:      # then there is only more in front of the path
-                view, m.view_at = before, now + MAP_AGAIN_S
+        if m.map and m.map is not endless:
+            view, turned = self._surely(view, now)
         if view is None:
             m.still, m.missed = False, m.missed + 1
             m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
@@ -1022,16 +1027,52 @@ class Bot:
             return m.view is None
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
-            m.view, m.view_in = view, camera.small(self.frame)
+            m.view = view
             self._set_eye(view.eye())
             for u in m.units:
-                if not turned:                           # the view was wrong until now, and not the places it has clicked
-                    u.stands = tuple(map(float, view.on_map(u.fx, u.fy, self.frame.shape)))
+                if not turned and u.under is before and u.side == m.at:       # the view was wrong then, and not where it has clicked
+                    u.stands, u.under = tuple(map(float, view.on_map(u.fx, u.fy, self.frame.shape))), view
                 elif u.stands:
                     u.fx, u.fy = (float(v) for v in view.on_screen(*u.stands, self.frame.shape)[:2])
                     if m.to_sell is None:                # it may have looked round while it couldn't see the map
                         u.side = m.at
         return m.still
+
+    def _surely(self, view, now):
+        """How the camera stands on the map of this night when this is the view that seems to fit, and whether it has turned. With enough in
+        front of the path another direction can fit better than the right one, and go on doing so until the night is over. But what is
+        beside the path shows whether the camera stands as it did at another time. Then it stood that way both times, as in the view that
+        fitted better."""
+        m, before = self.match, self.match.view
+        better = [v for v, _ in m.sights if v is not before and (not before or v.fits > before.fits)]
+        has_one = not before or any(v is before for v, _ in m.sights)
+        if view is before and (now < m.check_at or not better and has_one):
+            return view, False
+        sight, seems, seen = self._sight(), view, maps.Seen(self.frame)
+        fits = lambda v: 2 * v.fits + float(m.map.fits(seen, maps.CLOSE, v.turned())[0])              # now there can be more in front of it
+        there = max((v for v, was in m.sights if was.stays(sight)), key=fits, default=None)
+        if there and (not view or view.fits < (1 if view is before else maps.CLEARLY) * there.fits):
+            view = there
+        turned = not there
+        if view is not before:
+            if before and not turned:
+                m.sights = [it for it in m.sights if it[0] is not before]
+                m.strayed["taken back"] += 1
+            m.check_at, m.check_s = now + MAP_AGAIN_S, 2 * MAP_AGAIN_S
+        else:
+            m.check_at, m.check_s = now + m.check_s, min(2 * m.check_s, MAP_CHECK_S)
+            if seems is not before:                    # then there is only more in front of the path
+                m.view_at = now + MAP_AGAIN_S
+                m.strayed["kept out"] += 1
+        if view and all(v is not view for v, _ in m.sights):
+            m.sights = [*m.sights[1 - SIGHTS:], (view, sight)]
+        return view, turned
+
+    def _sight(self):
+        """What the camera sees now, to compare it with other times. Roblox's chat and its list of players don't belong to that."""
+        (x, y), size = self._chat(), camera.WIDE / self.frame.shape[1]
+        players = camera.WIDE - PLAYERS / CHAT[0] * x * size
+        return camera.Sight(camera.small(self.frame), ((0, 0, x * size, y * size), (players, 0, camera.WIDE, y * size)))
 
     def _see_floor(self, img):
         """How the camera looks down on the floor, and where the path is. When it has just come to a stop, the first looks at that come one
@@ -1315,6 +1356,8 @@ class Bot:
 
     def _turn_by(self, hands, angle):
         """Turns the camera, to the right if the angle is above 0. The picture after that, or None: the game can hang just then."""
+        if self.match.view_at < math.inf:              # it looks for itself on the map right after that
+            self.match.view_at = 0.0
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
         time.sleep(0.2)
         return system.grab(self.win)
@@ -2181,7 +2224,7 @@ class Bot:
         return money + max(0, money + m.spent - had) / max(1.0, now - began) * NEARLY_S
 
     def _pick_upgrade(self, money, now, everywhere=False):
-        """The unit that gets the next level: the one with the fewest clicks in vain so far, and of those the cheapest."""
+        """The unit that gets the next level: the one that was clicked everywhere in vain the least often, and of those the cheapest."""
         best, booster = None, lambda u: self._slot(u.slot).booster
         for u in self.match.units:
             if u.maxed or now < u.again_at or money < u.needs:
@@ -2190,7 +2233,7 @@ class Bot:
                 continue
             if u.next_cost > money:
                 continue
-            cost = u.most + u.misses, u.next_cost * (DEAR if booster(u) else 1)
+            cost = (u.most + u.misses) // len(AIMS), u.next_cost * (DEAR if booster(u) else 1)
             if best is None or cost < best[0]:
                 best = (cost, u)
         return best[1] if best else None
@@ -2426,7 +2469,7 @@ class Bot:
                 stud = float(m.eye.stud(p[1])) * h
                 m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at,
                                     aims=_aims(body, x, y, w, h, stud), body=_on_body(body, x, y, w, h, stud),
-                                    stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape)))))
+                                    stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape))), under=m.view))
                 self.stats["placed"] += 1
                 m.spent += cost or slot.price
                 self.log(self.name, f"placed a unit from slot {slot.key}{f' for ${slot.price:,}' if slot.price else ''}, {len(m.units)} down now"

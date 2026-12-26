@@ -170,6 +170,16 @@ def test_places_only_on_green_and_learns_prices(sim):
     assert ("key", "X") not in hands.events
 
 
+@pytest.mark.parametrize("cost, price", [(0, ""), (1200, " for $1,200")], ids=["it couldn't be read", "it could"])
+def test_says_what_a_unit_cost_only_when_it_knows_that(sim, monkeypatch, cost, price):
+    """"For $0" stood in the reports, and that looks as if it had gone wrong."""
+    bot, world, hands = sim
+    said, bot.cfg["slots"] = [], ["1"]
+    bot.log = lambda name, text: said.append(text)
+    monkeypatch.setattr(bot, "_placed", lambda *args: (cost, True, False))
+    assert turn(bot, hands, 0.0) and said == [f"placed a unit from slot 1{price}, 1 down now"]
+
+
 def test_leaves_an_empty_slot_alone(sim):
     """What the others cost is on their cards, so it takes no unit that it can't afford either."""
     bot, world, hands = sim
@@ -2461,12 +2471,31 @@ def test_the_others_do_not_wait_for_a_unit_that_does_not_open(thinks):
     for 40 seconds, and five others got nothing until the night was over."""
     a, b, c = thinks.match.units = [B.Unit(x, .5, "1", last_cost=cost) for x, cost in ((.2, 200), (.4, 500), (.6, 9000))]
     assert thinks._pick_upgrade(20000, 100.0) is a
-    a.most = 1
+    a.most = 3
     assert thinks._pick_upgrade(20000, 100.0) is b and thinks._pick_upgrade(400, 100.0) is a       # there is only enough for that one
-    b.misses = 2
+    b.misses = 4
     assert thinks._pick_upgrade(20000, 100.0) is c and thinks._pick_upgrade(1000, 100.0) is a
     c.level = B.MAX_LEVEL
     assert thinks._pick_upgrade(20000, 100.0) is a
+
+
+def test_one_click_in_vain_does_not_change_which_unit_is_next(thinks):
+    """It clicks a little higher the next time. A booster would come first then, though its next level is worth less."""
+    thinks.match.slots["2"] = B.Slot("2", price=300, booster=True)
+    unit, booster = thinks.match.units = [B.Unit(.3, .5, "1", last_cost=500), B.Unit(.5, .5, "2", last_cost=400)]
+    unit.misses = 1
+    assert thinks._pick_upgrade(20000, 100.0) is unit
+    unit.misses = 3
+    assert thinks._pick_upgrade(20000, 100.0) is booster
+
+
+def test_levels_that_went_to_the_unit_in_front_are_taken_from_one_that_had_more_then(thinks):
+    """That one was clicked, and the one in front of it got them. Whoever got more only after that has nothing to do with it."""
+    front, behind, later = thinks.match.units = [B.Unit(.5, .5, "1", level=1, last_cost=200), B.Unit(.5, .45, "1", level=3, last_cost=900),
+                                                 B.Unit(.5, .48, "1", level=4, last_cost=900)]
+    front.ahead = frozenset({id(behind)})
+    thinks._levels_went_there(front, 720 / 1280)
+    assert front.maxed and front.sure and (behind.level, behind.last_cost, later.level) == (1, 200, 4)
 
 
 def test_does_not_wait_for_an_upgrade_it_does_not_buy(thinks):
