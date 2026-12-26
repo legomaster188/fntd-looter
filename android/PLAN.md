@@ -22,7 +22,8 @@ Everything marked **(my call)** is a choice made here that nobody has agreed to 
 It does:
 - pick the night you chose, vote for it, and press Play Again after each night
 - place units, upgrade them, turn the camera to where the enemies come from, switch on 1.5x speed
-- know the maps of ten nights, the same ones as the PC: there it sees where the camera stands, and so where the whole path is, before anybody walks on it
+- know the maps of all 22 nights since 2.2, the same ones as the PC: there it sees where the camera stands, and so where the whole path is, before anybody
+  walks on it. It has none of Endless in the Christmas event, which is new since 26 December 2026, and goes by where the enemies walk there
 - on normal nights, on the Christmas nights, and on Endless since 2.2: it votes for the game, places units near the exit, and sells everything at the wave you chose
 
 It doesn't, for now **(my call)**:
