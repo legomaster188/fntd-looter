@@ -631,6 +631,27 @@ def test_the_votes_say_which_map_it_is(app, monkeypatch, night):
     assert world.bot.plays == (1, 1) and asked and set(map(tuple, asked)) == {("Game 1, Night 1",)}, (asked, world.said)
 
 
+class Revoted(Voted):
+    """Others vote as well: after two seconds that page names another night, and that one gets played."""
+
+    def frame(self):
+        if self.stage != "votes":
+            return super().frame()
+        return cv2.resize(phone.shot(self.first if self.now - self.since < 2 else self.then), (self.w, self.h))
+
+
+@pytest.mark.parametrize("first, then, name", [("votes_game1", "votes_christmas", "Christmas 1-1"), ("votes_christmas", "votes_game1", "Game 1, Night 1")])
+def test_the_votes_that_are_there_last_count(app, monkeypatch, first, then, name):
+    """It read that page once. So it looked all round for the map of the first night, and its first unit was down ten seconds later."""
+    world = Revoted(known(app, name), money=600)
+    world.first, world.then = first, then
+    world.go("votes")
+    play(app, monkeypatch, world, 60, lambda: world.units)
+    late = world.now - world.since
+    assert world.units and late < 8 and len(world.swiped) <= 2 and not world.wrong, (late, world.swiped, world.said)
+    assert world.bot.christmas == name.startswith("Christmas") and world.bot.plays == (1, 1)
+
+
 def test_looks_round_only_once_for_a_map_that_the_game_has_changed(app, monkeypatch):
     """Else every match would begin with five turns for nothing. When it knows the map again, it looks round the next time as well."""
     find, matches = app.maps.find, lambda: world.stages.count("match")

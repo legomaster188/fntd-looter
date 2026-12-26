@@ -1030,7 +1030,8 @@ class Bot:
                     if not layout.now.touch:           # there it first makes sure that your finger hasn't moved the camera, in _see_map
                         self._check_map()
         if screen == "votes":
-            self.christmas = self.christmas or is_christmas(img)
+            still = self.christmas and not (layout.now.touch and chosen(img))          # there the last thing that this page says counts
+            self.christmas = still or is_christmas(img)
         elif screen in ("choose", "lobby", "enchant"):
             self.christmas, self.plays = False, None
         self._see_endless(img)
@@ -1172,7 +1173,7 @@ class Bot:
         self.waits = self.waits if self.screen == "end" else None
         while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
             self.clicks.pop()                                  # all but the vote is still picked there
-        here = chosen(img) if self.screen == "votes" and (self.asked or not self.plays) else None
+        here = chosen(img) if self.screen == "votes" and (self.asked or not self.plays or layout.now.touch) else None
         night = self.asked and here
         game = {"game": self.hits["endless"]} if self.asked and self.hits.get("endless") else None
         if game:
