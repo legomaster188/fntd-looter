@@ -511,6 +511,15 @@ def test_sees_that_a_card_says_another_price(size):
     said = scene(card)
     cv2.line(said, (400, 200 + round(20 * size)), (400 + round(110 * size), 200 + round(26 * size)), (20, 10, 245), max(1, round(5 * size)))
     assert unit_card(said) and not says_else(before, said), "the game writes something across it in red"
+    for dx, dy in [(1, 0), (0, -1), (-2, 1), (2, 2)]:
+        moved, news = np.roll(scene(card), (dy, dx), (0, 1)), np.roll(scene(other), (dy, dx), (0, 1))
+        assert unit_card(moved) and not says_else(before, moved), "it only came to rest a bit further on"
+        assert says_else(before, news)
+    left, smaller = (400 + round(30 * size), 720), (700, 230)                  # the window has got smaller meanwhile, or cuts it off
+    for w, h in (left, smaller):
+        assert says_else(before, scene(other)[:h, :w]) in (True, False)
+    cut = unit_card(scene(card)[:, :400 + round(290 * size)])
+    assert cut is None or says_else(cut, scene(other)[:, :400 + round(290 * size)]) in (True, False)
 
 
 @pytest.mark.parametrize("name", ["1200", "1800", "10000", "max"])
