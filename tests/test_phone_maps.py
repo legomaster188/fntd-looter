@@ -143,7 +143,7 @@ def test_finds_none_on_all_the_other_pictures(app):
 
 
 @SOME
-@pytest.mark.parametrize("x, z", [(14, 0), (-9, -12), (0, 16)])
+@pytest.mark.parametrize("x, z", [(14, -8), (-9, -12), (0, 16)])       # not along a straight piece of the path: that looks the same from everywhere
 def test_finds_none_after_you_have_walked_away(app, name, x, z):
     """Else units would go to places that are somewhere else. It knows which night it is, so there is no other map that fits better."""
     one = known(app, name)

@@ -156,7 +156,7 @@ def test_does_not_find_one_where_there_is_none():
         assert look(world) is None
     night_1 = "match_night_1x", "match_night_15x", "end_lost_1", "end_lost_2"             # it is behind the end screen, too
     for img in [cv2.imread(str(p)) for p in sorted((ROOT / "tests" / "screens").glob("*.jpg")) if p.stem not in night_1]:
-        found = maps.find(img, MAPS, camera.tilt(camera.upright(img)))
+        found = maps.find(img, MAPS, camera.tilt(camera.upright(img)), maps.SURER)            # as sure as it has to be when it can be any of them
         assert found is None, found
     assert maps.find(np.zeros((720, 1280, 3), np.uint8), MAPS) is None
 
@@ -790,13 +790,14 @@ def test_finds_out_that_it_was_wrong_about_where_the_camera_looks(monkeypatch, f
     _told(monkeypatch, world, 60)
     m = world.bot.match
     assert m.map is one and m.view and world.off(m.view) < 0.03, world.said
-    found = next(when for when, text in world.said if "was wrong about where" in text)
+    found = max(when for when, text in world.said if "was wrong about where" in text)          # before that it took one wrong view for another
     assert found < 25 and not any("goes by that" in text for _, text in world.said), world.said
     for unit in m.units:                                # the first ones are where it had clicked, and not where it thought
         off, far = min((math.dist(unit.stands, (u["x"], -u["z"])), math.hypot(u["x"], u["z"])) for u in world.units)
         assert off < 2 + 0.12 * far, (unit, world.units)
     later = [u for u in world.units if u["born"] > found]
     assert later and all(one.away(u["x"], -u["z"]) < 10 for u in later), (later, world.said)
+    assert world.bot._shows(m.view)[0], world.said      # and it has turned on to where they can be placed
 
 
 def test_a_right_view_stays_when_units_and_enemies_are_in_front_of_the_path(monkeypatch):

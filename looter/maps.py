@@ -22,7 +22,7 @@ FAR = 75.0                              # edges further away than that don't cou
 DOWN, BACK, HEADS = (17.5, 30.5), (12.0, 20.5), (4.0, 5.8)     # how the camera can stand: degrees, and studs from and up to your head
 MOVED = 2.5                             # you can be so far beside the place where you begin
 LITTLE = 0.15                           # with so much of all edges in sight half of what they say counts
-SAID, SURE, SURER, CLEARLY = 0.4, 0.45, 0.5, 1.3     # it is that map if so much of its edges is where it should be: when the page with the
+SAID, SURE, SURER, CLEARLY = 0.4, 0.45, 0.51, 1.3    # it is that map if so much of its edges is where it should be: when the page with the
 #                                         votes said so, when only that night was chosen, and when nobody knows. Then also so many times more
 #                                         than on any other map. On 190 pictures that was so for the right one of ten on 168, never for a wrong one
 HIDDEN = 0.4                            # after a finger it still stands like that if it is so much of what it was before: in 295 moves the old

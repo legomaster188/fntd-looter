@@ -1482,7 +1482,7 @@ class Bot:
             wrong, view = bool(better) and better is not view, better or view
             if wrong:                                  # and so were all the other views, that it had by turning from this one
                 self.log(self.name, "was wrong about where the camera looks on this map, and has found that out now")
-                m.sights, m.proven = [], False
+                m.sights, m.proven, m.looked = [], False, 0            # and what it has turned so far was to no purpose
             if before and layout.now.touch and not m.endless and (view is None or view is not before and not m.units):
                 anew = self._which_map()               # the one before was a little off, and after a turn that is more
                 view = max((one for one in (view, anew) if one), key=lambda one: one.fits, default=None)
@@ -1848,16 +1848,19 @@ class Bot:
         first unit can go down, None to go on watching."""
         m, side, shape = self.match, self.match.side, self.frame.shape
         if m.view:
-            if m.looked + m.turns >= TURNS or m.stuck or self._shows(m.view)[0]:
+            if m.turns + (m.looked if m.view.fits >= FINE else 0) >= TURNS or m.stuck or self._shows(m.view)[0]:       # else the view can be wrong,
+                #                                              and only with some of the path in sight it finds that out
                 return 0
             if layout.now.touch:
                 return self._clearest()
             angle = m.view.to(*m.map.middle)
             angle -= math.copysign(math.degrees(math.atan((2 * TO - 1) * camera.HALF_HIGH * shape[1] / shape[0])), angle)
-            if not self._shows(m.view.after(angle))[0]:                      # some way of the enemies is out of sight there
+            enough = self._shows(m.view.after(angle))[0]
+            if not enough:                             # some way of the enemies is out of sight there
                 shown = {a: self._shows(m.view.after(a)) for a in range(-180, 180, EVERY)}
                 angle = max(shown, key=lambda a: (*shown[a], -abs(a)))
-            return angle if abs(angle) >= LITTLE else 0
+                enough = shown[angle][0]
+            return angle if enough or abs(angle) >= LITTLE else 0
         first = self._told()[0].first if self._map_comes() else 0
         if first and not (m.looked or m.turns or m.stuck):                         # the map can't come up before that
             return first if now - m.started >= LANDED_S and side.heat.still else None
