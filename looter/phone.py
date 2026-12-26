@@ -23,7 +23,7 @@ CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LE
            "enchants": sorted(list(enchant.CHANCES)[:9]) + list(enchant.CHANCES)[9:], "enchant_souls": [25, 50, 100, 250, 500, 0]}           # 0: all of them
 LISTS = "slots", "endless_slots", "enchants"
 COUNTS = "wins", "losses", "runs", "best_wave"
-SWITCHES = "upgrade", "speed", "elevator", "reports"
+SWITCHES = "upgrade", "speed", "faster", "elevator", "reports"
 SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In the lobby": "Walk into an elevator",
         "Pick a night": "Can't pick that night"}
 WAITS, COVERED = "Waits for you", "Waits: something is in front"

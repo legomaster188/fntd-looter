@@ -217,6 +217,23 @@ def test_goes_on_when_you_leave_the_mouse_alone_again(evening, desk):  # noqa: F
     assert game.took == ["night"], (runner.said, game.hall.way)
 
 
+@pytest.mark.parametrize("step", [1, 2, 3, 5, 8])
+@pytest.mark.parametrize("held", [0, 0.05, 0.6], ids=["between two steps", "as one begins", "in the middle of one"])
+def test_a_nudge_of_the_mouse_does_not_lead_it_astray(evening, desk, monkeypatch, step, held):  # noqa: F811
+    """It lets go at once then, and after that it still has to know how far it has turned or walked."""
+    game, sleep, moved, down = Back(begins="lobby"), desk.clock.sleep, [], [0.0]
+
+    def sleeps(seconds):
+        sleep(seconds)
+        down[0] = down[0] + seconds if game.held else 0.0
+        if not moved and len(game.did) >= step and (down[0] >= held if held else not game.held):
+            moved.append(desk.clock.now)
+            desk.at = desk.at[0] + 200, desk.at[1]
+    monkeypatch.setattr(desk.clock, "sleep", sleeps)
+    runner = evening(game, 200, lambda game: game.took)
+    assert moved and game.took == ["night"], (runner.said, runner.bots[11].way and runner.bots[11].way.diary)
+
+
 def test_a_report_tells_why_it_did_not_get_there(evening):
     game = Back(stones=[(50, -40, 50, 14, 14, hall.GREY)])
     runner = evening(game, 200, lambda game: game.halls and game.clock.now - game.since > 90)

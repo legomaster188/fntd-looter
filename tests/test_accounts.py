@@ -3868,6 +3868,21 @@ def test_a_report_says_what_it_did_last(desk):
     assert " s 1 | " in line and " s click " in line
 
 
+@pytest.mark.parametrize("names, says", [
+    ([""], []), (["", ""], ["2 Roblox windows are open"]), (["Blockfan", "Towerfan"], ["2 Roblox windows are open"]),
+    (["Blockfan", "Towerfan", "Blockfan"], ["3 Roblox windows are open, 2 of them with this account"])])
+def test_a_report_says_whether_an_account_is_open_twice(desk, names, says):
+    """The game throws out the one that was there first. From the report of somebody whom that happened to again and again nobody could
+    tell whether it was another window of the same computer. It never says a name."""
+    for hwnd, name in enumerate(names, 1):
+        desk.open(hwnd, Idle("lobby_1"))
+        if name:
+            desk.sign_in(hwnd, name)
+    runner = _runner(all_windows=True, vote_steps=_steps())
+    runner.refresh()
+    assert [line for line in runner.bots[1].story()[0].split("\n") if "Roblox window" in line] == says
+
+
 @pytest.mark.parametrize("why, does", [
     ("while you used the mouse", lambda desk: vars(desk).update(at=(round(desk.clock.now * 997) % 900, 300))),
     ("while another window was in front", lambda desk: vars(desk).update(covered=lambda hwnd, x, y: True))])

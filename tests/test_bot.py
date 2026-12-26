@@ -2745,8 +2745,8 @@ def test_levels_that_went_to_the_unit_in_front_are_taken_from_one_that_had_more_
     """That one was clicked, and the one in front of it got them. Whoever got more only after that has nothing to do with it."""
     front, behind, later = thinks.match.units = [B.Unit(.5, .5, "1", level=1, last_cost=200), B.Unit(.5, .45, "1", level=3, last_cost=900),
                                                  B.Unit(.5, .48, "1", level=4, last_cost=900)]
-    front.ahead = frozenset({id(behind)})
-    thinks._levels_went_there(front, 720 / 1280)
+    front.ahead, behind.hit, later.hit = frozenset({id(behind)}), (0, -.08), (0, -.05)
+    thinks._levels_went_there(front)
     assert front.maxed and front.sure and (behind.level, behind.last_cost, later.level) == (1, 200, 4)
 
 

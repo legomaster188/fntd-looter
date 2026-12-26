@@ -42,10 +42,12 @@ class Enchants:
     IGNORES_S, SURE_S, GROWS_S, SAYS_S = 1.0, 0.8, 0.2, 1.0        # after a press ENCHANT is dead for so long, and YES after the question comes
 
     def __init__(self, size=(1280, 720), has="None", souls=50, comes=(), unit="Puppet", old=False, lag=0.3, deaf=(), wide=1.0, lines=1, at=0.0,
-                 point=0.0, hand=False):
+                 point=0.0, hand=False, stays=False):
         """old: how it looked before Christmas, a bit higher up. lag: until the server has answered, one for all or one for each roll. deaf:
         the presses that get lost. wide: how much it is stretched. lines: Puppet's Nightmare can stand in two of them. point: letters are so many
-        pixels wide, or twice as many and so on. hand: the mouse is there, too, and a button is a bit larger under it."""
+        pixels wide, or twice as many and so on. hand: the mouse is there, too, and a button is a bit larger under it. stays: the question whether
+        you are sure is there until the server has answered."""
+        self.stays = stays
         self.point, self.hand, self.mouse = point, hand, None
         self.size, self.has, self.souls, self.comes, self.unit = size, has, souls, list(comes), unit
         self.old, self.lag, self.deaf, self.wide, self.lines, self.now = old, lag, set(deaf), wide, lines, 0.0
@@ -160,7 +162,7 @@ class Enchants:
             if self.now - self.asks_at < self.SURE_S:
                 self.too_soon += 1
             else:
-                self.asks_at = None
+                self.asks_at = self.asks_at if self.stays else None
                 self.sent()
         else:
             self.presses += 1
@@ -184,6 +186,6 @@ class Enchants:
     def happens(self, what):
         if self.souls < 1:
             return
-        self.souls, self.rolls, self.rolled_at = self.souls - 1, self.rolls + 1, self.now
+        self.souls, self.rolls, self.rolled_at, self.asks_at = self.souls - 1, self.rolls + 1, self.now, None
         self.lost = [*getattr(self, "lost", []), self.has]                       # what was rolled away
         self.has = self.comes.pop(0) if self.comes else "Damage I"

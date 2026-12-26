@@ -425,10 +425,12 @@ class Way:
             if not hands.knows_turns and abs(angle) > TRY:                 # it can go a lot further than it should, or less far
                 angle = math.copysign(TRY, angle)
                 self.asked = angle, 1.0
-            hands.turn(angle)
-            about = angle * (LEAST + FURTHEST) / 2 if self.asked[1] else angle
             self.wide = TRY * (FURTHEST - LEAST) / 2 if self.asked[1] else self.wide
-            self.spot = dataclasses.replace(self.spot, turn=self.spot.turn + about)
+            try:
+                hands.turn(angle)
+            finally:                                    # you can stop it in the middle
+                about = hands.turned * ((LEAST + FURTHEST) / 2 if self.asked[1] else 1)
+                self.spot = dataclasses.replace(self.spot, turn=self.spot.turn + about)
             self.next_at = now + abs(angle) / 120 + REST_S
             return
         self.turns, self.asked, last = 0, None, len(self.todo) == 1

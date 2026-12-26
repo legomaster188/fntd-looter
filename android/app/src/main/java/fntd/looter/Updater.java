@@ -117,6 +117,11 @@ public final class Updater extends BroadcastReceiver {
     /** You have pressed Update. */
     static void get(MainActivity here) {
         if (!canGet()) return;
+        if (App.chromebook()) {                                 // and what it would download is for phones
+            says = "A Chromebook doesn't let an app install its own updates. Download the new FNTD-Looter-2-Chromebook.apk from the place where you got this one, and "
+                    + "install it the same way as the first time, with adb install -r.";
+            return;
+        }
         if (Brain.playing && !ends) {                           // Android closes this app to put the new one in its place
             ends = true;
             says = "It is still playing, and an update ends that night. If you want that, press Update once more.";

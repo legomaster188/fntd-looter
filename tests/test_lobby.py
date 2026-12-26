@@ -28,7 +28,7 @@ class Feet:
 
     def turn(self, angle):
         self.did.append(("turn", round(angle, 1)))
-        self.asked = angle / self.k
+        self.asked, self.turned = angle / self.k, angle
         self.place.rotate(self.asked + self.wrong)
         self.wrong = -self.wrong
         self.place.advance(0.1 + abs(angle) / 120)

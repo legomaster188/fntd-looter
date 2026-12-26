@@ -441,7 +441,7 @@ def test_nor_does_one_that_goes_past_the_unit_in_front(app, monkeypatch):
 
 
 class Crowd(Reaching, PhoneMap):
-    """A touch opens a unit as a click does in the real game: the one in front, also up to four studs beside it and seven above its feet."""
+    """A touch opens a unit as a click does in the real game: the first one whose box the line of sight goes through."""
 
 
 def stand(app, world, *places):
@@ -471,15 +471,14 @@ HIDDEN = {"TECNO": (1624, 27.2, (-32.5, 6.6, "5"), (-24.6, 4.7, "3"), (-22.6, 0.
           "A55": (1560, 28.3, (-21.2, 29.0, "3"), (-26.8, 24.9, "2"), (-9.6, 6.9, "3"))}
 
 
-@pytest.mark.parametrize("beside, high", [(3.9, 7.4), (2.4, 6.5)], ids=["as on PCs", "from closer"])
+@pytest.mark.parametrize("box", [(4.7, 2.9, 7.0), (4.9, 5.2, 7.0), (4.0, 3.0, 6.5)], ids=["most of them", "a large one", "a small one"])
 @pytest.mark.parametrize("phones", HIDDEN)
-def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones, beside, high):
+def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones, box):
     """Every tap for that one opened the one in front, and that got its levels. So it stayed at level 1 for the whole match, or couldn't be opened,
-    with money for all of them there, because it seemed to be at the top. beside, high: so many studs beside a unit and above its feet a tap still
-    opens it. On PCs some units weren't opened by a click 2 or 3 studs beside them."""
+    with money for all of them there, because it seemed to be at the top. box: how wide, deep and tall they are in studs."""
     wide, down, *places = HIDDEN[phones]
     world = Crowd([FRONT], size=(wide, 720), down=down)
-    world.BESIDE, world.HIGH = beside, high
+    world.BOX = box
     play(app, monkeypatch, world, 3, slots=[])
     world.bot.match.eye = app.camera.Eye(down)
     stand(app, world, *places)
@@ -492,13 +491,12 @@ def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones, beside, hi
     assert up[::2] == up[1::2], (up, world.said)         # after each level what it knows is what is there
 
 
-@pytest.mark.parametrize("beside, high", [(1.1, 6), (2.0, 6), (3.0, 7)])
+@pytest.mark.parametrize("box", [(2.2, 2.2, 6), (3.2, 3.2, 6), (6, 6, 7)], ids=["tiny", "small", "huge"])
 @pytest.mark.parametrize("phones", HIDDEN)
-def test_a_unit_gets_its_levels_where_a_tap_does_not_reach_that_far(app, monkeypatch, phones, beside, high):
-    """How far beside a unit a click opens it was measured on a PC. If that is less on a phone, a tap beside all of those in front opens nobody."""
+def test_a_unit_gets_its_levels_where_all_are_of_another_size(app, monkeypatch, phones, box):
+    """How large they are was measured on a few kinds only."""
     wide, down, *places = HIDDEN[phones]
-    monkeypatch.setattr(Crowd, "BESIDE", beside)
-    monkeypatch.setattr(Crowd, "HIGH", high)
+    monkeypatch.setattr(Crowd, "BOX", box)
     world = play(app, monkeypatch, Crowd([FRONT], size=(wide, 720), down=down), 3, slots=[])
     world.bot.match.eye = app.camera.Eye(down)
     stand(app, world, *places)

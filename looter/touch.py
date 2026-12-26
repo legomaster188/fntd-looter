@@ -254,7 +254,10 @@ class TouchHands(Hands):
     def turn(self, angle):
         """See Hands. There the floor tells how far that really was, see went(), so it doesn't try that out first."""
         self.points, self.units = 0.0, []                # those were in the match
-        self._swipes(angle, 0.4)                         # a longer one to the left would begin on the buttons at the right edge there
+        try:
+            self._swipes(angle, 0.4)                     # a longer one to the left would begin on the buttons at the right edge there
+        finally:
+            self.turned = self.points * (self.cfg.get("turn") or 1.0)
 
     def _swipes(self, angle, part=0.8):
         """Each of them takes at most that part of the room there is."""

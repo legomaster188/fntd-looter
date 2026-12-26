@@ -101,6 +101,11 @@ public class App extends Application {
         return Build.MANUFACTURER.equalsIgnoreCase("samsung");
     }
 
+    /** Android runs in a window there, and only takes apps from outside the Play Store by adb. */
+    static boolean chromebook() {
+        return app.getPackageManager().hasSystemFeature("org.chromium.arc") || app.getPackageManager().hasSystemFeature("org.chromium.arc.device_management");
+    }
+
     static PackageInfo version() {
         try {
             return app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
