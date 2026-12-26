@@ -47,7 +47,8 @@ COUNTS_S = 4.0                          # so long after you are in it the elevat
 WAITS_S, TRIES = 8.0, 8                 # else somebody else is in it, or it is away. So long it waits, and so often it tries that
 LEAVES_S = 90.0                         # an elevator that has counted you leaves after 8 seconds
 BLIND, LOOKS_FOR = 45.0, 10             # so far it goes without seeing the floor, and by touch it only looks for that so often, once a second
-AHEAD = 15.0                            # by touch it looks where it goes, when that is further aside: Roblox's own camera turns with you from about 17 on
+AHEAD = 15.0                            # when you walk further aside than that, Roblox's own camera for touch turns with you. But not for two seconds
+#                                         after a swipe, and no walk takes so long
 STEPS = 60                              # so many turns and walks are enough for one try. To the one for Endless it takes about 30
 NAMES = {"night": "nights", "endless": "Endless", "christmas": "Christmas nights"}
 
@@ -456,7 +457,14 @@ class Way:
             self.next_at = now + abs(angle) / 120 + REST_S
             return
         self.turns, self.asked, last = 0, None, len(self.todo) == 1
-        there = now + self._walks(hands, angle, far)
+        if abs(angle) > AHEAD and not hands.eight:
+            hands.key("SIGN")
+        try:
+            hands.walk(angle, far / SPEED + self.late)
+        finally:                                        # you can stop it in the middle
+            self.went = max(0.0, hands.walked - self.late) * SPEED
+            self.spot = self.spot.ahead(self.went, angle)
+        there = now + hands.walked
         self.next_at = there + REST_S
         if last and self.went > 0.9 * far:
             if self.kind in FRONT or self.side:
@@ -471,21 +479,6 @@ class Way:
             hands.turn(angle)
         finally:                                        # you can stop it in the middle
             self.spot = dataclasses.replace(self.spot, turn=self.spot.turn + about * hands.turned)
-
-    def _walks(self, hands, angle, far):
-        """Returns how long that takes. By touch Roblox's own camera turns with you when you walk to the side, and then nobody knows where that leads.
-        So there it looks that way first, and back afterwards."""
-        aside = angle if abs(angle) > AHEAD and not hands.eight else 0.0
-        if aside:
-            self._turns(hands, aside)
-        try:
-            hands.walk(angle - aside, far / SPEED + self.late)
-        finally:                                        # you can stop it in the middle
-            self.went = max(0.0, hands.walked - self.late) * SPEED
-            self.spot = self.spot.ahead(self.went, angle - aside)
-        if aside:
-            self._turns(hands, -aside)
-        return hands.walked + 2 * abs(aside) / 120
 
     def _next(self, hands):
         """("turn", how many degrees, 0) or ("walk", how many degrees beside where the camera looks, how far)."""
@@ -547,8 +540,8 @@ class Way:
                 self.late = min(0.25, max(-0.1, self.late - 0.6 * far * math.cos(math.radians(beside)) / SPEED))
             self.spot, self.blind, self.unseen, self.stuck, self.lost = spot, 0.0, 0, 0, 0
             return
-        still = _reads(img, self.before, self._above(self.before))
-        if self.went and still and still[1] < 0.35:
+        still = self.went and _reads(img, self.before, self._above(self.before))
+        if still and still[1] < 0.35:
             self.stuck, self.spot = self.stuck + 1, still[0]
             if self.stuck >= 3:
                 self._fails("something is in the way")
@@ -587,8 +580,7 @@ class Way:
                 return self._fails("it can't tell where it has come out in the snow")
             angle = _within(LOOKS - self.spot.turn) if self.looks == 1 else 45.0           # the camera should still look the same way as before
             self.diary.append(f"looks round {angle:.0f}")
-            hands.turn(angle)
-            self.spot = dataclasses.replace(self.spot, turn=self.spot.turn + angle)
+            self._turns(hands, angle)
             self.look_at, self.next_at = now + abs(angle) / 120 + REST_S, now + abs(angle) / 120 + REST_S + SEEN_S
 
     def _not_in(self, img, now):

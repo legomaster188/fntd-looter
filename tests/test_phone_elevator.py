@@ -1,5 +1,6 @@
 """Back from the lobby into an elevator by touch: a finger on the left walks, a swipe turns, and the floor tells how far that went. The lobby is
 that of tests/hall.py. How it finds its way there is in test_lobby.py."""
+import dataclasses
 import itertools
 import json
 import math
@@ -111,6 +112,32 @@ def test_goes_through_the_door_to_those_for_christmas_by_touch(app, evening, sid
     until(app, bridge, lambda: world.hall.gone, 150)
     assert world.hall.gone == "christmas" and not world.wrong, (world.wrong, world.hall.way)
     assert [text for text in texts(bridge) if text][-3:] == ["Looking around", "Going to an elevator", "In the elevator"] and not bridge.wrong
+
+
+@pytest.mark.parametrize("side, far, follows", [("north", 0.5, True), ("south", 1.8, True), ("south", 0.6, False), ("north", 1.7, False)])
+def test_goes_on_in_the_snow_when_you_went_through_the_door_yourself(app, evening, side, far, follows):
+    """And that is the first time it turns the camera on this phone, so it doesn't know yet how far a swipe turns that."""
+    world = Lobby(2, far=far, side=side, follows=follows)
+    world.hall.comes_out()
+    world.hall.turn = 8.0
+    bridge = evening(world, played="christmas")
+    until(app, bridge, lambda: world.hall.gone, 150)
+    assert world.hall.gone == "christmas" and not world.wrong, (world.wrong, world.hall.way)
+
+
+def test_the_first_look_can_say_something_else_than_the_carpet_did(app, evening, monkeypatch):
+    """By touch it looks before every step, so before the first one as well."""
+    begins = app.lobby.Way._begins
+
+    def wrong(way, *at):
+        begins(way, *at)
+        if way.spot is not None:
+            way.spot = dataclasses.replace(way.spot, x=way.spot.x + 2.5)
+    monkeypatch.setattr(app.lobby.Way, "_begins", wrong)
+    world = Lobby(2)
+    bridge = evening(world)
+    goes_on(app, bridge, 30)
+    assert not [line for line in notes(bridge) if "failed" in line] and not world.wrong, notes(bridge)
 
 
 def test_a_picture_that_comes_late_is_no_problem(app, evening):
