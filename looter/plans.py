@@ -76,8 +76,8 @@ MAPS = (
                -38.8), (-22.7, -48.8, -16.6, -41.3))),
 )
 
-# Only phones go by these, and only when the page with the votes has said that it is that night
-ON_PHONES = (
+# Of these it has only seen a few pictures, so it goes by them only when the page with the votes has said that it is that night
+LESS_SEEN = (
     Map("Christmas 1-2", ((True, 1, 2),),
         (((43.2, -1), (43.2, -7), (22.3, -7), (22.3, 34), (62.6, 34), (62.6, -21.2), (12.1, -21.2)),),
         looks=(-0.94, 1.02, -2.02),

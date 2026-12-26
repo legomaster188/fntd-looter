@@ -37,7 +37,7 @@ from . import camera, config, enchant, endless, layout, lobby, maps, system
 from .config import night_of
 from .inputs import YOURS, HandsOff, Unseen
 from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
-from .plans import MAPS, ON_PHONES
+from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
@@ -1322,7 +1322,7 @@ class Bot:
     def _told(self):
         """The maps of the night that the page with the votes has named: one or none."""
         night = self.christmas, *(self.plays or ())
-        return [one for one in (MAPS + ON_PHONES if layout.now.touch else MAPS) if night in one.nights]
+        return [one for one in MAPS + LESS_SEEN if night in one.nights]
 
     def _map_comes(self):
         """Whether the map of this night can't be seen yet, but has to come up any moment. On a phone it looks round for it instead."""

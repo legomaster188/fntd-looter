@@ -20,7 +20,7 @@ import shapes  # noqa: E402
 import test_phone_practice  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
 from practice import at  # noqa: E402
-from test_maps import MAPS, ON_PHONES, START, Jumping, Night, Tall, reached  # noqa: E402
+from test_maps import LESS_SEEN, MAPS, START, Jumping, Night, Tall, reached  # noqa: E402
 
 FRONT, RIGHT, BACK = [at(-45, 45), at(-15, 20), at(40, 24)], [at(80, 42), at(105, 18), at(140, 40)], [at(140, 42), at(185, 18), at(225, 40)]
 SCREENS = {"16 to 9": dict(size=(1280, 720), point=2.0, side=0), "19.5 to 9": {}, "20 to 9": dict(size=(1600, 720), point=2.33, side=50),
@@ -41,7 +41,7 @@ def app(tmp_path_factory):
 
 
 def known(app, name):
-    return next(one for one in (*app.plans.MAPS, *app.plans.ON_PHONES) if one.name == name)
+    return next(one for one in (*app.plans.MAPS, *app.plans.LESS_SEEN) if one.name == name)
 
 
 def look(app, img, among=None):
@@ -532,7 +532,7 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
 
 def test_does_not_know_them_if_nobody_has_said_which_night_it_is(app, monkeypatch):
     """They have been seen on a few pictures only. So for one of these it never takes another night."""
-    one = app.plans.ON_PHONES[0]
+    one = app.plans.LESS_SEEN[0]
     world = play(app, monkeypatch, PhoneNight(one, 60, money=600), 8, christmas=True, night=dict(zip(("game", "night"), one.nights[0][1:])) | {"level": "Easy"})
     assert world.bot.match.map is None, world.said
 
