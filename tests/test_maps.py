@@ -1,7 +1,6 @@
 """The maps of the nights that it knows: finding out which one it is and how the camera stands, and what it does with that."""
 import math
 import sys
-from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -485,8 +484,8 @@ def test_does_not_look_away_when_the_base_loses_health_on_a_map_it_knows():
 
 def test_an_unknown_map_costs_little(monkeypatch):
     """It gives up after a few looks, and goes by what it sees."""
-    calls, find = Counter(), maps.find
-    monkeypatch.setattr(maps, "find", lambda img, *a: calls.update([id(img)]) or find(img, *a))
+    calls, find = {}, maps.find                         # it keeps the pictures: a new one can get the number of one that is gone
+    monkeypatch.setattr(maps, "find", lambda img, *a: (calls.setdefault(id(img), img), find(img, *a))[1])
     world = play(monkeypatch, Practice([[(-40, 45), (-15, 20), (40, 24)]], money=600, income=40), 40)
     assert world.units and 3 <= len(calls) <= 8 and world.bot.match.view is None, (len(calls), world.said)
 
