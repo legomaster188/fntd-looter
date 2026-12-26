@@ -15,7 +15,7 @@ import numpy as np
 HALF = math.tan(math.radians(35))                       # 70 degrees from top to bottom
 DOWN, BACK, HEAD, STEP = 15.0, 12.5, 4.455, 0.4         # how the camera stands behind you, how high your head is, and the platform with the carpet
 SPEED = 16.0
-SPOTS = [(-2.2, 3.4), (-1.3, 3.3), (1.3, 2.5), (2.7, 3.6), (-2.9, -1.7), (-2.5, -2.8), (-1.5, -5.4), (-4.2, -3.3)]   # where eight real ones came in
+SPOTS = [(-2.2, 3.4), (-1.3, 3.3), (1.3, 2.5), (2.7, 3.6), (-2.9, -1.7), (-2.5, -2.8), (-1.5, -5.4), (-4.2, -3.3), (4.7, -2.8), (-5.0, -6.2)]   # where ten real ones came in
 WHITE, NAVY, PURPLE, WOOD, GREY = (228, 220, 212), (86, 50, 29), (112, 28, 62), (38, 47, 74), (112, 100, 92)
 YELLOW, BLUE, RED, INSIDE, EARTH = (36, 200, 232), (120, 76, 34), (40, 34, 196), (22, 20, 20), (18, 30, 48)
 DOORS = {"night": (97.6, 9.0, 19.7), "endless": (163.6, 107.0, 119.7)}          # x, where its front begins, and its middle

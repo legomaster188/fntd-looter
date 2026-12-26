@@ -166,6 +166,16 @@ def test_knows_where_you_come_in_whatever_the_light_is(light):
         assert got and near(got[0], x, z, 0, far=0.6), (got, x, z)
 
 
+@pytest.mark.parametrize("black, purple", [([(16, 4), (-10, 17), (-15, -2)], [(3, 19), (-8, 11), (9, 11), (7, 18), (-15, 9), (-20, 2)]),
+                                           ([(-11, 6), (0, 14)], [(13, 6), (-10, 11), (6, 19), (-13, 0), (17, 1)]),
+                                           ([(-19, 5), (0, 13)], [(-10, 11), (-14, 10), (17, 4), (17, 9), (7, 13)])], ids=["9 things", "7 things", "7 others"])
+def test_knows_it_among_tables_and_chairs(black, purple):
+    """Those stand on the wood round the carpet, and in the dark they are not brown. In the lobby of a real report that was just too much."""
+    things = [(*at, (12, 12, 12)) for at in black] + [(*at, (90, 30, 80)) for at in purple]
+    found = lobby.come_in(hall.Hall(1.3, 2.5, light=(0.55, 0.42, 0.36), people=things).frame())
+    assert found and near(found[0], 1.3, 2.5, 0, far=0.6), found
+
+
 def test_is_never_wrong_about_where_you_come_in_when_others_stand_there():
     """Most of the time it knows it anyway. If not, they will go on."""
     rng, found = np.random.default_rng(1), 0
