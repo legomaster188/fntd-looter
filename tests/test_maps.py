@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from looter import bot as B, camera, endless, maps  # noqa: E402
-from looter.plans import MAPS  # noqa: E402
+from looter.plans import MAPS, ON_PHONES  # noqa: E402
 from practice import Endless, Practice  # noqa: E402
 from test_sides import TWO, _chat, _in_a_match, go_on, play, turned  # noqa: E402
 
@@ -26,7 +26,7 @@ def colours(one):
     return dict(drawn=tuple(int(v) for v in 2 ** np.array([bright + 2 * blue / 3, rest - red / 2, rest + red / 2]) - 3), on=floor)
 START = {"Game 1, Night 1": 45, "Game 1, Night 2": 342, "Game 1, Night 3": 32, "Game 2, Night 1": 25, "Game 2, Night 2": 26,
          "Game 2, Night 4": 8, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 1-5": 7,
-         "Christmas 2-3": 120}                          # where the game makes you look
+         "Christmas 2-3": 120, "Christmas 1-2": 330, "Christmas 2-1": 110}    # where the game makes you look
 EACH = pytest.mark.parametrize("one", MAPS, ids=lambda one: one.name)
 
 
@@ -498,6 +498,15 @@ def test_knows_the_chosen_night_first(monkeypatch):
     event, game, night = one.nights[0]
     world = play(monkeypatch, Night(one, money=600), 6, night={"game": game, "night": night, "level": "Easy"})
     assert set(calls) == {1} and world.bot.match.map is one, (calls, world.said)
+
+
+def test_a_pc_only_goes_by_the_maps_that_were_tried_on_one(monkeypatch):
+    """Phones know a few more."""
+    one = ON_PHONES[0]
+    world = play(monkeypatch, Night(one, 60), 0.05, christmas=one.nights[0][0])
+    world.bot.plays = one.nights[0][1:]
+    play(monkeypatch, world, 5)
+    assert world.bot.match.map is None and maps.nearest(world.frame(), [one])[0][0] > maps.SAID, world.said
 
 
 def test_looks_for_no_other_map_if_it_knows_the_night(monkeypatch):
