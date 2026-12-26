@@ -165,6 +165,10 @@ class Bridge:
     def swipe(self, x0, y0, x1, y1, ms):
         return self._touch(("swipe", x0, y0, x1, y1), ms, self.world.on_swipe)
 
+    def walk(self, x0, y0, x1, y1, ms):
+        assert ms < 60_000                              # Android allows no longer ones
+        return self._touch(("walk", x0, y0, x1, y1), ms, lambda *at: self.world.on_walk(*at, ms / 1000))
+
     def _touch(self, what, ms, then):
         assert all(type(at) is int and at >= 0 for at in what[1:]) and type(ms) is int, what              # else Android throws an error
         self.world.advance(ms / 1000 + 0.02)
@@ -195,6 +199,9 @@ class Shown:
         self.all = self.all[1:] or self.all
 
     def on_swipe(self, *at):
+        pass
+
+    def on_walk(self, *at):
         pass
 
 

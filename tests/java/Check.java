@@ -920,6 +920,31 @@ public final class Check {
         must(!bridge.tap(500, 600, 60), "none after STOP");
     }
 
+    /** You walk as long as a finger is on the left of the screen, a bit away from where it began. */
+    static void walks() {
+        ready();
+        must(!bridge.walk(400, 700, 400, 500, 900), "not before START");
+        Brain.play(true);
+        until("it plays", () -> !Fingers.stopped);
+        for (int[] to : new int[][] {{400, 500}, {200, 700}, {541, 841}}) {
+            long began = Phone.now();
+            must(goes(() -> bridge.walk(400, 700, to[0], to[1], 900)) && Phone.now() - began >= 900, "it waits until it is over");
+            must(Phone.asked.stroke.ms == 900 && Phone.where(0)[0] == 400 && Phone.where(0)[1] == 700, "where it begins");
+            double far = Math.hypot(to[0] - 400, to[1] - 700);
+            for (int ms = 40; ms <= 900; ms += 5) {
+                float[] at = Phone.where(ms);
+                double x = at[0] - 400, y = at[1] - 700, out = Math.hypot(x, y) / far;
+                must(out <= 1.001 && out >= (ms < 100 ? 0.3 : 0.7), "after " + ms + " ms it is so far out: " + out);
+                must(Math.abs(x * (to[1] - 700) - y * (to[0] - 400)) < far, "it goes straight there");
+            }
+        }
+        quiet(150);
+        must(bridge.touched() > 1500, "that wasn't the player: " + bridge.touched());
+        bar("STOP");
+        until("it has stopped", () -> asked.contains("play [false]"));
+        must(!bridge.walk(400, 700, 400, 500, 900), "none after STOP");
+    }
+
     /** The bar lets those through, but only a moment later. They never press its STOP, also when it gets another text or the phone is busy. */
     static void tapsBelowTheBar() throws Exception {
         ready();

@@ -826,3 +826,41 @@ def test_puts_a_unit_back_only_once(app, holds):
     bot.act(hands, world.now)
     world.advance(1)
     assert world.holding is None and near(taps(bridge), SLOTS["2"]), (world.holding, hands.diary)
+
+
+# ---- walking, which is only for the lobby
+@pytest.mark.parametrize("point", [1.35, 1.875, 2.6], ids=["a tablet", "a Galaxy", "large letters"])
+@pytest.mark.parametrize("angle", [0, -90, 40, 180])
+def test_walks_with_the_thumbstick(app, holds, angle, point):
+    """The left part of the screen, below its upper third, is Roblox's thumbstick. You walk at full speed once it is 20 points from where the
+    touch began, or 40 on a tablet."""
+    hands, bridge = holds(phone.Shown("calm"), point=point)
+    before = bridge.world.now
+    assert hands.walk(angle, 2.5) == pytest.approx(2.5) and bridge.world.now - before == pytest.approx(2.5, abs=0.1)
+    (what, x0, y0, x1, y1), = bridge.done
+    (w, h), far = app.android.GAME.size, math.hypot(x1 - x0, y1 - y0) / point
+    assert what == "walk" and 0.12 * w < x0 < 0.29 * w and 0.4 * h < y0 < 0.82 * h and far >= 60
+    assert abs((math.degrees(math.atan2(x1 - x0, y0 - y1)) - angle + 180) % 360 - 180) < 2
+    assert 0 <= x1 < w and 0 <= y1 < h
+
+
+def test_the_thumbstick_begins_beside_what_is_in_the_way(app, holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    hands.walk(0, 1)
+    (_, x, y, *_), = bridge.done
+    bridge.above, bridge.done[:] = [(x - 40, y - 40, x + 40, y + 40)], []
+    hands.walk(0, 1)
+    (_, a, b, *_), = bridge.done
+    assert max(abs(a - x), abs(b - y)) > 40
+    bridge.above, bridge.done[:] = [(0, 0, 800, 720)], []
+    with pytest.raises(app.inputs.HandsOff):
+        hands.walk(0, 1)
+    assert not bridge.done
+
+
+def test_your_finger_ends_the_walk(app, holds):
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.cancels = 1
+    with pytest.raises(app.inputs.HandsOff):
+        hands.walk(0, 4)
+    assert hands.user_active()

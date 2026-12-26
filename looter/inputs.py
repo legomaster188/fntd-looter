@@ -12,6 +12,10 @@ COVERED, YOURS = (("something else is in front of the game, so it waits until th
                    "The mouse is yours, so it waits until you leave it alone for 5 seconds."))
 
 
+WAYS = "W", "WD", "D", "SD", "S", "SA", "A", "WA"        # what to hold to walk, each an eighth of a circle further to the right
+STEP_S = 0.05                           # and meanwhile it asks so often whether it still may
+
+
 class HandsOff(Exception):
     """It was stopped, the person took the mouse, or another window came to the front, in the middle of a step."""
 
@@ -112,6 +116,22 @@ class Hands:
         system.key(name, True)
         time.sleep(hold)
         system.key(name, False)
+
+    def walk(self, angle, seconds):
+        """Walks for so long, that many degrees to the right of where the camera looks. Only in the lobby: in a match you have to stay where it
+        has begun. Returns how long it really was."""
+        self._reaches()
+        keys, began = WAYS[round(angle / 45) % 8], time.monotonic()
+        try:
+            for name in keys:
+                system.key(name, True)
+            while (left := seconds - (time.monotonic() - began)) > 1e-4:
+                time.sleep(min(STEP_S, left))
+                self._reaches()
+        finally:
+            for name in keys[::-1]:
+                system.key(name, False)
+        return time.monotonic() - began
 
     def sell(self, is_open, hold=0.05):
         """X, which sells the unit whose card is open. It can't be taken back, so is_open() has a look right before whether there still is

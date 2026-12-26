@@ -47,6 +47,12 @@ public final class Bridge {
         return s != null && s.fingers.swipe(x0, y0, x1, y1, ms);
     }
 
+    /** Walks for so long, in the direction from the first place to the second. */
+    public boolean walk(int x0, int y0, int x1, int y1, int ms) {
+        LooterService s = LooterService.on;
+        return s != null && s.fingers.walk(x0, y0, x1, y1, ms);
+    }
+
     /** How many pixels a point of the screen has. */
     public float density() {
         LooterService s = LooterService.on;

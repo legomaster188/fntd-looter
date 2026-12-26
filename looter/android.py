@@ -165,6 +165,11 @@ def swipe(x0, y0, x1, y1, ms) -> bool:
     return _touch(bridge.swipe, *_on_screen(x0, y0), *_on_screen(x1, y1), round(ms))
 
 
+def walk(x0, y0, x1, y1, ms) -> bool:
+    """Holds Roblox's thumbstick for so long: the touch begins at the first place, and you walk in the direction of the second one."""
+    return _touch(bridge.walk, *_on_screen(x0, y0), *_on_screen(x1, y1), round(ms))
+
+
 def _on_screen(x, y):
     (w, h), scale = GAME.size, GAME.scale
     return (GAME.left + int((min(max(x, 0), w - 1) + 0.5) * scale), GAME.top + int((min(max(y, 0), h - 1) + 0.5) * scale))
