@@ -201,6 +201,29 @@ def test_keeps_its_units_after_a_drag_late_in_a_match(app, monkeypatch, name):
     assert len(off) >= 5 and max(off) < 0.05, (off, world.swiped)
 
 
+@pytest.mark.parametrize("name", ["Game 1, Night 2", "Game 1, Night 3"])
+def test_keeps_its_units_after_a_second_drag_late_in_a_match(app, monkeypatch, name):
+    """It goes by a view then of which hardly anything was left to be seen the first time. On Night 3 a wrong one fits better, too."""
+    world = late(app, monkeypatch, name, 12)
+    for turn, tilt in (100, 4), (-60, 5):
+        finger(world, turn, tilt)
+        play(app, monkeypatch, world, 32)
+        m = world.bot.match
+        assert m.view and world.off(m.view) < 0.1 and all(u.again_at < math.inf for u in m.units), (turn, world.swiped, world.said)
+
+
+@pytest.mark.parametrize("name", ["Game 1, Night 2", "Game 2, Night 1", "Game 2, Night 2"])
+def test_knows_the_map_after_a_turn_of_its_own_late_in_a_match(app, monkeypatch, name):
+    """It couldn't read the money, so it had turned the camera a little. With so much in front of the path it went on by the old view, and the next
+    units stood up to 19 studs beside the path."""
+    world = late(app, monkeypatch, name, 12)
+    yaw, looks = world.yaw, (world.yaw + 180) % 360 - 180
+    world.hidden = looks - 6, looks + 6
+    play(app, monkeypatch, world, 14, lambda: abs(world.yaw - yaw) > 8)
+    play(app, monkeypatch, world, 3)
+    assert abs(world.yaw - yaw) > 8 and world.off(world.bot.match.view) < 0.05, (world.yaw - yaw, world.off(world.bot.match.view), world.said)
+
+
 @pytest.mark.parametrize("name, turn", [("Game 1, Night 1", 120), ("Game 2, Night 1", -120), ("Game 2, Night 4", 180)])
 def test_looks_for_the_path_if_you_have_looked_away_before_it_knew_the_map(app, monkeypatch, name, turn):
     """The votes have told which night it is, but the first thing in there was your finger. It gave up after a few looks, and waited for the
@@ -282,6 +305,19 @@ def test_the_first_unit_goes_to_the_path_when_you_have_looked_away_before_that(a
     world.money = 700
     play(app, monkeypatch, world, 40, lambda: world.units)
     assert world.units and world.away(world.units[0]) < 10 and not world.wrong, (world.units, world.wrong, world.swiped, world.said)
+
+
+def test_the_first_unit_goes_to_the_path_when_you_have_looked_away_while_it_was_stopped(app, monkeypatch):
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=100, income=0, caps=THREE), 24)
+    world.runner.toggle()
+    world.advance(3)
+    finger(world, 150, 0)
+    world.advance(3)
+    world.runner.toggle()
+    play(app, monkeypatch, world, 16)
+    world.money = 700
+    play(app, monkeypatch, world, 40, lambda: world.units)
+    assert world.units and world.away(world.units[0]) < 10 and not world.wrong, (world.units, world.swiped, world.said)
 
 
 def test_a_touch_that_moves_nothing_changes_nothing(app, monkeypatch):

@@ -947,12 +947,12 @@ public final class Check {
         });
         finger.join();
         Phone.lift();
-        until("STOP counts", () -> Fingers.stopped && button(window().root, "START") != null);
+        Is takesTouches = () -> button(window().root, "START") != null && (window().now.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0;
+        until("STOP counts", () -> Fingers.stopped && takesTouches.so());       // nobody presses START in the moment before the bar takes touches again
         bar("START");
         until("it plays again", () -> !Fingers.stopped && button(window().root, "STOP") != null);
         whileItWaits(x, y, () -> Brain.play(false));                            // you press STOP just then
-        until("the bar takes touches again",
-                () -> button(window().root, "START") != null && (window().now.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0);
+        until("the bar takes touches again", takesTouches);
         bar("START");
         until("your press counts", () -> !Fingers.stopped);
         drawn();

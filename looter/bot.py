@@ -1576,6 +1576,8 @@ class Bot:
                 m.sides[m.at] = Side(side.walked, time.monotonic())                        # all of it is somewhere else now
                 self._moved(camera.Change(camera.small(self.frame), camera.small(img), m.read_eye()), m.at)
                 self.lately.clear()                    # else it takes this turn for one by your finger
+                if layout.now.touch and m.view:        # units and enemies can hide so much of the path that it doesn't find that turn by itself
+                    m.view = m.view.after(angle)
                 if not m.aside:
                     self.log(self.name, why)
             elif len(m.sides) == 1:
