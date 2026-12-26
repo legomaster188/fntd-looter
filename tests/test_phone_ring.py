@@ -36,7 +36,7 @@ class Asks(PhoneChristmas):
             for x0, y0, x1, y1 in self.CARDS:
                 cv2.rectangle(img, (round(x0 * self.w), round(y0 * self.h)), (round(x1 * self.w), round(y1 * self.h)), (8, 8, 8), -1)
             title = cv2.resize(load(ASSETS / "templates" / "naughty_or_nice.png"), None, fx=self.tall, fy=self.tall)
-            x, y = round((self.w - title.shape[1]) / 2), round(0.278 * self.h)
+            x, y = round(self.w / 2 - 177 * self.tall), round(0.278 * self.h)      # that is only the first word
             img[y:y + title.shape[0], x:x + title.shape[1]] = title
         return img
 
