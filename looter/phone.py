@@ -67,6 +67,7 @@ about = ""                              # the versions, and which phone this is
 told = None                             # what the bar got to know last
 todo = ""                               # what was wrong when it saw the game last, and what you can do about it
 wake = threading.Event()                # you have pressed START
+by_itself = False                       # or nobody has: Android had closed the app, and it goes on
 
 
 class Player(Runner):
@@ -329,6 +330,7 @@ def log(who, text):
 # ---- the bar
 def play(on):
     """START or STOP. Whether it plays then."""
+    global by_itself
     if runner.running != on:
         if on:                          # it hasn't looked since STOP
             runner.refresh()
@@ -336,15 +338,20 @@ def play(on):
             runner.failures.clear()     # the log has to say again where a mistake is: what it said days ago is in no report any more
             bot.screen, bot.since, bot.page, bot.dark, bot.trouble = "none", time.monotonic(), None, None, None
         runner.toggle()
+        bot.begins = 0 if by_itself else bot.begins
         wake.set()
         tell()
+    by_itself = False
     return runner.running
 
 
 def again():
-    """Android had closed the app in the middle of a night, and now it goes on. So it counts on, too."""
+    """Android had closed the app in the middle of a night, and now it goes on. So it counts on, too. Only an Enchant page is left alone: that is
+    for when you press START, and it would spend as many Souls once more."""
+    global by_itself
     bot.stats.update(cfg.get("counted") or {})
     bot.nears.update({(name, level): how for name, level, *how in cfg.get("nears") or ()})          # else each time it would try anew what went wrong
+    by_itself = True
 
 
 def doing():

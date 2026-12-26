@@ -353,7 +353,7 @@ public final class Check {
         quiet(100);
         must(asked.isEmpty(), "the three dots are no button: " + asked);
         bar("START");
-        until("it plays", () -> asked.contains("play [true]"));
+        until("it plays", () -> see(window().root, "Wave 1 of 15") != null);    // python() says that after it has noted down the press
         bridge.show("Waits: something is in front", true);                    // as many lines as there can be
         until("it says so", () -> see(window().root, "something is in front") != null);
         drawn();

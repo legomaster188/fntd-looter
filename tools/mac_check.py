@@ -232,6 +232,7 @@ def main(full):
         said, got = window.log_box.get("1.0", "end").strip(), played(game_log, checks)
         checks["F6 marks a spot"] = "marked spot 1" in said
         window.runner.stop_flag = True                      # or the app is the one that notices it
+        window.runner.join(5)                               # on a busy computer its last look can take a while
         time.sleep(0.2)
         mac.clicked()
         mac.button(True), mac.button(False)

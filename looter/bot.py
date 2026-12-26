@@ -701,6 +701,8 @@ class Bot:
         m = self.match
         if self.screen != "match" or m is None or m.wave is None:
             return None
+        if self.plays is None and not m.endless and not self.christmas and (self.own.get("played") or self.cfg.get("played")) == "christmas":
+            return None                                # it began in the middle of one, and nothing there says whether that is one of the event
         return "christmas" if self.christmas else "endless" if m.endless else "night"
 
     def _to_elevator(self, now):
@@ -3492,8 +3494,8 @@ class Bot:
             chat = p if green else chat                  # that may be why. Tries it somewhere else
         if chat and not layout.now.touch:                # takes the keys back from it
             self._keys_back(hands)
-        img = self._now() if layout.now.touch and green else None
-        lost = img is not None and confirm_button(img) is not None         # it is in its hand yet, so the game hasn't refused it
+        held = self._now() if layout.now.touch and green else None
+        lost = held is not None and confirm_button(held) is not None       # it is in its hand yet, so the game hasn't refused it
         hands.key("Q")                                   # let go of the preview
         if layout.now.touch:                             # nobody has seen most kinds of phones play, so a report has to tell this
             why = (FULL_UP if full else "no money went after Confirm" if sure else "it didn't see Confirm" if sure is False

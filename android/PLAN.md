@@ -5,7 +5,8 @@ How it gets built is in [BUILD-PLAN.md](BUILD-PLAN.md).
 
 **Where it stands:** version 0.4, with the macro of 2.1.1, is out as a test version since 25 December 2026. Before that 0.3 has played 51 nights on four real phones
 (Galaxy S24 Ultra, A55 and A17, TECNO LJ8k) and won 47 of them. Their 25 reports say what 0.4 and the version after it had to mend. That is step 6 below. After
-11 of those nights the phone was back in the lobby, where nothing goes on until somebody walks into an elevator: that was the worst of it.
+11 of those nights the phone was back in the lobby, where nothing goes on until somebody walks into an elevator: that was the worst of it. The next version is 2.2: from
+there on phones, Chromebooks, PCs and Macs have the same one, made from the same code.
 
 ## In short
 
@@ -22,7 +23,7 @@ It does:
 - pick the night you chose, vote for it, and press Play Again after each night
 - place units, upgrade them, turn the camera to where the enemies come from, switch on 1.5x speed
 - know the maps of ten nights, the same ones as the PC: there it sees where the camera stands, and so where the whole path is, before anybody walks on it
-- on normal nights, on the Christmas nights, and on Endless since 0.5: it votes for the game, places units near the exit, and sells everything at the wave you chose
+- on normal nights, on the Christmas nights, and on Endless since 2.2: it votes for the game, places units near the exit, and sells everything at the wave you chose
 
 It doesn't, for now **(my call)**:
 - use several accounts, or spots you mark yourself. Both are made for a mouse and several windows

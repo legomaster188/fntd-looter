@@ -144,6 +144,13 @@ def test_goes_there_after_a_night_of_the_event(evening):
     assert game.took == ["christmas"] and runner.cfg["played"] == "christmas", (runner.said, game.hall.way)
 
 
+def test_start_in_the_middle_of_a_night_of_the_event(evening):
+    """Nothing in there tells it from another night. So it goes back to the elevator that it was in the last time."""
+    game = Back()
+    runner = evening(game, 500, lambda game: game.took, played="christmas")
+    assert game.took == ["christmas"] and runner.cfg["played"] == "christmas", (runner.said, game.hall.way)
+
+
 # ---- it doesn't
 def test_leaves_it_to_you_when_the_door_to_christmas_is_shut(evening):
     """It is over then."""
@@ -214,6 +221,20 @@ def test_goes_on_when_you_leave_the_mouse_alone_again(evening, desk):  # noqa: F
     evening(game, 4, runner=runner)
     assert len(game.did) == many
     evening(game, 120, lambda game: game.took, runner)
+    assert game.took == ["night"], (runner.said, game.hall.way)
+
+
+def test_you_walk_on_yourself_on_its_way(evening, desk):  # noqa: F811
+    """Then it can't tell any more where you stand: the floor looks the same every few steps. So it needs you, unless you are where you came in."""
+    game = Back(begins="lobby")
+    runner = evening(game, 100, lambda game: game.hall.x > 20)
+    many, desk.at = len(game.did), (700, 300)
+    evening(game, 1, runner=runner)
+    game.hall.rotate(130), game.hall.go(20, 1.1)
+    evening(game, 60, runner=runner)
+    assert len(game.did) == many and told(runner, "you have walked") and told(runner, "walk into an elevator yourself"), runner.said
+    (game.hall.x, game.hall.z), game.hall.turn = hall.SPOTS[1], 0.0
+    evening(game, 200, lambda game: game.took, runner)
     assert game.took == ["night"], (runner.said, game.hall.way)
 
 

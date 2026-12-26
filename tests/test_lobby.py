@@ -33,6 +33,12 @@ class Feet:
         self.wrong = -self.wrong
         self.place.advance(0.1 + abs(angle) / 120)
 
+    def key(self, name):
+        """A tiny swipe to and fro."""
+        assert name == "SIGN" and not self.eight
+        self.place.rotate(6 / self.k), self.place.rotate(-6 / self.k)
+        self.place.advance(0.4)
+
     def went(self, angle):
         """That is how far it has really turned."""
         if not self.eight and abs(self.asked) > 24:

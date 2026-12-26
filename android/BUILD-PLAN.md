@@ -152,9 +152,13 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
   says "Walk into an elevator". Which elevator it is, it knows from the last match (`Bot.plays_in`, `played` in the settings). The places were measured on pictures of the
   lobby of December 2026: when the game changes that, `WAYS` has to change, too. The tests walk through a drawn lobby (`tests/hall.py`). **Nobody has seen it walk in the real
   game yet**: the first time it gets into an elevator of each kind on a phone is reported once for each version, and each time it doesn't as well.
+- A finger on the way to an elevator could press something: even a short swipe on a button does. So it looks at the floor before every step, and there has to be some of it in the
+  middle, where the game's own pages are (`_middle`). It waits up to ten seconds for that. When you have touched the game meanwhile, it compares what the place looked like
+  before and after (`Way.yours`). If that isn't the same, it finds out anew where you stand, because the squares look the same every few steps.
 - To the elevators for Christmas nights a door in the lobby leads into another place, with snow on the ground. There it goes by the planks that lie on the snow: they are all
   different, so they also tell at which of the two spots you came out (`on_snow`). The elevator for one player is 36 studs to the side, and leaves 5 seconds after somebody is
-  in it. When the event is over, the door stays shut: after three tries it leaves it to you.
+  in it. When the event is over, the door stays shut: after three tries it leaves it to you. Roblox's own camera for touch ("Follow") turns with you when you walk more than 17
+  degrees to the side, but not for two seconds after a swipe. So a tiny one to and fro comes before each walk to the side (`AHEAD`).
 - **Turn off** (`LooterService.turn`) leaves the app switched on under Accessibility, because many players don't find that again. It only takes the bar away, stops looking and
   tapping, and stays like that until somebody presses Turn on, also after the phone was started anew. Off and on under Accessibility counts as Turn on.
 - When something else comes to the front and nobody has touched the phone, it opens the game again (`LooterService`). When Android has closed the app in the middle of a night,

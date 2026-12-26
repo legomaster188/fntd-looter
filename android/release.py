@@ -3,7 +3,7 @@
 What people get ends up in android/dist: the APK, the same app for Chromebooks, and version.json, which tells the app on their phones about it. They belong into
 the release "android" on GitHub. python android/release.py --publish puts them there, and from then on every copy of the app offers the update.
 
-The version stands in app/build.gradle. What is different on every PC stands in local.properties, which isn't in the repo:
+The version is that of the PC, see ../looter/__init__.py. What is different on every PC stands in local.properties, which isn't in the repo:
 
   sdk.dir                     Google's tools for Android
   python                      a Python 3.10 with pytest, numpy 1.26 and an OpenCV 4.5. The tests run with it, because the app has these, too
@@ -27,6 +27,7 @@ APK, ABOUT = DIST / "FNTD-Looter-2.apk", DIST / "version.json"          # Update
 CHROMEBOOK = DIST / "FNTD-Looter-2-Chromebook.apk"                      # apart, because the second chip makes it nearly twice as large
 CHIPS = {APK: ["arm64-v8a"], CHROMEBOOK: ["arm64-v8a", "x86_64"]}
 REPO, RELEASE = "legomaster188/fntd-looter", "android"
+VERSION = re.search(r'"(.+)"', (ROOT / "looter/__init__.py").read_text(encoding="utf-8"))[1]
 OWN = dict(re.findall(r"^([\w.]+)=(.*)$", (HERE / "local.properties").read_text(encoding="utf-8").replace("\\:", ":"), re.M))
 ENV = {"OPENCV_FOR_THREADS_NUM": "2", **os.environ, **{name: value for name, value in OWN.items() if name.isupper()}}
 TOOLS = max((Path(OWN["sdk.dir"]) / "build-tools").iterdir(), key=lambda p: [int(n) for n in p.name.split(".")])
@@ -74,7 +75,7 @@ def look(apk):
 
     said = run(TOOLS / f"aapt2{EXE}", "dump", "badging", apk)
     app, code, name = re.search(r"^package: name='(\S+)' versionCode='(\d+)' versionName='(\S+)'", said, re.M).groups()
-    must(f"{app} {name}, number {code}", app == "fntd.looter")
+    must(f"{app} {name}, number {code}, the same version as on a PC", (app, name) == ("fntd.looter", VERSION))
     chips = "".join(f" '{chip}'" for chip in CHIPS[apk])
     must(f"for Android 12 and newer, on{chips}", "\nminSdkVersion:'31'" in said and f"\nnative-code:{chips}\n" in said)
     must("asks for nothing more than it needs", {p.split(".")[-1] for p in re.findall(r"^uses-permission: name='(\S+)'", said, re.M)} == MAY)

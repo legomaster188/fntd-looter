@@ -56,6 +56,11 @@ def test_a_run_on_other_phones(app, monkeypatch, screen):
     assert world.bot.match.view and len(world.units) >= 4 and max(ends(world)[:4]) < 12, (ends(world), world.said)
 
 
+def test_takes_nearer_places_when_nothing_can_be_placed_that_far_away(app, monkeypatch):
+    world = play(app, monkeypatch, PhoneEndless(-42, money=900, income=40, caps=TWO, blocked=[(-22, 79, 55)]), 40)
+    assert len(world.units) >= 2 and fine(world), (world.units, world.wrong, world.said)
+
+
 @pytest.mark.parametrize("turn, tilt", [(25, 2), (-30, 6), (0, 8), (90, 4), (170, 0)])
 def test_goes_on_with_its_units_after_a_drag(app, monkeypatch, turn, tilt):
     """Your finger turns the camera and tilts it. After most drags none of its units are in sight, and nothing of the path."""

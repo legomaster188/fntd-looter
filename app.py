@@ -927,12 +927,15 @@ class App(tk.Tk):
 
     def _close(self):
         self.closed = self.runner.stop_flag = True
+        self.runner.running = False                      # so it lets go of the keys with which it walks through the lobby
         try:
             for options in (self.options, self.own_options):       # a wave you have just typed
                 options._take_wave()
             config.save(self.cfg)
             self.reports.keep()
         finally:                                         # also with a full disk
+            if self.runner.is_alive():
+                self.runner.join(1)
             self.destroy()
 
 

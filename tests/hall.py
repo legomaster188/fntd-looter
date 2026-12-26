@@ -139,10 +139,11 @@ class Hall:
     elevators are. `taken`: until then somebody else is in the elevator, `away`: and until then it hasn't come back, with its door shut.
     `counts`: whether it ever takes you. `far`, `late`: a turn goes that many times as far, and a walk begins so many seconds late.
     `side`: where you come out in the snow, after so many seconds (`slow`), and `keeps`: whether the camera still looks the same way then.
-    `closed`: so often that door doesn't let you through."""
+    `closed`: so often that door doesn't let you through. `follows`: the camera turns with you when you walk to the side, which is Roblox's own
+    setting for touch: it is behind you like on a rope then, unless you have turned it in the last two seconds."""
 
     def __init__(self, x=0.0, z=0.0, turn=0.0, size=(1280, 720), tall=0.0, door=0.0, light=1.0, people=(), far=1.0, late=0.0, stones=(), swords=(0.943, 0.674),
-                 side="north", slow=0.0, keeps=True, closed=0):
+                 side="north", slow=0.0, keeps=True, closed=0, follows=False):
         self.x, self.z, self.turn, self.size, self.tall, self.light = x, z, turn, size, tall, light
         self.doors = {kind: (at + door, *more) for kind, (at, *more) in DOORS.items()}
         self.walls, self.people, self.far, self.late, self.swords = _walls(self.doors) + list(stones), list(people), far, late, swords
@@ -151,7 +152,7 @@ class Hall:
         self.came = self.inside = None                  # since when you are in an elevator, and since when that counts you
         self.gone, self.way = None, [(x, z)]            # which elevator has taken you, and where you were after each walk
         self.snow, self.side, self.slow, self.keeps, self.closed, self.leaves = False, side, slow, keeps, closed, None
-        self.pitch, self.shown = DOWN, (None, None)
+        self.pitch, self.shown, self.follows, self.turned_at = DOWN, (None, None), follows, -100.0
 
     # ---- what happens
     def advance(self, seconds):
@@ -169,23 +170,28 @@ class Hall:
                 self.gone = here
 
     def rotate(self, angle):
-        self.turn = (self.turn + self.far * angle) % 360
+        self.turn, self.turned_at = (self.turn + self.far * angle) % 360, self.now
 
     def go(self, angle, seconds):
         """You walk so long, that many degrees beside where the camera looks. Along what is in the way you slide."""
-        way, left = math.radians(self.turn + angle), SPEED * max(0.0, seconds - self.late)
+        way, left, then = math.radians(self.turn + angle), SPEED * max(0.0, seconds - self.late), self.now
         while left > 0:
             if self.at_gate() and self.leaves is None:
                 self.leaves = self.now + self.slow
                 if not self.slow:
                     self.comes_out()
                     way = math.radians(self.turn + angle)
-            step = min(0.25, left)
-            left -= step
+            step, look = min(0.25, left), math.radians(self.turn)
+            behind = self.x - BACK * math.sin(look), self.z - BACK * math.cos(look)
+            left, then = left - step, then + step / SPEED
             for dx, dz in (math.sin(way) * step, math.cos(way) * step), (math.sin(way) * step, 0), (0, math.cos(way) * step):
                 if not self.blocked(self.x + dx, self.z + dz):
                     self.x, self.z = self.x + dx, self.z + dz
                     break
+            more = (math.degrees(math.atan2(self.x - behind[0], self.z - behind[1])) - self.turn + 180) % 360 - 180
+            if self.follows and then - self.turned_at > 2 and abs(more) > math.degrees(0.4) * step / SPEED:
+                self.turn = (self.turn + more) % 360
+                way = math.radians(self.turn + angle)
         self.way.append((round(self.x, 1), round(self.z, 1)))
         if self.closed and not self.snow and math.dist(GATE[:2], (self.x, self.z)) < 3:
             self.closed -= 1
