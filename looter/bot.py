@@ -132,6 +132,11 @@ KNOWN, TRUSTED = 2, 5                   # so many matches in a row the game has 
 NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
 BLIND_S = 20.0                          # money that can't be read for this long is a problem
 UNSEEN_S = 20.0                         # and so is a window without a picture
+TRAIL = 40                              # so many of the last things it did and saw are in a report
+KEPT_S = 3.0                            # one that others lie over is only asked for a picture now and then, so its last one is good for so long
+UNDER_S, HIDDEN_S = 4.0, 1.0            # and after that long without a new one it comes to the front, or already after that long when its
+WAVE_S = 8.0                            # night may be over by now. No wave is shorter than this. Or when it has just begun, and nothing stands
+EARLY_S = 60.0                          # there yet: every second counts then
 STILL_S = 300.0                         # and so is a wave that takes this long: none does
 CASH_S = 15.0                           # so often it takes down the money, for a report
 LOST_S = 20.0                           # and this much time in which nothing could be done is worth a word in the log
@@ -490,7 +495,10 @@ class Bot:
         self.match = self.last = None              # the match being played, and the one before
         self.counter, self.same = None, 0          # what the wave counter said, and for how many looks
         self.took = deque(maxlen=40)               # how many seconds the last looks took
-        self.dark = None                           # since when the window has given no picture
+        self.dark = None                           # since when the window has given no new picture
+        self.got, self.got_at = None, time.monotonic()       # the last one, until something is done there, and when that was
+        self.old = self.decided = False            # whether there was no new one at the last look, and whether it knows what the last one is for:
+        self.plan = None                           # the step that it leads to
         self.uncounted = True                      # this match isn't in the stats yet
         self.left = False                          # you have left the game yourself while it was stopped here
         self.christmas = False                     # the night that was voted for is one of the event
@@ -517,6 +525,8 @@ class Bot:
         self.server = ""                           # which of the game's servers this window is on, if Roblox's log says so
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
+        self.came_at = -100.0                      # and when it last came to the front only so that it could be seen
+        self.trail = deque(maxlen=TRAIL)           # what it did and what it saw last, and when
         self.speed_at = self.vote_at = self.open_at = 0.0
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
@@ -582,17 +592,23 @@ class Bot:
 
     def story(self):
         """What it knew about this match, or the one before, for a report. And what the sides it isn't looking at look like."""
-        m, picking = self.match or self.last, self._picking_story()
+        m, first, now = self.match or self.last, self._picking_story(), time.monotonic()
+        if self.trail:
+            first.append("the last things: " + " | ".join(f"{now - when:.1f} s {what}" for when, what in self.trail))
         if m is None:
-            return "\n".join(picking), []
+            return "\n".join(first), []
         many = Counter(u.side for u in m.units)
         lines = [f"side {s}: {'enemies' if it.walked else 'nobody'}, {len(it.trail)} pieces of their path, {many[s]} units"
                  + (", no room left" if it.full >= NO_PLACE else "") for s, it in sorted(m.sides.items())]
         lines += [f"slot {u.slot}, level {u.level}, side {u.side}, at {u.fx:.2f} {u.fy:.2f}" + self._how_far(m, u)
                   + (f", missed {u.misses}" if u.misses else "") + (f", clicks: {'; '.join(u.tried)}" if u.tried else "") for u in m.units]
-        if m.map and m.map is not endless:
-            lines.append(f"knows the map: {m.map.name}" + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it")
-                         + (f". Wrong directions: {', '.join(f'{n} {what}' for what, n in m.strayed.items())}" if m.strayed else ""))
+        if m.map:
+            lines.append(f"knows the map: {'Endless' if m.map is endless else m.map.name}"
+                         + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it")
+                         + (f", turned {m.sought} times to find it" if m.sought else "")
+                         + (f". Wrong directions: {', '.join(f'{n} {what}' for what, n in m.strayed.items())}" if m.strayed else "")
+                         + (", you stand at {:.0f} {:.0f}, it looks {:.0f} degrees round".format(*m.view.you(), math.degrees(m.view.turn))
+                            if m.view and m.map is endless else ""))
         if m.upright or m.seen_at:
             sure = m.seen_at or camera.tilt(sum(m.upright.values()))
             lines.append(f"the camera looks down {m.eye.down:.3g} degrees" + ("" if sure else ", but that is a guess"))
@@ -621,7 +637,14 @@ class Bot:
         if self.match is None:
             lines.append(f"YES: {m.asked} clicks, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
                          "no end screen seen")
-        return "\n".join(picking + lines), [it.picture for s, it in sorted(m.sides.items()) if it.picture is not None and s != m.at]
+        return "\n".join(first + lines), [it.picture for s, it in sorted(m.sides.items()) if it.picture is not None and s != m.at]
+
+    def _did(self, what, *at):
+        """Notes what it does in its window, for a report."""
+        if at:
+            x, y, w, h = self.win.client_rect()
+            what += f" {(at[0] - x) / max(1, w):.2f} {(at[1] - y) / max(1, h):.2f}"
+        self.trail.append((time.monotonic(), what))
 
     def _picking_story(self):
         """How far it has got with picking a night, for a report."""
@@ -694,20 +717,48 @@ class Bot:
         either, and the game sends the account to the lobby."""
         return self.dark is not None and time.monotonic() - self.dark > UNSEEN_S
 
+    def _may_be_over(self, now):
+        """Whether Play Again may be there, or come up any moment: it is, or the last wave has come, or could have since it last saw one."""
+        m, gone = self.match, now - self.dark if self.dark is not None else 0.0
+        return self.screen == "end" or self.screen == "match" and bool(m and m.total) and (m.total - m.wave) * WAVE_S <= gone
+
+    def _is_under(self, now, seconds):
+        """Whether it has had no new picture of this window for so long because others lie over it. In front only something that always
+        stays on top can do that, and then there is no use in bringing it there."""
+        return (self.dark is not None and now - max(self.dark, self.came_at) >= seconds
+                and system.under(self.win.hwnd) and system.front() != self.win.hwnd)
+
+    def hurries(self, now, seconds=HIDDEN_S):
+        """The same when its night may be over by now. Then it can't wait for its turn."""
+        return self._may_be_over(now) and self._is_under(now, seconds)
+
+    def _newest(self):
+        """A picture of its window, or None. One that others lie over gives a new one only now and then, no matter who asks. So whoever
+        gets that keeps it for the rest, for a while."""
+        img, now = system.grab(self.win), time.monotonic()
+        if img is not None:
+            self.got, self.got_at = img, now
+        self.old = img is None
+        self.dark = (self.dark or self.got_at) if self.old else None
+        return self.got if self.got is not None and (not self.old or now - self.got_at < KEPT_S and system.under(self.win.hwnd)) else None
+
     def observe(self):
-        img = self.frame = system.grab(self.win)
+        self.win.soon = self._may_be_over(time.monotonic())
+        img, before = self._newest(), self.frame
+        if self.old and self.win.minimized():
+            self.old, self.dark, self.frame, self.got_at = False, None, None, time.monotonic()
+            self._now_on("hidden", {})
+            return
+        self.frame, same = img, self.old and img is before
+        self.decided = self.decided and same
         if img is None:
-            if self.win.minimized():
-                self.dark = None
-                self._now_on("hidden", {})
-                return
-            self.dark = time.monotonic() if self.dark is None else self.dark
             if self._unseen():
                 self.say_once("unseen", "can't see this window" + (
-                    '. With "Stop white flashes" on, no other window may lie over it' if self.cfg.get("from_screen") else
-                    ": it gives no picture"))
+                    ', another one lies over it. With "Stop white flashes" on it can only play in front, and it goes there once you leave '
+                    "the mouse alone" if system.under(self.win.hwnd) else ": it gives no picture"))
             return
-        self.dark = None
+        if same:                                       # it knows that one
+            return
         self.said.discard("unseen")
         self.looks += 1
         screen, hits = classify(img, self.T, self.games)
@@ -904,6 +955,7 @@ class Bot:
     def _now_on(self, screen, hits):
         self.hits = hits
         if screen != self.screen:
+            self.trail.append((time.monotonic(), screen))
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
             self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick", "stuck")}
@@ -1159,8 +1211,16 @@ class Bot:
 
     # ------------------------------------------------------------ deciding (still no input)
     def wants_hands(self, now) -> bool:
-        """True when the next step needs the mouse. A window with nothing to do is never pulled to the front."""
-        self.todo = self._next(now) if now >= self.next_at else None
+        """True when the next step needs the mouse. A window with nothing to do is never pulled to the front, unless that is the only way
+        to see it. Nor does it do anything there because of an old picture: that only shows that it is worth another look, in front."""
+        self.todo = None
+        if now >= self.next_at:
+            if not (self.old and self.decided):
+                self.plan, self.decided = self._next(now), True
+            m = self.match
+            early = self.screen == "match" and (not m or not (m.endless or m.units) and now - m.started < EARLY_S)
+            unseen = self.hurries(now) or self._is_under(now, HIDDEN_S if early else UNDER_S)
+            self.todo = self._come_forward if unseen or self.plan and self.old and system.front() != self.win.hwnd else self.plan
         return self.todo is not None
 
     def _next(self, now):
@@ -1491,7 +1551,7 @@ class Bot:
     # ------------------------------------------------------------ doing (window in front)
     def act(self, hands, now):
         """Does the step wants_hands() came up with."""
-        self.fresh = False
+        self.fresh, hands.tells = False, self._did
         if not hands.focus(self.win.hwnd):
             if self.came_up == "due":                  # that was only to see all of a page. Once is enough: it goes on with what it sees
                 self.came_up = True
@@ -1499,12 +1559,13 @@ class Bot:
                 self.behind_at = now
             self.behind, who = now, system.front_program()
             self.say_once("front", "couldn't bring the window to the front" + (f": {who} stays there" if who else "") + ", so it keeps trying")
-            self.next_at = now + 3
+            self.next_at = now + (1 if self.screen == "end" else 3)
             self.open_at = now + OPEN_COOL_S
             return
         self.said.discard("front")
         self.behind_at = None
-        self.touched = now
+        if self.todo != self._come_forward:            # that is no input
+            self.touched, self.got = now, None         # from here on it no longer looks as it did
         if self.cut_short:
             hands.key("Q")                             # a unit may still be in hand, or a card open
         self.cut_short = True
@@ -1535,6 +1596,10 @@ class Bot:
         """The window was minimized, and act() just brought it back."""
         self.log(self.name, "opened the minimized window again")
         self.open_at = now + OPEN_COOL_S
+
+    def _come_forward(self, hands, now):
+        """Others lay over the window, so there was no new picture of it. act() has just brought it to the front, and that is all."""
+        self.came_at = now
 
     def _stay_connected(self, hands, now):
         hands.key("Q")                                 # lets go of nothing: just a sign of life
@@ -1572,9 +1637,10 @@ class Bot:
         return now - self.yes_at >= YES_AGAIN_S[state]
 
     def cannot_wait(self):
-        """Whether an end screen has come up since the last look, or its YES is still to be pressed."""
-        img = system.grab(self.win)
-        return img is not None and classify(img, self.T)[0] == "end" and self._needs_yes(img, time.monotonic())
+        """Whether an end screen has come up since the last look, or its YES is still to be pressed. Or both can be, and it has to come to
+        the front to see that."""
+        img, now = self._newest(), time.monotonic()
+        return self.hurries(now) or img is not None and classify(img, self.T)[0] == "end" and self._needs_yes(img, now)
 
     def _end(self, hands, now):
         if self.uncounted:                             # once per match, also when Play Again needs a second click
