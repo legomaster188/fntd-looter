@@ -310,7 +310,7 @@ class Enchanter:
         self.waits, self.pressed_at, self.vain = False, -PRESS_S, 0            # for what came of the last press
         self.fell_at = self.changed_at = None          # since when the Souls are fewer, and the name is another one, after that press
         self.green = False                             # the page still says that there was a roll, and means the one before
-        self.sure, self.asked_at, self.yes_at = None, None, -AGAIN_S
+        self.sure, self.asked_at, self.yes_at, self.nods = None, None, -AGAIN_S, 0                # nods: how often in a row it has pressed YES
 
     def look(self, page, sure, now):
         """What has come of it. page: what the page says now, None if it isn't there. sure: YES, if the game asks whether you are sure."""
@@ -369,7 +369,7 @@ class Enchanter:
         there = self.fell_at is not None and (self.changed_at is not None or page.rolled and not self.green
                                               or fell >= (SETTLES_S if page.rolled else LATE_S))
         if there or self.changed_at is not None and changed >= LATE_S:
-            self.name, self.waits, self.vain = page.name, False, 0
+            self.name, self.waits, self.vain, self.nods, self.yes_at = page.name, False, 0, 0, -AGAIN_S
 
     def _decide(self):
         """Whether that was it."""
@@ -395,7 +395,13 @@ class Enchanter:
         if self.over:
             return None
         if self.sure is not None:
-            return self.sure.center if now - self.asked_at >= SURE_S and now - self.yes_at >= 2 * SURE_S else None
+            if now - self.asked_at < SURE_S or now - self.yes_at < AGAIN_S:              # it may stay until the server has answered
+                return None
+            if self.nods >= VAIN:
+                self._ends(ASKS_YOU, f"YES does nothing, it has pressed it {VAIN} times in a row. So press it yourself and then Start again",
+                           "YES does nothing")
+                return None
+            return self.sure.center
         if not self.agrees or self.seen_at < self.pressed_at or now - self.pressed_at < (AGAIN_S if self.waits else PRESS_S):
             return None
         if self.waits and self.vain >= VAIN:
@@ -406,7 +412,7 @@ class Enchanter:
 
     def pressed(self, now):
         if self.sure is not None:
-            self.yes_at = now
+            self.nods, self.yes_at, self.pressed_at = self.nods + 1, now, now            # the roll only begins now
             return
         self.vain, self.waits, self.pressed_at = self.vain + 1, True, now
         self.fell_at = self.changed_at = None

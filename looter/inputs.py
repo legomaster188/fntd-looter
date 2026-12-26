@@ -1,5 +1,6 @@
 """The macro's hands: moves, clicks and the few keys it may press. Also notices when the person at the
 computer takes the mouse, so the macro can back off, and that nothing goes into a window of another program."""
+import math
 import threading
 import time
 from contextlib import contextmanager
@@ -34,7 +35,7 @@ class Hands:
     PAUSE_S = 5.0
     knows_turns = True               # how far the camera turns
     eight = True                     # it only walks in the eight directions that there are keys for
-    walked = 0.0                     # so many seconds the last walk really was
+    walked = turned = held = 0.0     # so many seconds the last walk really was, so many degrees the last turn, and so long the keys were down
 
     def __init__(self, go=lambda: True):
         self.go = go
@@ -151,9 +152,29 @@ class Hands:
     def walk(self, angle, seconds):
         """Walks for so long, that many degrees to the right of where the camera looks. Only in the lobby: in a match you have to stay where it
         has begun. Returns how long it really was. That is in `walked` as well, for when it had to stop."""
+        self.walked = 0.0
+        try:
+            self._hold(WAYS[round(angle / 45) % 8], seconds)
+        finally:
+            self.walked = self.held
+        return self.walked
+
+    def turn(self, angle):
+        """Turns the camera so many degrees to the right, or to the left if that is less than 0. In the lobby: in a match see key(). How far it
+        really was is in `turned`, for when it had to stop."""
+        name, self.turned = "RIGHT" if angle > 0 else "LEFT", 0.0
+        try:
+            self._hold((name,), camera.hold(angle))
+        finally:
+            self.turned = math.copysign(max(0.0, self.held - camera.LATE_S) * camera.DEGREES_S, angle)
+        self.tells(name)
+
+    def _hold(self, keys, seconds):
+        """Holds these keys for so long, or until it has to let go. How long it really was is in `held`."""
+        self.held = 0.0
         self._keeps_the_mouse_in_mind()
         self._reaches()
-        keys, began = WAYS[round(angle / 45) % 8], time.monotonic()
+        began = time.monotonic()
         try:
             for name in keys:
                 system.key(name, True)
@@ -163,13 +184,7 @@ class Hands:
         finally:
             for name in keys[::-1]:
                 system.key(name, False)
-            self.walked = time.monotonic() - began
-        return self.walked
-
-    def turn(self, angle):
-        """Turns the camera so many degrees to the right, or to the left if that is less than 0. In the lobby: in a match see key()."""
-        self._keeps_the_mouse_in_mind()
-        self.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
+            self.held = time.monotonic() - began
 
     def _keeps_the_mouse_in_mind(self):
         """In the lobby it moves no mouse. So it has to know where that is to notice that you do."""
