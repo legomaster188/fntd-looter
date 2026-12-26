@@ -179,6 +179,36 @@ def test_finds_out_how_far_a_turn_goes_on_this_phone(far):
     assert place.gone == "night", (way.failed, place.way, feet.did)
 
 
+@pytest.mark.parametrize("at", [4, 6])
+def test_finds_its_way_in_the_smallest_window(at):
+    """Roblox can be as small as 800 by 600. The carpet and the benches hide nearly all of the floor that is near then."""
+    place = hall.Hall(*hall.SPOTS[at], size=(640, 480))
+    way, said, _ = goes(place)
+    assert place.gone == "night", (way.failed, place.way, list(way.diary)[-12:])
+
+
+@pytest.mark.parametrize("wide, at, kind", [(640, 4, "night"), (640, 5, "christmas"), (768, 4, "night"), (768, 5, "night"), (768, 7, "endless"), (720, 5, "night"), (720, 2, "christmas"), (720, 6, "christmas")])
+def test_a_finger_finds_its_way_on_a_screen_that_is_not_so_wide(wide, at, kind):
+    """A tablet, or many a Chromebook. It only trusts what it sees in the middle, where one of the game's own pages would be, and there is less floor in that."""
+    place = hall.Hall(*hall.SPOTS[at], size=(wide, 480), follows=True)
+    way, said, _ = goes(place, kind, feet=Feet(place, eight=False))
+    assert place.gone == kind, (way.failed, place.way, list(way.diary)[-12:])
+
+
+@pytest.mark.parametrize("size", [(640, 480), (768, 480), (1040, 480)], ids="{0[0]}x{0[1]}".format)
+@pytest.mark.parametrize("light", [1.0, (1, 0.8, 0.5), (0.25, 0.4, 0.25)], ids=["day", "blue", "dark green"])
+def test_the_carpet_tells_that_nothing_is_in_front(size, light):
+    """One of the game's own pages, as wide as high a screen is, hides that."""
+    for i, (x, z) in enumerate(hall.SPOTS):
+        turn = (60, 77, 90)[i % 3]
+        img = hall.Hall(x, z, turn, size=size, light=light).frame()
+        assert lobby._carpeted(img, lobby.Spot(x, z, turn), 8.09), (x, z, turn)
+        assert not lobby._carpeted(img, lobby.Spot(48, -14, 153), 7.69), "there is none there"
+        (h, w), page = img.shape[:2], img.copy()
+        page[round(0.15 * h):round(0.85 * h), round((w - h) / 2):round((w + h) / 2)] = 34, 28, 26
+        assert not lobby._carpeted(page, lobby.Spot(x, z, turn), 8.09), (x, z, turn)
+
+
 def test_others_may_stand_around():
     people = [(3, 9, (70, 190, 210)), (12, 1, (60, 200, 90)), (24, -3, (30, 30, 30)), (45, -5, (240, 240, 240)), (70, -9, (90, 60, 200)), (99, -2, (20, 160, 220))]
     place = hall.Hall(-2.2, 3.4, size=SMALL, people=people)
@@ -584,6 +614,15 @@ def test_knows_there_where_you_have_come_out(side, turn):
 
 
 @pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("x, z, turn", [(2.1, -4.6, 5), (-3, 4.6, 8), (-4.6, 1, 8)])
+def test_knows_there_where_you_are_when_that_is_some_steps_from_it(side, x, z, turn):
+    """What it sees is up to a stud off. That mustn't be too far from it then: after that it would look round, and right behind you the one looks like
+    the other."""
+    found = lobby.on_snow(comes_out(side, x, z, turn, tall=0.4).frame(), 7.69 + 0.4 - 0.04)
+    assert found and found[0] == side and near(found[1], x, z, turn, far=1.6, much=2.1), found
+
+
+@pytest.mark.parametrize("side", SIDES)
 def test_never_takes_it_for_another_place_there(side):
     """You come out with the camera looking ahead. When you have turned it to the side it says nothing. Only right behind you the one looks like the
     other: there it can be wrong until its first step."""
@@ -751,7 +790,7 @@ def test_the_bear_tells_where_you_are(at, size):
 
 def test_the_bear_tells_it_on_real_pictures_too():
     """Taken 8 and 27 studs beside where you come in, and as many behind that."""
-    for name, at in ("room_1", (8, -8)), ("room_2", (27.2, -27.6)):
+    for name, at in ("lobby_room_1", (8, -8)), ("lobby_room_2", (27.2, -27.6)):
         found = lobby.in_room(cv2.imread(str(SCREENS[name])), 7.69)
         assert found and near(found, *at, 0, far=1.5, much=2), (name, found)
 

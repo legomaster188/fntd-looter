@@ -39,7 +39,8 @@ CAME_IN = 6.0, 7.0                      # nobody comes in further from its middl
 SURE, BETTER = 0.15, 0.08              # so much of the carpet has to be where it should, and so much more than for any other place
 SEES, AGREE, CLEAR = 40.0, 0.8, 0.9     # so many square studs of the floor have to be seen, and to agree about where that is. When they agree so well there
 #                                         is no wall behind you, and it is the right height: with a wrong one it is about 0.6
-SOME = 15.0                             # and so many in the middle of the picture before a finger does anything
+SOME = 15.0                             # and so many in the middle of the picture before a finger does anything,
+CARPETED = 0.35, 0.25                   # or at least so much of the carpet there has to be purple, and at most so much of what is beside that
 ALONG, BESIDE = 1.7, 1.1                # after a turn it is at most so far from where it should be: the next place that looks the same is 3.5 away
 SHORTER, LONGER = 0.15, 0.3             # and after some steps every stud less than it should be counts so much, and every one more. It is rather less: a game
 #                                         that stands still for a moment doesn't walk. But nobody walks backwards, so that counts another
@@ -209,6 +210,8 @@ def _reads(img, about, highs, wide=18.0, way=None, least=SEES):
 
     def from_(high, near):
         best = _squares(grey, high - near * LOWER, turns, 1.0, 45)
+        if best[0] < SEES:                              # in a small window the carpet and what stands on it can hide nearly all of that
+            best = max(best, _squares(grey, high - near * LOWER, turns, 1.0, 60))
         for much in (1.0, 0.5, 0.25, 0.12) if best[0] else ():
             best = _squares(grey, high - near * LOWER, (best[4] - much, best[4], best[4] + much), 1.0 if much > 0.5 else 0.5, 60)
         much, agree, x, z, turn = best
@@ -241,7 +244,8 @@ def _middle(img):
 
 
 def _page(h, w):
-    return slice(round(0.1 * h), round(0.9 * h)), slice(round(0.15 * w), round(0.85 * w))        # in front of a door only the floor at your feet is left
+    half = max(0.35 * w, 0.62 * h)                      # they are as wide as on 16 to 9 where the screen isn't
+    return slice(round(0.1 * h), round(0.9 * h)), slice(max(0, round(w / 2 - half)), round(w / 2 + half))      # in front of a door only the floor at your feet is left
 
 
 def look(img, about, high):
@@ -276,15 +280,14 @@ def _on_carpet(img, high, you, light):
     be taken times to be as it is by day."""
     seen, can, xs, zs = _from_above(img, high - STEP, 0.5, 20, 9, 40)
     blue, green, red = (seen[..., i] * np.float32(light[i]) for i in range(3))
-    light, (circle, strip, long) = np.maximum(blue + green + red, 15), CARPET
-    carpet = can & ((red + blue) / 2 - green > 0.05 * light) & (blue > 0.95 * red)              # purple
+    light = np.maximum(blue + green + red, 15)
+    carpet = can & _purple(blue, green, red, light)
     wood = can & (red - blue > 0.04 * light) & (red >= green)                                   # and brown round it
 
     def fits(at):
-        a, b = np.abs(xs + at[0]), zs + at[1] - BEHIND
-        away = np.hypot(a, b)
-        there = (away < circle) | (np.abs(b) < strip) & (a < long) | (a < strip) & (b > 0) & (b < long)
-        beside = ~there & (away < PLATE[0] - 1)
+        a, b = xs + at[0], zs + at[1] - BEHIND
+        there = _carpet(a, b)
+        beside = ~there & (np.hypot(a, b) < PLATE[0] - 1)
         good, bad = (carpet & there | wood & beside).sum(), (carpet & beside | wood & there).sum()
         return float(good - 2.0 * bad) / max(1, (can & (there | beside)).sum())
     best = sorted(((fits(at), at) for at in _alike(you.x, you.z, *CAME_IN)), reverse=True)
@@ -294,6 +297,32 @@ def _on_carpet(img, high, you, light):
     if max(fits((x + i, z + j)) for i in (-1.5, 1.5) for j in (-0.5, 0.5)) > much + 0.05:
         return None                                     # it looks back: from there the carpet lies like that on the squares
     return Spot(x, z)
+
+
+def _purple(blue, green, red, light):
+    return ((red + blue) / 2 - green > 0.05 * light) & (blue > 0.95 * red)
+
+
+def _carpet(x, z):
+    """Which of these places are on the carpet."""
+    circle, strip, long = CARPET
+    return (np.hypot(x, z) < circle) | (np.abs(z) < strip) & (np.abs(x) < long) | (np.abs(x) < strip) & (z > 0) & (z < long)
+
+
+def _carpeted(img, you, high):
+    """Whether the carpet is where it has to be in the middle of the picture. On a screen that isn't so wide there can be hardly any squares in that from
+    where you come in."""
+    where, high = _page(*img.shape[:2]), high - STEP
+    only = np.zeros(img.shape[:2], np.uint8)
+    only[where] = 255
+    seen, can, xs, zs = _from_above(img, high, 0.5, 20, 5, 30)
+    can &= _from_above(only, high, 0.5, 20, 5, 30)[0] == 255
+    blue, green, red = np.moveaxis(seen.astype(np.float32), 2, 0)
+    at, sin, cos = you.ahead(-BEHIND), math.sin(math.radians(you.turn)), math.cos(math.radians(you.turn))
+    there, light = _carpet(at.x + xs * cos + zs * sin, at.z + zs * cos - xs * sin), blue + green + red
+    purple = _purple(blue, green, red, light) & (light > 12)
+    much = lambda part: float((purple & part).sum()) / max(1, part.sum())
+    return (can & there).sum() / 4 > SEES and much(can & there) > CARPETED[0] and much(can & ~there) < CARPETED[1]
 
 
 def _drawn(planks, turn, x0, z0, size):
@@ -355,7 +384,7 @@ def on_snow(img, high, side=None, about=(), wide=20):
         much, _, spot = best(side, about, wide, STILL[1])
         return (side, spot) if much >= STILL[0] else None
     (much, _, spot, side), other = sorted(((*best(one, (Spot(0, 0, LOOKS),), 36, KNOWN[1]), one) for one in PLANKS), key=lambda fit: -fit[0])
-    sure = much >= KNOWN[0] and much - other[0] >= KNOWN[2] and max(abs(spot.x), abs(spot.z)) < SLIPS and abs(spot.turn - LOOKS) <= ROUGH
+    sure = much >= KNOWN[0] and much - other[0] >= KNOWN[2] and max(abs(spot.x), abs(spot.z)) < SLIPS + 1 and abs(spot.turn - LOOKS) <= ROUGH
     return (side, spot) if sure else None
 
 
@@ -710,12 +739,13 @@ class Way:
     def _corrects(self, hands, img, now):
         """Where it is now, by what it sees."""
         way = self.walks and (self.walks[0], self.walks[1] + self.blind)
+        least = SEES if hands.eight else 0.6 * SEES     # on a tablet there is less of it in front of the first door, and a finger can't go on without a look
         for wide in (self.wide, 18.0)[self.wide == 18.0:]:
-            read = _reads(img, self.spot, self._heights(), wide, way)
+            read = _reads(img, self.spot, self._heights(), wide, way, least)
             if read and read[1] <= 1:
                 break
         self.diary.append(f"at {read[0].x:.1f} {read[0].z:.1f} {read[0].turn:.0f}, {read[1]:.1f} off" if read else "sees no floor")
-        if read and not hands.eight and not _reads(_middle(img), read[0], self._heights(), 4.0, None, SOME):
+        if read and not (hands.eight or _reads(_middle(img), read[0], self._heights(), 4.0, None, SOME) or _carpeted(img, read[0], self.high)):
             read = None                                 # a page of the game is in front, and there is only floor beside that
             self.diary.append("nothing in the middle")
         if read is None:
