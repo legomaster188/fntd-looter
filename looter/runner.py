@@ -271,6 +271,8 @@ class Runner(threading.Thread):
                     b.match.blind = None               # it doesn't look for the money until you are done
                 if layout.now.touch:
                     b.touched_by_you(self.hands.user_at)
+                if b.way and b.frame is not None and not b.old:
+                    b.way.yours(b.frame)
             for b in ends:
                 if b.last is not None:
                     b.last.held = self.hands.why

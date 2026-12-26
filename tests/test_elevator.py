@@ -217,6 +217,20 @@ def test_goes_on_when_you_leave_the_mouse_alone_again(evening, desk):  # noqa: F
     assert game.took == ["night"], (runner.said, game.hall.way)
 
 
+def test_you_walk_on_yourself_on_its_way(evening, desk):  # noqa: F811
+    """Then it can't tell any more where you stand: the floor looks the same every few steps. So it needs you, unless you are where you came in."""
+    game = Back(begins="lobby")
+    runner = evening(game, 100, lambda game: game.hall.x > 20)
+    many, desk.at = len(game.did), (700, 300)
+    evening(game, 1, runner=runner)
+    game.hall.rotate(130), game.hall.go(20, 1.1)
+    evening(game, 60, runner=runner)
+    assert len(game.did) == many and told(runner, "you have walked") and told(runner, "walk into an elevator yourself"), runner.said
+    (game.hall.x, game.hall.z), game.hall.turn = hall.SPOTS[1], 0.0
+    evening(game, 200, lambda game: game.took, runner)
+    assert game.took == ["night"], (runner.said, game.hall.way)
+
+
 @pytest.mark.parametrize("step", [1, 2, 3, 5, 8])
 @pytest.mark.parametrize("held", [0, 0.05, 0.6], ids=["between two steps", "as one begins", "in the middle of one"])
 def test_a_nudge_of_the_mouse_does_not_lead_it_astray(evening, desk, monkeypatch, step, held):  # noqa: F811

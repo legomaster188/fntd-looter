@@ -1,11 +1,13 @@
 """Back from the lobby into an elevator by touch: a finger on the left walks, a swipe turns, and the floor tells how far that went. The lobby is
 that of tests/hall.py. How it finds its way there is in test_lobby.py."""
+import itertools
 import json
 import math
 import sys
 import time
 from pathlib import Path
 
+import cv2
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -101,9 +103,10 @@ def test_goes_there_by_touch(app, evening, at, kind, screen, far):
     assert goes_on(app, bridge, 5).startswith("Wave") and not bridge.wrong
 
 
-@pytest.mark.parametrize("side, screen, far", [("north", "a Galaxy A55", 0.7), ("south", "16 to 9", 1.5), ("north", "21 to 9", 1.1), ("south", "a Galaxy A55", 0.9)])
-def test_goes_through_the_door_to_those_for_christmas_by_touch(app, evening, side, screen, far):
-    world = Lobby(2, far=far, side=side, slow=1.5, **PHONES[screen])
+@pytest.mark.parametrize("side, screen, far, follows", [("north", "a Galaxy A55", 0.7, False), ("south", "16 to 9", 1.5, False), ("north", "21 to 9", 1.1, True),
+                                                        ("south", "a Galaxy A55", 0.9, True), ("north", "16 to 9", 1.0, True), ("south", "21 to 9", 0.6, True)])
+def test_goes_through_the_door_to_those_for_christmas_by_touch(app, evening, side, screen, far, follows):
+    world = Lobby(2, far=far, side=side, slow=1.5, follows=follows, **PHONES[screen])
     bridge = evening(world, played="christmas")
     until(app, bridge, lambda: world.hall.gone, 150)
     assert world.hall.gone == "christmas" and not world.wrong, (world.wrong, world.hall.way)
@@ -126,6 +129,56 @@ def test_goes_on_when_you_leave_the_phone_alone_again(app, evening):
     bridge.yours = world.now
     assert goes_on(app, bridge, 4) == "Waits for you" and world.walks == 3
     until(app, bridge, lambda: world.hall.gone, 100)
+    assert world.hall.gone == "night"
+
+
+def page(img):
+    """One of the game's own pages over the middle, with buttons on it. The lobby's buttons stay beside it."""
+    img, (h, w) = img.copy(), img.shape[:2]
+    cv2.rectangle(img, (round(0.14 * w), round(0.1 * h)), (round(0.86 * w), round(0.8 * h)), (34, 28, 26), -1)
+    cv2.rectangle(img, (round(0.15 * w), round(0.12 * h)), (round(0.85 * w), round(0.78 * h)), (6, 6, 6), -1)
+    for x, y in itertools.product((0.18, 0.345, 0.51, 0.675), (0.16, 0.36, 0.56)):
+        x, y = round(x * w), round(y * h)
+        cv2.rectangle(img, (x, y), (x + round(0.15 * w), y + round(0.17 * h)), (40, 200, 60), 3)
+        cv2.putText(img, "BUY 50", (x + 20, y + 60), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 3)
+    return img
+
+
+@pytest.mark.parametrize("walks", [0, 1, 3, 4])
+@pytest.mark.parametrize("yours", [True, False], ids=["you open it", "it opens by itself"])
+def test_no_finger_on_a_page_of_the_game(app, evening, walks, yours):
+    """A short swipe on a button presses that."""
+    world = Lobby(2)
+    bridge = evening(world)
+    until(app, bridge, lambda: "Going to an elevator" in texts(bridge) and world.walks == walks, 60)
+    lobby, did = world.hall.frame, []
+    for name in "on_walk", "on_swipe", "on_tap":
+        real = getattr(world, name)
+        setattr(world, name, lambda *at, does=real, name=name: (did.append(name), does(*at)))
+    bridge.yours = world.now if yours else bridge.yours
+    goes_on(app, bridge, 0.3 if yours else 0)
+    world.hall.frame = lambda: page(lobby())
+    goes_on(app, bridge, 5)
+    assert not did
+    if not yours:                                       # soon away again: then it goes on
+        world.hall.frame = lobby
+        until(app, bridge, lambda: world.hall.gone, 100)
+        return
+    assert goes_on(app, bridge, 60) == "Walk into an elevator" and not did
+
+
+def test_you_walk_on_yourself_on_its_way(app, evening):
+    """Then it can't tell any more where you stand: the floor looks the same every few steps."""
+    world = Lobby(2)
+    bridge = evening(world)
+    until(app, bridge, lambda: world.walks == 3, 60)
+    bridge.yours = world.now
+    goes_on(app, bridge, 0.5)
+    world.hall.rotate(130), world.hall.go(20, 1.1)
+    assert goes_on(app, bridge, 60) == "Walk into an elevator" and world.walks == 3
+    assert any("you have walked" in line for line in notes(bridge))
+    (world.hall.x, world.hall.z), world.hall.turn = hall.SPOTS[2], 0.0
+    until(app, bridge, lambda: world.hall.gone, 120)
     assert world.hall.gone == "night"
 
 
