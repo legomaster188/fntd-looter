@@ -191,6 +191,16 @@ def test_takes_nearer_places_when_nothing_can_be_placed_that_far_away(monkeypatc
     assert len(world.units) >= 3 and not turned(world), (len(world.units), turned(world), world.said)
 
 
+def test_keeps_the_map_when_the_game_takes_no_more_units(monkeypatch):
+    """You press STOP in the middle, and START again. As many as can be stand there already then, which says nothing about how far away they can be placed."""
+    world = Endless(-42, money=4000, income=100, caps=(4, 2))
+    world.advance(60)
+    world.units = [{"x": x - 22, "z": 99 - z, "slot": slot, "level": 1} for slot, x, z in
+                   (("1", -8, 14), ("1", -8, 20), ("1", -8, 52), ("1", 8, 54), ("2", 8, 60), ("2", -8, 58))]
+    play(monkeypatch, world, 100, **SLOTS)
+    assert world.told and len(world.units) == 6 and world.bot.match.view and not turned(world), (turned(world), world.said)
+
+
 def test_sells_all_units_at_the_end(monkeypatch):
     world = Endless(-63, money=900, income=120, caps=(8, 4), size=HIS)
     world.waves = None

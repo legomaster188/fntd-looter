@@ -3004,7 +3004,7 @@ class Bot:
         """Those that aren't at their limit yet. One that only makes others stronger waits until it is worth it, unless there are none
         to come any more, and on that side it is only left if most of those without one are there, not counting sides without room.
         One that costs as much as those do waits as well while the picture on its card isn't there yet, if there is another, or
-        if your other accounts are in this match: they hold the line until then."""
+        if your other accounts are in this match or a slot is at its limit: there are units then that hold the line until it is."""
         left = [s for s in self._slots() if not s.capped and not (self.match.cards and s.key not in self.match.cards)]
         tries, hitters = self.match.sides[self.match.at if side is None else side].tries, self._hitters()
         others = [s for s in left if not s.booster and self._comes(s, tries)]
@@ -3015,7 +3015,8 @@ class Bot:
         goes = lambda s: not self._ahead() if alone else bool(hitters) and (self._pays(s) or self._idle(s, others))
         may = [s for s in left if not s.booster or here and goes(s)]
         known = [s for s in may if s.booster is not None or s.key not in self.match.cards or s.price not in BOOSTERS_COST]
-        return known if self.match.looks < (PICTURES if known or self._allies() else LOOKS) else may
+        waits = known or self._allies() or any(s.capped for s in self._slots())
+        return known if self.match.looks < (PICTURES if waits else LOOKS) else may
 
     def _comes(self, slot, tries):
         """Whether more of them are likely to go down here. Not after one was held over every good spot in vain or wasn't placed: the
@@ -3561,7 +3562,7 @@ class Bot:
         now += time.monotonic() - began
         slot.floor, slot.tried_at = max(slot.floor, money), now
         self.next_at = now + 0.4
-        if m.view and m.map is endless and not m.units:  # maybe that is too far away. Then it tries nearer places right away
+        if m.view and m.map is endless and not (m.units or full):      # maybe that is too far away. Then it tries nearer places right away
             m.within = NEARER * min(m.view.away(*p, img.shape) for p in tries.spots if tries.spots[p])
             if m.within < TOO_NEAR:
                 m.view, m.view_at = None, math.inf       # that isn't it either, so it goes on as on any other map
