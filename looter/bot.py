@@ -72,6 +72,8 @@ MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in 
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
 MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so soon which map that is, and so often if it is none it
 #                                         knows, each time so much later
+BESIDE_IT = 3, 2                        # on a phone it turns the camera after so many looks if it can't see the map that the votes have told,
+#                                         and on after so many more
 BEST, POOR = 0.9, 2                     # some places that are worth so much have to be in sight, and those worth less than so many
 #                                         fifths of the best one are poor,
 SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
@@ -550,6 +552,7 @@ class Bot:
         self.uncounted = True                      # this match isn't in the stats yet
         self.left = False                          # you have left the game yourself while it was stopped here
         self.christmas = False                     # the night that was voted for is one of the event
+        self.nowhere = None                        # on a phone: the night whose map it has looked for all round, in vain
         self.endless, self.endless_game = False, None        # the last match was Endless, unless it was in the lobby since; and
         self.waits = None                          # which game that was. When it pressed Play Again after it, until the next match
         self.games = []                            # the boxes of the games on a page for picking without the title of the one for
@@ -1099,17 +1102,24 @@ class Bot:
         moved = layout.now.touch and (m.units or m.fingered or m.view)             # a finger can have tilted it since it has read that
         tilt = camera.tilt(camera.upright(self.frame) if moved else sum(m.upright.values())) if m.upright else None
         first = [m.map] if m.map else [one for one in MAPS if this in one.nights]
-        # on a phone a player's finger may have been on the map already, and what is in front of it hides more there
-        sure = maps.SURER if layout.now.touch else maps.SAID if self.plays else maps.SURE
+        sure = maps.SAID if self.plays else maps.SURE
+        if layout.now.touch and (moved or not tilt or not self.plays):             # you may have walked, or units hide much of it
+            sure = maps.SURER
         found = maps.find(self.frame, first, tilt, sure)
         if not found and not m.map and not self.plays:
             found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER)
         if not found:
             return None
         if not m.map:
-            self.log(self.name, f"knows this map: {found[0].name}")
+            self.log(self.name, f"knows this map: {found[0].name}" + (self._fits(found[1]) if layout.now.touch else ""))
         m.map, view = found
+        self.nowhere = None
         return view
+
+    @staticmethod
+    def _fits(view):
+        """For the log: how well that view fits, and where the camera looks."""
+        return f" (fits {view.fits:.2f} at {math.degrees(view.turn) % 360:.0f} degrees)"
 
     def _check_map(self):
         """Gives up the map if the enemies walk somewhere else."""
@@ -1153,8 +1163,9 @@ class Bot:
                 view = there
         else:
             view = m.map.find(self.frame, before, m.still) if before or m.endless else self._which_map()
-            if view is None and before and layout.now.touch:                       # the one before was a little off, and after a turn that is more
-                view = self._which_map()
+            if before and layout.now.touch and (view is None or view is not before and not m.units):
+                anew = self._which_map()               # the one before was a little off, and after a turn that is more
+                view = max((one for one in (view, anew) if one), key=lambda one: one.fits, default=None)
         if view is None:
             m.still, m.missed = False, m.missed + 1
             m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
@@ -1355,7 +1366,7 @@ class Bot:
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
         if not self._see_map(now):
-            return self._look_around if self._is_away() else None
+            return self._look_around if self._is_away() and (m.fingered or m.missed >= BESIDE_IT[1]) else None
         if m.home and m.view:
             return self._turn_back
         if self._time_to_sell(now):
@@ -1531,7 +1542,7 @@ class Bot:
         """On a phone the buttons hide more of the map. How many degrees to turn the camera there, so that most of the good places are clear
         of them, and some for every way the enemies walk. 0 if it is as good as it gets."""
         m = self.match
-        if m.looked + m.turns >= OFTEN:
+        if m.looked + m.turns - m.around >= OFTEN:     # not those to find it
             return 0
         shown = {angle: self._shows(m.view.after(angle)) for angle in range(-180, 180, EVERY)}
         bad = [angle for angle, (enough, _) in shown.items() if not enough]
@@ -1555,7 +1566,7 @@ class Bot:
         if after is not None and not has_turned(self.frame, after, m.read_eye()):                  # it can't be turned here
             m.turns = TURNS
             self._is_stuck(m)
-        elif m.looked + m.turns == 1:
+        elif why and m.looked + m.turns == 1:
             self.log(self.name, why)
         m.sides = {0: Side(walked=True)}               # nothing was tried here yet
         self.lately.clear()
@@ -1790,16 +1801,30 @@ class Bot:
 
     def _is_away(self):
         """On a phone: whether the path of a map that it knows may only be out of sight, because your finger has turned the camera. If it hasn't
-        seen that map yet, the votes tell which one it is. But where it sees some path or enemies, it goes by those then: you may have walked."""
-        m = self.match
-        sees = m.map or m.units or m.turns or m.looked or m.side.middle or m.side.trail
-        told = self.plays and not sees and any((self.christmas, *self.plays) in one.nights for one in MAPS)
-        return m.fingered and m.around < len(DRAGGED) - 1 and bool(m.view or told)
+        seen that map yet, the votes tell which one it is. But where it sees some path or enemies, it goes by those then: you may have walked.
+        At the beginning of a match the camera can look beside the path as well, on phones up to 70 degrees further than on a PC."""
+        m, night = self.match, (self.christmas, *(self.plays or ()))
+        told = self.plays and not m.map and any(night in one.nights for one in MAPS)
+        if not m.fingered:
+            begins = m.missed >= BESIDE_IT[0] and m.side.heat.still and night != self.nowhere
+            return bool(layout.now.touch and told and (m.around or begins) and m.around < camera.SIDES
+                        and not (m.units or m.side.trail or m.stuck))
+        sees = m.units or m.turns or m.looked or m.side.middle or m.side.trail
+        return m.around < len(DRAGGED) - 1 and bool(m.view or told and not sees)
 
     def _look_around(self, hands, now):
-        """Your finger has turned the camera so far that nothing of the path is in sight. Turns it on, so that the next look can find that again."""
+        """Nothing of the path is in sight. Turns the camera on, so that the next look can find that."""
         m = self.match
         m.around += 1
+        if not m.fingered:
+            if m.around > camera.SIDES / 2:            # that was all round, or nearly. The game may have changed the map
+                self.nowhere = self.christmas, *self.plays
+            one = next(one for one in MAPS if (self.christmas, *self.plays) in one.nights)
+            _, view, _ = maps.nearest(self.frame, [one], camera.tilt(sum(m.upright.values())) if m.upright else None)[0]
+            self.log(self.name, f"can't see the path of {one.name}, so it turns the camera{self._fits(view)}")
+            self._turn(hands, camera.SIDE, now, None)
+            m.missed, m.view_at = 0, 0.0
+            return
         self._turn_by(hands, DRAGGED[m.around])
         m.view_at = 0.0
         if not m.view:                                 # what it has seen of the floor was somewhere else

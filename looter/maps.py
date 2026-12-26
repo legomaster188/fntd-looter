@@ -351,14 +351,19 @@ def _exactly(seen, one, tilt, best):
     return fits, Stands(*map(float, view), fits, float(best[0][2] * np.cos(best[0][1])))
 
 
-def find(img, maps, tilt=None, sure=SURE):
-    """(which of these maps the picture shows, how the camera stands on it), or None. tilt: how far down the camera looks, in degrees,
-    if that is known. sure: how well it has to fit."""
-    if not maps:
-        return None
+def nearest(img, maps, tilt=None):
+    """The two of these maps that fit the picture best: (how well, how the camera stands on it, which map). tilt: how far down the camera
+    looks, in degrees, if that is known."""
     seen = Seen(img)
     rough = sorted(((*_roughly(seen, one, tilt), one) for one in maps), key=lambda it: -it[0][0])
-    found = sorted(((*_exactly(seen, one, tilt, best), one) for _, best, one in rough[:2]), key=lambda it: -it[0])
+    return sorted(((*_exactly(seen, one, tilt, best), one) for _, best, one in rough[:2]), key=lambda it: -it[0])
+
+
+def find(img, maps, tilt=None, sure=SURE):
+    """(which of these maps the picture shows, how the camera stands on it), or None. sure: how well it has to fit."""
+    if not maps:
+        return None
+    found = nearest(img, maps, tilt)
     if found[0][0] < sure or len(found) > 1 and found[0][0] < CLEARLY * found[1][0]:
         return None
     return found[0][2], found[0][1]

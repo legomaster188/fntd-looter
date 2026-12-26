@@ -3,6 +3,7 @@ of all shapes, and with nothing that the app's older OpenCV doesn't have (see ph
 import dataclasses
 import itertools
 import math
+import re
 import sys
 import time
 import tracemalloc
@@ -19,7 +20,7 @@ import shapes  # noqa: E402
 import test_phone_practice  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
 from practice import at  # noqa: E402
-from test_maps import MAPS, Jumping, Night, Tall, reached  # noqa: E402
+from test_maps import MAPS, START, Jumping, Night, Tall, reached  # noqa: E402
 
 FRONT, RIGHT, BACK = [at(-45, 45), at(-15, 20), at(40, 24)], [at(80, 42), at(105, 18), at(140, 40)], [at(140, 42), at(185, 18), at(225, 40)]
 SCREENS = {"16 to 9": dict(size=(1280, 720), point=2.0, side=0), "19.5 to 9": {}, "20 to 9": dict(size=(1600, 720), point=2.33, side=50),
@@ -465,16 +466,78 @@ def test_does_not_find_a_map_that_you_have_walked_away_on(app):
         assert found is None, (x, z, turned, down, found)
 
 
-@pytest.mark.parametrize("plays, chosen", [((1, 1), None), (None, {"game": 1, "night": 1, "level": "Easy"}), (None, None)],
-                         ids=["the votes said which night", "it was chosen", "nobody knows"])
-def test_a_map_has_to_fit_well(app, monkeypatch, plays, chosen):
-    """On a PC less is enough when it knows the night."""
+@pytest.mark.parametrize("plays, chosen, reads", [((1, 1), None, True), ((1, 1), None, False), (None, {"game": 1, "night": 1, "level": "Easy"}, True),
+                                                  (None, None, True)],
+                         ids=["the votes said which night", "it can't read the tilt", "it was chosen", "nobody knows"])
+def test_a_map_has_to_fit_well(app, monkeypatch, plays, chosen, reads):
+    """On a PC less is enough when it knows the night. Of 137 pictures of a phone whose player had walked away one fits as well as that, and 14 do
+    when the picture doesn't say how far down the camera looks."""
     asked, find = [], app.maps.find
     monkeypatch.setattr(app.maps, "find", lambda img, which, tilt, sure: asked.append(sure) or find(img, which, tilt, sure))
+    if not reads:
+        monkeypatch.setattr(app.camera, "tilt", lambda upright: None)
+    monkeypatch.setattr(app.maps, "SAID", 0.99)        # so it has to look more than once
+    monkeypatch.setattr(app.maps, "SURER", 0.98)
     world = play(app, monkeypatch, PhoneNight(known(app, "Game 1, Night 1"), money=600), 0.1, night=chosen)
     world.bot.plays = plays
     play(app, monkeypatch, world, 5)
-    assert world.bot.match.view and set(asked) == {app.maps.SURER}, (asked, world.said)
+    assert asked[0] == 0.98 and asked[-1] == (0.99 if plays and reads else 0.98), (asked, world.said)      # it reads the tilt after the first look
+
+
+def begins(app, monkeypatch, name, looks, **more):
+    """A night on that map which the votes have told, with the camera looking there at the start."""
+    one = known(app, name)
+    christmas, *plays = one.nights[0]
+    world = play(app, monkeypatch, PhoneNight(one, looks - START[name], **{**dict(money=600, income=30, reach=12), **more}), 0.05, christmas=christmas)
+    world.bot.plays = tuple(plays)
+    return world
+
+
+@pytest.mark.parametrize("name, looks", [("Game 1, Night 1", 285), ("Game 1, Night 1", 225), ("Christmas 1-1", 150), ("Game 2, Night 2", 200)])
+def test_looks_round_for_a_map_that_must_be_there(app, monkeypatch, name, looks):
+    """On a real phone the camera began up to 70 degrees further left than on a PC, and nothing of the path was in sight. It turned the camera
+    12 seconds after the first enemies had come out, and never looked for the map again."""
+    world = begins(app, monkeypatch, name, looks)
+    play(app, monkeypatch, world, 40, lambda: world.units, christmas=name.startswith("Christmas"))
+    m = world.bot.match
+    assert m.map is known(app, name) and world.off(m.view) < 0.03, (m.map, world.yaw, world.said)
+    assert world.units and world.now < 15 and world.away(world.units[0]) < 10 and not world.wrong, (world.now, world.swiped, world.said)
+
+
+def test_does_so_when_it_sees_the_path_but_not_which_map_it_is(app, monkeypatch):
+    """One night was lost like that: it saw the carpet, so it waited for the enemies."""
+    find, world = app.maps.find, None
+    monkeypatch.setattr(app.maps, "find", lambda img, *a: find(img, *a) if world and abs(world.yaw - 330) > 30 else None)
+    world = begins(app, monkeypatch, "Game 1, Night 1", 330)
+    play(app, monkeypatch, world, 40, lambda: world.units)
+    assert world.bot.match.view and world.units and world.now < 15, (world.now, world.swiped, world.said)
+
+
+def test_does_not_look_round_for_ever(app, monkeypatch):
+    """If it never finds the map it goes by the enemies. And it says how well the map fitted: the next report tells why."""
+    monkeypatch.setattr(app.maps, "find", lambda *a: None)
+    world = begins(app, monkeypatch, "Game 1, Night 1", 45)
+    play(app, monkeypatch, world, 60, lambda: len(world.units) > 1)
+    told = [text for _, text in world.said if "turn" in text]
+    assert len(world.units) > 1 and world.now < 40 and world.bot.match.view is None, (world.now, world.swiped, world.said)
+    assert 4 <= len(told) <= 5, told                   # once round, or until it sees them
+    assert re.fullmatch(r"can't see the path of Game 1, Night 1, so it turns the camera \(fits 0\.[4-9]\d at 4\d degrees\)", told[0]), told
+
+
+def test_measures_the_map_anew_after_its_own_turn(app, monkeypatch):
+    """Where little of the path is in sight that is a little wrong, and all of its units would stand a little beside where they should."""
+    find, wrong = app.maps.find, []
+
+    def beside(*a):
+        found = find(*a)
+        if found and not wrong:
+            wrong.append(found[1])
+            return found[0], dataclasses.replace(found[1], x=found[1].x + 1.5, z=found[1].z - 1, high=found[1].high + 1, fits=0.45)
+        return found
+    monkeypatch.setattr(app.maps, "find", beside)
+    world = begins(app, monkeypatch, "Game 1, Night 1", 105)
+    play(app, monkeypatch, world, 40, lambda: world.units)
+    assert wrong and world.swiped and world.off(world.bot.match.view) < 0.015, (world.off(world.bot.match.view), world.swiped, world.said)
 
 
 class Voted(test_phone_practice.Night, PhoneNight):
@@ -491,6 +554,22 @@ def test_the_votes_say_which_map_it_is(app, monkeypatch, night):
     play(app, monkeypatch, world, 20, lambda: world.units, night={"game": 1, "night": night, "level": "Easy"})
     assert world.stages[-2:] == ["votes", "match"] and world.now - world.since < 7 and not world.wrong, (world.now - world.since, world.said)
     assert world.bot.plays == (1, 1) and asked and set(map(tuple, asked)) == {("Game 1, Night 1",)}, (asked, world.said)
+
+
+def test_looks_round_only_once_for_a_map_that_the_game_has_changed(app, monkeypatch):
+    """Else every match would begin with five turns for nothing. When it knows the map again, it looks round the next time as well."""
+    find, matches = app.maps.find, lambda: world.stages.count("match")
+    monkeypatch.setattr(app.maps, "find", lambda *a: find(*a) if matches() > 2 else None)
+    world = Voted(known(app, "Game 1, Night 1"))
+    world.go("votes")
+    turns = lambda: sum(text.startswith("can't see the path of") for _, text in world.said)
+    many = []
+    for match, there in ((1, 25), (2, 25), (3, 5), (4, 15)):
+        play(app, monkeypatch, world, 90, lambda: matches() == match - 1 and world.stage == "votes" or not match)
+        world.yaw = START["Game 1, Night 1"] + (180 if match == 4 else 7)
+        play(app, monkeypatch, world, 30, lambda: matches() == match and world.now - world.since > there)
+        many.append(turns())
+    assert 3 <= many[0] <= 5 and many[1] == many[2] == many[0] < many[3] and world.bot.match.view, (many, world.said)
 
 
 # ---- on a map that it doesn't know: the path by its floor
