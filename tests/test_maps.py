@@ -26,21 +26,31 @@ def colours(one):
     rest = bright - blue / 3
     return dict(drawn=tuple(int(v) for v in 2 ** np.array([bright + 2 * blue / 3, rest - red / 2, rest + red / 2]) - 3), on=floor)
 START = {"Game 1, Night 1": 45, "Game 1, Night 2": 342, "Game 1, Night 3": 32, "Game 2, Night 1": 25, "Game 2, Night 2": 26,
-         "Game 2, Night 4": 8, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 1-5": 7,
-         "Christmas 2-3": 120, "Christmas 1-2": 330, "Christmas 2-1": 110}    # where the game makes you look
+         "Game 2, Night 4": 96, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 1-5": 7, "Christmas 2-3": 120,
+         "Game 1, Night 4": 323, "Game 1, Night 5": 105, "Game 1, Night 6": 31, "Game 2, Night 3": 309, "Game 2, Night 5": 28,
+         "Game 2, Night 6": 126, "Christmas 1-2": 102, "Christmas 1-4": 104, "Christmas 2-1": 137, "Christmas 2-2": 250,
+         "Christmas 2-4": 169, "Christmas 2-5": 182}    # where the game makes you look
 EACH = pytest.mark.parametrize("one", MAPS, ids=lambda one: one.name)
 
 
 class Night(Practice):
     """One of those maps. You look about where the game makes you look."""
-    WALL = 110.0
+    TILES = 2.0                                         # the light squares of a floor are so many times as bright as the mean, and that as the dark ones
 
     def __init__(self, one, beside=7.0, **more):
         self.one = one
+        self.WALL = max(110.0, 5 + max(math.hypot(*p) for way in one.ways for p in way))
         super().__init__([[(x, -z) for x, z in way] for way in one.ways], **{**colours(one), **more})
         self.yaw = START[one.name] + beside
+        if one.squares:
+            light = (np.indices((1024, 1024)) / 511 - 1) * self.WALL // one.squares % 2
+            much = np.where(light[0] == light[1], self.TILES, 1 / self.TILES)
+            self.ground = np.uint8(np.clip((self.ground + 3.0) * much[..., None] - 3, 0, 255))
         for piece in one.pieces:                        # the game's pieces have square ends or pointed ones, and no round ones
             cv2.fillPoly(self.ground, [np.int32((piece * (1, -1) / self.WALL + 1) * 511)], self.drawn)
+
+    def _high(self):
+        return super()._high() + self.one.up
 
     def free(self, spot):
         return (super().free(spot) and self.one.away(spot[0], -spot[1]) > self.one.half + 0.8
@@ -695,13 +705,24 @@ def test_goes_by_a_map_from_a_few_pictures_only_when_it_has_to_be_that_one(monke
     assert not said or world.units and max(map(world.away, world.units)) < 10, (world.units, world.said)
 
 
+@pytest.mark.parametrize("beside", [-20, 0, 20])
+@pytest.mark.parametrize("one", LESS_SEEN, ids=lambda one: one.name)
+def test_knows_the_night_that_the_votes_have_named_from_where_it_begins(monkeypatch, one, beside):
+    """On some of them hardly anything of the path is in sight there. It doesn't wait for that to come up, but turns the camera."""
+    world = _told(monkeypatch, Night(one, beside, money=600, income=40, begins=12), 9)
+    m = world.bot.match
+    assert m.map is one and m.view and world.off(m.view) < 0.045, (m.view, m.view and world.off(m.view), world.said)
+    assert next(when for when, text in world.said if "knows this map" in text) < (6 if one.first else 2.5), world.said
+    assert world.units and max(map(world.away, world.units)) < 7 + one.half, (world.units, world.said)
+
+
 def test_looks_for_no_other_map_if_it_knows_the_night(monkeypatch):
     """The page with the votes has said which one it is, and nobody has shown it that map yet."""
     calls = []
     monkeypatch.setattr(maps, "find", lambda img, which, *a: calls.append(len(which)))
     world = Practice([[(-40, 45), (-15, 20), (40, 24)]], money=600)
     play(monkeypatch, world, 0.1)
-    world.bot.plays = 1, 4
+    world.bot.plays = 1, 9
     go_on(world, 12)
     assert calls and not any(calls[2:]) and world.units, (calls, world.said)
 

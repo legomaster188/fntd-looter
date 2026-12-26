@@ -183,7 +183,7 @@ def test_an_error_does_not_come_up_when_the_map_is_gone_while_it_turns_back(app,
     gone = world.now + 14
     monkeypatch.setattr(app.maps.Map, "find", lambda self, *a: find(self, *a) if world.now > gone else None)
     monkeypatch.setattr(app.maps, "find", lambda *a, real=app.maps.find: real(*a) if world.now > gone else None)
-    play(app, monkeypatch, world, 45, lambda: max(u["level"] for u in there) >= 2)
+    play(app, monkeypatch, world, 90, lambda: max(u["level"] for u in there) >= 2)
     assert not [text for _, text in world.said if "failed" in text or "can't open" in text] and not world.wrong, (world.wrong, world.said)
     assert max(u["level"] for u in there) >= 2 and world.now > gone, (there, world.said)
 

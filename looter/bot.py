@@ -241,10 +241,11 @@ BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit
 CARD_STUD = 0.89                        # the size of a stud that a card tells this way, compared with one on the floor under it
 FAR_BACK = 12.0, 20.0                   # studs: so far behind you the camera is at least and at most
 OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
-AROUND, OFTEN, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one whose box the line of sight goes through. Those are so many studs
+AROUND, FADES, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one whose box the line of sight goes through. Those are so many studs
 #                                         high, oblong, and turn with the units. So half of the lines that pass one's middle this close meet it,
 CLOSER, WIDER = 0.5, 0.8                # and more than 9 of 10 that are 0.7 closer. After a click that opened nobody it takes them for so much
 #                                         smaller, and for larger after one that has opened another one
+BEHIND = 0.08                           # so near in the picture one can stand whose click opened another one before the camera turned
 GONE = 0.8                              # when so much of its price has gone away, a unit is paid. More money may have come in meanwhile
 SETTLES_S = 0.2                         # so long after a touch everything on a phone shows what came of it
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
@@ -313,6 +314,7 @@ class Unit:
     aims: tuple = AIMS         # where to click it when others are in front of it,
     body: tuple = ()           # and where when nothing opens there, if its body was seen
     blind: bool = False        # whether the last click in vain opened nothing
+    covered: bool = False      # whether something was in the way of the last one
     tried: tuple = ()          # what the last clicks on it did, for a report
     aim: int = 0               # and which of these is next
     misses: int = 0            # times in a row no card opened
@@ -1807,12 +1809,19 @@ class Bot:
         first unit can go down, None to go on watching."""
         m, side, shape = self.match, self.match.side, self.frame.shape
         if m.view:
-            if m.turns >= TURNS or m.stuck or self._shows(m.view)[0]:
+            if m.looked + m.turns >= TURNS or m.stuck or self._shows(m.view)[0]:
                 return 0
             if layout.now.touch:
                 return self._clearest()
             angle = m.view.to(*m.map.middle)
-            return angle - math.copysign(math.degrees(math.atan((2 * TO - 1) * camera.HALF_HIGH * shape[1] / shape[0])), angle)
+            angle -= math.copysign(math.degrees(math.atan((2 * TO - 1) * camera.HALF_HIGH * shape[1] / shape[0])), angle)
+            if not self._shows(m.view.after(angle))[0]:                      # some way of the enemies is out of sight there
+                shown = {a: self._shows(m.view.after(a)) for a in range(-180, 180, EVERY)}
+                angle = max(shown, key=lambda a: (*shown[a], -abs(a)))
+            return angle if abs(angle) >= LITTLE else 0
+        first = self._told()[0].first if self._map_comes() else 0
+        if first and not (m.looked or m.turns or m.stuck):                         # the map can't come up before that
+            return first if now - m.started >= LANDED_S and side.heat.still else None
         beside = lambda x: not 0.2 < x < 0.8
         in_view = side.middle and not beside(m.eye.on_screen(*side.middle, shape)[0])
         if m.came is None:                             # nobody is out yet: time to find the path
@@ -2989,8 +2998,8 @@ class Bot:
         stronger."""
         (h, w), m = self.frame.shape[:2], self.match
 
-        def opens(o):
-            return self._meets(at[0] / w, at[1] / h, o.fx, o.fy)[0] > 0.02
+        def opens(o):                                    # the widest ones are half as wide again as most. What it learns stays, so there that counts
+            return self._meets(at[0] / w, at[1] / h, o.fx, o.fy, AROUND if boosters else OPENS[0])[0] > 0.02
         if layout.now.touch and m.joined:                # it can be the one of a unit that it doesn't know: from before, or placed by you
             return False
         if not card.aside and not (card.buttons and self._off(card, u) < 1):
@@ -3528,7 +3537,8 @@ class Bot:
         if layout.now.touch and not u.blind and self._waits(u, aimed, money):          # after a tap that opened nobody none is in front of it
             u.again_at = now + MISSED_COOL_S
             return
-        if self._in_the_way(hands, *at) or self.chat_open and self._by_the_chat((at[0] / w, at[1] / h)):
+        u.covered = self._in_the_way(hands, *at) or self.chat_open and self._by_the_chat((at[0] / w, at[1] / h))
+        if u.covered:
             u.again_at = now + MISSED_COOL_S             # the others don't wait for that, and it may lie there for the whole match
             u.aim, u.misses = (u.aim + 1) % len(AIMS), u.misses + 1
             return
@@ -3659,8 +3669,8 @@ class Bot:
         if layout.now.touch:
             places = [self._beside_buttons(u, *place) for place in places]
         # Where those of others stand it doesn't know, so then it tries everything. In every second round it does so anyway: it may stand
-        # somewhere else than it thinks
-        alone = None if u.theirs or (u.most + u.misses) // len(AIMS) % 2 else self._past_others(u, *places[0])
+        # somewhere else than it thinks. And where something covers one of these places the next one has to be further away from it
+        alone = None if u.theirs or u.covered or (u.most + u.misses) // len(AIMS) % 2 else self._past_others(u, *places[0])
         return alone or next((place for place in places if not self._is_nearer(u, place)), places[-1])
 
     def _meets(self, x, y, fx, fy, around=AROUND):
@@ -3669,7 +3679,7 @@ class Bot:
         m = self.match
         eye = camera.Eye(m.eye.down, float(np.median(m.backs))) if m.backs and not m.view else m.eye
         close, far = eye.passes(x, y, fx, fy, self.frame.shape, TALL_ONE)
-        return 1 / (1 + np.exp(np.clip((close - around) / OFTEN, -50, 50))), far
+        return 1 / (1 + np.exp(np.clip((close - around) / FADES, -50, 50))), far
 
     def _past_others(self, u, right, down):
         """Where to click a unit: so far from its spot as is given, or close to there where it is more likely that the game opens this one and none
@@ -3688,7 +3698,7 @@ class Bot:
             place = (o.fx, o.fy) if o.side == u.side else eye.from_side(o.fx, o.fy, self.frame.shape, u.side - o.side)
             if o is not u and place:
                 meets, there = self._meets(x, y, *place, others)
-                chance = chance * (1 - meets / (1 + np.exp(np.clip((there - far) / OFTEN, -50, 50))))              # and is it met first?
+                chance = chance * (1 - meets / (1 + np.exp(np.clip((there - far) / FADES, -50, 50))))              # and is it met first?
         i = int((chance - 0.01 * np.hypot((x - x[0]) * w / h, y - y[0]) / stud).argmax())
         return (float(x[i]) - u.fx, float(y[i]) - u.fy) if chance[i] > 0.1 else None
 
@@ -3773,16 +3783,25 @@ class Bot:
 
     def _levels_went_there(self, u):
         """A unit is at its highest level, and not by what was bought for it: another one was clicked, and this one opened. That is the one of
-        those that seemed to have more by then whose click was the most likely to meet this one instead. It is back at what this one seemed to
-        have, and gets clicked somewhere else."""
+        those that seemed to have more by then whose click was the most likely to meet this one instead, or the nearest one, if the camera has
+        turned since and none of them could. It is back at what this one seemed to have, and gets clicked somewhere else."""
         had, u.level, u.sure = u.level, MAX_LEVEL, True
+        h, w = self.frame.shape[:2]
 
         def likely(o):
+            if not o.hit:
+                return 0.0
             place = o.fx + o.hit[0], o.fy + o.hit[1]
             (meets, near), (_, far) = self._meets(*place, u.fx, u.fy), self._meets(*place, o.fx, o.fy)
-            return float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / OFTEN)))
-        o = max((o for o in self.match.units if o.side == u.side and o.level > had and o.hit and id(o) in u.ahead and not o.sure), key=likely, default=None)
-        if o and likely(o) > 0.1:
+            return float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / FADES)))
+
+        def far(o):
+            return math.hypot(o.fx - u.fx, (o.fy - u.fy) * h / w)
+        them = [o for o in self.match.units if o.side == u.side and o.level > had and id(o) in u.ahead and not o.sure]
+        o = max(them, key=likely, default=None)
+        if o and likely(o) <= 0.1:
+            o = min(them, key=far)
+        if o and (likely(o) > 0.1 or far(o) < BEHIND):
             o.level, o.last_cost, o.needs, o.most, o.misses, o.aim = had, u.last_cost, 0, 0, max(1, o.misses), (o.aim + 1) % len(AIMS)
 
     def _by_its_card(self, u, card, money):

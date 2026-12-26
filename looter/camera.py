@@ -308,6 +308,14 @@ def _better(turn, way, off):
     return _bad(d), turn, np.abs(d) < 1
 
 
+def _by_ransac(at, to, lens):
+    """How the camera has moved, and which points say so. (None, None) when they can't tell it: some versions of OpenCV stop with an error then."""
+    try:
+        return cv2.findEssentialMat(at, to, lens, cv2.RANSAC, 0.999, 1.0)
+    except cv2.error:
+        return None, None
+
+
 def _on_a_phone(at, to, lens, eye, finger):
     """(how many degrees the camera has turned to the right, which points say so), or None. If it isn't known how the camera stands, it
     tries whatever that can be. When you have walked meanwhile, or your finger has tilted it as well, it takes what RANSAC finds, but
@@ -321,7 +329,7 @@ def _on_a_phone(at, to, lens, eye, finger):
     _, angle, fits = _around_you(at, to, lens, near(-0.5, 0, 0.5), angle + np.arange(-0.6, 0.61, 0.05))
     if fits.sum() >= max(AGREE, (TURNED if finger else SHARE) * len(at)):
         return float(angle), fits
-    how, fits = cv2.findEssentialMat(at, to, lens, cv2.RANSAC, 0.999, 1.0)
+    how, fits = _by_ransac(at, to, lens)
     if how is None or fits is None or fits.sum() < ENOUGH:
         return None
     _, turn, way, _ = cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())
@@ -371,7 +379,7 @@ class Change:
         try:
             how, fits = cv2.findEssentialMat(at, to, lens, cv2.USAC_MAGSAC, 0.999, 1.0)
         except cv2.error:                              # not every OpenCV was built with what that needs
-            how, fits = cv2.findEssentialMat(at, to, lens, cv2.RANSAC, 0.999, 1.0)
+            how, fits = _by_ransac(at, to, lens)
         if how is None or fits is None or fits.sum() < ENOUGH:
             return None
         return cv2.recoverPose(how[:3], at, to, lens, mask=fits.copy())[1], fits

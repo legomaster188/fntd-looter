@@ -91,13 +91,17 @@ class Map:
     floor: tuple = ()                   # where units can stand: x and z of two corners. Empty if that isn't known
     half: float = 3.1                   # half of how wide the path is
     since: tuple = ()                   # the first wave that takes each way, where that isn't the first one for all of them
+    more: tuple = ()                    # what else of the floor looks like the path, as the corners of ways that nobody takes
+    up: float = 0.0                     # you begin on something that is so high
+    squares: float = 0.0                # the floor has light and dark squares that are so wide, and looks says how the path differs from the mean
+    first: float = 0.0                  # hardly anything of the path is in sight where you begin: so far the camera has to turn to the right
 
     @cached_property
     def pieces(self):
         """The straight pieces of the path: the four corners of each, one after the other. They have square ends, but where the way turns
         by anything else than 90 degrees both go on until their edges meet: that makes a pointed corner."""
         out = set()
-        for way in self.ways:
+        for way in self.ways + self.more:
             way = np.array(way, float)
             go = np.diff(way, axis=0)
             go /= np.hypot(*go.T)[:, None]
@@ -133,7 +137,7 @@ class Map:
                 within += [at - out, at + out]                                  # only one of the two has the path on the right side
                 beside += [at + out, at - out]
         within, beside = np.vstack(within).T, np.vstack(beside).T
-        fine = self.is_path(*within) & ~self.is_path(*beside)
+        fine = self.is_path(*within) & ~self.is_path(*beside) & (np.hypot(*within) < FAR)               # nobody sees the others from where you begin
         _, one = np.unique(np.round(np.vstack([within, beside])[:, fine] * 4), axis=1, return_index=True)                 # pieces overlap
         one = one[::max(1, round(len(one) / MANY))]
         return np.float32(within[:, fine][:, one]), np.float32(beside[:, fine][:, one])
@@ -142,8 +146,13 @@ class Map:
         """How much of the path's edges is where it should be, for each of those views, 0 to 1. few: only every so manyth place."""
         if len(views) > TOGETHER:
             return np.concatenate([self.fits(seen, away, views[i:i + TOGETHER], few) for i in range(0, len(views), TOGETHER)])
-        a, b = (seen.places(side[:, ::few], views) for side in self.edges(away))
-        there, apart, size = seen.fine[a] & seen.fine[b], seen.look.take(a, axis=0) - seen.look.take(b, axis=0), np.linalg.norm(self.looks)
+        within, beside = (side[:, ::few] for side in self.edges(away))
+        a, b = seen.places(within, views), seen.places(beside, views)
+        there, floor = seen.fine[a] & seen.fine[b], seen.look.take(b, axis=0)
+        if self.squares:                                # there and on the next square
+            c = seen.places(beside + (beside - within)[::-1] * np.float32([[-1], [1]]) * self.squares / (2 * away), views)
+            there, floor = there & seen.fine[c], (floor + seen.look.take(c, axis=0)) / 2
+        apart, size = seen.look.take(a, axis=0) - floor, np.linalg.norm(self.looks)
         same = apart @ np.float32(np.array(self.looks) / size)
         light, red, blue = np.moveaxis(apart ** 2, -1, 0)
         other = np.sqrt(np.maximum(0, light + red + blue - same ** 2))
@@ -335,7 +344,7 @@ def stand(turn, down, back, head=HEAD, beside=0.0):
 def _roughly(seen, one, tilt):
     """The best views of that map in this picture, every few degrees: (how well they fit, turn, down, back, head, beside)."""
     downs = (tilt - 0.7, tilt + 0.7) if tilt else (18.5, 21, 23.5, 26, 28.5)
-    every = np.stack(np.meshgrid(np.radians(np.arange(0, 360, 3.0)), np.radians(downs), (13.0, 15.5, 18.0), (HEAD,), (0.0,)), axis=-1)
+    every = np.stack(np.meshgrid(np.radians(np.arange(0, 360, 3.0)), np.radians(downs), (13.0, 15.5, 18.0), (HEAD + one.up,), (0.0,)), axis=-1)
     every = every.reshape(-1, 5)
     much = one.fits(seen, WIDE, stand(*every.T), 2)
     best = np.argsort(-much)[:12]
@@ -345,8 +354,8 @@ def _roughly(seen, one, tilt):
 def _exactly(seen, one, tilt, best):
     """The best view near those: (how well it fits, that view)."""
     chance, step = np.random.default_rng(1), np.array([np.radians(1.5), np.radians(0.8), 1.2, 0.25, 0.8])
-    low = np.array([-99, np.radians(tilt - 1.3 if tilt else DOWN[0]), BACK[0], HEADS[0], -MOVED])
-    high = np.array([99, np.radians(tilt + 1.3 if tilt else DOWN[1]), BACK[1], HEADS[1], MOVED])
+    low = np.array([-99, np.radians(tilt - 1.3 if tilt else DOWN[0]), BACK[0], HEADS[0] + one.up, -MOVED])
+    high = np.array([99, np.radians(tilt + 1.3 if tilt else DOWN[1]), BACK[1], HEADS[1] + one.up, MOVED])
     for k in range(6):
         more = np.repeat(best, 24, axis=0) + chance.normal(size=(24 * len(best), 5)) * step * 0.62 ** k
         every = np.vstack([best, np.clip(more, low, high)])
