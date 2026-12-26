@@ -344,7 +344,7 @@ def _meets(one, units, far=20.0):
 @pytest.mark.parametrize("one", MAPS + LESS_SEEN, ids=lambda one: one.name)
 def test_units_nearer_to_the_entrance_meet_the_enemies_sooner(one):
     """And they don't reach much less of the ways all the same: a night isn't won sooner that is lost."""
-    before, *nearer = (_placed(one, near) for near in range(len(maps.NEARER)))
+    before, *nearer = (_placed(one, near) for near in range(one.nearer + 1))
     for units in nearer:
         assert np.mean(_meets(one, units)) <= np.mean(_meets(one, before)) + 1, (_meets(one, units), _meets(one, before))
         assert (reached(one, units) > 0.3 * reached(one, before)).all(), (reached(one, units), reached(one, before))

@@ -99,7 +99,7 @@ class Map:
     ups: tuple = ()                     # how high above the floor the path is at each corner of each way, where it isn't flat
     begin: float = 0.0                  # how high above the floor you begin
     hidden: tuple = ()                  # where houses and doors hide the path: x and z of two corners
-    nearer: int = len(NEARER) - 1       # by touch: the last step of NEARER that makes sense there
+    nearer: int = len(NEARER) - 1       # the last step of NEARER that makes sense there: too near they reach next to nothing of some way
     squares: float = 0.0                # the floor has light and dark squares that are so wide, and looks says how the path differs from the mean
     first: float = 0.0                  # hardly anything of the path is in sight where you begin: so far the camera has to turn to the right
 

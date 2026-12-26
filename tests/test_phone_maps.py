@@ -1073,8 +1073,8 @@ def test_goes_nearer_only_after_nights_without_lost_health(app, monkeypatch):
     assert first[1] < first[0] - 10 and first[2] > first[0] - 5 and not world.wrong, (first, world.wrong, world.said)
 
 
-@pytest.mark.parametrize("name, touch, steps", [("Christmas 2-2", True, [0, 0, 0]), ("Christmas 2-2", False, [1, 2, 2]), ("Christmas 2-1", True, [1, 2, 2])],
-                         ids=["two short ways", "on a PC", "another map"])
+@pytest.mark.parametrize("name, touch, steps", [("Christmas 2-2", True, [0, 0, 0]), ("Christmas 2-2", False, [0, 0, 0]), ("Christmas 2-1", False, [1, 1, 1]),
+                                                ("Christmas 2-3", True, [1, 2, 2])], ids=["two short ways", "on a PC", "one step", "another map"])
 def test_goes_nearer_only_on_maps_where_that_makes_sense(app, monkeypatch, name, touch, steps):
     """In pretend nights of Christmas 2-2 that saved three seconds, and one in five of those that went well before lost nearly all health or were lost."""
     monkeypatch.setattr(app.layout, "now", app.layout.PHONE if touch else app.layout.PC)

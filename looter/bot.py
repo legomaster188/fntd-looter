@@ -3289,7 +3289,7 @@ class Bot:
         step, good = before, (good + 1) * went_well
         if not went_well:
             step, needs = max(0, before - 1), min(LONGEST, needs * maps.PATIENCE)
-        elif good >= needs and before < (m.map.nearer if layout.now.touch else len(maps.NEARER) - 1):
+        elif good >= needs and before < m.map.nearer:
             step, good = before + 1, 0
         self.nears[night] = [step, good, needs]
         if step != before and self.cfg.get("faster", True):
