@@ -125,6 +125,26 @@ def test_a_page_it_did_not_know_is_in_a_report(app, begin, receiver, name, told)
     assert report["about"].endswith(b", 1 pages it didn't know, the last one 0 minutes ago")
 
 
+def test_another_app_on_a_page_it_did_not_know_is_black(app, begin, receiver):
+    """That page goes with the next report as well, and by then the other app can be gone."""
+    bridge, page, (x0, y0, x1, y1) = begin(), cv2.resize(cv2.flip(phone.shot("votes_game1"), 1), phone.SIZE), POPUP
+    page[y0:y1, x0:x1] = 255
+    bridge.above, bridge.world.all = [POPUP], [page]
+    looks_again(app)
+    app.phone.bot.since -= 2
+    looks(app, 5)
+    assert app.phone.bot.screen == "loading"
+    app.phone.wrong("something")
+    got(receiver)
+    bridge.above, bridge.world.all = [], [CALM]
+    looks_again(app)
+    looks(app, 5)
+    assert app.phone.report("sent by hand")
+    below = picture(got(receiver, 2), "before")[720:]
+    assert below[-25:, :35].max() < 25 and below[:, :520].max() > 100, "where that app was, and the page itself"
+    assert below[:, 530:].max() < 25, "it is there only once"
+
+
 @pytest.mark.parametrize("name", ["end_lost", "votes_game1"])
 def test_a_page_it_does_not_know_is_sent_a_third_as_large(app, begin, receiver, name):
     bridge, page = begin("calm"), cv2.resize(cv2.flip(phone.shot(name), 1), phone.SIZE)

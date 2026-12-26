@@ -128,7 +128,7 @@ class Reports:
     def wrong(self, what, bot=None, more=""):
         """Something went wrong. That is reported if you agreed to it, but not again and again."""
         now = time.monotonic()
-        if bot is not None and bot.screen == "loading" and bot.frame is not None:
+        if bot is not None and bot.screen == "loading" and bot.frame is not None and not layout.now.touch:         # phone.py has its own way for that
             zoom = system.zoom(bot.win)
             self.missed = _private(bot.frame, round(bot.frame.shape[1] / FAR / zoom), zoom)
         with self.lock:

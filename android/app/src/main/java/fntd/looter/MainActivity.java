@@ -117,7 +117,8 @@ public class MainActivity extends Activity {
 
         head(page, "Auto enchant");
         add(page, text("Open the Enchant page in the game and choose a unit there. Then press START on the bar, or STOP and START if it is started already: it presses "
-                + "ENCHANT until that unit has one of the enchants you choose here, or a rarer one. It only spends Souls that you have, and never buys any.",
+                + "ENCHANT until that unit has one of the enchants you choose here, or a rarer one. It only spends Souls that you have, and never buys any. "
+                + "For this the game has to be in English: it reads there what your unit has.",
                 15, DIM, false), 8);
         enchants = new LinearLayout(this);
         enchants.setOrientation(LinearLayout.VERTICAL);

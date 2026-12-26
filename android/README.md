@@ -1,7 +1,9 @@
 # FNTD Looter 2 for Android
 
 Plays nights of Five Nights TD Legacy by itself, on the phone. It is the macro for PCs with eyes and hands for a phone: it takes pictures of the game,
-reads them and taps. This is a **test version**. Version 0.3 has played about 50 nights on four real phones, and this one fixes most of what went wrong there.
+reads them and taps. This is a **test version**. The ones before it have played more than 150 nights on real phones, and this one fixes most of what went wrong there.
+What is new in it has only run on pretend phones so far: Endless, the way back to an elevator, auto enchant and **Turn off**. If something goes wrong there, **Send a report**
+on the app's page helps to mend it.
 
 You need Android 12 or newer. Hold the phone sideways, whatever its size. Tablets may work, but nobody has tried. Some cheap phones have a 32-bit Android, the Galaxy A13
 for example. There the phone says that the app isn't compatible or wasn't installed.
@@ -51,8 +53,8 @@ On a Samsung, **Touch protection** in Game Booster can lock the game while nobod
 
 The bar says what it is doing, or what it needs from you. If that is **Can't see the game**, Android gives it no pictures: restart the phone if it stays like that.
 
-It knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-3, 1-5 and 2-3. There its first units are down next to the path before the
-first enemy comes. On many phones a night begins with the camera looking away from the path: then it turns it until it knows the map, up to five times. You have to
+It knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-2, 1-3, 1-5, 2-1 and 2-3. There its first units are down next to the path before
+the first enemy comes. On many phones a night begins with the camera looking away from the path: then it turns it until it knows the map, up to five times. You have to
 stay where the night begins, so don't walk around on the map. In Roblox's own settings **Movement Mode** has to be Default: with
 Tap to Move you walk to every place that it taps.
 
@@ -60,7 +62,7 @@ Units that only make others stronger, such as Endo, go between your other units 
 
 **Auto enchant**: choose the enchants you want on the app's page, below step 3, and how many Souls that may cost. It says how many to expect. Then open the Enchant page in
 the game, choose a unit there and press **START**, or **STOP** and **START** if it is started already. It presses ENCHANT until the unit has one of them, or a rarer one. When it
-can't read what the unit has, it stops, so that nothing good gets rolled away. It never buys Souls.
+can't read what the unit has, it stops, so that nothing good gets rolled away. It never buys Souls. For this the game has to be in English.
 
 Better don't drag on the game while it plays: that turns the camera. It turns it back to its units then, and that can take up to half a minute. If it can't find them
 any more, the log says so. It leaves the units it has placed alone then, and goes on with new ones.
