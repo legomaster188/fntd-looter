@@ -379,6 +379,7 @@ class Match:
     map: object = None         # the map of Endless, or of the night if it knows that one,
     proven: bool = False       # whether enemies walk where the path is on it,
     view: object = None        # where the camera stands on it,
+    view_in: object = None     # the small picture it saw that in,
     view_at: float = 0.0       # when it may look for that again,
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
@@ -1006,8 +1007,12 @@ class Bot:
         if m.map is None and (m.wave is None and not self.plays or m.units or m.missed >= MAP_TRIES):
             return True
         m.map_in = self.looks
-        before = m.view
+        before, turned = m.view, True
         view = m.map.find(self.frame, before, m.still) if before or m.endless else self._which_map()
+        if before and view and view is not before and m.map is not endless:
+            turned = camera.Change(m.view_in, camera.small(self.frame)).angle != 0
+            if not turned and view.fits < maps.CLEARLY * before.fits:      # then there is only more in front of the path
+                view, m.view_at = before, now + MAP_AGAIN_S
         if view is None:
             m.still, m.missed = False, m.missed + 1
             m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
@@ -1016,10 +1021,12 @@ class Bot:
             return m.view is None
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
-            m.view = view
+            m.view, m.view_in = view, camera.small(self.frame)
             self._set_eye(view.eye())
             for u in m.units:
-                if u.stands:
+                if not turned:                           # the view was wrong until now, and not the places it has clicked
+                    u.stands = tuple(map(float, view.on_map(u.fx, u.fy, self.frame.shape)))
+                elif u.stands:
                     u.fx, u.fy = (float(v) for v in view.on_screen(*u.stands, self.frame.shape)[:2])
                     if m.to_sell is None:                # it may have looked round while it couldn't see the map
                         u.side = m.at
