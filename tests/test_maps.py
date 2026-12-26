@@ -298,6 +298,31 @@ def test_turns_to_the_path_of_a_map_that_it_knows(monkeypatch, name, size, besid
     assert world.units and len(turned(world)) == 1, world.said
 
 
+class OneWayFirst(Night):
+    """No enemy takes a way before the wave that the map says, as in the game."""
+
+    def _step(self, dt):
+        super()._step(dt)
+        early = [way for way, since in zip(self.paths, self.one.since) if self.wave < since]
+        self.enemies = [one for one in self.enemies if not any(one[0] is way for way in early)]
+
+
+@pytest.mark.parametrize("beside", [0, -60, 120])
+def test_the_first_units_go_where_the_first_waves_walk(monkeypatch, beside):
+    """A player lost this night five times out of five, on Easy: the first unit and the third one stood beside the way that nobody takes before
+    the third wave."""
+    one = next(one for one in MAPS if one.name == "Christmas 1-3")
+    world = OneWayFirst(one, beside, money=1000, income=40)
+    reached = lambda: [sum(world.reaches(u, way) > 10 for u in world.units) for way in (0, 1)]
+    play(monkeypatch, world, 60, lambda: world.wave == 2)
+    first, nobody = reached()
+    assert first >= 2 and not nobody, (reached(), world.units, world.said)
+    go_on(world, 60, lambda: world.wave == 3)
+    assert reached()[1] >= 1, (reached(), world.units, world.said)               # they come there now
+    go_on(world, 60, lambda: world.wave == 6)
+    assert min(reached()) >= 3, (reached(), world.units, world.said)
+
+
 def reached(one, units):
     """How much of each way these units at (x, z) reach together."""
     x, z, _ = one.places()
@@ -404,7 +429,7 @@ def test_the_first_units_of_a_night_stand_where_they_reach_most(monkeypatch):
 @EACH
 @pytest.mark.parametrize("beside", [-12, 5])
 def test_all_units_reach_the_path(monkeypatch, one, beside):
-    world = play(monkeypatch, Night(one, beside, money=600, income=60, caps=(8, 4), reach=11), 70)
+    world = play(monkeypatch, OneWayFirst(one, beside, money=600, income=60, caps=(8, 4), reach=11), 70)
     away = [round(one.away(u["x"], -u["z"]), 1) for u in world.units]
     assert len(world.units) >= 8 and max(away) < 11 and np.median(away) < 8, (away, world.said)
     have = reached(one, [(u["x"], -u["z"]) for u in world.units])

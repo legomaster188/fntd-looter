@@ -3321,7 +3321,7 @@ class Bot:
         if m.view:
             x, y, away, which = self._in_sight()
             best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in self._hitters() if u.stands],
-                                                                          m.wave if layout.now.touch else None, self._nearer())
+                                                                          m.wave, self._nearer())
             near = [one for one in zip(x.tolist(), y.tolist(), away.tolist(), best[which].tolist()) if one[2] < m.within]
             most = max((best for *_, best in near), default=1)
             worth = {(x, y): (round(5 * best / most), -away, 0) for x, y, away, best in near}     # as good ones: the nearest first
