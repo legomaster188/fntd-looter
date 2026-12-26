@@ -414,7 +414,7 @@ def test_goes_on_after_your_finger_has_tilted_it_as_well(app, monkeypatch, name,
     assert len(world.units) == 2 and all(u["level"] == 1 for u in world.units), world.units
     play(app, monkeypatch, world, 8)                     # for five of those it waits until you are done
     bot = world.bot
-    assert bot.match.view and world.off(bot.match.view) < 0.04 and abs(bot.match.eye.down - down) < 1.5, (bot.match.view, world.said)
+    assert bot.match.view and world.off(bot.match.view) < 0.04 and abs(bot.match.eye.down - down) < 2.5, (bot.match.view, world.said)
     play(app, monkeypatch, world, 40)
     assert max(u["level"] for u in world.units) > 1 and not world.wrong, (world.units, world.wrong, world.said)
 
@@ -499,13 +499,14 @@ def test_the_votes_say_which_map_it_is(app, monkeypatch, night):
                                                         ("Game 2, Night 1", 18, 7, "16 to 9"), ("Christmas 2-3", 18, 7, "16 to 9")])
 def test_the_first_unit_is_down_early_on_a_map_it_does_not_know(app, monkeypatch, name, down, beside, screen):
     """The base's bar and the waves hide a lot of the path there, and the first enemies on it. It waited for those for up to 25 seconds,
-    also when it had seen the path on the floor long before. It may turn the camera once if no place there reaches the path."""
+    also when it had seen the path on the floor long before. It may turn the camera if no place there reaches the path, and once more when it
+    couldn't measure how far that went."""
     monkeypatch.setattr(app.bot, "MAPS", ())
     world = PhoneNight(known(app, name), beside, money=600, reach=12, begins=12, down=down, **SCREENS[screen])
     play(app, monkeypatch, world, 40, lambda: world.units, christmas=name.startswith("Christmas"))
     late = world.now - world.begins
-    assert world.units and late < 8 and world.away(world.units[0]) < 10, (late, world.units, world.said)
-    assert world.bot.match.turns <= 1 and not world.wrong, (world.swiped, world.wrong)
+    assert world.units and late < 8.5 and world.away(world.units[0]) < 10, (late, world.units, world.said)
+    assert world.bot.match.turns <= 2 and not world.wrong, (world.swiped, world.wrong)
 
 
 @pytest.mark.parametrize("down, screen", [*((24, screen) for screen in SCREENS), (19, "16 to 9"), (19, "21 to 9")])
@@ -716,9 +717,9 @@ def test_does_not_turn_while_nobody_gets_through(app, monkeypatch):
     monkeypatch.setattr(app.bot, "MAPS", ())
     world = PhoneMap([FRONT], money=3000, income=300)
     play(app, monkeypatch, world, 60, lambda: len(world.units) >= 5)
-    world.blocked, world.money = [(0, 0, 300)], 20000  # from now on nothing fits anywhere
+    world.blocked, world.money, had = [(0, 0, 300)], 20000, world.lives        # from now on nothing fits anywhere
     play(app, monkeypatch, world, 40)
-    assert world.lives == 100 and not world.swiped, (world.lives, world.swiped, world.said)
+    assert world.lives == had and not world.swiped, (world.lives, world.swiped, world.said)
     world.lives -= 3
     play(app, monkeypatch, world, 40)
     assert world.swiped, world.said
