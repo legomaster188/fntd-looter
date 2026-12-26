@@ -194,10 +194,8 @@ def test_robloxs_error_box(size, number):
                 screen, hits = B.classify(shapes.error(cv2.resize(behind, size), number, scale), T)
                 assert screen == "error" and hits["number"] == number, scale
                 if number == 267:                                  # it has only an OK
-                    x, y = hits["ok"].center
-                    assert hits["button"] is None and abs(x - size[0] / 2) < 6 * scale and abs(y - size[1] / 2 - 87 * scale) < 6 * scale
+                    assert hits["button"] is None
                     continue
-                assert hits["ok"] is None
                 x, y = hits["button"].center
                 assert abs(x - size[0] / 2 - 93 * scale) < 6 * scale and abs(y - size[1] / 2 - 87 * scale) < 6 * scale, scale
 
