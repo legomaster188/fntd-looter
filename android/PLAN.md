@@ -3,8 +3,9 @@
 Written 2026-12-24, after the first test on a real phone. The owner said yes the same day, with one change: it is built without the emulated phone.
 How it gets built is in [BUILD-PLAN.md](BUILD-PLAN.md).
 
-**Where it stands:** version 0.3, with the macro of 2.0.9, is out as a test version since 25 December 2026. Version 0.4 comes next, with that of 2.1.1. On the PC the
-whole app has played nights on a pretend phone, from the page with the nights to Play Again. No report from a real phone has come in yet. That is step 6 below.
+**Where it stands:** version 0.4, with the macro of 2.1.1, is out as a test version since 25 December 2026. Before that 0.3 has played 51 nights on four real phones
+(Galaxy S24 Ultra, A55 and A17, TECNO LJ8k) and won 47 of them. Their 25 reports say what 0.4 and the version after it had to mend. That is step 6 below. After
+11 of those nights the phone was back in the lobby, where nothing goes on until somebody walks into an elevator: that was the worst of it.
 
 ## In short
 
@@ -204,13 +205,15 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
 
 ## Still open
 
-- **The end of a won night on a phone.** It should look like the lost one. The first reports show it.
 - **A finger that moves the camera in the middle of a match.** A finger never swipes level, so it tilts the camera as well. Since 0.3 it looks for the tilt, too: in whole
   matches on the ten maps it knows, with seven such moves each, it found its units again in 63 of 70 (0.2: 9 of 70, and in 35 it believed a wrong view). What is left:
   Game 2, Night 4, where many views fit about as well (3 of 7), and a tilt of ten degrees with a wide turn. On a map without a plan it turns back as far as it can measure
   that, and the floor tells where the units are then. On the tester's real pictures the floor had too little to go by in 11 of 13 pairs, so on a real phone a tilt there
   will mostly end with it saying that it can't tell, and leaving those units alone. Since 0.4 it also looks all the way round for the path after a finger and turns back
   to its units, with and without a plan. When you have walked away it goes on without the map and places new units where it sees enemies, until you are back.
+- **The beginning of a night.** On most phones the camera looks 45 to 70 degrees further to the left than on a PC, and then little or nothing of the path is in sight. Of
+  29 matches on Game 1, Night 1 seven went by without the map for that reason. The version after 0.4 looks round for a map that the votes have told. On a pretend phone it
+  found the map in all of 50 beginnings that way (0.4: 40). How that goes on a real one the log says: how well the map fits, and in which direction.
 - **Nights without a plan.** The bar at the top hides the path where it is far away. Since 0.3 it counts what moves on a carpet as enemies, and turns the camera when no
   place reaches the path. On the ten layouts played without their plans the first unit was down 12.2 s after the start (0.2: 13.4 s, a PC: 10.0 s). With nothing drawn on
   the floor and the enemies behind the bar, it still waits twelve seconds for one.

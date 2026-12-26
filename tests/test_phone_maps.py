@@ -427,16 +427,17 @@ def test_keeps_the_map_while_it_does_not_find_it_again(app, monkeypatch, name, t
     somewhere else, and by that it would give up the right map."""
     find, fails = app.maps.Map.find, []
 
-    def later(self, img, last, still=True, tilts=False):
+    def later(self, img, last, still=True, *more):
         if not still and len(fails) < 2:
             return fails.append(world.now)
-        return find(self, img, last, still, tilts)
+        return find(self, img, last, still, *more)
     world = play(app, monkeypatch, PhoneNight(known(app, name), money=700, income=0, caps=ONE), when)
     monkeypatch.setattr(app.maps.Map, "find", later)
     world.bridge.yours, world.yaw, world.down = world.now, world.yaw + turned, math.radians(down)
     play(app, monkeypatch, world, 16)
     view = world.bot.match.view
     assert len(fails) == 2 and view and world.off(view) < 0.04 and not world.wrong, (fails, view, world.wrong, world.said)
+    assert not any("failed" in text for _, text in world.said), world.said
 
 
 @pytest.mark.parametrize("name, down", [("Game 1, Night 1", 34), ("Game 1, Night 3", 16), ("Christmas 1-1", 36)])

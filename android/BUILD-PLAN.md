@@ -89,7 +89,7 @@ Version 0.3 is about what a phone has and a PC doesn't: a finger on the game, an
   anybody is out, or whenever more could be seen, cost time and lives on the real layouts, so it doesn't.
 - `tests/test_phone_finger.py` has a test for each of these.
 
-The code has the macro of 2.1 since, for the version after 0.3. This is different there on a phone:
+The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the version after it. This is different there on a phone:
 
 - The card of a unit is at the side of the screen, so it can't tell that a unit in front of the one it wanted has opened (`_is_in_front`). The taps for an upgrade go to a
   unit's head and to both sides of it as on a PC, but never behind a button (`layout.now.hud`).
@@ -102,6 +102,10 @@ The code has the macro of 2.1 since, for the version after 0.3. This is differen
   game: there it presses the other one, Keep Playing. Watching how you pick a night is only for a PC. Every other box of Roblox's is "Roblox asks something".
 - Your finger can turn the camera anywhere, and 60 degrees are a centimetre. So afterwards it looks all the way round for the path or the floor, and turns back to where
   its units are (`DRAGGED`, `Match.home`, `Map.again`). The same if your finger was there before it found the map, when the votes tell which one it is (`_is_away`).
+- The camera begins up to 70 degrees further to the left than on a PC, with nothing of the path in sight. If the votes have told a night whose map it knows and it can't see
+  that after two looks, it turns a fifth of the way round and looks twice more, up to five times (`BESIDE_IT`, `_is_away`, `_look_around`). When it was nowhere, the game may
+  have changed the map, and it doesn't look round for that one again (`Bot.nowhere`). After a turn of its own it also looks for the map anew: the view before was a little
+  off, and after a turn that is more.
 - When it sees the path nowhere all the way round, you have walked. It goes on without the map then, until it sees that again (`_walked_away`). Units it can't find any
   more count for nothing, and new ones wait until it sees where the enemies walk: it looks all round for them, twice at most (`_lost_sight`). They went down wherever it
   looked before, up to 128 studs beside the path.
@@ -111,6 +115,10 @@ The code has the macro of 2.1 since, for the version after 0.3. This is differen
 - Confirm is found by its black inside (`vision.confirm_button`). The green ring around a unit's range can run behind its frame, and then the frame was no button any more.
 - Roblox's thumbstick can lie on Confirm. The first touch on the floor takes it away, so it does that when it can't see Confirm.
 - The game's chat lies on the X of a unit's card. So it closes the chat before it taps a unit (`vision.open_chat`).
+- The end screen fades in and out, and it is only there for about ten seconds. Whether a night was won says the height of the title: since 25 December 2026 the game has a red
+  line of its own at the top, and by its red every night was lost (`TITLE_BY_TOUCH`). An end screen that goes dark is no trouble that anybody has to hear of (`_goes_dark`).
+- A unit's card can still show behind the end screen, where nothing reacts to a touch. 0.3 tried to close it before each tap on YES until the ten seconds were over
+  (`TouchHands.over`).
 - One lost tap says nothing about a unit's limit, an open chat or a place, and neither does the time in which it couldn't look.
 - When something else comes to the front and nobody has touched the phone, it opens the game again (`LooterService`). When Android has closed the app in the middle of a night,
   it goes on by itself, unless that took more than five minutes (`App.LATE_MS`).
@@ -152,7 +160,7 @@ path come from `android/local.properties`, which isn't in the repo.
 - [x] Python 3.10 for the PC (`uv python install 3.10`) and an environment of its own with numpy 1.26.2 and an OpenCV as old as the phone's (4.5.x)
 - [x] Run the PC tests in it: `python -m pytest -q`. Expected: the same passes as with Python 3.13. What fails because of an older OpenCV gets fixed in `looter/`, without
   changing what newer ones do
-- [x] Gradle project with a wrapper pinned by its checksum. A `Sync` task copies `looter/*.py` and `assets/` (without the icons) into `build/python`, which is the source folder for Chaquopy
+- [x] Gradle project with a wrapper pinned by its checksum. A `Sync` task copies `looter/*.py`, `assets/` (without the icons) and `data/nights.json` into `build/python`, which is the source folder for Chaquopy
 - [x] Build it. Expected in the APK: `libpython3.10.so`, the wheels of cv2 and numpy for arm64, `looter`, `assets/glyphs.json`. Under 45 MB
 - [x] Check in the wheel itself that `cv2` has every function that `looter/` calls (names in the binary), above all `SIFT_create`, `findEssentialMat` with `USAC_MAGSAC`, `imencode`
 - [x] Commit

@@ -2,6 +2,7 @@
 on the practice map, with the game's buttons where a Galaxy A55 has them."""
 import importlib
 import os
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -74,6 +75,8 @@ def play(app, monkeypatch, world, seconds, until=lambda: False, christmas=False,
     while world.now < end and not until():
         world.runner.turn()
         world.runner._rest()
+    slips = [text for _, text in world.said if re.match(r"\w+ failed: \w+: ", text)]
+    assert not slips, (slips, world.said)               # the macro goes on after a mistake of its own, so nothing else would show it
     return world
 
 
