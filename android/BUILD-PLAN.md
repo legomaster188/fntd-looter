@@ -131,6 +131,12 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
   where they walked, so units stood where nobody came. Now only the track next to where they walked counts (`Side.track`). And on Christmas 1-3 the first two waves only
   take one of the two ways (`Map.since`), so the first units stand there. On PCs they still go to both from the start: five of five nights were lost there, on Easy.
 - A card that doesn't close is like something of another app in front of the game: what is behind it waits, and the rest goes on (`TouchHands.stays`).
+- YES gets its tap as on a PC: a second after your last touch, or after three at the latest (`Runner._anyway`). A finger that is still on the screen can cancel it, so then it
+  tries again.
+- Whether the camera stands as it did before keeps a wrong view of the map out (`camera.Sight`, `Bot._surely`). It leaves out where a phone has the chat and the list of players.
+  In 97 of 99 pairs of real phone pictures in which the camera had stood still it said so.
+- When a tap on Upgrade took no money, it looks at the card's price, twice, because a new one means a level, too (`_by_its_card`). That is two more pictures, so it only does
+  that with plenty of money, when as much can come in as a level costs.
 - In the lobby nothing goes on until somebody walks into an elevator. So it only looks every 2.5 seconds there (`Player.pause`).
 - On tablets and on open folding phones the units' bar goes by the width of the screen, so it is small and higher up (`layout.fit`).
 - One lost tap says nothing about a unit's limit, an open chat or a place, and neither does the time in which it couldn't look.
