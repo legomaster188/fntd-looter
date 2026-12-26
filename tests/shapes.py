@@ -251,6 +251,29 @@ def error(img, number=278, size=1.0, words=None, base=529):
     return out
 
 
+# Somebody can choose larger letters in Roblox's settings. boxes/larger_letters.png has these lines in each of those sizes, below each other. They are
+# drawn with the font that Roblox takes in that box, which is a free one (Source Sans).
+LARGER = 1.22, 1.44, 1.667
+ERROR_LINES = {"(Error Code: 273)": 273, "(Error Code: 1026)": 1026, "(Fehlercode: 264)": 264, "(Código de error: 277)": 277, "(Code d'erreur : 529)": 529,
+               "(278 :rorrE)": 278}
+OTHER_LINES = ["(Gems: 1277)", "(Gems: 2771)", "(Gems: 1,277)", "(Gems: 277 Robux)", "(Gems: 199)", "Gems (277)", "(277)"]
+LINES = ["to use this device.", *ERROR_LINES, *OTHER_LINES]
+
+
+def larger(img, line, letters, size=1.0):
+    """That box with larger letters: it is as wide as with others, and higher. line: the last one of its text."""
+    box, strip = cv2.imread(str(BOXES / "error_529.png")), cv2.imread(str(BOXES / "larger_letters.png"), 0)
+    high, step = len(strip) // len(LARGER) // len(LINES), round(20 * letters)
+    text = np.full((step + high + 14, 400, 3), np.median(box[60:90, 30:370].reshape(-1, 3), axis=0))
+    for i, one in enumerate((LINES[0], line)):
+        row = (LARGER.index(letters) * len(LINES) + LINES.index(one)) * high
+        covered, part = strip[row:row + high, :, None] / 255, text[7 + i * step:7 + i * step + high, 35:365]
+        part[:] = part * (1 - covered) + 190 * covered
+    out = (img * 0.5).astype(np.uint8)
+    _put(out, _bigger(np.vstack([box[:60], text.astype(np.uint8), box[190:]]), size), 0.5, 0.5)
+    return out
+
+
 def purchase(img, size=1.0, old=False, last=None):
     """Roblox's question whether you want to buy something. It has no X, and its white button buys it. old: in the colour of
     the errors, and not in that of the pop-ups. last: one more line below the question."""

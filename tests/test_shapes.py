@@ -222,6 +222,23 @@ def test_robloxs_error_box_in_another_language(words):
             assert screen == "error" and hits["number"] == number and hits["button"], (number, scale)
 
 
+@pytest.mark.parametrize("letters", shapes.LARGER)
+def test_robloxs_error_box_with_larger_letters(letters):
+    """Somebody has chosen those in Roblox's settings. Then the box was taken for a question, and nobody was brought back into the game."""
+    for line, number in shapes.ERROR_LINES.items():
+        for scale in (1, 1.25, 1.5, 2):
+            screen, hits = B.classify(shapes.larger(NIGHT, line, letters, scale), T)
+            assert screen == "error" and hits["number"] == number and hits["button"], (line, scale)
+
+
+@pytest.mark.parametrize("letters", shapes.LARGER)
+def test_a_question_with_larger_letters_is_no_error(letters):
+    """2771 of something isn't error 771, whatever size its letters have."""
+    for line in shapes.OTHER_LINES:
+        for scale in (1, 1.25, 1.5, 2):
+            assert B.classify(shapes.larger(NIGHT, line, letters, scale), T) == ("question", {}), (line, scale)
+
+
 @pytest.mark.parametrize("last", ["(277)", "Gems (277)", "(277 Gems)", "(Pack 277)", "(Gems: 199)", "(Gems: 1277)",
                                   "(Gems: 277 Robux)", "(Gems: 277)?", "Gems: 277", "Gems: 277)", "(Gems: 277"])
 def test_a_question_with_a_number_is_no_error(last):

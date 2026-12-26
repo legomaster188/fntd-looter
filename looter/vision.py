@@ -785,6 +785,9 @@ def error_number(box):
     rows = np.flatnonzero(light.any(axis=1))
     if not len(rows):
         return None
+    larger = _larger_number(gray[60:-60])
+    if larger:
+        return larger
     line = light[max(0, rows[-1] - 15):rows[-1] + 1]
     columns = np.flatnonzero(line.any(axis=0))
     a, b = columns[0], columns[-1] + 1
@@ -796,6 +799,38 @@ def error_number(box):
             number, score = _error_digits(gray, x, 60 + rows[-1] - 15, many)
             if number in ERRORS and score > 0.7 and _is_colon(before):
                 return number
+    return None
+
+
+def _larger_number(text):
+    """The same for somebody who has chosen larger letters in Roblox's settings. The box is as wide as with others then, only higher. How many
+    digits there are and how large they are is told by the room they take, so that none is ever left out: 2771 isn't 771."""
+    y0, y1 = _runs((text > 90).any(axis=1))[-1]
+    line = text[y0:y1]
+    if len(line) < 17:                                       # it is 16 rows high with letters of the usual size
+        return None
+    signs = [(a, b, _runs((line[:, a:b] > 90).any(axis=1))) for a, b in _runs((line > 125).any(axis=0))]
+    if len(signs) < 5:                                       # two brackets, a colon and at least two digits, should others touch each other
+        return None
+    begin, end = signs[0], signs[-1]
+    high = min(parts[-1][1] - parts[0][0] for _, _, parts in (begin, end))
+    if high < 0.8 * len(line) or max(begin[1] - begin[0], end[1] - end[0]) > 0.4 * high:
+        return None                                          # these are no brackets
+    colons = [i for i, (a, b, parts) in enumerate(signs) if len(parts) == 2 and max(b - a, *(stop - start for start, stop in parts)) < 0.3 * high]
+    if not colons:
+        return None
+    for digits, last in (signs[colons[-1] + 1:-1], True), (signs[1:colons[0]], False):       # in Arabic the number is at the beginning
+        wide = (end[0] - digits[0][0] if last else digits[-1][1] - begin[1]) if digits else 0
+        many = round(wide / high * 16 / 8.26 - 0.12)
+        if many not in (3, 4) or len(digits) > many:
+            continue
+        tries = []
+        for by in np.arange(0.95, 1.06, 0.025) * wide / (8.26 * many - 0.3):
+            small = cv2.resize(line, None, fx=1 / by, fy=1 / by, interpolation=cv2.INTER_AREA)
+            tries.append(_error_digits(small, round(end[0] / by - 8.26 * many if last else begin[1] / by), len(small) - 16, many))
+        number, clear = max(tries, key=lambda one: one[1])
+        if number in ERRORS and clear > 0.7:
+            return number
     return None
 
 
