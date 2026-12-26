@@ -976,7 +976,7 @@ BRIDGE = 11                             # so many pixels of a button's frame may
 FRAMED = 0.6                            # and so much of all of it has to be there
 LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is lower than that much of a button is no line of text
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
-MOVES, CHANGES = 2, 0.005               # its frame is read up to so many pixels aside. And so much of a button changes with its price
+MOVES, CHANGES = 2, 0.003               # its frame is read up to so many pixels aside. And so much of a button lights up with a new price
 
 
 def _buttons(mask):
@@ -1051,14 +1051,15 @@ def _lit(button):
 
 def says_else(card, img):
     """Whether the button to upgrade of a card that was open says something else on that picture: then a level was bought, also when
-    there isn't less money. It looks at the very same place, where nothing changes otherwise. One digit more or less is a few dots."""
+    there isn't less money. It looks at the very same place, where nothing changes otherwise. One other digit is a few dots. Only those
+    count that are lit now and weren't: a message that the game writes across it in red hides some."""
     now = unit_card(img)
     if now is None or card.green is None or max(abs(a - b) for a, b in zip(now.buttons, card.buttons)) > MOVES:
         return False
     x, _, _, y, w, h = card.buttons
     edge = max(MOVES + 1, round(h / 6))
     before, after = (_shines(one)[edge:h - edge, edge:w - edge] for one in (card.green, img[y:y + h, x:x + w]))
-    return before.shape == after.shape and np.count_nonzero(np.abs(before - after) > 1 / 3) >= max(2, CHANGES * before.size)
+    return before.shape == after.shape and np.count_nonzero(after - before > 1 / 3) >= max(2, CHANGES * before.size)
 
 
 def _says(button):

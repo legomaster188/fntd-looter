@@ -508,6 +508,9 @@ def test_sees_that_a_card_says_another_price(size):
     assert says_else(before, scene(other)) and says_else(before, scene(other, 0.6))
     assert not says_else(before, scene(card)) and not says_else(before, scene(card, 0.6))         # it only got darker
     assert not says_else(before, np.full((720, 1280, 3), 70, np.uint8)), "it is closed"
+    said = scene(card)
+    cv2.line(said, (400, 200 + round(20 * size)), (400 + round(110 * size), 200 + round(26 * size)), (20, 10, 245), max(1, round(5 * size)))
+    assert unit_card(said) and not says_else(before, said), "the game writes something across it in red"
 
 
 @pytest.mark.parametrize("name", ["1200", "1800", "10000", "max"])
