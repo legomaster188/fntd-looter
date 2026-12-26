@@ -66,9 +66,9 @@ class Window:
         return _frame(Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionIncludingWindow, self.hwnd))
 
     def client_rect(self):
-        """(x, y, w, h) of the game itself, without the title bar."""
-        x, y, w, h = self.frame()
-        bar = _title_bar(y, h)
+        """(x, y, w, h) of the game itself, without the title bar. All 0 when it has just closed, as on Windows."""
+        x, y, w, h = self.frame() or (0, 0, 0, 0)
+        bar = _title_bar(y, h) if h else 0
         return x, y + bar, w, h - bar
 
     @_pool

@@ -85,6 +85,15 @@ def test_full_screen_has_no_title_bar(mac, monkeypatch):
     assert win.client_rect() == (1920, 0, 2560, 1440)
 
 
+def test_a_window_that_has_just_closed_has_no_place(any_mac):
+    """It can close between a look at it and the click, and F6 asks for its place, too. That was an error in the log of a tester. On Windows
+    such a window is nowhere and has no size, so a click there finds that it isn't in front, and the cursor is outside."""
+    mac, looter = any_mac
+    win, = looter.roblox_windows()
+    mac.windows = [w for w in mac.windows if w.number != 10]
+    assert win.client_rect() == (0, 0, 0, 0)
+
+
 def test_reads_the_money_on_a_retina_screen(any_mac):
     _, looter = any_mac
     win, = looter.roblox_windows()
