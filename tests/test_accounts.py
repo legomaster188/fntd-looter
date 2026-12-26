@@ -3554,6 +3554,44 @@ def test_a_report_says_how_long_looking_takes(desk, monkeypatch):
     assert "a look takes 0.70 s" in runner.bots[1].story()[0]
 
 
+@pytest.mark.parametrize("shot, most", [("lobby_1", 9), ("loading_waiting", 13), ("end_lost_1", 16)])
+def test_takes_your_window_away_less_and_less_often_for_nothing(desk, shot, most):
+    """You type in your own window. The game under it gives no picture there, and has nothing for the app to do. For an account that stood
+    in the lobby it came to the front every five seconds, for hours."""
+    desk.open(1, Idle(shot))
+    grab, desk.in_front = desk.grab, 77
+    desk.grab = lambda win: grab(win) if desk.in_front == win.hwnd else None
+    desk.under = lambda hwnd: desk.in_front != hwnd
+    runner, taken = _runner(all_windows=True, vote_steps=_steps(), from_screen=True), []
+    runner.refresh(), runner.toggle()
+    while desk.clock.now < 1300:
+        runner.turn()
+        if desk.in_front == 1:
+            desk.in_front = 77
+            taken.append(desk.clock.now)
+        desk.clock.sleep(runner.pause())
+    assert 2 <= len(taken) <= most and taken[-1] - taken[-2] > 45, taken
+    assert len([text for _, text in runner.said if "can't see this window" in text]) == 1, runner.said
+
+
+def test_opens_a_minimized_window_only_once(desk):
+    """After that it can take some seconds until it gives a picture. It was opened again at every look, with a line in the log each time."""
+    game = desk.open(1, Idle("lobby_1"))
+    grab, focus, back = desk.grab, desk.focus, []
+
+    def comes(hwnd):
+        if game.win.hidden:
+            game.win.hidden = back.append(desk.clock.now)
+        return focus(hwnd)
+    desk.focus, desk.grab = comes, lambda win: grab(win) if back and desk.clock.now - back[0] > 5 else None
+    game.win.hidden = True
+    runner = _runner(all_windows=True, vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _go_on(desk, runner, 20)
+    assert [text for _, text in runner.said if "minimized" in text] == ["opened the minimized window again"]
+    assert runner.bots[1].screen == "lobby"
+
+
 def test_a_report_says_what_it_did_last(desk):
     """An account that is back in the lobby although it pressed Play Again: the picture and the log don't tell what came in between."""
     game, runner, _ = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())

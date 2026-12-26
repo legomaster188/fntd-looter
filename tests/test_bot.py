@@ -1418,7 +1418,9 @@ def test_comes_to_the_front_to_be_seen(sim, monkeypatch, wave, units, waits):
     assert not comes(0.1) and not comes(waits - 0.2) and comes(0.3)
     bot.act(hands, clock[0])
     assert hands.events == [] and bot.touched == 499.0
-    assert not comes(waits - 0.2) and comes(0.3)             # something is over it all the same: the others get their turn first
+    for times in 2, 4, 4:                                    # there was nothing to do, so it lets you be for longer, but not for too long
+        assert not comes(times * waits - 0.2) and comes(0.3)
+        bot.act(hands, clock[0])
     front[0] = bot.win.hwnd                                  # and when it is in front that is no use at all
     assert not comes(30)
 
