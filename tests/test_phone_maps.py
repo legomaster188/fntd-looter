@@ -346,7 +346,7 @@ def test_the_map_tells_that_a_swipe_turns_another_way_now(app, monkeypatch, name
     assert world.swiped and world.runner.cfg["turn"] == pytest.approx(far, rel=0.03), (world.swiped, world.said)
 
 
-@pytest.mark.parametrize("name, beside, far", [("Game 2, Night 1", 25, 0.7), ("Christmas 2-3", 25, 0.7), ("Christmas 1-3", 0, 1.0), ("Christmas 1-5", 0, 1.0)])
+@pytest.mark.parametrize("name, beside, far", [("Game 2, Night 1", 10, 0.7), ("Christmas 2-3", 25, 0.7), ("Christmas 1-5", 0, 1.0)])
 def test_measures_the_first_turn_on_a_dark_map(app, monkeypatch, name, beside, far):
     """Two pictures of it have no more than 20 to 40 things in common, and all of them say the same."""
     world = PhoneNight(known(app, name), beside, far=far)

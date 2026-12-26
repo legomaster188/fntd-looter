@@ -408,7 +408,7 @@ def test_all_units_reach_the_path(monkeypatch, one, beside):
     away = [round(one.away(u["x"], -u["z"]), 1) for u in world.units]
     assert len(world.units) >= 8 and max(away) < 11 and np.median(away) < 8, (away, world.said)
     have = reached(one, [(u["x"], -u["z"]) for u in world.units])
-    assert world.lives > 90 and have.min() > 0.5 * have.max(), (world.lives, have, world.said)
+    assert world.lives > 90 and have.min() > 0.4 * have.max(), (world.lives, have, world.said)       # one side of Christmas 2-3 is further away
 
 
 class Boosted(Night):

@@ -190,7 +190,7 @@ def test_an_error_does_not_come_up_when_the_map_is_gone_while_it_turns_back(app,
 
 def test_a_tap_keeps_the_view_while_units_and_enemies_hide_the_path(app, monkeypatch):
     """It has to tell a finger that has moved the camera from one that hasn't: then the old view fits less well, too, but not by as much."""
-    one = known(app, "Game 1, Night 2")
+    one = known(app, "Game 1, Night 3")
     world = play(app, monkeypatch, PhoneNight(one, money=1500, income=60, reach=11), 60)
     view, searched = world.bot.match.view, []
     monkeypatch.setattr(app.maps.Map, "_tilted", lambda self, seen, last, *tilt: searched.append(1) or (0.0, 0.0, last))
