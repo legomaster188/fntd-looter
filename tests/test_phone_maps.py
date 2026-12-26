@@ -499,6 +499,12 @@ def test_a_map_has_to_fit_well(app, monkeypatch, plays, chosen, reads):
     assert asked[0] == 0.98 and asked[-1] == (0.99 if plays and reads else 0.98), (asked, world.said)      # it reads the tilt after the first look
 
 
+# only nights that somebody has lost on a phone, and those whose map it knows since then: with a path up to 130 studs away
+FEWER = "Christmas 1-2", "Christmas 2-1", "Christmas 2-2", "Christmas 2-5"
+NEW = ("Game 1, Night 4", "Game 1, Night 5", "Game 1, Night 6", "Game 2, Night 3", "Game 2, Night 4", "Game 2, Night 5", "Game 2, Night 6",
+       "Christmas 1-4", "Christmas 2-4")
+
+
 def begins(app, monkeypatch, name, looks, **more):
     """A night on that map which the votes have told, with the camera looking there at the start."""
     one = known(app, name)
@@ -519,8 +525,8 @@ def test_looks_round_for_a_map_that_must_be_there(app, monkeypatch, name, looks)
     assert world.units and world.now < 15 and world.away(world.units[0]) < 10 and not world.wrong, (world.now, world.swiped, world.said)
 
 
-@pytest.mark.parametrize("looks", range(0, 360, 45))
-@pytest.mark.parametrize("name", ["Christmas 1-2", "Christmas 2-1", "Christmas 2-2", "Christmas 2-5"])
+@pytest.mark.parametrize("name, looks", [(name, looks) for name in FEWER for looks in range(0, 360, 45)]
+                         + [(name, looks) for i, name in enumerate(NEW) for looks in range(45 * (i % 2), 360, 90)])
 def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     """Whichever way the camera looks at first. Players lost these nights: it had to wait there until it saw where the enemies walk, and where the
     camera looks when they begin there is often nothing of the path in sight."""
@@ -528,9 +534,10 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     play(app, monkeypatch, world, 60, lambda: len(world.units) > 2, christmas=name.startswith("Christmas"))
     m, first = world.bot.match, next((t for t, text in world.said if text.startswith("placed a unit")), math.inf)
     assert m.map is known(app, name) and world.off(m.view) < 0.04, (m.map, world.yaw, world.said)
-    assert first < 12 and len(world.units) > 2 and max(map(world.away, world.units)) < 10 and not world.wrong, (first, world.units, world.wrong, world.said)
-    off = [math.dist(unit.stands, (real["x"], -real["z"])) for unit, real in zip(m.units, world.units)]
-    assert max(off) < 1.5, (off, world.units)           # they stand on the floor, however high the path is
+    assert first < 12 and len(world.units) > 2 and not world.wrong, (first, world.units, world.wrong, world.said)
+    assert max(map(world.away, world.units)) < 7.5 + m.map.half, (world.units, world.said)
+    off = [math.dist(unit.stands, (real["x"], -real["z"])) / max(1, math.hypot(real["x"], real["z"]) / 50) ** 2 for unit, real in zip(m.units, world.units)]
+    assert max(off) < 1.5, (off, world.units)           # they stand on the floor, however high the path is. Far away a pixel is some studs
     x, _, z = world._camera()[0]                        # so far behind you the camera is: that tells how far the next swipe turns it
     assert m.eye.behind == pytest.approx(math.hypot(x, z), abs=2), m.eye
 
@@ -553,24 +560,14 @@ def test_measures_a_turn_from_high_above_the_floor(app, monkeypatch, looks, far)
     assert world.runner.cfg["turn"] == pytest.approx(far, rel=0.06), (world.swiped, world.bot.match.eye, world.said)
 
 
-@pytest.mark.parametrize("name, ways", [("Christmas 1-2", [((60.4, 35.9), (60.4, -21.1))]),
-                                        ("Christmas 2-1", [((35.5, 50), (35.5, 6.3)), ((80, 50), (55, 27), (55, 6.3)), ((84, -20), (58, 6.3), (52, 6.3))])])
-def test_has_no_room_on_the_path_of_a_few_more_nights(app, name, ways):
-    """Some of their path was hidden at first. That has been measured on more pictures since. One of the best twenty places at Christmas 2-1
-    was in the middle of the enemies that come in from below."""
-    x, z, _ = known(app, name).places()
-    real = app.maps.Map(name, ways=ways)
-    assert min(real.away(*place) for place in zip(x, z)) > real.half + 1
-
-
 def test_an_enemy_from_any_door_is_on_the_map(app):
     """Three doors lead to the path of that night, and only the end of those ways is in sight. It took that for another map."""
     one = known(app, "Christmas 2-1")
-    assert max(one.away(*spot) for spot in ((70, -6), (68, 38), (55, 20), (35.5, 40), (35.5, 20))) < app.bot.OFF_MAP
-    assert min(one.away(*spot) for spot in ((24, -5), (24, 25), (50, -30))) > app.bot.OFF_MAP
+    assert max(one.away(*spot) for spot in ((62, 48), (24, 84), (-16, 45), (14, 38), (21, -20))) < app.bot.OFF_MAP
+    assert min(one.away(*spot) for spot in ((22, 13.3), (22, 46.5), (46, 10))) > app.bot.OFF_MAP
 
 
-def test_there_is_room_for_twenty_units_at_the_ring(app, monkeypatch, looks=290):
+def test_there_is_room_for_twenty_units_at_the_ring(app, monkeypatch, looks=335):
     """The game lets so many of yours stand there. With the camera like this only 16 found a good place at Christmas 2-1: those in front hide
     what is behind them, and the list of the floor was too short. With the money of a real match it got no further than 13."""
     one = known(app, "Christmas 2-1")

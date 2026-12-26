@@ -32,7 +32,10 @@ def _gone(*_, **__):
 
 def _only_ransac(at, to, lens, how, *more, real=cv2.findEssentialMat):
     assert how == cv2.RANSAC, "on a phone the others can end the whole app"
-    return real(at, to, lens, how, *more)
+    try:
+        return real(at, to, lens, how, *more)
+    except cv2.error:                                   # since 5.1 it gives up when five of the points can't tell it. The one on phones tries five others
+        return real(at, to, lens, cv2.USAC_DEFAULT, *more)
 
 
 # the app has OpenCV 4.5.1. This is what isn't in it, or doesn't work there

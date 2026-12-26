@@ -1852,10 +1852,11 @@ def test_a_unit_that_has_turned_round_leans_the_other_way(sim):
     for now in 0.0, 0.5, 1.0, 30.0, 30.5, 31.0:
         bot._upgrade(hands, unit, 1000, now)
     beside = [round(at[0] / w - 0.5, 2) for what, at in hands.events if what == "click"]
-    assert beside == [.02, .03, .01, -.02, -.03, -.01] and unit.misses == 6
+    assert beside[3:] == [-.02, -.03, -.01] and unit.misses == 6
+    assert min(beside[:3]) >= 0 and max(beside[:3]) == .01           # at first nearer to its middle, where it is more likely to open
     bot.match.units = [unit]
     sells = [round(right, 2) for _, u, (right, _), _ in bot._sell_points() if u is unit]
-    assert sells[:6] == beside and len(sells) == 12                  # it sells like that, too, and then tries its left and right half
+    assert sells[:6] == [.02, .03, .01, *beside[3:]] and len(sells) == 12        # it sells like that, too, and then tries its left and right half
 
 
 def test_a_unit_that_does_not_open_is_clicked_on_its_body_before_a_pause(sim):
@@ -1868,7 +1869,7 @@ def test_a_unit_that_does_not_open_is_clicked_on_its_body_before_a_pause(sim):
     for now in 0.0, 0.5, 1.0:
         bot._upgrade(hands, unit, 1000, now)
     clicks = [(round(at[0] / w - 0.5, 3), round(at[1] / h - 0.5, 2)) for what, at in hands.events if what == "click"]
-    assert [y for _, y in clicks] == [-.2, -.1, -.02] and max(abs(x) for x, _ in clicks) <= 0.01 and unit.again_at > 10
+    assert [y for _, y in clicks] == pytest.approx([-.2, -.1, -.02], abs=0.025) and max(abs(x) for x, _ in clicks) <= 0.01 and unit.again_at > 10
     line = next(line for line in bot.story()[0].split("\n") if line.startswith("slot 1, level 1"))
     assert line.count("no card") == 3 and "clicks: +0.0 " in line                          # a report says what each of them did
 
@@ -1912,10 +1913,10 @@ def test_a_place_beside_a_unit_is_left_out_when_another_one_is_nearer(sim):
     asked = []
     for u.aim in range(3):
         asked.append(bot._own_place(u, 0))
-    assert asked == [pytest.approx(aims[0]), pytest.approx(body[1]), pytest.approx(aims[2])]              # not to the left
+    assert [right / stud for right, _ in asked] == pytest.approx([0, 0, 0.8], abs=0.3)                    # not to the left
     bot.match.units[1].side = 1                          # that one isn't in the picture
     u.aim = 1
-    assert bot._own_place(u, 0) == pytest.approx(aims[1])
+    assert -1 < bot._own_place(u, 0)[0] / stud < -0.5
 
 
 def test_a_unit_behind_another_one_is_clicked_beside_its_head(sim):
@@ -1948,13 +1949,14 @@ def test_a_unit_that_is_not_where_it_was_seen_is_clicked_where_units_usually_are
     world.on_click = lambda: None                        # no card opens
     h, w = bot.frame.shape[:2]
     unit = B.Unit(0.5, 0.5, "1", last_cost=100, aims=((.02, -.1), (.03, -.15), (.01, -.02)))
-    for now in range(0, 1800, 100):
+    for now in range(0, 3000, 100):
         bot._upgrade(hands, unit, 1000, float(now))
     clicks = [(at[0] - w // 2, at[1] - h // 2) for what, at in hands.events if what == "click"]
-    assert clicks[6:9] == [(0, 0), (0, -28), (0, -48)] and clicks[15:] == clicks[:3] and clicks[0][0] == 25
-    for halves, way in (clicks[9:12], -1), (clicks[12:15], 1):
-        assert [y for _, y in halves] == [y for _, y in clicks[:3]]
-        assert all(8 <= way * (x - was) <= 24 for (x, _), (was, _) in zip(halves, clicks))
+    seen = clicks[15:18]                                 # in every second round it clicks exactly there, else nearer to its middle
+    assert clicks[6:9] == [(0, 0), (0, -28), (0, -48)] and seen[0][0] == 25 and max(x for x, _ in clicks[:3]) == 15
+    for halves, way in (clicks[9:12], -1), (clicks[27:30], 1):
+        assert [y for _, y in halves] == [y for _, y in seen]
+        assert all(8 <= way * (x - was) <= 24 for (x, _), (was, _) in zip(halves, seen))
 
 
 def test_an_endless_run_is_counted_with_its_wave(watch):

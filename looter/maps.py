@@ -45,6 +45,8 @@ STILL, FAIR = 0.5, 0.3                  # with units that are 1.9 times as stron
 #                                         and one that is worth so much without it doesn't get worse than that: else it would run out of good places
 PATIENCE = 5                            # after a night in which that went wrong it takes so many times as many good ones until the next try
 NOBODY = 0.05                           # and a way that nobody takes yet only counts so much
+WOOD = 0.4                              # until the lamps are on the path looks like the wood that it lies on where it is higher than the floor. So
+#                                         edges there can also count so much less. On 20 pictures of such nights 0.25 and 0.6 did worse
 PARTS, TOGETHER = 18, 80                # a picture is worked out in so many parts, and so many views are laid over it at once: what doesn't
 #                                         fit into the quick memory of a processor takes it two to four times as long, and there is a
 #                                         look at the map three times a second
@@ -93,18 +95,20 @@ class Map:
     floor: tuple = ()                   # where units can stand: x and z of two corners. Empty if that isn't known
     half: float = 3.1                   # half of how wide the path is
     since: tuple = ()                   # the first wave that takes each way, where that isn't the first one for all of them
-    seen: int = None                    # only so many of the ways tell where the map is, from the first one on. The others are mostly hidden
-    doors: tuple = ()                   # where else enemies come in, too far away for a unit
+    more: tuple = ()                    # what else of the floor looks like the path, as the corners of ways that nobody takes
     ups: tuple = ()                     # how high above the floor the path is at each corner of each way, where it isn't flat
     begin: float = 0.0                  # how high above the floor you begin
+    hidden: tuple = ()                  # where houses and doors hide the path: x and z of two corners
     nearer: int = len(NEARER) - 1       # by touch: the last step of NEARER that makes sense there
+    squares: float = 0.0                # the floor has light and dark squares that are so wide, and looks says how the path differs from the mean
+    first: float = 0.0                  # hardly anything of the path is in sight where you begin: so far the camera has to turn to the right
 
     @cached_property
     def pieces(self):
         """The straight pieces of the path: the four corners of each, one after the other. They have square ends, but where the way turns
         by anything else than 90 degrees both go on until their edges meet: that makes a pointed corner."""
         out = set()
-        for way in self.ways[:self.seen]:
+        for way in self.ways + self.more:
             way = np.array(way, float)
             go = np.diff(way, axis=0)
             if self.ups:                                                        # where only its height changes it goes straight on
@@ -154,7 +158,9 @@ class Map:
                 within += [at - out, at + out]                                  # only one of the two has the path on the right side
                 beside += [at + out, at - out]
         within, beside = np.vstack(within).T, np.vstack(beside).T
-        fine = self.is_path(*within) & ~self.is_path(*beside)
+        fine = self.is_path(*within) & ~self.is_path(*beside) & (np.hypot(*within) < FAR)               # nobody sees the others from where you begin
+        for x0, z0, x1, z1 in self.hidden:
+            fine &= ~((within[0] > x0) & (within[0] < x1) & (within[1] > z0) & (within[1] < z1))
         _, one = np.unique(np.round(np.vstack([within, beside])[:, fine] * 4), axis=1, return_index=True)                 # pieces overlap
         one = one[::max(1, round(len(one) / MANY))]
         within, beside = within[:, fine][:, one], beside[:, fine][:, one]
@@ -167,12 +173,22 @@ class Map:
         """How much of the path's edges is where it should be, for each of those views, 0 to 1. few: only every so manyth place."""
         if len(views) > TOGETHER:
             return np.concatenate([self.fits(seen, away, views[i:i + TOGETHER], few) for i in range(0, len(views), TOGETHER)])
-        a, b = (seen.places(side[:, ::few], views) for side in self.edges(away))
-        there, apart, size = seen.fine[a] & seen.fine[b], seen.look.take(a, axis=0) - seen.look.take(b, axis=0), np.linalg.norm(self.looks)
+        within, beside = (side[:, ::few] for side in self.edges(away))
+        a, b = seen.places(within, views), seen.places(beside, views)
+        there, floor = seen.fine[a] & seen.fine[b], seen.look.take(b, axis=0)
+        if self.squares:                                # there and on the next square
+            c = seen.places(beside + (beside - within)[::-1] * np.float32([[-1], [1]]) * self.squares / (2 * away), views)
+            there, floor = there & seen.fine[c], (floor + seen.look.take(c, axis=0)) / 2
+        apart, size = seen.look.take(a, axis=0) - floor, np.linalg.norm(self.looks)
         same = apart @ np.float32(np.array(self.looks) / size)
         light, red, blue = np.moveaxis(apart ** 2, -1, 0)
         other = np.sqrt(np.maximum(0, light + red + blue - same ** 2))
-        return (np.clip((2 * same - other) / size, 0, 1) * there).sum(axis=1) / (there.sum(axis=1) + LITTLE * there.shape[1])
+        good = np.clip((2 * same - other) / size, 0, 1) * there
+        out = good.sum(axis=1) / (there.sum(axis=1) + LITTLE * there.shape[1])
+        if len(within) > 2 and within[2].any():
+            counts = np.where(within[2] > 0, np.float32(WOOD), np.float32(1))
+            out = np.maximum(out, good @ counts / (there @ counts + LITTLE * counts.sum()))
+        return out
 
     @cached_property
     def _steps(self):
@@ -250,7 +266,7 @@ class Map:
     def away(self, x, z):
         """How far that place is from the middle of the path."""
         out = []
-        for way in (*self.ways, *self.doors):
+        for way in self.ways:
             for a, b in zip(way, way[1:]):
                 a, b, p = np.array(a), np.array(b), np.array((x, z))
                 out.append(np.linalg.norm(a + (b - a) * np.clip((p - a) @ (b - a) / max(1e-9, (b - a) @ (b - a)), 0, 1) - p))

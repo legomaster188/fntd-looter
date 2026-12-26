@@ -1,6 +1,7 @@
 """From the lobby back into an elevator. Nothing on the screen says where you are there, but the floor does: how its black and white squares
 lie tells to a fifth of a stud where the camera is, and where it looks. Only not on which of the squares: they all look the same. So it begins
-where everybody comes in, on a round carpet whose edges tell that, and after every few steps it looks at the floor again.
+where everybody comes in, on a round carpet whose edges tell that, and it looks at the floor again before it has got as far as the next square
+that looks the same.
 
 At Christmas a door in there leads to another place, with snow on the ground. You come out at one of two spots, with an elevator for one player
 36 studs to the side. On the snow lie planks, and those tell where you are.
@@ -20,36 +21,52 @@ from .camera import HALF_HIGH
 from .vision import Hit
 
 # the way to each elevator. The last place is in the elevator, and the one before is in front of its door
-WAYS = {"night": ((7, -1), (31, -1), (62, -7), (97.6, -7), (97.6, 19.7)),
-        "endless": ((7, -1), (31, -1), (45, 14), (64, 28), (67, 45), (67, 72), (66, 86), (110, 87), (149, 87), (163.6, 92), (163.6, 119.7)),
-        "christmas": ((7, -1), (18.6, 0), (44.6, -24), (54.6, -28.3), (60, -37.8))}        # this one ends just behind the door to the snow
-FRONT = {"night": 8.0, "endless": 106.0}                # so far ahead you get when its door is shut
+WAYS = {"night": ((7, -1), (20, -1.5), (45, -9), (97.6, -9), (97.6, 19.7)),
+        "endless": ((7, -1), (64, -3), (64, 87), (164, 87), (164, 119.7)),
+        "christmas": ((7, -0.5), (22, -1.5), (48, -14), (53.5, -25), (61.5, -43.9))}       # this one goes round the stage, and ends behind the door to
+FRONT = {"night": 4.4, "endless": 104.3}                # the snow: that has to be touched. FRONT: so far ahead you get when its door is shut
 PAIR, SQUARES = 5.0, (3.27, 2.345)      # so wide are two squares, and sin(2 pi (x + 3.27) / 5) sin(2 pi (z + 2.345) / 5) is above 0 on the white ones
 DOWN, BEHIND = 15.0, 12.07              # the camera looks down so many degrees there, from so many studs behind you,
 HIGHS = np.arange(7.1, 8.95, 0.15)      # and when you come in it is somewhere so high above the squares: that depends on how tall you are
-WALL = np.arange(1.0, 9.0)              # a wall behind you brings it so much nearer to you, and lower with that
+WALL = np.arange(1.0, 10.6)             # a wall behind you brings it so much nearer to you, and lower with that
 LOWER, NEARER = math.sin(math.radians(DOWN)), math.cos(math.radians(DOWN))
-STEP, PLATE = 0.4, (22.3, 28.0, 5.0)    # what the carpet is on is so much higher than the squares: a circle, and a strip to both sides
+STEP, PLATE = 0.4, (22.3, 28.0, 5.0)    # what the carpet is on is so much higher than the squares: a circle, and a strip to both sides. Nearer to its
+EDGE = 4.0                              # edge than that it can be both
 CARPET = 11.2, 4.0, 26.0                # the carpet is a circle, too, with strips so wide to both sides and so far, and one ahead
 CAME_IN = 6.0, 7.0                      # nobody comes in further from its middle: to the side, and ahead or back
 SURE, BETTER = 0.15, 0.08              # so much of the carpet has to be where it should, and so much more than for any other place
-SEES, AGREE, SOME = 40.0, 0.8, 15.0     # so many square studs of the floor have to be seen, and to agree about where that is. SOME: in the middle
-ALONG, BESIDE = 1.7, 1.1                # after some steps it is at most so far from where it should be: the next place that looks the same is 3.5 away
-SPEED, MOST = 16.0, 17.5                # you walk so fast, and so far at most before it looks again
+SEES, AGREE, CLEAR = 40.0, 0.8, 0.9     # so many square studs of the floor have to be seen, and to agree about where that is. When they agree so well there
+#                                         is no wall behind you, and it is the right height: with a wrong one it is about 0.6
+SOME = 15.0                             # and so many in the middle of the picture before a finger does anything
+ALONG, BESIDE = 1.7, 1.1                # after a turn it is at most so far from where it should be: the next place that looks the same is 3.5 away
+SHORTER, LONGER = 0.15, 0.3             # and after some steps every stud less than it should be counts so much, and every one more. It is rather less: a game
+#                                         that stands still for a moment doesn't walk. But nobody walks backwards, so that counts another
+BACKWARDS = 0.15, 3.0                   # so much a stud, from so far on
+SPEED, MOST = 24.0, 17.5                # you walk so fast, or less when the game runs slowly, and in the snow so far at most before it looks again
+STEPPING, REACH = (2.7, 2.0), (4.2, 2.8)                # in the lobby so far, and it must never get further than REACH: else it can end on a square that
+#                                         looks like the one it came from. The second ones are for when it goes across the squares: there the next one is nearer
+UNEVEN = 1.3                            # it can begin to walk earlier still than it ever did in the last few steps, by so many times what that was earlier
 SHORT, ASIDE = 1.5, 2.5                 # a place is reached when it isn't further ahead than that, or not further away
 OFF, FINE, WORST = 6.0, 3.0, 8.0        # it turns when it looks so far past where it has to go, on a phone and on a computer. When that didn't help twice,
 #                                         so much will do
 TRY, LEAST, FURTHEST = 30.0, 0.4, 2.5   # the first turn on a phone, and how many times as far or less far that can go
-REST_S = 0.4                            # after a step the picture has to stand still
+REST_S, LOOKS_S = 0.4, 0.7              # after a step the picture has to stand still. When it isn't sure what it sees, it looks again after so long
+CROSS = np.eye(5, dtype=bool) | np.eye(5, dtype=bool)[::-1]              # an X in the game's letters
 STILL_S = 2.5                           # before it begins you must have stood still for so long: you may be walking yourself
 KNOWS_S, AGAIN_S = 30.0, 20.0           # when it doesn't know after so long where you are, it only has a look now and then
 COUNTS_S = 4.0                          # so long after you are in it the elevator counts you, if it does
+YOURS_S, CLOSES = 10.0, 3               # a window that is open in the game before it begins can be yours: it closes it after so long, and tries that so often
 WAITS_S, TRIES = 8.0, 8                 # else somebody else is in it, or it is away. So long it waits, and so often it tries that
 LEAVES_S = 90.0                         # an elevator that has counted you leaves after 8 seconds
 BLIND, LOOKS_FOR = 45.0, 10             # so far it goes without seeing the floor, and by touch it only looks for that so often, once a second
 AHEAD = 15.0                            # when you walk further aside than that, Roblox's own camera for touch turns with you. But not for two seconds
 #                                         after a swipe, and no walk takes so long
-STEPS = 60                              # so many turns and walks are enough for one try. To the one for Endless it takes about 30
+STEPS = 240                             # so many turns and walks are enough for one try. To the one for Endless it takes about 100
+LAST = {"night": 18.5, "endless": 18.5, "christmas": 6.8}              # so far from the end of the way it walks the rest at once, through the door
+BACK = 4.5                              # the back of the elevator is so far behind the end of the way
+STANDS, AGAIN = 7, 4                    # so often it tries to walk on when it stays where it is, and so often it has another look when it isn't sure
+LATER, LATE, SPARE = 0.04, 0.25, 0.06   # the game begins to walk a little late. It walks at most so many seconds longer for that after each step, and never
+#                                         more than that. SPARE: and so much longer when it stands still
 NAMES = {"night": "nights", "endless": "Endless", "christmas": "Christmas nights"}
 
 # in the snow: the planks in front of where you come out, as (x, z, how many degrees they are turned, how long, how wide), and from there the way
@@ -58,7 +75,8 @@ _ROUND = ((-8.3, 18.3, 101), (-11.4, 17.7, 76.5), (-3.9, 17.6, 87), (0.55, 16.7,
           (23.9, 25.1, 137), (25.4, 29.3, 157), (25.5, 35.5, 8), (-16.4, 21.3, 51), (-20, 23.6, 60), (-22.2, 27.8, 46.5), (-25.9, 30.5, 48), (-29.4, 33.3, 33), (-28.8, 38, 173))
 PLANKS = {"north": (*_FIRST, (-12.2, 23.7, 16.2, 14, 4.2), (14.2, 24, -12.5, 14, 4.7)),    # those are in front of the elevators for two and for three
           "south": (*_FIRST, *((x, z, turned, 6.5, 1.15) for x, z, turned in _ROUND))}      # and those lie round the big tree
-LIFTS = {"north": ((-17, 2.5), (-33.8, 4.9)), "south": ((17, -2.4), (34.8, -5))}
+LIFTS = {"north": ((-17, 2.5), (-33.8, 4.9)), "south": ((17, -2.4), (34.8, -5))}           # out of those they put you at the first of these places
+HOUSE, MIDST = 10.5, {"north": (-6, 14), "south": (3, 17)}      # nearer to the last one you are in it. MIDST: round there most of the planks lie
 LOOKS, ROUGH = 8.0, 26.0                # with the camera turned so far both elevators are straight to the side, and the planks in sight. With so much
 #                                         more or less they still are
 USUAL = 8.09                            # so high the camera is for most: for when you have walked in there yourself
@@ -68,7 +86,7 @@ KNOWN = 0.45, 80, 0.15                  # they have to fit so well, 1 is all of 
 STILL = 0.34, 40                        # as well and as many are enough when it knows about where it is,
 SLIPS = 5.0                             # so far from that it can be then, to each side
 OUT_S, THROUGH_S = 2.5, 6.0             # so long it takes until you are there. When you still stand in front of the door after so long, it has let nobody
-SHUT, AT_DOOR = 3, (58.2, -34.7)        # through. So often that may be, and there you stand then
+SHUT, AT_DOOR = 5, (59.1, -39.4)        # through. So often that may be, and there you stand then
 ROUND, SEEN_S = 9, 1.2                  # so often it turns the camera there to find out where it is, and so long it looks each time
 CROWD = 50                              # so often it tries to get into the elevator there: many want to, and there are only two
 
@@ -142,18 +160,24 @@ def _alike(x, z, wide, deep, at=(0.0, 0.0)):
                 yield x + i * half, z + j * half
 
 
-def _off(spot, x, z):
-    """How far that place is from where it should be. More than 1 can't be."""
+def _off(spot, x, z, way=None):
+    """How far that place is from where it should be. More than 1 can't be. way: it has just walked, (so many degrees beside where the camera looks,
+    so far)."""
     far, beside = spot.way_to(x, z)
-    return math.hypot(far * math.cos(math.radians(beside)) / ALONG, far * math.sin(math.radians(beside)) / BESIDE)
+    if way is None:
+        return math.hypot(far * math.cos(math.radians(beside)) / ALONG, far * math.sin(math.radians(beside)) / BESIDE)
+    ahead, aside = (far * part(math.radians(beside - way[0])) for part in (math.cos, math.sin))
+    back = max(0.0, -(ahead + way[1]) - BACKWARDS[0]) * BACKWARDS[1]
+    return math.hypot(ahead * (LONGER if ahead > 0 else SHORTER), aside / BESIDE) + back
 
 
-def _reads(img, about, high, wide=18.0, least=SEES):
+def _reads(img, about, highs, wide=18.0, way=None, least=SEES):
     """Where you are by what the floor looks like: the place that is nearest to `about` of all that look like that, and how far off it is, see
-    _off. None if there is no such floor, or less than `least` of it. wide: up to so many degrees it looks somewhere else."""
+    _off. None if there is no such floor, or less than `least` of it. highs: so high the camera may be above it, and what fits best tells. wide: up
+    to so many degrees it looks somewhere else."""
     grey, turns = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), np.arange(about.turn - wide, about.turn + wide + 0.1, 2)
 
-    def from_(near):
+    def from_(high, near):
         best = _squares(grey, high - near * LOWER, turns, 1.0, 45)
         for much in (1.0, 0.5, 0.25, 0.12) if best[0] else ():
             best = _squares(grey, high - near * LOWER, (best[4] - much, best[4], best[4] + much), 1.0 if much > 0.5 else 0.5, 60)
@@ -161,15 +185,22 @@ def _reads(img, about, high, wide=18.0, least=SEES):
         if much < least or agree < AGREE:
             return None
         you = Spot(x, z, turn).ahead(BEHIND - near * NEARER)
-        x, z = min(_alike(you.x, you.z, 5, 5, (about.x, about.z)), key=lambda at: _off(about, *at))
-        return Spot(x, z, turn % 360), _off(about, x, z)
-    usual = from_(0.0)
-    if usual and usual[1] <= 1:
-        return usual
-    _, near = max((_squares(grey, high - near * LOWER, turns, 1.0, 45)[0], near) for near in WALL)
-    _, near = max((_squares(grey, high - near * LOWER, turns, 1.0, 45)[0], near) for near in (near - 0.5, near, near + 0.5))
-    other = from_(near)
-    return other if other and other[1] <= 1 else usual or other
+        x, z = min(_alike(you.x, you.z, 7, 7, (about.x, about.z)), key=lambda at: _off(about, *at, way))
+        return Spot(x, z, turn % 360), _off(about, x, z, way), much * agree ** 2, agree
+    best = lambda reads: max(filter(None, reads), key=lambda read: (read[1] <= 1, read[2]), default=None)
+    usual = best(from_(high, 0.0) for high in highs)
+    if usual and usual[1] <= 1 and usual[3] >= CLEAR:
+        return usual[:2]
+
+    def fits(high, near):
+        much, agree, _, _, turn = _squares(grey, high - near * LOWER, turns, 1.0, 45)
+        return much * agree ** 2, high, near, turn
+    _, high, near, turn = max(fits(high, near) for high in highs for near in WALL)
+    for by in 0.5, 0.25:
+        turns = turn - 2 * by, turn, turn + 2 * by
+        _, _, near, turn = max(fits(high, one) for one in (near - by, near, near + by))
+    read = best((usual, from_(high, near)))
+    return read and read[:2]
 
 
 def _middle(img):
@@ -182,7 +213,7 @@ def _middle(img):
 
 def look(img, about, high):
     """Where you are, if you are about there and the camera is that high above the floor. None if it can't see that, or that can't be."""
-    read = _reads(img, about, high)
+    read = _reads(img, about, (high,))
     return read[0] if read and read[1] <= 1 else None
 
 
@@ -275,45 +306,69 @@ def _lie(wood, can, side, about, least):
     return float(much[i, j]), float(many[i, j]) / 4, Spot(x * cos + z * sin, z * cos - x * sin, about.turn)
 
 
-def on_snow(img, high, side=None, about=None):
+def on_snow(img, high, side=None, about=(), wide=20):
     """(at which of the two spots in the snow, where you are from there) by the planks on the ground. None if it can't see them, or isn't sure.
-    high: that high the camera is above the ground. side, about: there you should be, about. Else the camera has to look about where LOOKS is,
-    because the planks are there."""
+    high: that high the camera is above the ground. side, about: there you should be, about at one of these places, and the camera looks at most so
+    `wide` beside that. Else it has to look about where LOOKS is, because the planks are there."""
     grounds = [_wood(img, high + more) for more in (0, -0.25, 0.25)]                          # for some it is a little lower or higher there
 
     def best(side, about, wide, least):
-        def lie(ground, spot, turns=(0,)):
-            return max((_lie(*ground, side, dataclasses.replace(spot, turn=spot.turn + turn), least) for turn in turns), key=lambda fit: fit[0])
-        spot = lie(grounds[0], about, range(-wide, wide + 1, 4))[2]
+        def lie(ground, spots, turns=(0,)):
+            return max((_lie(*ground, side, dataclasses.replace(spot, turn=spot.turn + turn), least) for spot in spots for turn in turns), key=lambda fit: fit[0])
+        spot = lie(grounds[0], about, range(-wide, wide + 1, 4))[2:]
         return lie(max(grounds, key=lambda ground: lie(ground, spot)[0]), spot, range(-3, 4))
     if about:
-        much, _, spot = best(side, about, 20, STILL[1])
+        much, _, spot = best(side, about, wide, STILL[1])
         return (side, spot) if much >= STILL[0] else None
-    (much, _, spot, side), other = sorted(((*best(one, Spot(0, 0, LOOKS), 36, KNOWN[1]), one) for one in PLANKS), key=lambda fit: -fit[0])
+    (much, _, spot, side), other = sorted(((*best(one, (Spot(0, 0, LOOKS),), 36, KNOWN[1]), one) for one in PLANKS), key=lambda fit: -fit[0])
     sure = much >= KNOWN[0] and much - other[0] >= KNOWN[2] and max(abs(spot.x), abs(spot.z)) < SLIPS and abs(spot.turn - LOOKS) <= ROUGH
     return (side, spot) if sure else None
 
 
-def leave_button(img):
-    """The button EXIT that is there as long as an elevator counts you: red letters in a red frame, black inside, above the units' bar. What is
-    behind it can be red as well, so it goes by the black."""
+def _red_buttons(img, columns, rows, high, wide):
+    """The buttons in that part of the picture that are red in a red frame, and black inside, with what is red in each: those that are so high, as a
+    share of the picture, and so many times as wide. What is behind them can be red as well, so it goes by the black."""
     h, w = img.shape[:2]
-    left, top = round(0.4 * w), round(0.58 * h)
-    part = img[top:round(0.88 * h), left:round(0.6 * w)].astype(np.int16)
-    red = (part[..., 2] > 150) & (part[..., 2] - part[..., :2].max(axis=2) > 110)
-    black = part.max(axis=2) < 90
+    left, top = round(columns[0] * w), round(rows[0] * h)
+    part = img[top:round(rows[1] * h), left:round(columns[1] * w)]
+    b, g, r = cv2.split(part)
+    other = cv2.max(b, g)
+    red, black = (r > 150) & (cv2.subtract(r, other) > 110), cv2.max(other, r) < 90
+    if not red.any():
+        return
     many, _, stats, _ = cv2.connectedComponentsWithStats(black.astype(np.uint8), connectivity=4)
-    for x, y, wide, high, _ in stats[1:]:
-        if not (0.028 < high / h < 0.11 and 2.4 < wide / high < 4.2 and abs(left + x + wide / 2 - w / 2) < 0.04 * w):
+    for x, y, across, down, _ in stats[1:]:
+        if not (high[0] < down / h < high[1] and wide[0] < across / down < wide[1]):
             continue
-        edge = max(2, round(0.12 * high))
-        (x0, y0), (x1, y1) = (x - edge, y - edge), (x + wide + edge, y + high + edge)
+        edge = max(2, round(0.12 * down))
+        (x0, y0), (x1, y1) = (x - edge, y - edge), (x + across + edge, y + down + edge)
         if x0 < 0 or y0 < 0 or x1 > part.shape[1] or y1 > part.shape[0]:
             continue
-        sides = (red[y0:y, x:x + wide], 0), (red[y1 - edge:y1, x:x + wide], 0), (red[y:y + high, x0:x], 1), (red[y:y + high, x1 - edge:x1], 1)
-        inside = slice(y, y + high), slice(x, x + wide)
-        if min(side.any(axis=across).mean() for side, across in sides) > 0.9 and 0.03 < red[inside].mean() < 0.4 and black[inside].mean() > 0.5:
-            return Hit(left + int(x0), top + int(y0), int(x1 - x0), int(y1 - y0), 1.0, 1.0)
+        sides = (red[y0:y, x:x + across], 0), (red[y1 - edge:y1, x:x + across], 0), (red[y:y + down, x0:x], 1), (red[y:y + down, x1 - edge:x1], 1)
+        inside = slice(y, y + down), slice(x, x + across)
+        if min(side.any(axis=way).mean() for side, way in sides) > 0.9 and 0.03 < red[inside].mean() < 0.4 and black[inside].mean() > 0.5:
+            yield Hit(left + int(x0), top + int(y0), int(x1 - x0), int(y1 - y0), 1.0, 1.0), red[inside]
+
+
+def leave_button(img):
+    """The button EXIT that is there as long as an elevator counts you, above the units' bar: in the middle, or right of it with START beside it."""
+    for button, _ in _red_buttons(img, (0.4, 0.7), (0.58, 0.88), (0.028, 0.11), (2.4, 4.2)):
+        aside = button.x + button.w / 2 - img.shape[1] / 2
+        if abs(aside) < 0.04 * img.shape[1] or 0.5 < aside / button.w < 0.75:
+            return button
+    return None
+
+
+def close_button(img):
+    """The X that closes a window of the game which is open in front of the lobby. There is one that tells what is new: that opens by itself when you
+    come in for the first time after an update, and all behind it is blurred."""
+    for button, red in _red_buttons(img, (0.5, 0.97), (0.02, 0.6), (0.03, 0.12), (0.85, 1.18)):
+        x, y, wide, high = cv2.boundingRect(red.astype(np.uint8))
+        if not (0.8 < wide / high < 1.25 and 0.3 < wide / red.shape[1] < 0.75):
+            continue
+        cross = cv2.resize(red[y:y + high, x:x + wide].astype(np.uint8) * 255, (5, 5), interpolation=cv2.INTER_AREA)
+        if cross[CROSS].min() > 70 and cross[~CROSS].mean() < 90:
+            return button
     return None
 
 
@@ -323,7 +378,7 @@ class Way:
 
     def __init__(self, kind, say, now):
         self.kind, self.say = kind, say
-        self.late = 0.0                                 # so many seconds a walk begins late
+        self.late, self.lags = 0.0, deque(maxlen=12)    # so many seconds a walk begins late: as it usually was the last few times
         self.knows_not = False                          # it doesn't know where you are, so it needs you
         self.failed = None
         self.steps, self.diary = 0, deque(maxlen=60)    # what it did and saw, for a report
@@ -335,8 +390,10 @@ class Way:
         self.spot = self.high = None                    # where you are, and how high the camera is there above the squares
         self.first, self.look_at = None, now            # where you stood at the first look, and since when. And when it has the next one
         self.todo, self.from_ = [], None                # where it still has to go, and the place it went on from
-        self.before, self.went, self.wide = None, 0.0, 18.0             # where you were before the last step, and how far that was
+        self.before, self.went, self.wide = None, 0.0, 18.0             # where you were before the last step, and how far that was,
+        self.walks = None                               # and (how many degrees beside where the camera looked, how far)
         self.asked = None                               # the turn before the last look, and whether that was one to find out how far it goes
+        self.saw, self.same = None, 0                   # some dots of the picture before the last step, and how often it still looked like that
         self.next_at = 0.0
         self.turns = self.stuck = self.lost = self.tries = 0
         self.blind, self.unseen = 0.0, 0                # so far it has gone since it saw the floor, and so often it has looked for that since then
@@ -344,7 +401,10 @@ class Way:
         self.in_at = self.inside = self.seen_at = None  # since when it should be in the elevator, since when that counts you, and when it did last
         self.side = None                                # at which of the two spots in the snow it has come out
         self.out_at, self.looks = None, 0               # since when it should be there, and how often it turned the camera to see where
+        self.trail, self.unsure = [], False             # where it should have been there since it last saw that, and whether it can be anywhere on that
+        self.deep = self.short = False                  # whether it has gone as far into the elevator as it goes, and may not have got as far as that
         self.refused = 0                                # so often the door to it didn't let it through
+        self.window, self.closed = None, 0              # since when a window of the game has been open in front of all that, and how often it closed one
 
     def story(self):
         return [f"the way to the elevator for {NAMES[self.kind]}: {self.failed or self.state()}. " + "; ".join(self.diary)]
@@ -364,6 +424,7 @@ class Way:
     def see(self, img, now):
         if self.failed:
             return
+        self.window = (self.window or now) if self.inside is None and close_button(img) else None
         if self.spot is None:
             return self._begins(img, now)
         if self.out_at is not None:
@@ -377,7 +438,7 @@ class Way:
 
     def _begins(self, img, now):
         """It begins when it knows where you are, and you have stood there for a moment."""
-        if now < self.look_at:
+        if now < self.look_at or self.window is not None:
             return
         found, side = come_in(img), None
         if not found and self.kind == "christmas" and (there := on_snow(img, USUAL - STEP)):               # you have gone through the door yourself
@@ -388,7 +449,7 @@ class Way:
             self.first = (found[0].x, found[0].z), now
         elif now - self.first[1] >= STILL_S:
             (self.spot, self.high), self.side, self.knows_not = found, side, False
-            self.todo, self.from_ = list(self._way()), (self.spot.x, self.spot.z)
+            self.todo, self.from_, self.trail = list(self._way()), (self.spot.x, self.spot.z), [self.spot]
             self.diary.append(f"in at {self.spot.x:.1f} {self.spot.z:.1f}, {self.high:.2f} high")
             self.say(f"goes to the elevator for {NAMES[self.kind]} by itself")
             return
@@ -414,31 +475,44 @@ class Way:
         self.look_at = now + 0.5
         if found := on_snow(img, self.high - STEP):
             (self.side, self.spot), self.out_at, self.asked, self.went, self.blind, self.turns = found, None, None, 0.0, 0.0, 0
+            self.trail, self.looks, self.refused = [self.spot], 0, 0
             self.todo, self.from_ = list(self._way()), (self.spot.x, self.spot.z)
             self.diary.append(f"comes out in the {self.side} at {self.spot.x:.1f} {self.spot.z:.1f} {self.spot.turn:.0f}")
 
     def wants(self, now):
         """Whether it wants the hands now."""
-        return (self.spot is not None and not self.failed and self.inside is None and now >= self.next_at
-                and (self.in_at is None or now - self.in_at >= COUNTS_S))
+        if self.failed or self.inside is not None or now < self.next_at:
+            return False
+        if self.window is not None:
+            return self.spot is not None or now - self.window >= YOURS_S
+        return self.spot is not None and (self.in_at is None or now - self.in_at >= COUNTS_S)
 
     # ---- with them
     def step(self, hands, img, now):
         """A look at the floor, then a turn or some steps. hands: see inputs.Hands. img: a picture from after the last step."""
+        button = close_button(img)
+        if button or self.spot is None:
+            return self._closes(hands, button, now)
         stood, self.stood = self.stood, None
         if stood is not None and camera.Change(camera.small(stood), camera.small(img)).angle != 0:
             self.diary.append("you have walked")
             self.say("you have walked on yourself meanwhile, so it has to find out anew where you stand in the lobby")
             return self._anew(now)
+        self.closed, dots = 0, img[::16, ::16].copy()
+        self.same = self.same + 1 if self.went and self.saw is not None and np.array_equal(dots, self.saw) else 0
+        if 0 < self.same < AGAIN:
+            self.next_at = now + LOOKS_S                # the game stands still, so this picture is from before the step
+            return
+        self.saw = dots
         if self.out_at is not None:
             self._not_out(hands, img, now)
         elif self.in_at is not None:
-            self._not_in(img, now)
+            self._not_in(hands, img, now)
         elif self.asked is not None or self.went or not hands.eight:                 # a finger never does anything without a look
             (self._finds if self.side else self._corrects)(hands, img, now)
         if self.failed or self.next_at > now:
             return
-        what, angle, far = self._next(hands)
+        what, angle, far, last = self._next(hands)
         self.steps += 1
         if self.steps > STEPS:
             self._fails("it takes too long")
@@ -446,6 +520,7 @@ class Way:
             return
         self.diary.append(f"{what} {angle:.0f}" + (f" for {far:.1f}" if far else ""))
         self.before, self.went, self.wide = self.spot, 0.0, 18.0
+        self.walks = (angle, far) if what == "walk" else (-angle, 2 * BACK) if self.short else None
         if what == "turn":
             self.turns += 1
             self.asked = angle, 0.0
@@ -456,7 +531,7 @@ class Way:
             self._turns(hands, angle, (LEAST + FURTHEST) / 2 if self.asked[1] else 1.0)
             self.next_at = now + abs(angle) / 120 + REST_S
             return
-        self.turns, self.asked, last = 0, None, len(self.todo) == 1
+        self.turns, self.asked, self.wide = 0, None, 6.0
         if abs(angle) > AHEAD and not hands.eight:
             hands.key("SIGN")
         try:
@@ -464,13 +539,13 @@ class Way:
         finally:                                        # you can stop it in the middle
             self.went = max(0.0, hands.walked - self.late) * SPEED
             self.spot = self.spot.ahead(self.went, angle)
-        there = now + hands.walked
-        self.next_at = there + REST_S
+            self.trail.append(self.spot)
+        self.next_at = now + hands.walked + REST_S
         if last and self.went > 0.9 * far:
             if self.kind in FRONT or self.side:
-                self.in_at = there
+                self.in_at = now + hands.walked
             else:                                       # that was the door to the snow
-                self.out_at, self.looks = there, 0
+                self.out_at, self.looks = now + hands.walked, 0
                 self.next_at = self.out_at + OUT_S
 
     def _turns(self, hands, angle, about=1.0):
@@ -480,8 +555,20 @@ class Way:
         finally:                                        # you can stop it in the middle
             self.spot = dataclasses.replace(self.spot, turn=self.spot.turn + about * hands.turned)
 
+    def _closes(self, hands, button, now):
+        """A window of the game is open in front of all that, mostly the one that tells what is new."""
+        if button is None:
+            return
+        self.closed += 1
+        if self.closed > CLOSES:
+            return self._fails("it can't close the window that is open in the game")
+        self.diary.append("closes a window")
+        hands.click(*button.center)
+        self.next_at, self.window = now + LOOKS_S, None
+        self.began = now if self.spot is None else self.began
+
     def _next(self, hands):
-        """("turn", how many degrees, 0) or ("walk", how many degrees beside where the camera looks, how far)."""
+        """("turn", how many degrees, 0) or ("walk", how many degrees beside where the camera looks, how far), and whether that takes it in."""
         while len(self.todo) > 1:
             (x, z), leg = self.todo[0], math.dist(self.todo[0], self.from_)
             ahead = ((x - self.spot.x) * (x - self.from_[0]) + (z - self.spot.z) * (z - self.from_[1])) / max(leg, 1e-6)
@@ -493,78 +580,113 @@ class Way:
         if self.side:                                   # there the camera goes on looking ahead, at the planks, and it walks to the side
             turn, walk = _within(LOOKS - self.spot.turn), 45 * round(angle / 45) if hands.eight else angle
             turn = angle - walk if abs(turn) <= ROUGH else turn
-        if abs(turn) > (WORST if self.turns >= 2 else FINE if hands.eight else OFF):
+        if abs(turn) > max(WORST if self.turns >= 2 else FINE if hands.eight else OFF, 0 if self.side else math.degrees(math.atan2(0.6, far))):
             if self.turns >= 5:
                 self._fails("the camera doesn't turn as it should")
-            return "turn", turn, 0.0
+            return "turn", turn, 0.0, False
+        ends = len(self.todo) == 1
         if self.side:
-            return "walk", walk, far / math.ceil(far / MOST) if len(self.todo) > 1 else far
-        if len(self.todo) > 1:
-            far /= math.ceil(far / MOST)
-            # when it can't get any further there, that has to look different from having walked so far
-            far = next((far - less for less in np.arange(0, 2.6, 0.5) if far - less > 2 and min(
-                _off(Spot(0, 0, self.spot.turn), *at) for at in _alike(*_moved(self.spot, far - less, angle), 5, 5)) > 1.2), far)
-        return "walk", angle, float(far)
-
-    def _above(self, spot):
-        """How high the camera is above the squares when you stand there."""
-        away, (circle, long, strip) = math.hypot(spot.x, spot.z), PLATE
-        return self.high - (0.0 if away < circle or abs(spot.x) < long and abs(spot.z) < strip else STEP)
+            return "walk", walk, far if ends else far / math.ceil(far / MOST), ends
+        left = far - LAST[self.kind] if ends else far
+        if ends and (left < 1 or self.deep):
+            return "walk", angle, float(far), True
+        across = abs((self.spot.turn + angle) % 90 - 45) < 15
+        more = UNEVEN * SPEED * max(0.0, self.late - min(self.lags, default=self.late))    # so much further it can get
+        return "walk", angle, float(left / math.ceil(left / min(STEPPING[across], REACH[across] - more))), False
 
     def _sees_none(self, hands, now, what):
         """There is nothing to go by. Keys do no harm then, so with them it goes on for a while. A finger waits: one of the game's own pages could be
         in front, and even a short swipe on a button presses that."""
-        self.blind, self.unseen = self.blind + self.went, self.unseen + 1
+        self.blind, self.unseen = self.blind + self.went * hands.eight, self.unseen + 1
         if self.blind > BLIND if hands.eight else self.unseen > LOOKS_FOR:
             self._fails(f"it can't see {what} any more")
         elif not hands.eight:
             self.next_at = now + 1
 
+    def _heights(self):
+        """How high the camera can be above the squares about there. A wall behind you makes it lower as well, so it matters which of them that is."""
+        far, (x, z) = math.hypot(self.spot.x, self.spot.z), (abs(self.spot.x), abs(self.spot.z))
+        on, beside = (far < PLATE[0] + more or x < PLATE[1] + more and z < PLATE[2] + more for more in (-EDGE, EDGE))
+        return (self.high,) if on else (self.high, self.high - STEP) if beside else (self.high - STEP,)
+
     def _corrects(self, hands, img, now):
         """Where it is now, by what it sees."""
-        high = self._above(self.spot)
-        read = max(filter(None, (_reads(img, self.spot, one, self.wide) for one in (high, 2 * self.high - STEP - high)[:1 if self.asked else 2])),
-                   key=lambda read: -read[1], default=None)
+        way = self.walks and (self.walks[0], self.walks[1] + self.blind)
+        for wide in (self.wide, 18.0)[self.wide == 18.0:]:
+            read = _reads(img, self.spot, self._heights(), wide, way)
+            if read and read[1] <= 1:
+                break
         self.diary.append(f"at {read[0].x:.1f} {read[0].z:.1f} {read[0].turn:.0f}, {read[1]:.1f} off" if read else "sees no floor")
-        if read and not hands.eight and not any(_reads(_middle(img), read[0], one, 4.0, SOME) for one in (high, 2 * self.high - STEP - high)):
+        if read and not hands.eight and not _reads(_middle(img), read[0], self._heights(), 4.0, None, SOME):
             read = None                                 # a page of the game is in front, and there is only floor beside that
             self.diary.append("nothing in the middle")
         if read is None:
             return self._sees_none(hands, now, "the floor")
-        (spot, off), asked = read, self.asked
-        if off <= 1:
-            if asked:
-                hands.went(_within(spot.turn - self.before.turn))
-            elif self.went > 4:                         # it begins to walk a little later than it should, or earlier
-                far, beside = self.spot.way_to(spot.x, spot.z)
-                self.late = min(0.25, max(-0.1, self.late - 0.6 * far * math.cos(math.radians(beside)) / SPEED))
-            self.spot, self.blind, self.unseen, self.stuck, self.lost = spot, 0.0, 0, 0, 0
+        spot, off = read
+        if off > 1:
+            self.lost += 1
+            self.next_at = now + LOOKS_S
+            if self.lost >= AGAIN:
+                self._fails("it isn't where it should be")
             return
-        still = self.went and _reads(img, self.before, self._above(self.before))
-        if still and still[1] < 0.35:
-            self.stuck, self.spot = self.stuck + 1, still[0]
-            if self.stuck >= 3:
-                self._fails("something is in the way")
-            return
-        self.lost += 1
-        if self.lost >= 2:
-            self._fails("it isn't where it should be")
+        if self.asked:
+            hands.went(_within(spot.turn - self.before.turn))
+        elif self.went > 1 and not self.blind:          # it begins to walk a little later than it should, or earlier
+            far, beside = self.spot.way_to(spot.x, spot.z)
+            short = -far * math.cos(math.radians(beside - self.walks[0]))
+            if short < self.went - 0.5:
+                self.stuck = 0
+                self.lags.append(self.late + short / SPEED)
+            else:
+                self.stuck += 1
+            usual = sorted(self.lags)[(len(self.lags) - 1) // 2] if self.lags else LATE
+            self.late = min(usual + (SPARE if self.stuck >= AGAIN else 0), self.late + LATER, LATE)
+        self.spot, self.blind, self.unseen, self.lost, self.short = spot, 0.0, 0, 0, False
+        if self.stuck >= STANDS:
+            self._fails("something is in the way")
 
     def _finds(self, hands, img, now):
-        """The same in the snow, by the planks."""
-        found = on_snow(img if hands.eight else _middle(img), self.high - STEP, self.side, self.spot)
+        """The same in the snow, by the planks. When a step was cut short, it is somewhere on the way there."""
+        about = [Spot(*self._way()[0], self.spot.turn)] if self.unsure else []
+        for one, other in zip(self.trail[:1] + self.trail, self.trail):
+            many = max(1, math.ceil(math.dist((one.x, one.z), (other.x, other.z)) / (1.7 * SLIPS)))
+            about += [Spot(one.x + i * (other.x - one.x) / many, one.z + i * (other.z - one.z) / many, self.spot.turn) for i in range(1, many + 1)]
+        found = on_snow(img if hands.eight else _middle(img), self.high - STEP, self.side, about, max(8, round(self.wide)))
         self.diary.append(f"at {found[1].x:.1f} {found[1].z:.1f} {found[1].turn:.0f}" if found else "sees no planks")
         if not found:
-            return self._sees_none(hands, now, "the planks in the snow")
-        self.spot, self.blind, self.unseen = found[1], 0.0, 0
+            if not hands.eight and not self.unsure:
+                return self._sees_none(hands, now, "the planks in the snow")
+            self.blind, self.went = self.blind + self.went, 0.0
+            if self.unsure or self.blind > BLIND:
+                self._looks_for_them(hands, now)
+            return
+        self.spot, self.trail, self.blind, self.unseen, self.looks = found[1], [found[1]], 0.0, 0, 0
+        if self.unsure:
+            self.unsure, self.stuck, self.from_, (out, end) = False, 0, (self.spot.x, self.spot.z), self._way()[-2:]
+            self.todo = [out, end] if math.dist(end, self.from_) < HOUSE else [end]            # out, and then in again
+            return
         self.stuck = self.stuck + 1 if self.went > 6 and math.dist((self.spot.x, self.spot.z), (self.before.x, self.before.z)) < self.went / 3 else 0
-        if self.stuck >= 3:
+        if self.stuck >= STANDS:
             self._fails("something is in the way")
+
+    def _looks_for_them(self, hands, now):
+        """It has to know where it is, and sees no planks. So it looks there where they should be, and then all around."""
+        self.looks += 1
+        if self.looks > ROUND:
+            return self._fails("it can't see the planks in the snow any more")
+        self._looks(hands, self.spot.way_to(*MIDST[self.side])[1] if self.looks == 1 else 45.0, now)
+
+    def _looks(self, hands, angle, now):
+        self.diary.append(f"looks round {angle:.0f}")
+        self._turns(hands, angle)
+        self.asked, self.wide = (angle, 0.0), 18.0
+        self.look_at = self.next_at = now + abs(angle) / 120 + REST_S
 
     def _not_out(self, hands, img, now):
         """It still doesn't see any planks. Either the door hasn't let it through, or the camera looks the other way there."""
-        reads = (_reads(img, Spot(*at, self.spot.turn), self.high - STEP) for at in ((self.spot.x, self.spot.z), AT_DOOR))
-        spot = next((read[0] for read in reads if read and read[1] <= 1), None)
+        far, way = Spot(self.before.x, self.before.z, self.spot.turn).way_to(*AT_DOOR)
+        read = _reads(img, Spot(*AT_DOOR, self.spot.turn), (self.high - STEP,), way=(way, far))           # at the door, or not as far as that
+        spot = read[0] if read and read[1] <= 1 else None
         if spot and now - self.out_at < THROUGH_S:
             self.next_at = now + 1
         elif spot:
@@ -573,35 +695,31 @@ class Way:
             if self.refused >= SHUT:
                 return self._fails("the door to the elevators for Christmas doesn't let it through")
             self.spot, self.out_at, self.asked, self.went = spot, None, None, 0.0
-            self.todo, self.from_ = list(self._way()[-2:]), (spot.x, spot.z)
+            self.todo, self.from_ = list(self._way()[-min(self.refused, 2):]), (spot.x, spot.z)    # after the first time it goes back a little before
         else:
             self.looks += 1
             if self.looks > ROUND:
                 return self._fails("it can't tell where it has come out in the snow")
-            angle = _within(LOOKS - self.spot.turn) if self.looks == 1 else 45.0           # the camera should still look the same way as before
-            self.diary.append(f"looks round {angle:.0f}")
-            self._turns(hands, angle)
-            self.look_at, self.next_at = now + abs(angle) / 120 + REST_S, now + abs(angle) / 120 + REST_S + SEEN_S
+            self._looks(hands, _within(LOOKS - self.spot.turn) if self.looks == 1 else 45.0, now)             # it should still look the same way as before
+            self.next_at += SEEN_S
 
-    def _not_in(self, img, now):
+    def _not_in(self, hands, img, now):
         """It has walked in, and the elevator doesn't count you. When the floor can be seen, that is away and its door is shut. Else somebody
-        else is in there."""
+        else is in there, or it got stuck on the way."""
         self.tries, self.in_at, self.steps = self.tries + 1, None, 0
         self.diary.append("not taken")
         if self.tries > (CROWD if self.side else TRIES):
             return self._fails("no elevator has taken it")
-        read = None
-        if not self.side:
-            front = Spot(self.todo[0][0], FRONT[self.kind], self.spot.turn)
-            read = _reads(img, front, self._above(front))
-        self.went, self.asked, self.blind = 0.0, None, 0.0
+        if self.side:
+            self.unsure = True
+            return self._finds(hands, img, now)
+        out, (x, z) = self._way()[-2:]
+        read = _reads(img, Spot(x, FRONT[self.kind], self.spot.turn), (self.high - STEP,))
+        self.went, self.asked, self.blind, self.from_, self.todo = 0.0, None, 0.0, (self.spot.x, self.spot.z), [(x, z)]
         if read and abs(_within(read[0].turn)) < 12:
-            self.spot, self.next_at = read[0], now + WAITS_S
+            self.spot, self.deep, self.next_at = read[0], False, now + WAITS_S
+        elif not self.deep:                             # it may have come no further than the door. The wall at the back stops it
+            self.spot, self.todo, self.deep = dataclasses.replace(self.spot, z=float(FRONT[self.kind])), [(x, z + BACK)], True
         else:
-            self.todo.insert(0, self._way()[-2])        # out, and then in again
-            self.from_ = self.spot.x, self.spot.z
+            self.todo, self.deep, self.short = [out, (x, z)], False, True  # out, and then in again
 
-
-def _moved(spot, far, angle):
-    there = Spot(0, 0, spot.turn).ahead(far, angle)
-    return there.x, there.z

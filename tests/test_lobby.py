@@ -1,5 +1,6 @@
 """The way from the lobby back into an elevator, in a lobby that is drawn from what was measured on pictures of the real one."""
 import math
+import random
 import sys
 from pathlib import Path
 
@@ -39,6 +40,10 @@ class Feet:
         self.place.rotate(6 / self.k), self.place.rotate(-6 / self.k)
         self.place.advance(0.4)
 
+    def click(self, x, y):
+        self.did.append(("click", round(x), round(y)))
+        self.place.click(x, y)
+
     def went(self, angle):
         """That is how far it has really turned."""
         if not self.eight and abs(self.asked) > 24:
@@ -47,6 +52,23 @@ class Feet:
     def walk(self, angle, seconds):
         self.did.append(("walk", round(angle, 1), round(seconds, 2)))
         self.place.go(round(angle / 45) * 45 if self.eight else angle, seconds)
+        self.place.advance(seconds)
+        self.walked = seconds
+        return seconds
+
+
+class Uneven(Feet):
+    """On a computer where the game stands still now and then, so that many a step is cut short, and where a walk begins late: once more, once less."""
+
+    def __init__(self, place, cut=0.0, late=0.0, seed=0):
+        super().__init__(place)
+        self.cut, self.late, self.dice = cut, late, random.Random(seed)
+
+    def walk(self, angle, seconds):
+        self.did.append(("walk", round(angle, 1), round(seconds, 2)))
+        real = max(0.0, seconds - self.late * self.dice.uniform(0.7, 1.3))
+        real *= self.dice.random() if self.dice.random() < self.cut else 1
+        self.place.go(round(angle / 45) * 45, real)
         self.place.advance(seconds)
         self.walked = seconds
         return seconds
@@ -94,7 +116,7 @@ def test_is_not_sure_when_somebody_stands_in_front_of_all_that():
     assert lobby.come_in(cv2.imread(str(SCREENS["lobby_1"]))) is None
 
 
-@pytest.mark.parametrize("at", [(0, 0, 90), (0, 0, 180), (1.3, 2.5, 180), (-1.5, -5.4, 180), (0, 0, 15), (0, 0, -8), (31, -1, 90), (31, -1, 0), (62, -7, 90), (98, -7, 0), (98, -7, 90), (45, -26, 0),
+@pytest.mark.parametrize("at", [(0, 0, 90), (0, 0, 180), (1.3, 2.5, 180), (-1.5, -5.4, 180), (0, 0, 15), (0, 0, -8), (31, -5, 90), (31, -5, 0), (62, -8, 90), (98, -9, 0), (98, -9, 90), (50, -18, 0),
                                 (-40, 20, 0), (66, 60, 0), (0, 40, 0), (97.6, 19.7, 0), (18, 0, 0), (0, -16, 0)], ids=str)
 def test_takes_no_other_place_for_that(at):
     """You have walked or looked around there yourself."""
@@ -108,8 +130,8 @@ def test_takes_nothing_else_of_the_game_for_that(path):
 
 
 # ---- where you are after some steps
-@pytest.mark.parametrize("at", [(7, -1, 90), (18, -1, 90), (31, -1, 100), (45, -4, 100), (62, -7, 90), (76, -7, 90), (98, -7, 90), (98, -7, 0), (98, -7, 180),
-                                (45, 28, 45), (67, 44, 0), (67, 74, 0), (110, 87, 90), (163, 90, 0), (57, 86, 90), (98, -22, 0)], ids=str)
+@pytest.mark.parametrize("at", [(7, -1, 90), (18, -3, 90), (31, -5, 100), (45, -7, 100), (62, -8, 90), (76, -9, 90), (98, -9, 90), (98, -9, 0), (98, -9, 180),
+                                (53, 9, 45), (66, 44, 0), (63, 74, 0), (110, 87, 90), (163, 90, 0), (57, 86, 90), (98, -22, 0), (48, -14, 125)], ids=str)
 @pytest.mark.parametrize("off", [(0, 0, 0), (1.3, 0, 8), (-1.3, 0, -8), (0.3, 0.7, 20), (0, -0.7, -20)], ids=str)
 def test_the_floor_tells_where_you_are(at, off):
     """It knows about where that is, by how long it has walked. off: how far that is off, along the way and beside it, and in degrees."""
@@ -135,7 +157,7 @@ def test_nor_on_a_black_picture():
 def test_finds_its_way(at, kind):
     place = hall.Hall(*at, size=SMALL)
     way, said, feet = goes(place, kind)
-    assert place.gone == kind, (way.failed, place.way, feet.did)
+    assert place.gone == kind and not place.asked, (way.failed, place.way, feet.did)
     assert place.now - 100 < (60 if kind == "night" else 110), place.now
 
 
@@ -206,6 +228,29 @@ def test_waits_while_you_walk_around_yourself():
         place.advance(0.5)
 
 
+@pytest.mark.parametrize("after", [0, 5.5, 12, 22], ids="{} s".format)
+@pytest.mark.parametrize("size", [SMALL, (1280, 720), (816, 638)], ids="{0[0]}x{0[1]}".format)
+def test_closes_the_window_that_tells_what_is_new(after, size):
+    """It opens by itself when you come in for the first time after an update: at once, or when it is already on its way."""
+    place = hall.Hall(3, 1, size=size, news=100.0 + after)
+    way, said, feet = goes(place)
+    assert place.gone == "night", (way.failed, way.story())
+    assert [did[0] for did in feet.did].count("click") == 1 and len(said) == 1, (feet.did, said)
+
+
+def test_leaves_you_time_when_a_window_was_open_before_it_began():
+    place = hall.Hall(3, 1, size=SMALL, news=100.0)
+    goes(place, seconds=lobby.YOURS_S - 1)
+    assert not place.clicks and place.way == [(3, 1)]
+
+
+@pytest.mark.parametrize("after", [0, 12], ids="{} s".format)
+def test_says_so_when_it_cannot_close_a_window(after):
+    place = hall.Hall(3, 1, size=SMALL, news=100.0 + after, stays=True)
+    way, said, feet = goes(place)
+    assert "window" in way.failed and len(place.clicks) == lobby.CLOSES and "Walk into one yourself" in said[-1]
+
+
 def test_waits_until_the_lights_are_on_again():
     place = hall.Hall(-1.3, 3.3, size=SMALL, light=0.01)
     way, _, feet = goes(place, seconds=20)
@@ -235,6 +280,33 @@ def test_leaves_it_to_you_when_it_does_not_know_where_it_is():
             way.step(feet, img, place.now)
         place.advance(0.4)
     assert feet.did and way.state() == "Going to an elevator"
+
+
+@pytest.mark.parametrize("kind, speed, cut, late, seed", [
+    ("night", 24, 0.3, 0.08, 1), ("night", 16, 0.6, 0.05, 3), ("night", 24, 0, 0.2, 3), ("endless", 24, 0.3, 0.08, 0), ("endless", 24, 0, 0.2, 3),
+    ("endless", 16, 0.1, 0.12, 2), ("christmas", 24, 0.6, 0.05, 0), ("christmas", 16, 0.3, 0, 1), ("christmas", 24, 0, 0.2, 2)], ids=str)
+def test_finds_its_way_on_a_computer_that_stutters(kind, speed, cut, late, seed):
+    """It must not lose count of the squares: they all look the same, and so do steps that went nowhere and those that went too far."""
+    place = hall.Hall(*hall.SPOTS[seed + 3], size=SMALL, speed=speed, side=SIDES[seed % 2])
+    way, said, feet = goes(place, kind, 240, Uneven(place, cut, late, seed))
+    assert place.gone == kind, (way.failed, place.way, list(way.diary))
+
+
+def test_nobody_walks_backwards():
+    """After a step that should have been 2.7 long it stands on a square that looks like this one, and like the one 5 further on or back."""
+    planned, way = lobby.Spot(0, 2.7), (0, 2.7)
+    for really in 0.0, 0.5, 1.4, 2.7, 3.5, 4.2, 4.6:
+        places = [(0, really + more) for more in (-5, 0, 5)] + [(side, really + more) for side in (-2.5, 2.5) for more in (-2.5, 2.5)]
+        assert min(places, key=lambda at: lobby._off(planned, *at, way)) == (0, really) and lobby._off(planned, 0, really, way) <= 1, really
+
+
+@pytest.mark.parametrize("x, z, turn", [(64, 85, 88), (65, 84, 88), (63.4, 86, 88), (97.6, -9, 0)])
+def test_a_wall_behind_you_does_not_shift_that(x, z, turn):
+    """It brings the camera nearer to you and lower. So does stepping down from the platform with the carpet, but there is none of that here."""
+    way = lobby.Way("endless", print, 0)
+    way.spot, way.high = lobby.Spot(x, z, turn), 8.09
+    read = lobby._reads(hall.Hall(x, z, turn, size=SMALL).frame(), way.spot, way._heights())
+    assert read and near(read[0], x, z, turn), read
 
 
 # ---- when something is in the way
@@ -490,8 +562,18 @@ def test_goes_on_from_there_when_it_was_stopped_there():
 @pytest.mark.parametrize("size", [(1280, 720), (1561, 720), (816, 638)], ids="{0[0]}x{0[1]}".format)
 def test_the_planks_tell_where_you_are(side, at, size):
     place = comes_out(side, *at, size=size)
-    found = lobby.on_snow(place.frame(), 7.69, side, lobby.Spot(at[0] + 1.5, at[1] - 1.5, at[2] + 9))
+    found = lobby.on_snow(place.frame(), 7.69, side, [lobby.Spot(at[0] + 1.5, at[1] - 1.5, at[2] + 9)])
     assert found and found[0] == side and near(found[1], *at, far=0.8, much=2.1), found
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_the_planks_tell_how_far_you_have_got(side):
+    """A step that was cut short ends somewhere on the way."""
+    way = [lobby.Spot(x * (1 if side == "south" else -1), -0.12 * x, 8) for x in (0, 8.5, 17)]
+    for x in 0, 4, 9, 13, 17:
+        at = x * (1 if side == "south" else -1), -0.12 * x, 8
+        found = lobby.on_snow(comes_out(side, *at, size=SMALL).frame(), 7.69, side, way)
+        assert found and near(found[1], *at, far=0.8, much=2.1), (at, found)
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -523,10 +605,11 @@ def test_nor_the_lobby(at):
 # ---- the button that is there while an elevator counts you
 @pytest.mark.parametrize("size", [(1280, 720), (816, 638), (1024, 768), (1561, 720), (1920, 1017), (2560, 1377)], ids="{0[0]}x{0[1]}".format)
 @pytest.mark.parametrize("big, down", [(1.0, 0.77), (0.8, 0.77), (1.2, 0.72)])
-def test_sees_the_button_to_leave_an_elevator(size, big, down):
+@pytest.mark.parametrize("start", [False, True], ids=["alone", "beside START"])
+def test_sees_the_button_to_leave_an_elevator(size, big, down, start):
     img = hall.Hall(97.6, 19.7, size=size).frame()
     assert lobby.leave_button(img) is None
-    x, y = hall.leave(img, y=down, size=big * size[1] / 720)
+    x, y = hall.leave(img, y=down, size=big * size[1] / 720, start=start)
     found = lobby.leave_button(img)
     assert found and abs(found.center[0] - x) < 4 and abs(found.center[1] - y) < 4, found
 
@@ -542,6 +625,20 @@ def test_sees_that_button_in_front_of_something_red(places, colour):
     x, y = hall.leave(img)
     found = lobby.leave_button(img)
     assert found and math.dist((found.x + found.w / 2, found.y + found.h / 2), (x, y)) < 3 and abs(found.w - 122) < 6
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (640, 480), (816, 638), (2560, 1377)], ids="{0[0]}x{0[1]}".format)
+def test_sees_the_x_that_closes_a_window(size):
+    img = hall.Hall(3, 1, size=size).frame()
+    assert lobby.close_button(img) is None
+    hall.news(img)
+    found = lobby.close_button(img)
+    assert found and math.dist(found.center, (size[0] / 2 + 321 * size[1] / 720, size[1] / 2 - 201 * size[1] / 720)) < 3, found
+
+
+@pytest.mark.parametrize("path", OTHERS, ids=lambda path: path.stem)
+def test_sees_no_such_x_anywhere_else(path):
+    assert lobby.close_button(cv2.imread(str(path))) is None
 
 
 @pytest.mark.parametrize("x, text, colour", [(0.2, "EXIT", (0, 0, 255)), (0.8, "EXIT", (0, 0, 255)), (0.5, "EXIT", (0, 255, 0)), (0.5, "", (0, 0, 255))])

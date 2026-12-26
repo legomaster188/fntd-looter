@@ -67,7 +67,7 @@ class Practice:
             if squares:
                 self.ground[np.indices((1024, 1024)).__floordiv__(15).sum(axis=0) % 2 > 0] = squares
             for path in self.paths:
-                cv2.polylines(self.ground, [np.int32((path / self.WALL + 1) * 511)], False, drawn, 34)
+                cv2.polylines(self.ground, [np.int32((path / self.WALL + 1) * 511)], False, drawn, round(5 * 511 / self.WALL))
 
     def resize(self, size):
         """You make the window larger or smaller. As much can be seen from top to bottom as before."""
@@ -254,6 +254,10 @@ class Practice:
     def _body(self, x, z, slot):
         return self._box(x, z, 2, 5, 3.5) if slot in self.flies else self._box(x, z, 5, 2.2)
 
+    def _opens(self, x, z, slot):
+        """Where a click opens it: like in the game that is more than what you see of it."""
+        return self._body(x, z, slot) if slot in self.flies else self._box(x, z, 6.5, 4.4)
+
     def frame(self):
         img, things = self._background(), []
         for u in self.units:
@@ -357,7 +361,7 @@ class Practice:
                     self.told.append(self.now)          # and it is out of your hand
                 self.holding = None
             return
-        hit = [(b[2], u) for u in self.units for b in [self._body(u["x"], u["z"], u["slot"])]
+        hit = [(b[2], u) for u in self.units for b in [self._opens(u["x"], u["z"], u["slot"])]
                if b and b[0][0] <= x <= b[0][2] and b[0][1] <= y <= b[0][3]]
         self.selected = min(hit, key=lambda h: h[0])[1] if hit else None
 

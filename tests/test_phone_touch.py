@@ -415,6 +415,23 @@ def test_measures_a_turn_without_what_can_crash_on_a_phone(app, monkeypatch, ang
     assert asked <= {cv2.RANSAC}
 
 
+def test_no_error_when_the_points_can_not_tell_how_the_camera_has_moved(app, monkeypatch):
+    """OpenCV 5.1 stops with one then, instead of saying that it has found nothing."""
+    def stops(*args):
+        asked.append(args[3])
+        raise cv2.error("Assertion failed")
+    asked, world = [], phone.PhoneMap([WAY], down=24)
+    monkeypatch.setattr(cv2, "findEssentialMat", stops)
+    world.advance(12)
+    before = app.camera.small(world.frame())
+    for other in "card_800", "full":
+        assert app.camera.Change(before, app.camera.small(phone.shot(other))).angle is None
+    at = np.random.default_rng(1).uniform(0, 400, (40, 2))
+    assert app.camera._on_a_phone(at, at[::-1].copy(), np.array([[300.0, 0, 200], [0, 300, 200], [0, 0, 1]]), None, False) is None
+    assert app.camera.Change._found(at, at[::-1].copy(), np.array([[300.0, 0, 200], [0, 300, 200], [0, 0, 1]])) is None
+    assert set(asked) == {cv2.RANSAC, cv2.USAC_MAGSAC}
+
+
 # ---- pictures
 def test_picture_is_the_games_window(app, holds):
     """In full size, with something beside the game and more bytes at the end of each line."""

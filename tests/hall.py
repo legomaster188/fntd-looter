@@ -14,15 +14,16 @@ import numpy as np
 
 HALF = math.tan(math.radians(35))                       # 70 degrees from top to bottom
 DOWN, BACK, HEAD, STEP = 15.0, 12.5, 4.455, 0.4         # how the camera stands behind you, how high your head is, and the platform with the carpet
-SPEED = 16.0
+SPEED = 24.0                                            # so many studs you walk in a second, at 60 pictures a second. With only a few it is about 16
 SPOTS = [(-2.2, 3.4), (-1.3, 3.3), (1.3, 2.5), (2.7, 3.6), (-2.9, -1.7), (-2.5, -2.8), (-1.5, -5.4), (-4.2, -3.3), (4.7, -2.8), (-5.0, -6.2)]   # where ten real ones came in
 WHITE, NAVY, PURPLE, WOOD, GREY = (228, 220, 212), (86, 50, 29), (112, 28, 62), (38, 47, 74), (112, 100, 92)
 YELLOW, BLUE, RED, INSIDE, EARTH = (36, 200, 232), (120, 76, 34), (40, 34, 196), (22, 20, 20), (18, 30, 48)
-DOORS = {"night": (97.6, 9.0, 19.7), "endless": (163.6, 107.0, 119.7)}          # x, where its front begins, and its middle
-WIDE, DEEP, PLACE = 9.0, 22.0, 4.0                      # a door, the room behind it, and how near to the middle it counts you
+DOORS = {"night": (97.4, 5.2, 14.9), "endless": (164.1, 105.1, 114.8)}          # x, where its front begins, and its middle
+WIDE, DEEP, PLACE = 9.0, 19.5, 8.0                      # a door, the room behind it, and how near to the middle it counts you
+STALL = (48, 17.4), (55, 32.4), (40, 39.4), (33, 24.4)  # who comes in between these is asked what they want to buy
 X0, Z0, X1, Z1, FINE = -60, -62, 200, 142, 10           # what is drawn of the floor, and how fine
 
-GATE = 59.2, -36.4, 150.4, 6.2                          # the door to the snow: its middle, which way you go in there, and how wide it is
+GATE = 59.8, -40.8, 150.0, 6.2                          # the door to the snow: its middle, which way you go in there, and how wide it is
 SNOW, PLANK, GLOW, GREEN = (196, 216, 231), (70, 88, 124), (205, 190, 200), (60, 110, 50)
 # from here on places are in studs from the middle of the tree. You come out at one of two, both times behind the same three planks
 COMES_OUT = {"north": (3.3, 50.1), "south": (-3.3, -42.0)}
@@ -53,17 +54,21 @@ def _gate(*parts):
 def _walls(doors):
     (x, front, _), (far, there, _), w = doors["night"], doors["endless"], WIDE / 2
     return [*_gate((-10, -GATE[3] / 2, 16, RED), (GATE[3] / 2, 10, 16, RED)),
-            *_box(70.7, -0.8, 82, 5.5, 14, YELLOW), *_box(70.7, -31, 82, -24.7, 14, YELLOW),                             # the arch
-            (76, 5.5, 76, 14.6, 20, GREY), (76, 14.6, 69.2, 14.6, 20, GREY), (69.2, 14.6, 69.2, 23.2, 20, GREY), (69.2, 23.2, 80, 23.2, 20, GREY),
-            (76, -31, 76, -60, 20, GREY), (82, 5.5, 82, front, 20, GREY), (82, front, x - w, front, 20, GREY), (x + w, front, 158, front, 20, GREY),
-            (158, front, 158, -30, 20, GREY), (158, -30, 82, -30, 20, GREY),                                              # behind it
-            (80, 23.2, 80, 80, 20, GREY), (80, 80, 178, 80, 20, GREY), (178, 80, 178, there, 20, GREY), (178, there, far + w, there, 20, GREY),
-            (far - w, there, 150, there, 20, GREY), (150, there, 150, 94, 20, GREY), (150, 94, 50, 94, 20, GREY),         # the way to Endless
-            (50, 94, 50, 67.3, 20, GREY), *_box(50, 32, 60, 42, 20, GREY), (50, 42, 50, 67.3, 20, GREY), (50, 67.3, -58, 67.3, 20, GREY),
-            (-58, 67.3, -58, -60, 20, GREY), (-58, -60, 76, -60, 20, GREY),
-            *_room(*doors["night"]), *_room(*doors["endless"]),
-            *_box(11.6, 4.4, 16.6, 9.8, 2.9, RED), *_box(13, -13.6, 18, -8, 2.9, RED), *_box(-17, 5, -11.5, 10, 2.9, RED), *_box(-18, -13, -13, -8, 2.9, RED),
-            *_box(9, 18, 14, 24, 2.9, RED), *_box(-22, 18, -15, 23, 2.9, RED), *_box(24, 25, 33, 33, 2, BLUE)]
+            *_box(70.7, -0.8, 82, 4, 14, YELLOW), *_box(70.7, -30, 82, -25, 14, YELLOW),                                  # the arch
+            (77, 2, 77, 13, 20, GREY), *_box(67.9, 12.9, 77, 26, 20, GREY),
+            (77, -27.7, 77, -58, 20, GREY), (79, front, x - w, front, 20, GREY), (x + w, front, 151.4, front, 20, GREY),
+            (151.4, front, 151.4, -30.6, 20, GREY), (151.4, -30.6, 79, -30.6, 20, GREY),                                  # behind it
+            (76, 26, 76, 69, 20, GREY), *_box(69.8, 69, 87.3, 78.4, 20, GREY), (87.3, 69, 92, 69, 20, GREY), (92, 69, 92, 50, 20, GREY),
+            (92, 50, 141, 50, 20, GREY), (141, 50, 141, 73.5, 20, GREY), *_box(136.8, 70.1, 148, 75.2, 14, YELLOW),       # the way to Endless
+            *_box(136.8, 98.9, 148, 104, 14, YELLOW), (147, 69.1, 181, 69.1, 20, GREY), (181, 69.1, 181, there, 20, GREY),
+            (181, there, far + w, there, 20, GREY), (far - w, there, 147, there, 20, GREY), (141, 102.4, 141, 125, 20, GREY),
+            (141, 125, 62, 125, 20, GREY), (62, 125, 62, 103, 20, GREY), *_box(98.9, 97.7, 104.8, 103.6, 20, GREY),
+            *_box(52, 95.5, 76.3, 103, 20, GREY), (53, 95.5, 53, 50, 20, GREY), *_box(46, 46.6, 57.6, 50, 20, GREY), *_box(50, 29.5, 57.6, 47, 20, GREY),
+            (50, 47, 25, 67.3, 20, GREY), (25, 67.3, -58, 67.3, 20, GREY), (-58, 67.3, -58, -58, 20, GREY), (-58, -58, 77, -58, 20, GREY),
+            *_room(*doors["night"]), *_room(*doors["endless"]), *_box(38.5, 22.6, 47.6, 34, 4, BLUE),
+            *(wall for a, b, c, d in ((11.2, 5, 18.7, 11.5), (5.1, 11.8, 12.7, 18.6), (11.9, -13, 18.3, -5.4), (4.7, -19.1, 11.2, -11.3)) for wall in     # the tables
+              _box(a, b, c, d, 2.9, RED) + _box(-c - 0.5, b, -a - 0.5, d, 2.9, RED)),
+            *_box(22.4, -58, 30.8, -21.7, 5.3, BLUE), *_box(38.9, -58, 47.3, -21.7, 5.3, BLUE), *_box(28.5, -58, 41.1, -15.1, 3.8, BLUE)]            # the stage
 
 
 def _houses():
@@ -138,20 +143,23 @@ class Hall:
     """You in there, as a picture (`frame`), and what comes of walking and turning. `door`: so much further to the right than measured both
     elevators are. `taken`: until then somebody else is in the elevator, `away`: and until then it hasn't come back, with its door shut.
     `counts`: whether it ever takes you. `far`, `late`: a turn goes that many times as far, and a walk begins so many seconds late.
-    `side`: where you come out in the snow, after so many seconds (`slow`), and `keeps`: whether the camera still looks the same way then.
-    `closed`: so often that door doesn't let you through. `follows`: the camera turns with you when you walk to the side, which is Roblox's own
-    setting for touch: it is behind you like on a rope then, unless you have turned it in the last two seconds."""
+    `speed`: how many studs you walk in a second: a game that runs slowly makes less than usual. `side`: where you come out in the snow, after so many seconds (`slow`), and `keeps`: whether the camera still looks the same way then.
+    `closed`: so often that door doesn't let you through. `news`: when the window opens that tells what is new, and `stays`: whether its X doesn't work.
+    `follows`: the camera turns with you when you walk to the side, which is Roblox's own setting for touch: it is behind you like on a rope then,
+    unless you have turned it in the last two seconds."""
 
     def __init__(self, x=0.0, z=0.0, turn=0.0, size=(1280, 720), tall=0.0, door=0.0, light=1.0, people=(), far=1.0, late=0.0, stones=(), swords=(0.943, 0.674),
-                 side="north", slow=0.0, keeps=True, closed=0, follows=False):
+                 side="north", slow=0.7, keeps=True, closed=0, news=math.inf, stays=False, speed=SPEED, follows=False):
         self.x, self.z, self.turn, self.size, self.tall, self.light = x, z, turn, size, tall, light
         self.doors = {kind: (at + door, *more) for kind, (at, *more) in DOORS.items()}
         self.walls, self.people, self.far, self.late, self.swords = _walls(self.doors) + list(stones), list(people), far, late, swords
-        self.door = door
+        self.door, self.speed = door, speed
         self.now, self.taken, self.away, self.counts, self.seconds = 100.0, 0.0, 0.0, True, 8.0
         self.came = self.inside = None                  # since when you are in an elevator, and since when that counts you
         self.gone, self.way = None, [(x, z)]            # which elevator has taken you, and where you were after each walk
         self.snow, self.side, self.slow, self.keeps, self.closed, self.leaves = False, side, slow, keeps, closed, None
+        self.asked = False                              # whether it was ever asked what it wants to buy
+        self.news, self.stays, self.clicks = news, stays, []
         self.pitch, self.shown, self.follows, self.turned_at = DOWN, (None, None), follows, -100.0
 
     # ---- what happens
@@ -174,7 +182,7 @@ class Hall:
 
     def go(self, angle, seconds):
         """You walk so long, that many degrees beside where the camera looks. Along what is in the way you slide."""
-        way, left, then = math.radians(self.turn + angle), SPEED * max(0.0, seconds - self.late), self.now
+        way, left, then = math.radians(self.turn + angle), self.speed * max(0.0, seconds - self.late), self.now
         while left > 0:
             if self.at_gate() and self.leaves is None:
                 self.leaves = self.now + self.slow
@@ -183,24 +191,31 @@ class Hall:
                     way = math.radians(self.turn + angle)
             step, look = min(0.25, left), math.radians(self.turn)
             behind = self.x - BACK * math.sin(look), self.z - BACK * math.cos(look)
-            left, then = left - step, then + step / SPEED
+            left, then = left - step, then + step / self.speed
             for dx, dz in (math.sin(way) * step, math.cos(way) * step), (math.sin(way) * step, 0), (0, math.cos(way) * step):
                 if not self.blocked(self.x + dx, self.z + dz):
                     self.x, self.z = self.x + dx, self.z + dz
                     break
             more = (math.degrees(math.atan2(self.x - behind[0], self.z - behind[1])) - self.turn + 180) % 360 - 180
-            if self.follows and then - self.turned_at > 2 and abs(more) > math.degrees(0.4) * step / SPEED:
+            if self.follows and then - self.turned_at > 2 and abs(more) > math.degrees(0.4) * step / self.speed:
                 self.turn = (self.turn + more) % 360
                 way = math.radians(self.turn + angle)
+            self.asked |= not self.snow and cv2.pointPolygonTest(np.float32(STALL), (self.x, self.z), True) > -1
         self.way.append((round(self.x, 1), round(self.z, 1)))
         if self.closed and not self.snow and math.dist(GATE[:2], (self.x, self.z)) < 3:
             self.closed -= 1
+
+    def click(self, x, y):
+        self.clicks.append((x, y))
+        (h, w), size = self.size[::-1], self.size[1] / 720
+        if self.now >= self.news and not self.stays and math.dist((x, y), (w / 2 + 321 * size, h / 2 - 201 * size)) < 24 * size:
+            self.news = math.inf
 
     def at_gate(self):
         if self.snow or self.closed:
             return False
         turn, dx, dz = math.radians(GATE[2]), self.x - GATE[0], self.z - GATE[1]
-        return abs(dx * math.sin(turn) + dz * math.cos(turn)) < 1.2 and abs(dx * math.cos(turn) - dz * math.sin(turn)) < GATE[3] / 2
+        return abs(dx * math.sin(turn) + dz * math.cos(turn)) < 1.5 and abs(dx * math.cos(turn) - dz * math.sin(turn)) < GATE[3] / 2
 
     def comes_out(self):
         self.snow, self.leaves, (self.x, self.z) = True, None, COMES_OUT[self.side]
@@ -244,7 +259,7 @@ class Hall:
 
     def frame(self):
         """The same picture as before as long as nothing in there has changed."""
-        what = self.x, self.z, self.turn, self.light, self.inside is None, len(self.shut()), len(self.people), self.snow, self.closed
+        what = self.x, self.z, self.turn, self.light, self.inside is None, len(self.shut()), len(self.people), self.snow, self.closed, self.now >= self.news
         if what != self.shown[0]:
             self.shown = what, self._drawn()
         return self.shown[1]
@@ -272,6 +287,8 @@ class Hall:
             side, floor = (1.3 * cos, -1.3 * sin), self.height()
             self._draw(out, turn, lens, (x, high, z), [(px + s * side[0], floor + up, pz + s * side[1]) for s, up in ((-1, 0), (1, 0), (1, 5), (-1, 5))], colour)
         out = np.clip(out * self.light + np.random.default_rng(int(self.now * 100)).normal(0, 2.5, out.shape), 0, 255).astype(np.uint8)
+        if self.now >= self.news:                       # all behind it is blurred
+            out = cv2.resize(cv2.resize(out, (w // 40, h // 40), interpolation=cv2.INTER_AREA), (w, h), interpolation=cv2.INTER_CUBIC)
         self._buttons(out)
         return out
 
@@ -309,14 +326,34 @@ class Hall:
             button = cv2.resize(_swords(), None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_LINEAR)
             (bh, bw), left, top = button.shape[:2], round(self.swords[0] * w - 50 * size), round(self.swords[1] * h - 48 * size)
             out[top:top + bh, left:left + bw] = button[:h - top, :w - left]
+        if self.now >= self.news:
+            news(out)
         if self.inside is not None:
-            leave(out)
+            leave(out, start=True)
 
 
-def leave(img, x=0.5, y=0.77, size=None, colour=(0, 0, 255), text="EXIT"):
-    """The button that is there as long as an elevator counts you: red letters in a red frame, black inside."""
+def news(img):
+    """The window that tells what is new in the game, with its X at the top right."""
+    (h, w), size = img.shape[:2], img.shape[0] / 720
+    at = lambda x, y: (round(w / 2 + x * size), round(h / 2 + y * size))
+    cv2.rectangle(img, at(-301, -223), at(337, 208), (22, 17, 17), -1)
+    cv2.rectangle(img, at(-278, -200), at(312, 184), (60, 34, 40), -1)
+    for i in range(8):
+        cv2.putText(img, "- SOMETHING IS NEW IN HERE", at(-262, -130 + 34 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.55 * size, (235, 235, 235), max(1, round(size)), cv2.LINE_AA)
+    cv2.rectangle(img, at(295, -227), at(347, -175), (0, 0, 255), -1)
+    cv2.rectangle(img, at(299, -223), at(343, -179), (9, 9, 9), -1)
+    for i in range(5):
+        for j in {i, 4 - i}:
+            cv2.rectangle(img, at(310 + 4.4 * i, -212 + 4.4 * j), at(314.4 + 4.4 * i, -207.6 + 4.4 * j), (0, 0, 255), -1)
+
+
+def leave(img, x=0.5, y=0.77, size=None, colour=(0, 0, 255), text="EXIT", start=False):
+    """The button that is there as long as an elevator counts you: red letters in a red frame, black inside. start: with START beside it."""
     h, w = img.shape[:2]
     size = h / 720 if size is None else size
+    if start:
+        leave(img, x - 74 * size / w, y, size, (47, 255, 116), "START")
+        x += 74 * size / w
     wide, high = round(122 * size), round(43 * size)
     x0, y0 = round(x * w - wide / 2), round(y * h - high / 2)
     cv2.rectangle(img, (x0, y0), (x0 + wide - 1, y0 + high - 1), (0, 0, 0), -1)

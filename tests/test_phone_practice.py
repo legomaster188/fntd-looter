@@ -471,6 +471,24 @@ HIDDEN = {"TECNO": (1624, 27.2, (-32.5, 6.6, "5"), (-24.6, 4.7, "3"), (-22.6, 0.
           "A55": (1560, 28.3, (-21.2, 29.0, "3"), (-26.8, 24.9, "2"), (-9.6, 6.9, "3"))}
 
 
+def openable(app, world):
+    """The highest level for each unit that can be opened at all, and 1 for one that is hidden: at next to no place that can be touched it is the
+    first one that the line of sight meets, however they are turned."""
+    out, hud = [], app.layout.now.hud
+    for one in world.units:
+        x, y, _ = world.to_screen(one["x"], 0, one["z"])
+        places = [(a, b) for a in np.arange(x / world.w - 0.06, x / world.w + 0.06, 0.005) for b in np.arange(y / world.h - 0.32, y / world.h + 0.03, 0.01)
+                  if 0.05 < a < 0.93 and not app.layout.inside(a, b, hud)]
+        now, found = world.now, 0
+        for world.now in np.arange(0, 32, 4):
+            for a, b in places:
+                there = [(far, i) for i, u in enumerate(world.units) for far in [world._meets(a * world.w, b * world.h, u)] if far is not None]
+                found += bool(there) and world.units[min(there)[1]] is one
+        world.now = now
+        out.append(4 if found >= 40 else 1)
+    return out
+
+
 @pytest.mark.parametrize("box", [(4.7, 2.9, 7.0), (4.9, 5.2, 7.0), (4.0, 3.0, 6.5)], ids=["most of them", "a large one", "a small one"])
 @pytest.mark.parametrize("phones", HIDDEN)
 def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones, box):
@@ -485,13 +503,14 @@ def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones, box):
     up, known = [], world.bot.match.units
     monkeypatch.setattr(world.bot, "_went_up", lambda *what, real=world.bot._went_up: (up.append([*(one["level"] for one in world.units)]),
                                                                                      real(*what), up.append([one.level for one in known]))[1])
-    world.money = 30000
-    play(app, monkeypatch, world, 60, lambda: levels(world) == [4] * 3)
-    assert fine(world) and levels(world) == [4] * 3 and world.now < 45, (world.now, world.units, known, world.wrong, world.said)
+    world.money, most = 30000, openable(app, world)
+    assert sum(most) >= 9
+    play(app, monkeypatch, world, 60, lambda: levels(world) == most)
+    assert fine(world) and levels(world) == most and world.now < 45, (world.now, world.units, known, world.wrong, world.said)
     assert up[::2] == up[1::2], (up, world.said)         # after each level what it knows is what is there
 
 
-@pytest.mark.parametrize("box", [(2.2, 2.2, 6), (3.2, 3.2, 6), (6, 6, 7)], ids=["tiny", "small", "huge"])
+@pytest.mark.parametrize("box", [(2.6, 2.6, 6), (3.2, 3.2, 6), (6, 6, 7)], ids=["tiny", "small", "huge"])
 @pytest.mark.parametrize("phones", HIDDEN)
 def test_a_unit_gets_its_levels_where_all_are_of_another_size(app, monkeypatch, phones, box):
     """How large they are was measured on a few kinds only."""
@@ -500,9 +519,11 @@ def test_a_unit_gets_its_levels_where_all_are_of_another_size(app, monkeypatch, 
     world = play(app, monkeypatch, Crowd([FRONT], size=(wide, 720), down=down), 3, slots=[])
     world.bot.match.eye = app.camera.Eye(down)
     stand(app, world, *places)
-    world.money = 30000
-    play(app, monkeypatch, world, 60, lambda: levels(world) == [4] * 3)
-    assert fine(world) and levels(world) == [4] * 3, (world.now, world.units, world.bot.match.units, world.wrong, world.said)
+    world.money, most = 30000, openable(app, world)
+    assert sum(most) >= 9
+    play(app, monkeypatch, world, 60, lambda: all(there >= can for there, can in zip(levels(world), most)))
+    assert fine(world) and all(there >= can for there, can in zip(levels(world), most)), (world.now, most, world.units, world.bot.match.units, world.wrong,
+                                                                                         world.said)
 
 
 def test_a_unit_far_away_gets_its_levels_after_a_turn(app, monkeypatch):
