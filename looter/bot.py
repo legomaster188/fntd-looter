@@ -281,7 +281,7 @@ CLOSES = 4                              # clicks on the X of a pop-up in a row
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
 LEFT = "votes", "match", "lobby", "enchant", "end", "error"        # on these, the page for picking a night is gone
 RECALLS_S = 600.0                       # Android may close the app at any time: so long after the votes it still goes by those
-UNREAD = "Can't read this page"
+NO_PAGE = "Can't read this page"
 BEGINS = 3                              # looks after Start: the Enchant page has to be there within them. The mouse can hide a part of it at first
 GOES = 3                                # times it goes to an elevator by itself before there has to be a match again
 ELSEWHERE_S = 3.0                       # when it was somewhere else for so long, it comes into the lobby anew. That is where everybody does
@@ -895,7 +895,7 @@ class Bot:
             return "Roblox asks something in front of the game"
         if self.enchanter and self.enchanter.wrong:
             return f"enchanting: {self.enchanter.wrong}"
-        if self.needs == UNREAD:
+        if self.needs == NO_PAGE:
             return "enchanting: can't read the page"
         if self.closes >= CLOSES and now >= self.next_at:
             return "one of Roblox's pop-ups doesn't close"
@@ -1115,10 +1115,10 @@ class Bot:
         elif self.begins:
             self.begins -= 1
             if not self.begins and screen == "enchant":
-                self.needs = UNREAD
+                self.needs = NO_PAGE
                 self.log(self.name, "can't read the Enchant page. Is something on top of it? If not, an update of the game has changed it, "
                                     "and the app has to learn that first")
-        elif screen != "enchant" or (page is None) != (self.needs == UNREAD):
+        elif screen != "enchant" or (page is None) != (self.needs == NO_PAGE):
             self.needs = None
         elif not self.enchanter and not self.needs and self.cfg.get("enchants"):
             self.say_once("enchants", "the Enchant page is open. It rolls there if you press Start while that page is open, with a unit on it")

@@ -2440,6 +2440,33 @@ def test_no_note_has_two_meanings():
         assert not list(_noted_twice(path.read_text(encoding="utf-8"))), path.name
 
 
+def _named_twice(source):
+    """The names that this code gives to two things: at the top of the file, or to two things that a class does. Not where the second one is made of
+    the first."""
+    tree = ast.parse(source)
+    for part in (tree, *(one for one in ast.walk(tree) if isinstance(one, ast.ClassDef))):
+        had = set()
+        for line in part.body:
+            names = [line.name] if isinstance(line, (ast.FunctionDef, ast.ClassDef)) and not getattr(line, "decorator_list", ()) else []
+            if part is tree and isinstance(line, (ast.Import, ast.ImportFrom)):
+                names = [one.asname or one.name for one in line.names]
+            if part is tree and isinstance(line, ast.Assign):
+                uses = {one.id for one in ast.walk(line.value) if isinstance(one, ast.Name)}
+                names = [one.id for to in line.targets for one in ast.walk(to) if isinstance(one, ast.Name) and isinstance(one.ctx, ast.Store) and one.id not in uses]
+            yield from (name for name in names if name in had)
+            had.update(names)
+
+
+def test_no_name_has_two_meanings():
+    """The text for an Enchant page that can't be read once had the same name as the picker's answer for a page in another language. So nobody was told any
+    more to set Roblox to English. And of two tests with the same name only the second one runs."""
+    assert list(_named_twice('from .picker import UNREAD, read\n\nUNREAD = "Can\'t read this page"\n')) == ["UNREAD"]
+    assert list(_named_twice("class Bot:\n    def look(self):\n        return 1\n\n    def look(self):\n        return 2\n")) == ["look"]
+    assert not list(_named_twice("CROSS = one()\nCROSS = CROSS | two()\n"))
+    for path in sorted([*(ROOT / "looter").glob("*.py"), *(ROOT / "tests").glob("*.py")]):
+        assert not list(_named_twice(path.read_text(encoding="utf-8"))), path.name
+
+
 @pytest.mark.parametrize("wave, total, end", [(149, None, 150), (150, None, 0), (150, 150, 150), (None, None, 150)],
                          ids=["wave 149", "switched off", "a night", "wave not readable"])
 def test_sells_nothing_otherwise(monkeypatch, once, wave, total, end):
