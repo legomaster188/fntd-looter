@@ -144,6 +144,13 @@ def test_goes_there_after_a_night_of_the_event(evening):
     assert game.took == ["christmas"] and runner.cfg["played"] == "christmas", (runner.said, game.hall.way)
 
 
+def test_start_in_the_middle_of_a_night_of_the_event(evening):
+    """Nothing in there tells it from another night. So it goes back to the elevator that it was in the last time."""
+    game = Back()
+    runner = evening(game, 500, lambda game: game.took, played="christmas")
+    assert game.took == ["christmas"] and runner.cfg["played"] == "christmas", (runner.said, game.hall.way)
+
+
 # ---- it doesn't
 def test_leaves_it_to_you_when_the_door_to_christmas_is_shut(evening):
     """It is over then."""

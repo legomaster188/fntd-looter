@@ -688,6 +688,8 @@ class Bot:
         m = self.match
         if self.screen != "match" or m is None or m.wave is None:
             return None
+        if self.plays is None and not m.endless and not self.christmas and (self.own.get("played") or self.cfg.get("played")) == "christmas":
+            return None                                # it began in the middle of one, and nothing there says whether that is one of the event
         return "christmas" if self.christmas else "endless" if m.endless else "night"
 
     def _to_elevator(self, now):

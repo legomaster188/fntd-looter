@@ -5,6 +5,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -233,6 +235,21 @@ def test_a_wave_you_typed_right_before_you_close_it_is_kept(desk):
     w.wave.set("100")
     w.tk.call(w.protocol("WM_DELETE_WINDOW"))
     assert w.closed and json.loads(config.FILE.read_text())["endless_end"] == 100
+
+
+def test_lets_go_of_the_keys_before_it_closes(desk, monkeypatch):
+    """It may be walking through the lobby. What holds a key down ends with the app, and then you would walk on there until you press that key."""
+    w, held = desk.window, ["W"]
+
+    def walks():
+        while w.runner.running:
+            time.sleep(0.01)
+        held.clear()
+    monkeypatch.setattr(w.runner, "run", walks)
+    w.runner.running = True
+    threading.Thread.start(w.runner)
+    w.tk.call(w.protocol("WM_DELETE_WINDOW"))
+    assert not held
 
 
 def test_the_wave_goes_to_the_account_you_typed_it_for(desk):
