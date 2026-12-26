@@ -54,7 +54,7 @@ jobs:
         part:
           - tests/test_accounts.py
           - tests/test_bot.py tests/test_sides.py
-          - tests --ignore=tests/test_accounts.py --ignore=tests/test_bot.py --ignore=tests/test_sides.py
+          - tests --ignore=tests/test_accounts.py --ignore=tests/test_bot.py --ignore=tests/test_sides.py --ignore-glob=*phone*          # those run in windows.yml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
