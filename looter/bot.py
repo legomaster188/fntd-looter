@@ -167,7 +167,7 @@ NO_SPEED = "1.5x speed isn't unlocked on this account: that takes a won night an
 TWICE_S, TWICE_PAUSE_S = 0.6, 2.5       # a click of yours so soon after the one before it, at the same place, was a double click. Before
 #                                         it does the second one, it waits so long for the first to show, and then that is left out
 ENGLISH = ("it doesn't know the words on this page. If Roblox isn't in English, set its language to English (Roblox settings, "
-           "Language) and join the game again")
+           "Language) and join the game again. If you gave Roblox another font (Bloxstrap can do that), take that out, too")
 NO_NIGHT = "the clicks you picked your last night with don't pick one here"
 OPEN_COOL_S = 30.0                      # between tries to open a minimized window
 SURE = 3                                # looks in a row that must show the same wave
@@ -770,7 +770,8 @@ class Bot:
         self._now_on(screen, hits)
         if screen == "loading" and time.monotonic() - self.since > STUCK_S:
             self.say_once("stuck", "there has been nothing it knows in this window for 3 minutes, so it can't go on by itself. Have a look "
-                                   "at it. If the game isn't in English there, switch Roblox to English: it goes by the game's words")
+                                   "at it. It reads the game's words and numbers, so Roblox has to be in English and have its own font "
+                                   "(Bloxstrap can change that one)")
         self.fresh = True
         if screen not in ("error", "loading", "question") and time.monotonic() - self.reconnect_at >= RECONNECT_S:
             self.reconnects = RECONNECTS               # sooner it could be the old picture, before the message comes back
