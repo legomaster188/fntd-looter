@@ -257,6 +257,7 @@ class Unit:
     misses: int = 0            # times in a row no card opened
     vain: int = 0              # so much money there was when E did nothing on a card with the name of another player
     most: int = 0              # tries since a card there said MAX, without finding one that doesn't
+    ahead: frozenset = frozenset()                      # and which ones had more levels than this one when it first did (their id)
     sure: bool = False         # nothing else can be opened there
     again_at: float = 0.0
 
@@ -2180,6 +2181,7 @@ class Bot:
         return money + max(0, money + m.spent - had) / max(1.0, now - began) * NEARLY_S
 
     def _pick_upgrade(self, money, now, everywhere=False):
+        """The unit that gets the next level: the one with the fewest clicks in vain so far, and of those the cheapest."""
         best, booster = None, lambda u: self._slot(u.slot).booster
         for u in self.match.units:
             if u.maxed or now < u.again_at or money < u.needs:
@@ -2188,7 +2190,7 @@ class Bot:
                 continue
             if u.next_cost > money:
                 continue
-            cost = u.next_cost * (DEAR if booster(u) else 1)
+            cost = u.most + u.misses, u.next_cost * (DEAR if booster(u) else 1)
             if best is None or cost < best[0]:
                 best = (cost, u)
         return best[1] if best else None
@@ -2427,7 +2429,7 @@ class Bot:
                                     stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape)))))
                 self.stats["placed"] += 1
                 m.spent += cost or slot.price
-                self.log(self.name, f"placed a unit from slot {slot.key} for ${slot.price:,}, {len(m.units)} down now"
+                self.log(self.name, f"placed a unit from slot {slot.key}{f' for ${slot.price:,}' if slot.price else ''}, {len(m.units)} down now"
                          + (f". It is close to {self._near(self._floor(*p))} of the others" if slot.booster else ""))
                 self.next_at = now + 0.4
                 self._at_known_limit(slot)
@@ -2585,6 +2587,8 @@ class Bot:
                 u.needs = card.price if card.price <= most else min(most or card.price, u.needs)
             u.most = 0
         elif not other and (u.most or card is not None and card.most):       # it, or one that stands in front of it
+            if not u.most:
+                u.ahead = frozenset(id(o) for o in self.match.units if o.level > u.level)
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
             if u.most == len(AIMS):
                 u.misses = 0                             # now where units usually are, and from there on through the other ways
@@ -2675,10 +2679,10 @@ class Bot:
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.
-        So the nearest one that seems to have more is back at what this one seemed to have, and gets clicked somewhere else."""
+        So the nearest one that seemed to have more by then is back at what this one seemed to have, and gets clicked somewhere else."""
         had, u.level, u.sure = u.level, MAX_LEVEL, True
         far = lambda o: math.hypot(o.fx - u.fx, (o.fy - u.fy) * high)
-        o = min((o for o in self.match.units if o.side == u.side and o.level > had and not o.sure), key=far, default=None)
+        o = min((o for o in self.match.units if o.side == u.side and o.level > had and id(o) in u.ahead and not o.sure), key=far, default=None)
         if o and far(o) < BEHIND:
             o.level, o.last_cost, o.needs, o.most, o.aim = had, u.last_cost, 0, 0, (o.aim + 1) % len(AIMS)
 
