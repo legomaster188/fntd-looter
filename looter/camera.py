@@ -73,6 +73,12 @@ class Eye:
         """How far the camera has to turn to the right to have that place on the floor in the middle."""
         return float(np.degrees(np.arctan2(right, ahead - self.behind)))
 
+    def after(self, x, y, shape, angle):
+        """Where a place on the floor is in the picture once the camera has turned so many degrees to the right, all around your head."""
+        right, ahead = self.ground(x, y, shape)
+        sin, cos, ahead = np.sin(np.radians(angle)), np.cos(np.radians(angle)), ahead - self.behind
+        return self.on_screen(right * cos - ahead * sin, right * sin + ahead * cos + self.behind, shape)
+
     def on_floor(self, area, shape, apart, least):
         """Places in that part of the picture (x0, y0, x1, y1) that are as far apart on the floor as `apart` says, in studs. Far
         away that is next to nothing in the picture: there they are `least` of its height apart."""

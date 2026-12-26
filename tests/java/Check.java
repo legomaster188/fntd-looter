@@ -444,12 +444,15 @@ public final class Check {
     /** The log goes out with every report, and players post it. It only names what is a part of the phone. */
     static void whichAppsYouOpen() {
         for (String app : List.of("com.google.android.youtube", "com.google.android.gm", "com.google.android.apps.messaging", "com.google.android.dialer", "com.android.chrome",
-                "com.google.android.apps.authenticator2", "com.sec.android.app.sbrowser", "com.sec.android.app.shealth", "com.samsung.knox.securefolder", "com.whatsapp"))
+                "com.google.android.apps.authenticator2", "com.sec.android.app.sbrowser", "com.sec.android.app.shealth", "com.samsung.knox.securefolder", "com.samsung.android.incallui", "com.whatsapp"))
             must(LooterService.called(app).equals("another app"), "which app that is is nobody's business: " + app);
         for (String app : List.of("android", "com.android.systemui", "com.google.android.permissioncontroller", "com.samsung.android.app.cocktailbarservice",
                 "com.samsung.android.game.gametools", "com.miui.securitycenter", "com.oplus.games", "com.coloros.gamespaceui", "com.huawei.gameassistant",
-                "com.motorola.gamemode", "com.sec.android.app.launcher", "com.google.android.inputmethod.latin"))
+                "com.motorola.gamemode", "com.google.android.inputmethod.latin"))
             must(LooterService.called(app).equals(app), "nobody knows what lies on top of the game there: " + app);
+        for (String app : List.of("com.sec.android.app.launcher", "com.google.android.apps.nexuslauncher", "com.miui.home", "com.mi.android.globallauncher", "com.oppo.launcher",
+                "com.bbk.launcher2", "net.oneplus.launcher", "com.motorola.launcher3", "com.huawei.android.launcher"))
+            must(LooterService.called(app).equals("the home screen"), "nobody knows that Roblox was closed: " + app);
         must(LooterService.called("com.roblox.client").equals("Roblox") && LooterService.called("").equals("something"), "the game itself, and one that says nothing");
     }
 
@@ -1385,7 +1388,6 @@ public final class Check {
         until(asks, () -> asked.contains(asks) && it.selected != was);
     }
 
-    /** Android only offers "Allow restricted settings" after somebody has tapped the grey entry, so that has to come first. */
     /** It is in front then, and not the game. */
     static void thePageWhileItPlays() {
         runs = true;
@@ -1394,6 +1396,7 @@ public final class Check {
         until("it says that nothing is played now", () -> see(page.root, "It only plays while the game is in front") != null && see(page.root, "STOP is on its bar") != null);
     }
 
+    /** Android only offers "Allow restricted settings" after somebody has tapped the grey entry, so that has to come first. */
     static void greyUnderAccessibility() {
         open();
         page();
@@ -1674,10 +1677,13 @@ public final class Check {
         there.put("FNTD-Looter-2.apk", apk);
     }
 
+    static volatile long slow;                                                  // ms until the internet answers
+
     private static void serve() throws Exception {
         HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         s.createContext("/", e -> {
             String path = e.getRequestURI().getPath().substring(1);
+            if (slow > 0) Phone.sleep(slow);
             if (path.endsWith(".apk")) apks.incrementAndGet();
             byte[] file = there.get(path);
             if (file == null) e.sendResponseHeaders(404, -1);
@@ -1821,14 +1827,67 @@ public final class Check {
         must(news().isEmpty(), "nothing new yet: " + news());
         main(page::leave);
         put(6, "0.6", apk(1));                                                  // now it is out
-        for (String name : new String[] {"next", "looked"}) {                   // and two minutes have passed
+        twoMinutes();
+        main(page::back);
+        Phone.sleep(4000);
+        must(news().startsWith("Version 0.6 is there.") && button(page.root, "Update") != null, "the page says so");
+    }
+
+    /** They pass for the updater. */
+    private static void twoMinutes() throws Exception {
+        for (String name : new String[] {"next", "looked"}) {
             java.lang.reflect.Field f = Updater.class.getDeclaredField(name);
             f.setAccessible(true);
             f.set(null, (long) f.get(null) - 120_000);
         }
+    }
+
+    /** You can only read it once you are back from the phone's settings, and that takes a while. */
+    static void whatToDoStays() throws Exception {
+        begin(true);
+        Phone.mayInstall = false;
+        press("Update");
+        until("the phone's settings are open", () -> Phone.opened.size() == 1);
+        main(page::leave);
+        twoMinutes();
         main(page::back);
-        Phone.sleep(4000);
-        must(news().startsWith("Version 0.6 is there.") && button(page.root, "Update") != null, "the page says so");
+        Phone.sleep(3000);
+        must(news().startsWith("Allow FNTD Looter 2 to install apps") && news().contains("Auto Blocker"), "it still says what to do: " + news());
+        Phone.mayInstall = true;
+        press("Update");
+        until("Android asks", () -> asked() == 1);
+        PackageInstaller.given.say(PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: Self update is blocked by unknown source package");
+        until("it says who it was", () -> news().startsWith("Samsung's Auto Blocker has stopped the update."));
+        main(page::leave);
+        twoMinutes();
+        put(7, "0.7", apk(1));
+        main(page::back);
+        until("but it says when there is an even newer one", () -> news().startsWith("Version 0.7 is there."));
+    }
+
+    /** The page has begun to look when you press Update, and the answer comes in after that. */
+    static void theWarningStays() throws Exception {
+        begin(true);
+        Phone.front(GAME);
+        bar("START");
+        until("it plays", () -> Brain.playing);
+        main(page::leave);
+        twoMinutes();
+        slow = 1500;
+        main(page::back);
+        Phone.sleep(300);
+        press("Update");
+        Phone.sleep(3500);
+        must(Brain.playing && news().contains("an update ends that night"), "the next press ends the night, so that has to stand there: " + news());
+    }
+
+    /** Android's window comes as soon as the file is there. Behind it the page isn't drawn any more, and after it this app is gone. */
+    static void saysWhatComesAfterTheUpdate() throws Exception {
+        begin(true);
+        slow = 1500;
+        press("Update");
+        until("it says so before that", () -> asked() == 0 && news().startsWith("Downloading") && news().contains("Open it again afterwards."));
+        until("Android asks", () -> asked() == 1);
     }
 
     static void updated() throws Exception {

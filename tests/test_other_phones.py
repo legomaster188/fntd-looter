@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import phone  # noqa: E402
+import shapes  # noqa: E402
 from looter import bot as B, layout, vision as V  # noqa: E402
 
 T = V.Templates()
@@ -137,7 +138,7 @@ def test_money_in_smaller_letters(size):
     assert read.count(144) >= 8 and set(read) <= {144, None}, read
 
 
-@pytest.mark.parametrize("longer", [1.0, 1.15, 1.22, 1.34])
+@pytest.mark.parametrize("longer", [1.0, 1.15, 1.22, 1.34, 1.44])
 def test_a_card_on_a_long_screen_is_at_the_side_as_well(longer):
     """On the outer screen of a folding phone its buttons are more than twice as wide as high. It counted as one above a unit there, so nobody's name was
     read on it."""
@@ -145,6 +146,23 @@ def test_a_card_on_a_long_screen_is_at_the_side_as_well(longer):
         img = cv2.imread(str(ROOT / "tests" / "phone" / f"{name}.jpg"))
         card = V.unit_card(cv2.resize(img, (round(img.shape[1] * longer), img.shape[0]), interpolation=cv2.INTER_LINEAR))
         assert card and card.aside and card.price in (100, 1000), (name, longer, card)
+
+
+@pytest.mark.parametrize("near", [1.5, 2, 3])
+def test_reads_whose_unit_it_is_on_a_card_above_it(near):
+    """Where the cards are can be set in the game, on a phone as well. The name stands somewhere else then."""
+    img = np.full((720, 1561, 3), 70, np.uint8)
+    shapes.owned_above(img, "TestFox_12", cv2.imread(str(ROOT / "tests" / "frames" / "match_17609d4.png"))[174:216, 850:930], 700, 400, near)
+    card = V.unit_card(img)
+    assert card and not card.aside and (near < 3 or V.is_name(V.owner(img, card), "TestFox_12"))
+
+
+def test_a_card_above_a_unit_far_away_is_not_at_the_side():
+    """Its buttons are only a few pixels high there, so they can look as wide as those at the side of a long screen. This one is from a PC."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_2f70978.png"))
+    for size in 1, 0.95, 0.9, 0.8, 0.7:
+        card = V.unit_card(cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_AREA))
+        assert card and not card.aside, (size, card)
 
 
 def test_sees_the_open_chat_on_a_tablet_with_few_pixels():

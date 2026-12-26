@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import phone
+from practice import at
 
 ROOT = Path(__file__).resolve().parent.parent
 JAVA = ROOT / "android" / "app" / "src" / "main" / "java" / "fntd" / "looter"
@@ -323,7 +324,51 @@ def test_the_bar_says_when_everything_goes_wrong(app, monkeypatch, where, what):
     with monkeypatch.context() as broken:
         broken.setattr(getattr(app, where), what, lambda *_, **__: 1 / 0)
         assert goes_on(app, bridge, 45) == app.phone.MISTAKE
+        assert json.loads(app.phone.state())["todo"].startswith("A mistake. This app")
     assert goes_on(app, bridge, 10).startswith("Wave")
+
+
+def test_the_log_says_after_each_start_where_a_mistake_is(app, monkeypatch):
+    """It said so once until the app was closed, and that can be weeks. A report that you send yourself has nothing but the log."""
+    bridge = started(app, monkeypatch, "calm")
+    for evening in 1, 2:
+        with monkeypatch.context() as broken:
+            broken.setattr(app.bot, "health", lambda *_, **__: 1 / 0)
+            goes_on(app, bridge, 3)
+        assert sum("Traceback" in note for note in notes(bridge)) == evening
+        app.phone.play(False)
+        app.phone.play(True)
+
+
+def in_a_match(app, monkeypatch, slow=0.0, **more):
+    """It plays on the practice map."""
+    world = phone.PhoneMap([[at(-45, 45), at(-15, 20), at(40, 24)]], **more)
+    world.advance(12)
+    monkeypatch.setattr(time, "sleep", lambda s: world.advance(max(0.001, s)))
+    monkeypatch.setattr(time, "monotonic", lambda: world.now)
+    bridge = begin(app, False, world)
+    bridge.slow = slow
+    app.phone.play(True)
+    goes_on(app, bridge, 4)
+    assert app.phone.bot.screen == "match"
+    return world, bridge
+
+
+def test_the_bar_says_that_it_waits_when_something_covers_the_units(app, monkeypatch):
+    """You have left a unit in hand, and another app lies on all of them, so it can't put that back. The bar went on with "Wave 1 of 15"."""
+    world, bridge = in_a_match(app, monkeypatch, money=0)
+    world.holding, world.money, bridge.yours, bridge.above = "2", 5000, world.now, [(500, 560, 1100, 720)]
+    assert goes_on(app, bridge, 12) == app.phone.COVERED
+
+
+def test_the_bar_does_not_say_that_it_waits_while_it_plays(app, monkeypatch):
+    """The first turn after your finger can take some seconds, and the bar only heard of it at its end."""
+    world, bridge = in_a_match(app, monkeypatch, 0.5, money=9000)
+    bridge.yours, touch, said = world.now, bridge._touch, []
+    assert goes_on(app, bridge, 1) == app.phone.WAITS
+    monkeypatch.setattr(bridge, "_touch", lambda *what: said.append(shown(bridge)[-1][0]) or touch(*what))
+    goes_on(app, bridge, 12)
+    assert said and app.phone.WAITS not in said, said
 
 
 def test_state(app):
@@ -338,6 +383,7 @@ def test_the_page_says_what_to_do_about_what_is_wrong(app, monkeypatch):
     img[190:228, 640:920] = img[232:270, 640:920]        # something lies on the money
     bridge = started(app, monkeypatch, img)
     assert goes_on(app, bridge, 60) == "Can't see the money"
+    assert notes(bridge).count("can't read the money") == 1               # else only a report would say so
     app.phone.bot.screen = "hidden"
     app.phone.tell()
     assert app.phone.doing() == "Open the game" and json.loads(app.phone.state())["todo"].startswith("Can't see the money. Is something")
@@ -345,6 +391,12 @@ def test_the_page_says_what_to_do_about_what_is_wrong(app, monkeypatch):
     monkeypatch.setattr(app.phone, "trouble", lambda b: None)
     app.phone.tell()
     assert json.loads(app.phone.state())["todo"] == ""
+
+
+def test_the_page_says_more_when_the_bar_sends_you_there(app):
+    sends = [text for text in vars(app.phone).values() if isinstance(text, str) and text.endswith(": see the app")]
+    assert {app.phone.NO_UNIT, app.phone.MISTAKE} <= set(sends)
+    assert not [text for text in sends if text != app.phone.ASKS and not text.startswith(tuple(app.phone.TO_DO))]          # that one stands below step 1
 
 
 def test_there_is_advice_for_all_that_needs_you(app):
@@ -510,6 +562,7 @@ def test_all_say_the_same_about_reports():
     for text in ((here / "README.md").read_text(encoding="utf-8"), (here / "app/src/main/res/values/strings.xml").read_text(encoding="utf-8"),
                  re.sub(r'"\s*\+\s*"', "", java("MainActivity"))):
         assert "the log, your settings, the kind of phone and pictures of the game" in " ".join(text.split())
+        assert "a random number of this copy of the app" in " ".join(text.split())
 
 
 def test_both_send_the_same_way():

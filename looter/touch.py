@@ -11,9 +11,11 @@ from .vision import PriceReader, card_close, confirm_button, open_chat, unit_car
 
 OLD_S = 10.0                            # it taps nothing by a picture older than this: the phone can hold the whole app up for a while
 SETTLES_S = 0.2                         # so soon the game shows what came of a touch
+SHOWN_S = 0.5                           # and so soon on a slow phone, too: for what may not be done twice
 STILL_S = 1.0                           # and so soon surely, also on a slow phone that is still loading the map: for what is measured once and kept
 TRY, KNOWN, SURE = 12.0, (0.4, 2.5), camera.ENOUGH          # so many degrees it turns to find out how far that goes, how many times as
 #                                         far as it should that may be, and how many things have to say so, because it is kept
+VAIN, LATER_S = 3, 600.0                # after so many turns that couldn't be measured it doesn't try for so long: each try takes more than a second
 WRONG = 0.05                            # what it has kept is wrong if the map says that a turn went that much further, or less far
 SIGN = 6.0                              # so many points a swipe goes to and fro that is only a sign of life
 FREE = 0.42, 0.96, 0.36, 0.68           # where a swipe may be: left, right, top, bottom. On the left it would make you walk
@@ -34,6 +36,7 @@ class TouchHands(Hands):
         self.over = False                        # the end screen or a box of Roblox's is there: nothing that shows behind it reacts
         self.units = []                          # where units are in the picture
         self.eye = None                          # how the camera stands, if that is known
+        self.vain, self.vain_at = 0, 0.0         # how often it has tried that in vain, and when it did last
         self.points = 0.0                        # how far it has swiped to the right for the last turn, in points of the screen
         self.begun = -self.PAUSE_S
         self.diary = deque(maxlen=30)            # its last touches for a report: when, what for and where, and whether Android let it through
@@ -59,7 +62,7 @@ class TouchHands(Hands):
         if self.unsure and not self.over:
             self._put_away()
             self.unsure = False
-            time.sleep(0.5)                              # what comes next looks once more, and has to see what came of that also on a slow phone
+            time.sleep(SHOWN_S)                          # what comes next looks once more, and has to see what came of that
         return True
 
     # ---- taps
@@ -176,14 +179,15 @@ class TouchHands(Hands):
                 break
             places = {slot: at for slot, at in (self._sees(self.prices.places) or {}).items() if not self.covered(*at)}
             if not places:
-                raise HandsOff("it can't see any of the units, so it waits until it can")
+                self.covered_at, self.why = time.monotonic(), "it can't see any of the units, so it waits until it can"
+                raise HandsOff(self.why)                 # and the bar says that it waits
             slot = self.slot if self.slot in places else min(places)
             self._tap(*places[slot], f"slot {slot} once more")
             if self.holds and slot == self.slot:
                 self.holds = False
                 return
             self.slot = slot
-            time.sleep(SETTLES_S)
+            time.sleep(SHOWN_S)                          # one look too early, and the next tap takes it again
         self.holds = False
         card = self._sees(unit_card)
         cross = card and card_close(android.last, card)
@@ -194,7 +198,7 @@ class TouchHands(Hands):
     def _turn(self, angle):
         """Turns the camera so many degrees to the right, or to the left if that is less than 0."""
         self.points = 0.0
-        if not self.cfg.get("turn") and abs(angle) >= TRY:
+        if not self.cfg.get("turn") and abs(angle) >= TRY and (self.vain < VAIN or time.monotonic() - self.vain_at > LATER_S):
             angle -= self._try_out(math.copysign(TRY, angle))
         points = angle / (self.cfg.get("turn") or 1.0)
         most = (FREE[1] - FREE[0]) * 0.8 * android.GAME.size[0] / android.point()
@@ -203,6 +207,7 @@ class TouchHands(Hands):
 
     def _try_out(self, angle):
         """The first turn on this phone: a part of it, and how far that went. Kept once it could be measured."""
+        self.vain, self.vain_at = self.vain + 1, time.monotonic()
         before = android.fresh()
         self._swipe(angle)
         time.sleep(STILL_S)

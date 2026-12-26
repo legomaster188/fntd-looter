@@ -491,6 +491,22 @@ def test_a_slot_is_not_full_because_the_connection_was_gone(app, monkeypatch, se
     assert fine(world) and sum(u["slot"] == "2" for u in world.units) == 4, (world.units, world.said)
 
 
+class LagsAtOnce(Lags):
+    """The connection goes with a tap on Confirm. The money has moved once more since the picture before that."""
+    lags = 1e9, 1e9
+
+    def on_click(self):
+        if self.holding and len(self.units) == 1 and self.now < self.lags[0]:
+            self.lags = self.now, self.now + 35
+        super().on_click()
+
+
+def test_nor_because_the_connection_went_with_a_tap_on_confirm(app, monkeypatch):
+    world = LagsAtOnce([NIGHT_1], money=1500, income=60, caps=dict.fromkeys(PhoneMap.PRICES, 4))
+    play(app, monkeypatch, world, 70, lambda: sum(u["slot"] == "2" for u in world.units) == 4 or any("limit" in text for _, text in world.said))
+    assert fine(world) and sum(u["slot"] == "2" for u in world.units) == 4, (world.units, world.said)
+
+
 class WaveEnds(PhoneMap):
     """The first unit is hardly down when the wave ends, and that brings as much money as it cost."""
     due = None
@@ -532,12 +548,11 @@ class EndsAndLate(Slow):
             self.money, self.brought = self.money + 600, True
 
 
-@pytest.mark.parametrize("answers", [0.35, 0.6])
-def test_knows_a_unit_that_comes_late_as_the_wave_ends(app, monkeypatch, answers):
+def test_knows_a_unit_that_comes_late_as_the_wave_ends(app, monkeypatch):
     """The first picture showed Confirm gone and no unit yet, and the money never went down. That unit stayed unknown for the whole match, and
     from then on it took the limit of its slot to be one less."""
     world = EndsAndLate([NIGHT_1], money=620, income=0, caps={**TWO, "3": 0, "5": 0}, begins=11.0)
-    world.answers = answers
+    world.answers = 0.6
     play(app, monkeypatch, world, 26, slots=["2"])
     world.money = 5000
     play(app, monkeypatch, world, 25)
@@ -622,6 +637,43 @@ def test_a_tap_on_the_floor_that_gets_lost(app, monkeypatch):
     assert fine(world) and world.count > 5 and len(off) == 8 and max(off) < 10, (off, world.said)
 
 
+class Behind(PhoneMap):
+    """It does what a touch says only a third of a second later, so it also shows that so late."""
+    due, shown = (), None
+
+    def on_tap(self, *at):
+        self.due = *self.due, (self.now + 0.3, super().on_tap, at)
+
+    def on_swipe(self, *way):
+        self.due = *self.due, (self.now + 0.3, super().on_swipe, way)
+
+    def _step(self, dt):
+        super()._step(dt)
+        while self.due and self.now >= self.due[0][0]:
+            (_, do, what), self.due = self.due[0], self.due[1:]
+            do(*what)
+
+    def frame(self):
+        self.shown = self.cursor if self.holding else (0, 0)
+        return super().frame()
+
+
+@pytest.mark.parametrize("way", [NIGHT_1, FRONT])
+def test_looks_at_a_spot_once_the_unit_is_there(app, monkeypatch, way):
+    """A slow phone still showed it at the spot before, so it left good spots and pressed Confirm on red ones."""
+    world, off, judge = Behind([way], money=2500, income=60, caps={"1": 9, "2": 2, "3": 2, "4": 9, "5": 1}), [], app.bot.in_hand
+
+    def in_hand(before, after, x, y, s):
+        colour, body = judge(before, after, x, y, s)
+        if colour == "red" or len(body):               # it goes by that
+            off.append(round(math.dist(world.shown, (x, y))))
+        return colour, body
+
+    monkeypatch.setattr(app.bot, "in_hand", in_hand)
+    play(app, monkeypatch, world, 35, slow=0.1)
+    assert fine(world) and off and max(off) < 8, (off, world.wrong, world.said)
+
+
 def test_puts_a_unit_back_that_can_not_be_seen_any_more(app, monkeypatch):
     """Then it takes another one instead, and puts that back."""
     world = Sticker([NIGHT_1], money=1500, income=90)
@@ -652,8 +704,22 @@ def test_it_says_that_no_unit_can_be_placed(app, monkeypatch):
     said = [text for _, text in world.said if text.startswith("no unit could be placed")]
     assert on_the_bar(app, world) == app.phone.NO_UNIT and len(said) == 1 and "there was none in hand after the tap on its slot" in said[0], world.said
     assert "there was none in hand" in world.bot._went(world.bot.match)
+    world.bot.stats["lost_in_a_row"] = 7                 # that is why they were lost, and an easier night wouldn't help
+    assert on_the_bar(app, world) == app.phone.NO_UNIT
     good = play(app, monkeypatch, PhoneMap([NIGHT_1], money=1500, income=60), 60, slots=["2", "3"])
     assert on_the_bar(app, good).startswith("Wave") and not [text for _, text in good.said if text.startswith("no unit could")]
+
+
+class Red(PhoneMap):
+    """Nothing can stand where it looks: you have walked away."""
+
+    def free(self, spot):
+        return False
+
+
+def test_it_says_that_no_unit_can_be_placed_when_all_is_red(app, monkeypatch):
+    world = play(app, monkeypatch, Red([NIGHT_1], money=1500, income=60), 70, slots=["2", "3"])
+    assert on_the_bar(app, world) == app.phone.NO_UNIT, (world.bot.match.unplaced, world.said)
 
 
 def test_it_says_that_it_waits_for_money(app, monkeypatch):

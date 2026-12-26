@@ -46,7 +46,8 @@ public class LooterService extends AccessibilityService {
     private static final double LARGE = 0.5;                    // and in a window that is larger than so much of the game, nobody knows where something can be seen
     private static final String THE_PHONES = "android|com\\.android\\.(systemui|settings|phone|server\\.telecom|permissioncontroller|packageinstaller|cellbroadcast.*)"
             + "|com\\.google\\.android\\.(gms|permissioncontroller|packageinstaller|cellbroadcast.*|inputmethod.*)"
-            + "|com\\.(samsung|sec|miui|xiaomi|oplus|coloros|oneplus|vivo|huawei|hihonor|motorola)\\..*(game|edge|cocktailbar|systemui|sidebar|launcher|securitycenter|incallui).*";
+            + "|com\\.(samsung|sec|miui|xiaomi|oplus|coloros|oneplus|vivo|huawei|hihonor|motorola)\\..*(game|edge|cocktailbar|systemui|sidebar|securitycenter).*";
+    private static final String HOME = "(?i).*(launcher|\\.miui\\.home).*";          // that is there when Roblox has crashed, and each phone has another one
     private static final int MOST = 30;                         // lines about what lies on top of the game
     static long opens = 10_000;                                 // a slow phone can need so long until something that you have opened is in front
     static long back = 60_000;                                  // so long after your last touch it closes the keyboard, and what has come up by itself may stay so long
@@ -160,7 +161,7 @@ public class LooterService extends AccessibilityService {
 
     /** What the log calls an app: only the parts of the phone have a name there. */
     static String called(String app) {
-        return app.startsWith("com.roblox.") ? "Roblox" : app.matches(THE_PHONES) ? app : app.isEmpty() ? "something" : "another app";
+        return app.startsWith("com.roblox.") ? "Roblox" : app.matches(HOME) ? "the home screen" : app.matches(THE_PHONES) ? app : app.isEmpty() ? "something" : "another app";
     }
 
     /** What has the screen instead of the game. */

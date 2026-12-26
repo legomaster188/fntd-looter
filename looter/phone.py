@@ -27,10 +27,11 @@ NO_UNIT, DEAR = "Can't place units: see the app", "Waits for money"         # it
 ASKS = "A question: see the app"        # nobody has said yes or no to reports, and a night is over
 MISTAKE, BAD_S = "A mistake: see the app", 30           # every turn has ended in one for so long. What it says otherwise is from before that
 # What to do, by how the text on the bar begins. That has no room for it, so the page says it
-TO_DO = {"Can't see the money": "Is something on top of the money in the game? Move it away.",
+TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP and then START on its bar. If that doesn't help, press Send a report.",
+         "Can't see the money": "Is something on top of the money in the game? Move it away.",
          "Can't see the game": "Leave the game open. If that goes on, restart the phone.",
-         "Can't pick": "Choose another night in step 2, or pick it in the game yourself, then it goes on.",
-         "Can't place": "Is something on top of the units' cards in the game? Move it away. If not, press Send a report.",
+         "Can't pick": "Pick it in the game yourself, then it goes on. If that doesn't work there either, choose another night in step 2.",
+         "Can't place": "Is something on top of the units' cards in the game, or did you walk away from where the night begins? If not, press Send a report.",
          "Waits for money": "A cheaper unit in one of the slots would help.",
          "Can't reconnect": "Check your internet, then join the game again.",
          "Disconnected": "The game says why. Most often you can just join again.",
@@ -41,6 +42,7 @@ TO_DO = {"Can't see the money": "Is something on top of the money in the game? M
 LIST = ((0, 0.65, 0.42, 1),)            # so much further down than those of the game there are names in Roblox's own menu
 NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobody's vote is on
 DAY_S = 24 * 3600
+UNSAID = "can't read the money", "the wave hasn't changed for 5 minutes", "the game doesn't react to clicks"          # the log has no line of its own for these
 SURE_S = 0.5                            # so long after a picture it is known whether something else was about to come up on it
 TIMED = 40                              # after so many looks at a match the log says how long they take here
 ODD, OTHER = ("loading", "question"), 8  # what it takes a page for that it doesn't know, and how much the colours of two of them differ at least
@@ -93,6 +95,10 @@ class Player(Runner):
             if len(self.times) == TIMED:
                 log("", f"a look at a match takes {sorted(self.times)[TIMED // 2]:.2f} s on this phone")
 
+    def _step(self, b):
+        tell()                          # it goes on now, and that can take some seconds. Until then the bar would say that it waits
+        return super()._step(b)
+
     def failed(self, what, ex, b=None):
         """A report that is sent by hand has nothing but the log, so that says where it was as well, once."""
         many = len(self.failures)
@@ -107,6 +113,8 @@ class Player(Runner):
         if b.screen == "lobby" and not self.saw:
             b.last = None
         super()._check(b)
+        if self.running and b.trouble in UNSAID:        # else only a report would tell it, and those can be switched off
+            b.say_once(b.trouble, b.trouble.replace("clicks", "taps"))
 
     def turn(self):
         if self.running:
@@ -191,7 +199,7 @@ class Mail(Reports):
             at, img, screen = next((one for one in list(runner.seen)[::-1] if runner.last_at - one[0] >= 2 * android.SLIDES_S
                                     and android.others_on(one[1]) is not None), (0, None, screen))
             parts["about"] += f", the picture is {time.monotonic() - at:.0f} s old and shows: {screen}" if img is not None else ""
-        areas = ((0, 0, 1, 1),) if screen == OWN else layout.now.names + (() if screen in NAMELESS else layout.now.votes)
+        areas = ((0, 0, 1, 1),) if screen == OWN else layout.now.names + (() if screen in NAMELESS else layout.now.votes) + (LIST if screen in ODD else ())
         parts["picture"] = _for_others(img, areas, android.others_on(img))
         played, sides, row = before if isinstance(before, tuple) else (before, [], None)
         others = android.others_on(played)
@@ -295,6 +303,7 @@ def play(on):
         if on:                          # it hasn't looked since STOP
             runner.refresh()
             runner.saw, runner.game, runner.bad_at = False, False, None
+            runner.failures.clear()     # the log has to say again where a mistake is: what it said days ago is in no report any more
             bot.screen, bot.since, bot.page, bot.dark, bot.trouble = "none", time.monotonic(), None, None, None
         runner.toggle()
         wake.set()
@@ -319,7 +328,8 @@ def doing():
         return ENDLESS
     state = bot.state()
     if bot.screen not in ("hidden", "lobby") and not state.startswith(NEEDS_YOU):
-        state = trouble(bot) or _without_units() or state
+        wrong, why = trouble(bot), _without_units()
+        state = why if why and (wrong or "Lost").startswith("Lost") else wrong or state         # why they get lost says more than how many
     return SAYS.get(state, state)
 
 
@@ -336,7 +346,7 @@ def tell():
     global told, todo
     now = doing(), runner.running
     if runner.running and bot.screen != "hidden" and not runner.hands.waits():           # else you may have opened the page to read this
-        todo = next((f"{now[0]}. {what}" for begins, what in TO_DO.items() if now[0].startswith(begins)), "")
+        todo = next((f"{now[0].partition(':')[0]}. {what}" for begins, what in TO_DO.items() if now[0].startswith(begins)), "")
     if now != told:
         told = now
         android.bridge.show(*now)

@@ -65,7 +65,8 @@ closes then: open it again afterwards. Use that button, also if you have a link:
 
 If you said yes to reports, it sends one when something goes wrong, and one after your first night with each version: the log, your settings, the kind of phone and
 pictures of the game. The chat, the list of players and the names over units can't be read on them, and other apps on top of the game are black. A name above a
-player can be read. Nobody but the maker of this app sees them, and after 30 days they are deleted. **Send a report** on the page sends one right away.
+player can be read. With each report goes a random number of this copy of the app, so that several from one phone can be told apart. Nobody but the maker of this app
+sees them, and after 30 days they are deleted. **Send a report** on the page sends one right away.
 
 ## For whoever builds it
 
