@@ -99,7 +99,8 @@ class Map:
     more: tuple = ()                    # what else of the floor looks like the path, as the corners of ways that nobody takes
     ups: tuple = ()                     # how high above the floor the path is at each corner of each way, where it isn't flat
     begin: float = 0.0                  # how high above the floor you begin
-    unseen: tuple = ()                  # where houses and doors hide the path: x and z of two corners
+    shown: tuple = ()                   # what of the path can be seen, where walls hide the rest or it is too dark. Empty: all of the ways
+    unseen: tuple = ()                  # or, the other way round, where houses and doors hide it: x and z of two corners
     nearer: int = len(NEARER) - 1       # the last step of NEARER that makes sense there: too near they reach next to nothing of some way
     squares: float = 0.0                # the floor has light and dark squares that are so wide, and looks says how the path differs from the mean
     first: float = 0.0                  # hardly anything of the path is in sight where you begin: so far the camera has to turn to the right
@@ -107,10 +108,13 @@ class Map:
 
     @cached_property
     def pieces(self):
+        return self._pieces(self.ways + self.more)
+
+    def _pieces(self, ways):
         """The straight pieces of the path: the four corners of each, one after the other. They have square ends, but where the way turns
         by anything else than 90 degrees both go on until their edges meet: that makes a pointed corner."""
         out = set()
-        for way in self.ways + self.more:
+        for way in ways:
             way = np.array(way, float)
             go = np.diff(way, axis=0)
             if self.ups:                                                        # where only its height changes it goes straight on
@@ -127,11 +131,12 @@ class Map:
                 out.add(tuple(piece[first:] + piece[:first]))
         return np.array(sorted(out))
 
-    def _beyond(self, x, z):
+    def _beyond(self, x, z, pieces=None):
         """How far those places are beyond each of the four sides of each piece, less than 0 on the piece's side of it."""
-        go = np.roll(self.pieces, -1, axis=1) - self.pieces
+        pieces = self.pieces if pieces is None else pieces
+        go = np.roll(pieces, -1, axis=1) - pieces
         go /= np.linalg.norm(go, axis=2, keepdims=True)
-        return go[..., 1:] * (x - self.pieces[..., :1]) - go[..., :1] * (z - self.pieces[..., 1:])
+        return go[..., 1:] * (x - pieces[..., :1]) - go[..., :1] * (z - pieces[..., 1:])
 
     def hidden(self, points, views):
         """Which of these places on the floor are behind the tree, one row for each of those views."""
@@ -142,8 +147,8 @@ class Map:
         reach = np.maximum(0, wide * (1 - up * (1 - k) / high))
         return (x0 + k * a) ** 2 + (z0 + k * b) ** 2 < reach * reach
 
-    def is_path(self, x, z):
-        return (self._beyond(x, z) <= 0).all(axis=1).any(axis=0)
+    def is_path(self, x, z, pieces=None):
+        return (self._beyond(x, z, pieces) <= 0).all(axis=1).any(axis=0)
 
     def up(self, x, z):
         """How high above the floor the path is where it is nearest to those places."""
@@ -159,8 +164,8 @@ class Map:
     def edges(self, away):
         """Places along the edges of the path, so far from them on it and beside it: (x, z) of each, twice. And how high the path is there, if
         it isn't flat."""
-        within, beside = [], []
-        for piece in self.pieces.tolist():
+        within, beside, pieces = [], [], self._pieces(self.shown + self.more) if self.shown else self.pieces
+        for piece in pieces.tolist():
             for side in zip(piece, piece[1:] + piece[:1]):
                 a, b = np.array(sorted(side))
                 long = np.hypot(*(b - a))
@@ -169,7 +174,8 @@ class Map:
                 within += [at - out, at + out]                                  # only one of the two has the path on the right side
                 beside += [at + out, at - out]
         within, beside = np.vstack(within).T, np.vstack(beside).T
-        fine = self.is_path(*within) & ~self.is_path(*beside) & (np.hypot(*within) < FAR)               # nobody sees the others from where you begin
+        fine = self.is_path(*within, pieces) & ~self.is_path(*beside, pieces) & (np.hypot(*within) < FAR)             # nobody sees the
+        fine &= ~self.is_path(*beside)                                          # others from where you begin. And no edge where it goes on
         for x0, z0, x1, z1 in self.unseen:
             fine &= ~((within[0] > x0) & (within[0] < x1) & (within[1] > z0) & (within[1] < z1))
         _, one = np.unique(np.round(np.vstack([within, beside])[:, fine] * 4), axis=1, return_index=True)                 # pieces overlap

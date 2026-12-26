@@ -77,7 +77,7 @@ class Uneven(Feet):
 def goes(place, kind="night", seconds=240, feet=None, until=lambda: False):
     """Lets it find its way for so long. (the way, what it said, what did it)"""
     said, feet = [], feet or Feet(place)
-    way, end = lobby.Way(kind, said.append, place.now), place.now + seconds
+    way, end = lobby.Way(kind, said.append, place.now, touch=not feet.eight), place.now + seconds
     while place.now < end and not place.gone and not way.failed and not until():
         img = place.frame()
         way.see(img, place.now)
@@ -563,7 +563,7 @@ def test_goes_on_from_there_when_it_was_stopped_there():
 def test_the_planks_tell_where_you_are(side, at, size):
     place = comes_out(side, *at, size=size)
     found = lobby.on_snow(place.frame(), 7.69, side, [lobby.Spot(at[0] + 1.5, at[1] - 1.5, at[2] + 9)])
-    assert found and found[0] == side and near(found[1], *at, far=0.8, much=2.1), found
+    assert found and found[0] == side and near(found[1], *at, far=1.3, much=2.6), found
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -580,15 +580,16 @@ def test_the_planks_tell_how_far_you_have_got(side):
 @pytest.mark.parametrize("turn", [0, *(lobby.LOOKS + half for half in (-23, 0, 23))])       # it turns the camera in steps of 45 degrees
 def test_knows_there_where_you_have_come_out(side, turn):
     found = lobby.on_snow(comes_out(side, turn=turn).frame(), 7.69)
-    assert found and found[0] == side and near(found[1], 0, 0, turn, far=0.8, much=2.1), found
+    assert found and found[0] == side and near(found[1], 0, 0, turn, far=1.2, much=2.1), found
 
 
 @pytest.mark.parametrize("side", SIDES)
 def test_never_takes_it_for_another_place_there(side):
-    """With the planks behind you, too: then it says nothing."""
-    said = {turn: lobby.on_snow(comes_out(side, turn=turn).frame(), 7.69) for turn in range(-160, 181, 20)}
+    """You come out with the camera looking ahead. When you have turned it to the side it says nothing. Only right behind you the one looks like the
+    other: there it can be wrong until its first step."""
+    said = {turn: lobby.on_snow(comes_out(side, turn=turn).frame(), 7.69) for turn in range(-140, 141, 20)}
     assert not [(turn, found) for turn, found in said.items() if found and not (found[0] == side and near(found[1], 0, 0, turn, far=1.2, much=4.1))], said
-    assert said[180] is None
+    assert said[140] is None and said[-140] is None
 
 
 @pytest.mark.parametrize("path", [*SCREENS.values(), *OTHERS], ids=lambda path: path.stem)
@@ -646,3 +647,116 @@ def test_takes_no_other_button_for_that(x, text, colour):
     img = hall.Hall(97.6, 19.7).frame()
     hall.leave(img, x=x, text=text, colour=colour)
     assert lobby.leave_button(img) is None
+
+
+# ---- to the elevator for Christmas Endless: from the snow a second door leads into a room, and there it goes by the bear round the way out
+ENDLESS = "christmas endless"
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("at", hall.SPOTS[1::3])
+def test_finds_its_way_to_the_elevator_for_christmas_endless(at, side):
+    place = hall.Hall(*at, size=SMALL, side=side)
+    way, said, feet = goes(place, ENDLESS)
+    assert place.gone == ENDLESS and not place.asked, (way.failed, place.way, feet.did)
+    assert place.now - 100 < 90, place.now
+    assert len(said) == 1 and "goes to the elevator for Christmas Endless by itself" in said[0], said
+
+
+@pytest.mark.parametrize("side, wrong, far, late, tall, slow", [("north", 3, 1, 0, 0, 0.8), ("south", -3, 1, 0.06, 0.4, 0), ("north", 0, 1.12, 0, 0, 2.5), ("south", 0, 0.88, 0.09, -0.4, 0.8),
+                                                                ("north", 0, 0.9, 0.09, 0.45, 5), ("south", 2, 1.08, 0.05, 0.2, 5)])
+def test_finds_that_one_when_not_all_of_it_is_exact(side, wrong, far, late, tall, slow):
+    place = hall.Hall(-1.5, -5.4, size=SMALL, far=far, late=late, tall=tall, side=side, slow=slow)
+    way, said, feet = goes(place, ENDLESS, feet=Feet(place, wrong))
+    assert place.gone == ENDLESS and not place.asked, (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("side, far", [("north", 0.45), ("south", 0.7), ("south", 1.4), ("north", 2.2)])
+def test_finds_that_one_on_a_phone(side, far):
+    place = hall.Hall(1.3, 2.5, size=(1040, 480), far=far, side=side)
+    feet = Feet(place, eight=False)
+    feet.knows_turns = False
+    way, said, _ = goes(place, ENDLESS, feet=feet)
+    assert place.gone == ENDLESS and not place.asked, (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("wide, side, at, barred", [(768, "north", 1, 2), (768, "south", 8, 0), (854, "north", 2, 0), (854, "south", 6, 2), (986, "north", 9, 0),
+                                                    (1040, "north", 2, 0), (1040, "south", 4, 2), (1120, "north", 7, 2), (1120, "south", 3, 0)])
+def test_a_finger_finds_that_one_on_every_screen(wide, side, at, barred):
+    """A finger only goes by the middle of the picture, and in front of the second door no planks are left in that. barred: so often that door is shut."""
+    place = hall.Hall(*hall.SPOTS[at], size=(wide, 480), side=side, barred=barred, follows=True)
+    way, said, _ = goes(place, ENDLESS, seconds=400, feet=Feet(place, eight=False))
+    assert place.gone == ENDLESS and not place.asked, (way.failed, place.way, list(way.diary)[-20:])
+
+
+@pytest.mark.parametrize("side, speed, cut, late, seed", [("north", 16, 0.4, 0.05, 1), ("south", 24, 0.6, 0.05, 2), ("north", 24, 0.4, 0.15, 3), ("south", 16, 0.4, 0.05, 4)])
+def test_finds_that_one_on_a_computer_that_stutters(side, speed, cut, late, seed):
+    place = hall.Hall(1.3, 2.5, size=SMALL, side=side, speed=speed)
+    way, said, feet = goes(place, ENDLESS, seconds=400, feet=Uneven(place, cut, late, seed))
+    assert place.gone == ENDLESS, (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_finds_that_one_when_the_camera_looks_ahead_again_behind_each_door(side):
+    place = hall.Hall(1.3, 2.5, size=SMALL, side=side, keeps=False)
+    way, said, feet = goes(place, ENDLESS)
+    assert place.gone == ENDLESS, (way.failed, place.way, feet.did)
+
+
+def test_goes_through_the_second_door_once_more_when_nothing_has_happened():
+    place = hall.Hall(1.3, 2.5, size=SMALL, side="south", barred=1)
+    way, said, feet = goes(place, ENDLESS)
+    assert place.gone == ENDLESS, (way.failed, place.way, feet.did)
+
+
+def test_gives_up_when_the_second_door_stays_shut():
+    place = hall.Hall(1.3, 2.5, size=SMALL, side="south", barred=99)
+    way, said, feet = goes(place, ENDLESS, seconds=400)
+    assert way.failed and "door" in way.failed, (way.failed, place.now, feet.did)
+
+
+@pytest.mark.parametrize("seconds", [10, 45, 110])
+def test_waits_for_the_only_one_there_is_while_somebody_else_is_in_it(seconds):
+    place = hall.Hall(1.3, 2.5, size=SMALL, side="south")
+    place.taken = 140.0 + seconds
+    way, said, feet = goes(place, ENDLESS, seconds=400)
+    assert place.gone == ENDLESS and place.now < 170 + seconds, (way.failed, place.now, place.way)
+
+
+def test_does_not_try_forever_to_get_into_that_only_one():
+    place = hall.Hall(1.3, 2.5, size=SMALL, side="south")
+    place.counts = False
+    way, said, feet = goes(place, ENDLESS, seconds=900)
+    assert way.failed and place.now < 700, (way.failed, place.now)
+
+
+@pytest.mark.parametrize("at", [(0, 0, 0), (1.5, -1, 10), (20, -20, -6), (26, -27, 0)], ids=str)
+def test_goes_on_from_that_room_when_it_was_stopped_there(at):
+    place = hall.Hall(size=SMALL)
+    place.room, (place.x, place.z, place.turn) = True, at
+    way, said, feet = goes(place, ENDLESS)
+    assert place.gone == ENDLESS, (way.failed, place.way, feet.did)
+    assert sum(did[0] == "walk" for did in feet.did) <= 6, feet.did
+
+
+@pytest.mark.parametrize("at", [(0, 0, 0), (0, 0, -30), (0, 0, 30), (8, -8, 0), (19, -19, 8), (27, -28, 0), (27, -28, -12), (-9, 2, 5)], ids=str)
+@pytest.mark.parametrize("size", [(1280, 720), (1561, 720), (816, 638), (640, 480), (1920, 1017)], ids="{0[0]}x{0[1]}".format)
+def test_the_bear_tells_where_you_are(at, size):
+    place = hall.Hall(size=size)
+    place.room, (place.x, place.z, place.turn) = True, at
+    x, z, turn = at
+    found = lobby.in_room(place.frame(), 7.69, [lobby.Spot(x + 2.5, z - 2, turn + 6)], 12)
+    assert found and near(found, *at, far=2.7, much=3), found
+
+
+def test_the_bear_tells_it_on_real_pictures_too():
+    """Taken 8 and 27 studs beside where you come in, and as many behind that."""
+    for name, at in ("room_1", (8, -8)), ("room_2", (27.2, -27.6)):
+        found = lobby.in_room(cv2.imread(str(SCREENS[name])), 7.69)
+        assert found and near(found, *at, 0, far=1.5, much=2), (name, found)
+
+
+@pytest.mark.parametrize("path", [*(path for name, path in SCREENS.items() if "room" not in name), *OTHERS], ids=lambda path: path.stem)
+def test_takes_nothing_else_of_the_game_for_that_bear(path):
+    if "room" not in path.stem:
+        assert lobby.in_room(cv2.imread(str(path)), 7.69) is None

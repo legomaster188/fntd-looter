@@ -64,14 +64,15 @@ Leave developer mode off: turning it on erases everything on the Chromebook. Thi
    If something else comes up while nobody touches the phone, it opens the game again soon, but never over a call or an alarm. For a whole night set the phone's
    **screen timeout** to 10 minutes: if Android closes this app, it is back within a minute and plays on, but only if the screen hasn't gone dark meanwhile.
 
-When a night ends in the lobby, it goes back to that elevator by itself. The bar says **Going to an elevator** then. After a Christmas night it goes through the door to
-the snow and into an elevator for one player there. When it can't tell where you stand, or something is in the way, the bar says **Walk into an elevator**. A switch in step 2 of the app's page turns this off.
+When a night ends in the lobby, it goes back to that elevator by itself. The bar says **Going to an elevator** then. After a Christmas night it goes through the door to the snow
+and into an elevator for one player there, and after Christmas Endless on through a second door, to the one for that. When it can't tell where you stand, or something is in the
+way, the bar says **Walk into an elevator**. A switch in step 2 of the app's page turns this off.
 
 It plays the nights, the Christmas nights, Endless and Christmas Endless. For Endless walk into its own elevator the first time: there it votes for the game you chose, places
 units near the exit, and at wave 150 it sells everything, so that the run ends and the next one begins. Which units it places there and the wave are on the app's page, too.
 
-Into the elevator for **Christmas Endless** you always walk yourself. When the game asks whether you are naughty or nice, that is up to you, and without an answer the game takes
-Nice. Then it looks round until it knows where on the ring it stands, and places units where all ways come by. Every tenth wave pays there, so it plays until the run is lost.
+Into the elevator for **Christmas Endless** walk yourself the first time, too. When the game asks whether you are naughty or nice, that is up to you, and without an answer the game
+takes Nice. Then it looks round until it knows where on the ring it stands, and places units where all ways come by. Every tenth wave pays there, so it plays until the run is lost.
 
 It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as on a PC. It closes the game's chat if you have left it open, because that lies on
 top of the units' cards. When Roblox asks anything else, it waits for you.
