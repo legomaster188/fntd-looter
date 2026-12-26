@@ -190,6 +190,9 @@ NO_WAVE_S = 15.0                        # a match whose wave can't be read start
 SIGNS_S = 4.0                           # but after this long if its money and cards are there and only the counter is hidden, or
 #                                         if a slow computer sees another wave at every look
 BRIGHT = 100                            # red of the title on an end screen, also while it fades in. What is behind it has less than 80
+TITLE, TITLE_BY_TOUCH = (0.08, 0.32), (0.13, 0.34)      # between these heights it is. On a phone the game's line UPDATING IN ... is right above
+#                                         that, down to 0.093, and red as well: with that every won night counted as lost
+DARKENS_S = 20.0                        # an end screen is there for ten seconds and then goes dark, YES first
 DARK = 0.1                              # of the picture is brighter than black at least, in a match and on an end screen. On the page that
 #                                         only says "Teleporting." it is 0.03, and in a match it was 0.36 and more
 BARE_S = 2.0                            # a match without waves, money and cards for this long is over
@@ -734,7 +737,7 @@ class Bot:
         if self.screen == "votes" and self.other_nights:
             return "another night gets played than the chosen one"
         if self.screen == "end":
-            if self.hits.get("strange"):
+            if self.hits.get("strange") and not self._goes_dark():
                 return "an end screen it doesn't know"
             if self.asks >= 3 and self.frame is not None and yes_state(self.frame) == "waiting":
                 return "the game doesn't react to clicks"
@@ -1011,8 +1014,15 @@ class Bot:
             if layout.now.touch and screen == "end":
                 self.next_at = 0.0                     # what it waited for is behind that now, and Play Again is only there for ten seconds
             self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick", "stuck", "strange")}
-            self.asks = 0
+            self.asks, self.had_yes = 0, False
+        self.had_yes = self.had_yes or "yes" in hits and "strange" not in hits      # that one is only where it always is
 
+    def _goes_dark(self):
+        """Whether an end screen without its YES is one that had it until now. That is what it looks like while the game leaves it for the
+        next night or the lobby, and there is nothing to press any more."""
+        return self.had_yes and time.monotonic() - self.since < DARKENS_S
+
+    had_yes = False                            # YES was there since this screen is
     page = None                                # the last end screen, or page for picking a night, that it has come from
     signs = None                               # since when there is a counter, or money and cards, while no match has begun
 
@@ -1316,7 +1326,8 @@ class Bot:
                 self.say_once("later", "couldn't reconnect, so from now on it tries again every 5 minutes")
             return self._reconnect if not why and self.hits.get("button") and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
         if s == "end" and not self.hits.get("yes"):
-            self.say_once("strange", "the match is over, but it can't see Play Again on this screen, so press it yourself")
+            if not self._goes_dark():
+                self.say_once("strange", "the match is over, but it can't see Play Again on this screen, so press it yourself")
         elif s == "end" and self._needs_yes(self.frame, now):
             todo = self._end
         elif s == "choose" and self.picks_itself():
@@ -3368,8 +3379,8 @@ def _lost(img, T):
     title = T.find(img, "you_lost")
     if title:
         return title if _red(img, title) else None
-    h, w = img.shape[:2]
-    place = Hit(w // 4, round(0.08 * h), w // 2, round(0.24 * h), 0.0)
+    (h, w), (top, low) = img.shape[:2], TITLE_BY_TOUCH if layout.now.touch else TITLE
+    place = Hit(w // 4, round(top * h), w // 2, round((low - top) * h), 0.0)
     b, g, r = cv2.split(img[place.y:place.y + place.h, place.x:place.x + place.w])
     return place if ((r > BRIGHT) & (g < r // 3) & (b < r // 3)).mean() > 0.004 else None
 

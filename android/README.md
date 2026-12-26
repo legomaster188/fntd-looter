@@ -1,7 +1,7 @@
 # FNTD Looter 2 for Android
 
 Plays nights of Five Nights TD Legacy by itself, on the phone. It is the macro for PCs with eyes and hands for a phone: it takes pictures of the game,
-reads them and taps. This is a **test version**: it has played whole nights only on a pretend phone so far.
+reads them and taps. This is a **test version**. Version 0.3 has played about 50 nights on four real phones, and this one fixes most of what went wrong there.
 
 You need Android 12 or newer. Hold the phone sideways, whatever its size. Tablets may work, but nobody has tried. Some cheap phones have a 32-bit Android, the Galaxy A13
 for example. There the phone says that the app isn't compatible or wasn't installed.
