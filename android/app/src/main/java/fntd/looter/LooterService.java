@@ -1,6 +1,7 @@
 package fntd.looter;
 
 import android.accessibilityservice.AccessibilityService;
+import android.annotation.SuppressLint;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -43,6 +44,7 @@ public class LooterService extends AccessibilityService {
     private static final long SETTLE_MS = 1200;                 // the app that was there before can still be in sight for so long
     private static final long TICK_MS = 500;
     private static final long STILL_MS = 3000;                  // when its clock comes so much too late, the phone has held it up
+    private static final long ALIVE_MS = 20_000;
     private static final double SMALL = 0.06;                   // what is narrower than that, as a part of the game's height, is a handle and not a message,
     private static final double LARGE = 0.5;                    // and in a window that is larger than so much of the game, nobody knows where something can be seen
     private static final String THE_PHONES = "android|com\\.android\\.(systemui|settings|phone|server\\.telecom|permissioncontroller|packageinstaller|cellbroadcast.*)"
@@ -73,9 +75,11 @@ public class LooterService extends AccessibilityService {
     private volatile boolean forYou;                            // what is in front instead is one of those
     private volatile int changes;                               // how many events about windows have come
     private boolean soon;
+    private boolean asks;                                       // it goes on as soon as it may record the screen, see Film
     private int backs;
     private long shut;                                          // when it has closed a keyboard last
     private long noted;                                         // when it has written down last how the phone is
+    private long alive = -ALIVE_MS;                             // and that it is still there: Android 9 and 10 don't tell later when they have closed it
 
     @Override
     protected void onServiceConnected() {
@@ -96,7 +100,8 @@ public class LooterService extends AccessibilityService {
             Notes.add(App.now());
             wentOn = tick;
             Brain.ask(null, "again");
-            Brain.play(true);
+            if (Film.needed()) asks = true;
+            else Brain.play(true);
             bar.awake(true);                                    // and until then the screen must not go off
         }
     }
@@ -121,12 +126,14 @@ public class LooterService extends AccessibilityService {
             there = false;
             main.removeCallbacks(look);
             main.removeCallbacks(clock);
+            if (Film.on != null) Film.on.end();
             stopForeground(STOP_FOREGROUND_REMOVE);
         }
         bar.turned(on);
     }
 
     /** Android leaves an app alone that has a notification like this one. If it doesn't allow that, the rest works all the same. */
+    @SuppressLint("InlinedApi")                                 // Android 12 and 13 don't know specialUse, but its number is in the manifest, and they only compare that
     private void stayInFront() {
         try {
             getSystemService(NotificationManager.class).createNotificationChannel(
@@ -134,8 +141,8 @@ public class LooterService extends AccessibilityService {
             Notification n = new Notification.Builder(this, "on").setSmallIcon(R.drawable.small).setContentTitle("FNTD Looter 2")
                     .setContentText("Its bar is in the game. Tap here to turn it off.").setOngoing(true)
                     .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
-            if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-            else startForeground(1, n);
+            if (Film.needed()) startForeground(1, n);           // with all that the manifest says: Android 10 and 11 want to see that before the screen is recorded
+            else startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } catch (RuntimeException e) {
             Notes.add("it can't stay in front: " + e);
         }
@@ -162,11 +169,13 @@ public class LooterService extends AccessibilityService {
             for (AccessibilityWindowInfo other : all) {
                 if (other.getLayer() <= w.getLayer() || Bar.NAME.contentEquals(other.getTitle() == null ? "" : other.getTitle())) continue;
                 Region r = new Region();
-                other.getRegionInScreen(r);
+                Rect its = new Rect();
+                other.getBoundsInScreen(its);
+                if (Build.VERSION.SDK_INT >= 30) other.getRegionInScreen(r);
+                else r.set(its);                                // Android 9 and 10 only tell of the part that takes touches
                 above.add(r);
                 typing |= other.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
-                Rect touched = r.getBounds(), its = new Rect();
-                other.getBoundsInScreen(its);
+                Rect touched = r.getBounds();
                 if (told.size() < MOST && told.add(other.getId())) tell(other, its, touched);
                 if (Math.min(touched.width(), touched.height()) < SMALL * Math.min(at.width(), at.height())) continue;
                 its.union(touched);
@@ -275,6 +284,8 @@ public class LooterService extends AccessibilityService {
             if (!now) Notes.add("but the game isn't in front: " + instead + (getSystemService(PowerManager.class).isInteractive() ? "" : ", the screen is off"));
             wentOn = 0;
         }
+        if (now && asks) Film.ask(this);                        // that is a page of its own, so it only comes up over the game
+        asks &= !now;
         long time = SystemClock.uptimeMillis();
         if (s.typing && Brain.playing && time - Math.max(fingers.yours, shut) > back) {
             shut = time;                                        // whoever types touches the screen. So you have gone away, or one of its own taps has opened it
@@ -337,6 +348,11 @@ public class LooterService extends AccessibilityService {
                 told.clear();                                   // it stays switched on for weeks, and a report only has the last hours of the log
             }
             Updater.look();
+            if (Film.on != null) Film.on.look();
+            if (Film.on != null && Brain.playing && now - alive > ALIVE_MS) {
+                alive = now;
+                App.kept().edit().putLong("alive", System.currentTimeMillis()).apply();
+            }
             main.postDelayed(this, TICK_MS);
         }
     };
@@ -372,6 +388,7 @@ public class LooterService extends AccessibilityService {
         there = false;
         Brain.play(false);
         main.removeCallbacksAndMessages(null);
+        if (Film.on != null) Film.on.end();
         bar.gone();
         eyes.end();
         fingers.end();

@@ -1,11 +1,13 @@
 package fntd.looter;
 
 import android.accessibilityservice.AccessibilityService;
+import android.annotation.TargetApi;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorSpace;
 import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
+import android.media.Image;
 import android.os.SystemClock;
 import android.view.Display;
 
@@ -41,7 +43,7 @@ final class Eyes {
             if (!service.settled()) return null;
             Fingers.pause(asked + APART_MS - SystemClock.uptimeMillis());
             asked = SystemClock.uptimeMillis();
-            Object got = take();
+            Object got = Film.needed() ? film() : take();
             if (got instanceof Shot) return (Shot) got;
             if (!got.equals(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT)) {
                 sayOnce("no picture: " + got);
@@ -54,6 +56,7 @@ final class Eyes {
     }
 
     /** The picture, or the number or a text that says why there is none. */
+    @TargetApi(31)
     private Object take() {
         BlockingQueue<Object> answer = new ArrayBlockingQueue<>(1);
         Screen before = service.look();
@@ -102,12 +105,36 @@ final class Eyes {
         }
         if (pixels.length < img.getByteCount()) pixels = new byte[img.getByteCount()];
         img.copyPixelsToBuffer(ByteBuffer.wrap(pixels));
-        Screen after = service.look();
-        Shot shot = new Shot(pixels, img.getWidth(), img.getHeight(), img.getRowBytes(), game.left, game.top, (int) (SystemClock.uptimeMillis() - at),
-                before.over != null && before.over.equals(after.over) ? before.over : null);
+        int row = img.getRowBytes();
         img.recycle();
+        return shot(game, row, at, before);
+    }
+
+    private Shot shot(Rect game, int row, long at, Screen before) {
+        Screen after = service.look();
         seen = at;
-        return shot;
+        return new Shot(pixels, game.width(), game.height(), row, game.left, game.top, (int) (SystemClock.uptimeMillis() - at),
+                before.over != null && before.over.equals(after.over) ? before.over : null);
+    }
+
+    /** The same where the screen is recorded. */
+    private Object film() {
+        Film film = Film.on;
+        if (film == null) return "it may not record the screen";
+        Screen before = service.look();
+        return film.picture((all, at) -> read(all, at, before));
+    }
+
+    private Object read(Image all, long at, Screen before) {
+        sayOnce("pictures: " + all.getWidth() + " x " + all.getHeight() + ", recorded");
+        Rect game = new Rect(before.at);
+        if (!before.there() || !game.intersect(0, 0, all.getWidth(), all.getHeight())) return "the game isn't on it";
+        int row = all.getPlanes()[0].getRowStride();
+        ByteBuffer from = all.getPlanes()[0].getBuffer();
+        if (pixels.length < row * game.height()) pixels = new byte[row * game.height()];
+        from.position(row * game.top + 4 * game.left);
+        from.get(pixels, 0, row * (game.height() - 1) + 4 * game.width());      // the last line can be shorter
+        return shot(game, row, at, before);
     }
 
     private void sayOnce(String text) {

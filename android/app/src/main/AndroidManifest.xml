@@ -34,12 +34,23 @@
             </intent-filter>
         </activity>
 
+        <!-- Only up to Android 11: it asks there whether the screen may be recorded. -->
+        <activity
+            android:name=".Allow"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- mediaProjection is for the same. Newer ones only start it with specialUse, so it doesn't ask for the permission that Android 14 has for that. -->
         <service
             android:name=".LooterService"
             android:exported="true"
-            android:foregroundServiceType="specialUse"
+            android:foregroundServiceType="specialUse|mediaProjection"
             android:label="@string/app"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            tools:ignore="ForegroundServicePermission">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>

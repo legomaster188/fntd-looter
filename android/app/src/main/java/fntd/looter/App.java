@@ -1,5 +1,6 @@
 package fntd.looter;
 
+import android.annotation.TargetApi;
 import android.app.ActivityManager;
 import android.app.Application;
 import android.app.ApplicationExitInfo;
@@ -28,13 +29,16 @@ public class App extends Application {
             "something it needs was closed", "something else", "it was frozen for too long", "it was switched off", "it was updated"};
     private static final long LATE_MS = 5 * 60_000;             // so long after it was closed it still goes on. Android opens it again within a minute, but after two
     //                                                             crashes in two minutes only half an hour later, and by then the game has thrown the player out
+    private static final long BACK_MS = 10_000;                 // Android switches it on again right after it has opened it. When you do that, it takes longer
     private static App app;
+    static long opened;                                         // when this app has begun
     private static long closed;                                 // when Android has closed it in the middle of a night. 0: it hasn't
 
     @Override
     public void onCreate() {
         super.onCreate();
         app = this;
+        opened = SystemClock.uptimeMillis();
         Notes.open(getFilesDir());
         Thread.UncaughtExceptionHandler android = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, mistake) -> {
@@ -49,26 +53,29 @@ public class App extends Application {
             Notes.add("it is another version than before, that was number " + was);
             Updater.done();
         }
-        boolean played = kept().getBoolean("playing", false);
-        ApplicationExitInfo end = lastEnd();
-        String why = end == null ? null : why(end);
-        if (end != null) Notes.add((System.currentTimeMillis() - end.getTimestamp()) / 1000 + " s ago Android closed this app" + (played ? " while it played" : "") + ": " + why
-                + (end.getPss() == 0 ? "" : ", it had " + (end.getPss() >> 10) + " MB") + Crash.of(end));
+        boolean played = kept().getBoolean("playing", false), loading = kept().getBoolean("loading", false);
+        boolean silent = Build.VERSION.SDK_INT < 30;            // those phones don't tell how it ended. It only knows that it did, in the middle of something
+        End end = silent ? null : End.last();
+        String why = end == null ? "Android doesn't say why" : end.why;
+        if (end != null) Notes.add((System.currentTimeMillis() - end.at) / 1000 + " s ago Android closed this app" + (played ? " while it played" : "") + ": " + why + end.more);
+        if (silent && (played || loading)) Notes.add("it was closed while it " + (loading ? "was loading" : "played"));
         // a crash while Python was loading would come again and again, and then nobody could send a report or get an update
-        if (end != null && end.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE && kept().getBoolean("loading", false)) Brain.leave("it crashed while it was loading");
+        if (end != null && end.crash && loading) Brain.leave("it crashed while it was loading");
+        else if (silent && loading) Brain.leave("it was closed while it was loading. Restart your phone to try it again");
         else {
             Brain.start(this);
             // short of memory, Android can close it once more before it is switched on again. Then it still goes on, and the first time counts
-            long first = played && end != null ? end.getTimestamp() : kept().getLong("closed", 0);
-            closed = updated || end != null && yours(end.getReason()) ? 0 : first;
+            long first = !played || end == null && !silent ? kept().getLong("closed", 0) : silent ? kept().getLong("alive", 0) : end.at;
+            closed = updated || end != null && end.yours ? 0 : first;
         }
         kept().edit().putBoolean("playing", false).putLong("closed", closed).apply();
-        if (end != null && played && !updated) Brain.ask(null, "wrong", "the app was closed while it played: " + why);
+        if ((end != null || silent) && played && !updated) Brain.ask(null, "wrong", "the app was closed while it played: " + why);
     }
 
     /** Whether it plays on now that it is switched on: Android has closed it in the middle of a night. Only once, and not after the phone was started anew. */
     static boolean goesOn() {
-        boolean on = closed > 0 && System.currentTimeMillis() - closed < Math.min(LATE_MS, SystemClock.elapsedRealtime());
+        boolean on = closed > 0 && System.currentTimeMillis() - closed < Math.min(LATE_MS, SystemClock.elapsedRealtime())
+                && (Build.VERSION.SDK_INT >= 30 || SystemClock.uptimeMillis() - opened < BACK_MS);
         closed = 0;
         return on;
     }
@@ -78,23 +85,30 @@ public class App extends Application {
         return app.getSharedPreferences("app", MODE_PRIVATE);
     }
 
-    /** How this app was closed the last time. Null if Android doesn't know, or if that was looked at already. */
-    private ApplicationExitInfo lastEnd() {
-        List<ApplicationExitInfo> ends = getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null, 0, 1);
-        if (ends.isEmpty() || ends.get(0).getTimestamp() <= kept().getLong("ended", 0)) return null;
-        kept().edit().putLong("ended", ends.get(0).getTimestamp()).apply();
-        return ends.get(0);
-    }
+    /** How this app was closed the last time. Only from Android 11 on. */
+    @TargetApi(30)
+    private static final class End {
+        final long at;
+        final boolean crash, yours;                             // yours: you have closed or stopped it, changed what it may do, or got a newer one
+        final String why, more;
 
-    /** Whether that was the player's doing: he has closed or stopped it, changed what it may do, or got a newer one. */
-    private static boolean yours(int why) {
-        return why == ApplicationExitInfo.REASON_USER_REQUESTED || why == ApplicationExitInfo.REASON_USER_STOPPED || why == ApplicationExitInfo.REASON_PERMISSION_CHANGE
-                || why == 15 || why == 16;                      // switched off, or updated: Android 12 and 13 don't have names for these
-    }
+        private End(ApplicationExitInfo end) {
+            int what = end.getReason();
+            at = end.getTimestamp();
+            crash = what == ApplicationExitInfo.REASON_CRASH_NATIVE;
+            yours = what == ApplicationExitInfo.REASON_USER_REQUESTED || what == ApplicationExitInfo.REASON_USER_STOPPED || what == ApplicationExitInfo.REASON_PERMISSION_CHANGE
+                    || what == 15 || what == 16;                // switched off, or updated: Android 12 and 13 don't have names for these
+            why = (what >= 0 && what < WHY.length ? WHY[what] : "reason " + what) + (end.getDescription() == null ? "" : " (" + end.getDescription() + ")");
+            more = (end.getPss() == 0 ? "" : ", it had " + (end.getPss() >> 10) + " MB") + Crash.of(end);
+        }
 
-    private static String why(ApplicationExitInfo end) {
-        int why = end.getReason();
-        return (why >= 0 && why < WHY.length ? WHY[why] : "reason " + why) + (end.getDescription() == null ? "" : " (" + end.getDescription() + ")");
+        /** Null if Android doesn't know, or if that was looked at already. */
+        static End last() {
+            List<ApplicationExitInfo> ends = app.getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null, 0, 1);
+            if (ends.isEmpty() || ends.get(0).getTimestamp() <= kept().getLong("ended", 0)) return null;
+            kept().edit().putLong("ended", ends.get(0).getTimestamp()).apply();
+            return new End(ends.get(0));
+        }
     }
 
     static boolean samsung() {
@@ -121,9 +135,10 @@ public class App extends Application {
         ActivityManager apps = app.getSystemService(ActivityManager.class);
         apps.getMemoryInfo(memory);
         LooterService s = LooterService.on;
-        return "now: " + (s == null ? "switched off" : LooterService.away ? "turned off" : "switched on") + (Brain.ready ? "" : ", Python isn't there") + (power.isIgnoringBatteryOptimizations(app.getPackageName())
+        return "now: " + (s == null ? "switched off" : LooterService.away ? "turned off" : "switched on")
+                + (!Film.needed() ? "" : Film.on == null ? ", may not record the screen" : ", records the screen") + (Brain.ready ? "" : ", Python isn't there") + (power.isIgnoringBatteryOptimizations(app.getPackageName())
                 ? "" : ", with battery limits") + (apps.isBackgroundRestricted() ? ", not allowed in the background" : "") + (power.isPowerSaveMode() ? ", power saving" : "")
-                + ", heat " + power.getCurrentThermalStatus() + ", " + (memory.availMem >> 20) + " MB free" + (memory.lowMemory ? ", too few" : "");
+                + (Build.VERSION.SDK_INT < 29 ? "" : ", heat " + power.getCurrentThermalStatus()) + ", " + (memory.availMem >> 20) + " MB free" + (memory.lowMemory ? ", too few" : "");
     }
 
     /** What opens Roblox, or brings it back to the front. Null if it isn't there. */

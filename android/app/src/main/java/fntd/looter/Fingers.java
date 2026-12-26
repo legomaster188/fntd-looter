@@ -6,7 +6,6 @@ import android.graphics.Path;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
-import android.view.KeyCharacterMap;
 import android.view.MotionEvent;
 
 import java.util.Queue;
@@ -113,10 +112,11 @@ final class Fingers {
         }
     }
 
-    /** Somebody has touched the screen. A finger always comes from a real device, and its own touches never do. */
+    /** Somebody has touched the screen. A finger always comes from a real device, and its own touches never do: those have the number 0 up to Android 11,
+     *  and -1 since then. */
     void touched(MotionEvent e) {
         long at = e.getEventTime();
-        if (e.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) for (Mine one : mine) if (at + MINE_MS >= one.from && at - MINE_MS <= one.to) return;
+        if (e.getDeviceId() <= 0) for (Mine one : mine) if (at + MINE_MS >= one.from && at - MINE_MS <= one.to) return;
         yours = Math.max(yours, at);
     }
 

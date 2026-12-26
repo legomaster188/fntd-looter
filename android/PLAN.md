@@ -30,7 +30,7 @@ It does:
 
 It doesn't, for now **(my call)**:
 - use several accounts, or spots you mark yourself. Both are made for a mouse and several windows
-- run on Android 11 or older (one picture a second is too slow), on 32-bit phones or on iPhones (apps can't tap in other apps there)
+- run on Android 8 or older, on 32-bit phones or on iPhones (apps can't tap in other apps there)
 
 From the lobby it goes into an elevator by itself, as on the PC, but only from where you come in. Roblox has to stay in front with the screen on. It is made for phones held
 sideways, whatever their shape. Tablets may work, but nobody has tried **(my call)**.
@@ -136,7 +136,8 @@ This changes in the shared code, without changing what the PC does:
 
 `updates.py` isn't used on the phone: the app's Java part does the updates (the checksum in there needs Python 3.11, too).
 
-**The app** is a normal Android project in `android/app`, for Android 12 and newer, 64-bit ARM:
+**The app** is a normal Android project in `android/app`, for Android 9 and newer, 64-bit ARM. Android 9 and 10 give an accessibility service no pictures, and 11 one a
+second, so up to there `Film.java` records the screen, which the player allows at START. It takes the newest picture when one is wanted, and stops drawing when none is:
 - Chaquopy 17.2 (MIT licence) runs Python inside the app. OpenCV exists for it only as 4.5.1 with Python 3.10, numpy as 1.26. The code
   already runs with OpenCV 4.6 on old Macs, and all of it is valid Python 3.10. The APK should get about 30 MB.
 - An accessibility service takes the pictures, taps and swipes, knows which app is in front, and shows the bar. This is what the
@@ -224,6 +225,9 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
 - **Nights without a plan.** The bar at the top hides the path where it is far away. Since 0.3 it counts what moves on a carpet as enemies, and turns the camera when no
   place reaches the path. On the ten layouts played without their plans the first unit was down 12.2 s after the start (0.2: 13.4 s, a PC: 10.0 s). With nothing drawn on
   the floor and the enemies behind the bar, it still waits twelve seconds for one.
+- **Oldest phones.** Android 9 to 11 has only been tried with stand-ins. Open there: how warm it makes a phone that everything is drawn twice, whether 4 GB of memory are enough
+  for the game and this together, and how long a look takes. When Android has closed it, it can only go on by itself where the recording needs no new yes: on Android 9 with
+  "Don't show again".
 - **Newest phones.** Some can be switched to larger memory pages (16 KB). Android 16 and newer load this OpenCV there all the same, because the manifest asks for it. On
   older ones the app says that it can't run.
 - **Roblox** can tell that taps come from an app. It took all of them in the test. Whether it minds in the long run is unknown.

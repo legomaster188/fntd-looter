@@ -15,7 +15,8 @@ APP = HERE.parent / "android" / "app" / "src" / "main" / "java" / "fntd" / "loot
 CHECKS = re.findall(r"^    static void ([a-z]\w+)\(\)", (HERE / "java" / "Check.java").read_text(encoding="utf-8").split("// ---- the bar\n")[1], re.M)
 WITH = {**dict.fromkeys(("theBar", "goesOnByItself"), "-Dslow=true"),               # there Python takes its time
         "onAXiaomi": "-Dmaker=Xiaomi", "onAOnePlus": "-Dmaker=OnePlus", "onAnHonor": "-Dmaker=HONOR", "onATecno": "-Dmaker=TECNO MOBILE LIMITED",
-        "oldListComing": "-Dsdk=31", "oldListLeaving": "-Dsdk=31"}
+        "oldListComing": "-Dsdk=31", "oldListLeaving": "-Dsdk=31",
+        **{name: "-Dsdk=28" for name in CHECKS if name.startswith("android9")}, "android11": "-Dsdk=30"}
 
 
 def tool(name):
