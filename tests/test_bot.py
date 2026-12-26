@@ -714,6 +714,40 @@ def test_a_card_that_says_the_same_as_before_got_no_level(monkeypatch, theirs):
     assert world.levels == [1] and bot.match.ups == 0 and bot.match.units[0].level == 1 and _e(hands) >= 1
 
 
+class LaidOver(Rich):
+    """E buys nothing here, and from then on something lies over the green button of the card."""
+    over, pictures_since = "", 0
+
+    def on_key(self, k):
+        if k == "E":
+            self.pictures_since = 1
+        else:
+            super().on_key(k)
+
+    def frame(self):
+        img = super().frame()
+        if self.open is not None and self.pictures_since:
+            x, _, _, y, w, h = unit_card(self.drawn("$ 1200")).buttons
+            self.pictures_since += 1
+            if self.over == "red letters":
+                cv2.putText(img, "need", (x + 14, y + h // 2 + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (20, 10, 245), 4)
+            else:
+                x += 20 if self.over == "a green bar that stays" else 7 * (self.pictures_since % 10)
+                cv2.rectangle(img, (x, y + h // 2 - 12), (x + 24, y + h // 2 - 8), (60, 230, 60), -1)
+        return img
+
+
+@pytest.mark.parametrize("over, money", [("red letters", 1300), ("red letters", 50000), ("the green bar above an enemy that walks by", 50000),
+                                         ("a green bar that stays", 1300)])
+def test_what_lies_over_a_card_is_no_new_price(monkeypatch, over, money):
+    """With too little money the game says so in red across the picture. That covered some of the price on a card behind it, and the app
+    counted a level that nobody had bought: the next one seemed to cost more than it did, and the unit waited for that."""
+    monkeypatch.setattr(LaidOver, "over", over)
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=10, world=LaidOver, money=money)
+    assert _e(hands) >= 1 and unit_card(world.frame() if world.open is not None else world.drawn("$ 1200"))
+    assert bot.match.ups == 0 and bot.match.units[0].level == 1 and bot.match.units[0].last_cost == 600
+
+
 @pytest.mark.parametrize("money, level, presses", [(50000, 4, 3), (3000, 3, 2), (2500, 2, 1)],
                          ids=["enough for all", "enough for two", "most likely not enough for a second one"])
 @WHERE

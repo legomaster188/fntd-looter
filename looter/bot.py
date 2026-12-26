@@ -3260,7 +3260,7 @@ class Bot:
         while more:
             self._buy(hands, card)                       # at first also without a card: it may have come up late, or not be readable,
             cost, pressed = self._paid(money, 0.6), True                     # and once when it says MAX: that may be read wrong
-            about = 0 if cost or theirs else self._by_its_card(u, card)
+            about = 0 if cost or theirs else self._by_its_card(u, card, money)
             cost = cost or about
             if cost and card is not None and card.most:
                 self.misread = True
@@ -3283,7 +3283,7 @@ class Bot:
         if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES:
             clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
-            about = self._by_its_card(u, card) if clicked and not cost else 0
+            about = self._by_its_card(u, card, money) if clicked and not cost else 0
             cost = cost or about
             self.match.pushed += clicked and not cost
             if cost:                                     # E stays what it tries first: that one is known to work in the game
@@ -3474,11 +3474,17 @@ class Bot:
         if o and far(o) < BEHIND:
             o.level, o.last_cost, o.needs, o.most, o.aim = had, u.last_cost, 0, 0, (o.aim + 1) % len(AIMS)
 
-    def _by_its_card(self, u, card):
+    def _by_its_card(self, u, card, money):
         """About what a level cost that only its card tells of: there is another price on it now. 0 if there isn't. Late in a night as much
-        money can come in meanwhile as it cost, and then there is no less of it."""
-        img = self._shot() if card is not None and not card.most else None
-        return min(max(u.next_cost, card.price), round(u.last_cost * NEXT_PRICE)) if img is not None and says_else(card, img) else 0
+        money can come in meanwhile as it cost, and then there is no less of it. There is PLENTY by then."""
+        first = self._shot() if card is not None and not card.most and u.next_cost * PLENTY <= money else None
+        if first is None or not says_else(card, first):
+            return 0
+        time.sleep(0.1)                                  # what only comes by in front of it is somewhere else then: an enemy's green bar
+        again = self._shot()
+        if again is None or not says_else(card, again) or says_else(unit_card(first), again) or says_else(unit_card(again), first):
+            return 0
+        return min(max(u.next_cost, card.price), round(u.last_cost * NEXT_PRICE))
 
     def _went_up(self, u, cost, about=False):
         """Notes the new level of a unit. What its card says now, and the money that is left. about: it only knows about what that cost."""

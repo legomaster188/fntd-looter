@@ -1010,7 +1010,7 @@ LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
 LONG, HIGH_ASIDE = 2.6, 0.07            # But on the long screen of a folding phone they are up to 2.4 times as wide, and 0.077 of the picture high at
 #                                         least. Small ones above a unit can look as wide as that, but they are only up to 0.05 high
-MOVES, CHANGES = 2, 0.005               # its frame is read up to so many pixels aside. And so much of a button changes with its price
+MOVES, CHANGES = 2, 0.003               # its frame is read up to so many pixels aside. And so much of a button lights up with a new price
 
 
 def _buttons(mask):
@@ -1086,14 +1086,18 @@ def _lit(button):
 
 def says_else(card, img):
     """Whether the button to upgrade of a card that was open says something else on that picture: then a level was bought, also when
-    there isn't less money. It looks at the very same place, where nothing changes otherwise. One digit more or less is a few dots."""
+    there isn't less money. Nothing else on it ever changes, only the card can come to rest a bit further on. One other digit is a few
+    dots. Only those count that are lit now and weren't: a message that the game writes across it in red hides some."""
     now = unit_card(img)
     if now is None or card.green is None or max(abs(a - b) for a, b in zip(now.buttons, card.buttons)) > MOVES:
         return False
-    x, _, _, y, w, h = card.buttons
-    edge = max(MOVES + 1, round(h / 6))
-    before, after = (_shines(one)[edge:h - edge, edge:w - edge] for one in (card.green, img[y:y + h, x:x + w]))
-    return before.shape == after.shape and np.count_nonzero(np.abs(before - after) > 1 / 3) >= max(2, CHANGES * before.size)
+    (x, _, _, y, _, _), (h, w) = card.buttons, card.green.shape[:2]
+    edge, aside = max(MOVES + 1, round(h / 6)), range(-MOVES, MOVES + 1)
+    before, after = _shines(card.green)[edge:h - edge, edge:w - edge], _shines(img[y:y + h, x:x + w])
+    if after.shape != (h, w):
+        return False
+    news = min(np.count_nonzero(after[edge + dy:h - edge + dy, edge + dx:w - edge + dx] - before > 1 / 3) for dy in aside for dx in aside)
+    return news >= max(2, CHANGES * before.size)
 
 
 def _says(button):
