@@ -28,8 +28,7 @@ WIDE, QUALITY = 1280, (70,)             # pixels of a picture. A smaller window 
 if layout.now.touch:                    # there it is 720 high already. Made smaller once more, nobody could find out why the money can't be read on it
     WIDE, QUALITY = 2000, (90, 70, 50)
 PART = 400_000                          # so many bytes one of them may have, if it can: the receiver takes a million in all
-FAR = 3                                 # so many times smaller is one of a page it doesn't know: that can be Roblox's own, with your friends.
-#                                         On a phone the names on those are made unreadable instead, see phone.py
+FAR = 3                                 # so many times smaller is one of a page it doesn't know: that can be Roblox's own, with your friends
 CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size. More where
 #                                         Windows shows everything larger
 SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "several", "all_windows", "from_screen", "night", "vote_steps",
@@ -133,7 +132,7 @@ class Reports:
         log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self._heard(), story, more])[-CHARS:]
         parts, zoom = {"what": what, "about": about, "log": log}, system.zoom(bot.win) if bot else 1.0
         if frame is not None:                            # after a mistake it may not have got as far as telling what that page is
-            unknown = not layout.now.touch and (bot.screen == "loading" or more and frame is not played)
+            unknown = bot.screen == "loading" or more and frame is not played
             parts["picture"] = frame, (), None, round(frame.shape[1] / FAR / zoom) if unknown else WIDE, zoom
         if played is not None and (sides or row is not None or played is not frame):
             parts["before"] = played, sides, row, WIDE, zoom

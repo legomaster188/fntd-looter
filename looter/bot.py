@@ -127,8 +127,8 @@ SPOTS = 10                              # so many spots it tries with a unit, be
 SPOTS_S, PATIENT = 1.0, 5               # and goes on so much later, as long as there are good ones it hasn't tried. When that was in
 #                                         vain more often than this, it waits twice as long each time
 LATE_PREVIEW_S = 0.18                   # a slow computer shows the unit in hand so much later
-SEND = 27                               # pixels across the round blue button of the chat that sends what was typed. Like the place of the
-#                                         chat itself, see layout.py, that is for a screen at 100%: where Windows is set to more, Roblox makes them larger
+SEND = 27                               # pixels across the round blue button of the chat that sends what was typed. That is for a screen at 100%, as
+#                                         layout.chat is: where Windows is set to more, Roblox makes them that much larger
 SLOT_COOL_S = 6.0                       # a slot that placed nothing is left alone this long, then twice as long each time
 SLOT_COOL_MAX_S = 300.0
 COVERED_S = 20.0                        # on a phone something can lie on the card of a unit, and be gone at any moment. So often it looks again
@@ -2661,12 +2661,12 @@ class Bot:
 
     def _chat(self):
         """How far Roblox's chat window can reach from the top left corner of this window, in pixels."""
-        zoom, (x, y) = system.zoom(self.win), layout.now.chat_of(*self.frame.shape[1::-1])
+        (x, y), zoom = layout.now.chat_of(*self.frame.shape[1::-1]), system.zoom(self.win)
         return x * zoom, y * zoom
 
     def _by_the_chat(self, p):
         """Whether a spot may be under the chat window, if that is open."""
-        (x, y), (h, w) = self._chat(), self.frame.shape[:2]                # this game begins with it closed
+        (x, y), (h, w) = self._chat(), self.frame.shape[:2]
         return p[0] * w < x and p[1] * h < y
 
     def _covered(self, p, chat=None):
@@ -3088,7 +3088,7 @@ class Bot:
                 self._is_own(letters)
                 card, money = self._went_up(u, cost)
                 front, ups = self._is_in_front(card, u), ups + 1
-        if pressed and not ups and card is None and self._by_the_chat((at[0] / w, at[1] / h)) and self._typed(hands, img):
+        if pressed and not ups and card is None and not layout.now.touch and self._by_the_chat((at[0] / w, at[1] / h)) and self._typed(hands, img):
             u.again_at, u.aim, u.misses = now + MISSED_COOL_S, (u.aim + 1) % len(AIMS), u.misses + 1
             self.next_at = now + 0.4
             return                                       # without Q: that would be the next letter
@@ -3281,17 +3281,12 @@ class Bot:
         return pts
 
 
-def _is_shown(at):
-    """Whether a place is to be seen there. On a phone some of the map is behind the buttons and the base's bar."""
-    return at is not None and 0.05 < at[0] < 0.95 and not layout.inside(*at, layout.now.hud)
-
-
 def typed_in_chat(before, img, zoom=1.0):
     """Whether Roblox's chat has just got a key: in the top left corner its round blue button for sending has come up, with a white
     arrow on it. That is only there while something stands in its box. before: the picture from before the key."""
     def buttons(picture):
-        (h, w), (x, y) = picture.shape[:2], layout.now.chat_of(*picture.shape[1::-1])
-        corner = picture[:min(h, round(y * zoom)), :min(w, round(x * zoom))].astype(np.int16)
+        h, w = picture.shape[:2]
+        corner = picture[:min(h, round(layout.now.chat[1] * zoom)), :min(w, round(layout.now.chat[0] * zoom))].astype(np.int16)
         (b, g, r), pale = (corner[..., i] for i in range(3)), corner.min(axis=2)
         blue = (b > 150) & (b - r > 90) & (b > 1.9 * g)        # the signs on the doors of Endless are of a lighter one
         count, _, boxes, _ = cv2.connectedComponentsWithStats(blue.astype(np.uint8))
@@ -3303,6 +3298,11 @@ def typed_in_chat(before, img, zoom=1.0):
 
     old = buttons(before) if before is not None and before.shape == img.shape else []
     return any(all(abs(x - a) > wide / 2 or abs(y - c) > high / 2 for a, c, _, _ in old) for x, y, wide, high in buttons(img))
+
+
+def _is_shown(at):
+    """Whether a place is to be seen there. On a phone some of the map is behind the buttons and the base's bar."""
+    return at is not None and 0.05 < at[0] < 0.95 and not layout.inside(*at, layout.now.hud)
 
 
 def has_turned(before, after, eye=None):

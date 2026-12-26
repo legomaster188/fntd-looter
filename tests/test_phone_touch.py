@@ -611,6 +611,26 @@ def test_says_that_it_reconnects(app, holds):
     assert len(taps(bridge)) == 2 and len(said) == 2 and bot.state() == "Reconnecting", (said, bridge.done)
 
 
+def test_leaves_an_account_alone_that_you_have_opened_on_another_device(app, holds):
+    """You play with it there. Reconnect would throw you out of that game."""
+    bot, hands, bridge, said = bot_with(app, holds, shapes.error(phone.shot("calm"), 276, phone.POINT), slots=[])
+    looks(bot, hands, bridge, 60)
+    assert not taps(bridge) and len(said) == 1 and "this account was opened somewhere else" in said[0], (said, bridge.done)
+
+
+def test_a_message_that_is_still_coming_up_does_not_say_that_you_were_thrown_out(app, holds):
+    """Its button is the last thing to come up."""
+    full = shapes.error(phone.shot("calm"), 277, phone.POINT)
+    part = full.copy()
+    part[round(360 + 60 * phone.POINT):round(360 + 115 * phone.POINT), round(780 + 5 * phone.POINT):round(780 + 185 * phone.POINT)] = (61, 59, 58)
+    assert app.bot.classify(part, app.bot.Templates())[0] == "error"
+    bot, hands, bridge, said = bot_with(app, holds, part, slots=[])
+    looks(bot, hands, bridge, 1)
+    bridge.world.all = [full]
+    looks(bot, hands, bridge, 6)
+    assert said == ["lost the connection (error 277), pressed Reconnect"], said
+
+
 # ---- a slow phone
 def step_in(world, monkeypatch, do):
     """Its next step in the match is that, once."""

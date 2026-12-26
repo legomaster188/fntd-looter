@@ -470,7 +470,7 @@ SIZES = 0.9, 1.2, 1.674, 1.75, 1.834, 1.875, 2.0, 2.25      # pixels for each of
 
 
 @pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("number", [277, 279, 288, 264, 273, V.LOW_MEMORY])
+@pytest.mark.parametrize("number", [277, 279, 288, 264, 273, 276, 524, 1025, V.LOW_MEMORY])
 def test_a_lost_connection(size, number):
     """That box has the same size on a phone, counted in Roblox's points. Only its letters are 3 % narrower than on a PC."""
     box = shapes.error(np.zeros((250, 400, 3), np.uint8), number)
