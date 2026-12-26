@@ -3031,7 +3031,7 @@ def test_a_game_that_does_not_react_to_clicks_is_a_problem(desk, monkeypatch):
 
 
 def test_the_lobby_after_a_match_is_a_problem(desk):
-    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), elevator=True)
     _play(desk, runner, 10)
     game.image = _shot("lobby_1")
     _play(desk, runner, 25)
@@ -3046,15 +3046,15 @@ def test_goes_to_the_elevator_that_you_have_chosen(desk, lift, own, goes):
     game, runner, _ = _watched(desk, Idle("lobby_1"), lift=lift)
     bot = runner.bots[1]
     bot.own.update(own)
+    assert bot.elevator() is None, "only when you have switched that on"
+    runner.cfg["elevator"] = True
     assert bot.elevator() == goes
-    runner.cfg["elevator"] = False
-    assert bot.elevator() is None
 
 
 @pytest.mark.parametrize("own", [{}, {"played": "christmas"}], ids=["switched off", "an elevator it doesn't know"])
 def test_the_lobby_after_a_match_is_one_problem_when_it_stays_there(desk, monkeypatch, own):
     monkeypatch.delitem(lobby.WAYS, "christmas")         # as it is with the next event
-    game, runner, wrong = _watched(desk, Idle("match_night_15x"), **own or {"elevator": False})
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), elevator=bool(own), **own)
     _play(desk, runner, 10)
     runner.bots[1].christmas = bool(own)
     runner.bots[1].own.update(own)
@@ -3225,7 +3225,7 @@ def test_a_mistake_between_two_windows_does_not_end_it(desk, monkeypatch):
     (99, "end", "no end screen seen", "in the lobby: once it is started, it goes to an elevator by itself")], ids=["deaf", "taken", "not seen"])
 def test_a_report_from_the_lobby_says_what_became_of_play_again(desk, deaf, away, story_says, says):
     """Maybe the game took none of the clicks, or it took one and went to the lobby. Or there was no end screen to be seen at all."""
-    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=5))
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=5), elevator=True)
     go, game.DEAF = game.go, deaf
     game.go = lambda screen: go("lobby" if screen == away else screen)
     while "back in the lobby after a match" not in [what for what, *_ in wrong] and desk.clock.now < 1100:
@@ -3608,7 +3608,7 @@ def test_the_lobby_is_no_problem_when_you_went_there(desk):
                          ids=["the lobby looks like nothing for a moment", "on the way there"])
 def test_no_report_when_you_stopped_it_and_left(desk, before, after):
     """It was sent as soon as you pressed Start again in the lobby."""
-    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), elevator=True)
     _play(desk, runner, 10)
     runner.toggle()
     for shot in before:

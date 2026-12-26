@@ -550,7 +550,7 @@ def test_the_first_settings(app):
     begin(app)
     have = json.loads(app.phone.settings())
     assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "faster", "elevator", "lift", "reconnect", "endless_slots", "endless_end", "naughty", "reports")] == [
-        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, True, True, "", True, ["1", "2", "3", "4", "5"], 150, False, None]
+        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, True, False, "", True, ["1", "2", "3", "4", "5"], 150, False, None]
     assert have["endless_end"] in have["choices"]["endless_end"] and 0 in have["choices"]["endless_end"]            # 0: never
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
 

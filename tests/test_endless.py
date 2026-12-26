@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from looter import endless  # noqa: E402
+from looter import bot as B, endless  # noqa: E402
 from looter.camera import Eye  # noqa: E402
 from practice import Endless, Practice, at  # noqa: E402
 from test_sides import go_on, play, turned  # noqa: E402
@@ -263,6 +263,40 @@ def test_plays_on_when_it_does_not_know_the_map(monkeypatch):
 
 
 # ---- a unit that only makes others stronger
+class Shared(Endless):
+    """Another account of yours plays the same run: its window is on the same server. It has six units on the best places."""
+    wasted = 0                                          # clicks that opened one of those, which can't be upgraded from here
+
+    def __init__(self, *turn, **more):
+        super().__init__(*turn, **more)
+        best, (x, z, worth) = [], endless.places()
+        for i in np.argsort(-worth, kind="stable"):
+            if len(best) < 6 and all(math.dist((x[i], z[i]), p) > 4 for p in best):
+                best.append((float(x[i]), float(z[i])))
+        self.match = B.Match(0.0, map=endless, slots={"1": B.Slot("1", 200, booster=False)}, units=[B.Unit(0, 0, "1", stands=p) for p in best])
+        self.others, self.server, self.screen = (self,), "one", "match"       # for the bot this is the other account's as well
+        self.units += [{"x": a - self.YOU[0], "z": self.YOU[1] - b, "slot": "their", "level": 1} for a, b in best]
+
+    def on_key(self, k):
+        if k != "E" or not self.selected or self.selected["slot"] != "their":
+            super().on_key(k)
+
+    def on_click(self):
+        super().on_click()
+        self.wasted += bool(self.selected and self.selected["slot"] == "their")
+
+
+@pytest.mark.parametrize("yaw", [-63, -42, 13])
+def test_keeps_clear_of_the_units_of_your_other_accounts(monkeypatch, yaw):
+    """Two accounts in one run wanted the same places, and what they clicked were each other's units."""
+    world = Shared(yaw, money=2000, income=120, caps=(6, 3))
+    monkeypatch.setattr(B, "owner", lambda img, card: "their" if world.selected and world.selected["slot"] == "their" else None)
+    monkeypatch.setattr(B.Bot, "_whose", lambda self, letters, sure=True: False if letters == "their" else None)
+    play(monkeypatch, world, 100, **SLOTS)
+    own = [u for u in world.units if u["slot"] != "their"]
+    assert len(own) == 9 and sum(u["level"] for u in own) >= 27 and world.wasted <= 2, (own, world.wasted, world.said)
+
+
 class Boosted(Endless):
     """The one for $1,000 hits nobody. It makes those around it stronger."""
     PRICES, BOOSTERS = {"1": 200, "2": 800, "3": 1000}, ("3",)

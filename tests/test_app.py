@@ -180,8 +180,6 @@ def test_every_setting_has_a_control_and_is_kept(desk):
         w.controls[name].press()
     assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}
     assert {k: json.loads(config.FILE.read_text())[k] for k in before} == {k: not v for k, v in before.items()}
-    assert not any(w.controls[f"lift {lift}"].on for lift in ("", *lobby.WAYS))              # it doesn't walk to any of them now
-    w.controls["elevator"].press()
     for lift in *lobby.WAYS, "":
         w.controls[f"lift {lift}"].press()
         assert w.cfg["lift"] == lift and [other for other in ("", *lobby.WAYS) if w.controls[f"lift {other}"].on] == [lift]
@@ -191,6 +189,46 @@ def test_every_setting_has_a_control_and_is_kept(desk):
     w.controls["endless slot 2"].press()
     assert w.cfg["endless_slots"] == ["1", "3", "4", "5"] and not w.controls["endless slot 2"].on
     assert w.cfg["slots"] == ["2", "3", "4", "5", "6"] and w.controls["slot 2"].on
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["everybody", "one account"])
+def test_plays_with_all_slots_and_only_shows_them_when_you_want_to_choose(desk, own):
+    desk.open = [7]
+    desk.sign_in(7, "Kiki_77"), desk.look()
+    w, all_five = desk.window, ["1", "2", "3", "4", "5"]
+    w.runner.own(7, own), w._open(7), w.refresh()
+    options, cfg = (w.own_options, w.runner.bots[7].own) if own else (w.options, w.cfg)
+    slots = lambda: (cfg["slots"], cfg["endless_slots"], options.controls["all slots"].on, bool(options.slots.winfo_manager()))  # noqa: E731
+    assert slots() == (all_five, all_five, True, False)
+    options.controls["all slots"].press()
+    assert slots() == (all_five, all_five, False, True), "to choose from, and nothing is different yet"
+    options.controls["slot 1"].press()
+    assert slots() == (["2", "3", "4", "5"], all_five, False, True)
+    options.controls["slot 1"].press()
+    assert slots() == (all_five, all_five, False, True), "they don't go away while you choose"
+    options.controls["endless slot 5"].press(), options.controls["slot 6"].press()
+    options.controls["all slots"].press()
+    assert slots() == (all_five, all_five, True, False) and json.loads(config.FILE.read_text())["slots"] == all_five
+    assert cfg["slots"] is not config.DEFAULTS["slots"] and config.DEFAULTS["slots"] == all_five
+
+
+def test_slots_that_you_chose_before_are_kept_and_shown(desk):
+    w = desk.window
+    w.cfg["endless_slots"] = ["2", "3"]
+    w.refresh()
+    assert not w.controls["all slots"].on and w.options.slots.winfo_manager()
+    assert [k for k in "123456" if w.controls[f"endless slot {k}"].on] == ["2", "3"] == w.cfg["endless_slots"]
+
+
+def test_you_only_choose_an_elevator_when_it_walks_there(desk):
+    w = desk.window
+    assert not w.cfg["elevator"] and not w.options.lifts.winfo_manager(), "as it comes, you walk yourself"
+    w.controls["elevator"].press()
+    assert w.cfg["elevator"] and w.options.lifts.winfo_manager()
+    below = w.options.pack_slaves()
+    assert below.index(w.options.lifts) == below.index(w.controls["elevator"]) + 1
+    w.controls["elevator"].press()
+    assert not w.cfg["elevator"] and not w.options.lifts.winfo_manager()
 
 
 def leave(options, event="<FocusOut>"):
@@ -442,10 +480,16 @@ def test_the_first_page_is_only_start_the_night_accounts_and_the_menu(desk):
                 if isinstance(child, app.ui.Control):
                     yield child.text
                 yield from shown(child)
-    assert sorted(shown(w)) == sorted(["Start", "Night to play", *(row.text for row in w.accounts.values()), "Settings", "Auto enchant", "Night guide",
-                                       "Log", "Help", "What it sees"])
+    assert sorted(shown(w)) == sorted(["Start", "Night to play", *(row.text for row in w.accounts.values()), "Settings", "Log", "Help"])
     w.menu["Settings"].press()
-    assert w.page == "Settings" and "Upgrade units" in list(shown(w)) and not {"Night guide", "Night to play"} & set(shown(w))
+    assert w.page == "Settings" and "Night to play" not in shown(w)
+    assert {"Upgrade units", "All unit slots", "Auto enchant", "Night guide", "What it sees"} <= set(shown(w))
+    assert not {"1", "Last played", "Christmas"} & set(shown(w)), "only what you need there to begin with"
+    for name in "Auto enchant", "Night guide":
+        w.menu[name].press()
+        assert w.page == name and "Upgrade units" not in shown(w)
+        w.back.press()
+        assert w.page == "Settings", name
     w.back.press()
     assert w.page == "Home"
 
@@ -713,6 +757,7 @@ def test_tells_you_to_walk_only_when_it_does_not_go_there_by_itself(desk):
     w, r = desk.window, desk.window.runner
     b = r.bots[7]
     r.running, b.screen, b.trouble, b.since = True, "lobby", "back in the lobby after a match", app.time.monotonic() - 400
+    w.controls["elevator"].press()
 
     def line():
         w.refresh()
@@ -745,6 +790,8 @@ def test_says_what_to_do_next(desk):
     desk.look()
     b = r.bots[7]
     b.screen = "lobby"
+    assert hint() == app.FIRST_WALK and "walk into an elevator" in app.FIRST_WALK
+    w.controls["elevator"].press()
     assert hint() == app.FIRST_STEPS and "by itself" in app.FIRST_STEPS
     w.controls["elevator"].press()
     for running, screen, says in ((False, "lobby", app.FIRST_WALK), (True, "lobby", app.ADVICE["Walk"]), (True, "match", ""),
@@ -767,7 +814,6 @@ def test_says_what_to_do_about_what_is_in_amber(desk):
     desk.sign_in(7, "Kiki_77"), desk.sign_in(8, "Momo88")
     desk.look()
     w, r = desk.window, desk.window.runner
-    w.controls["elevator"].press()
     r.running, r.chosen = True, {7, 8}
     r.bots[7].screen, r.bots[8].screen = "lobby", "question"
     w.refresh()
@@ -831,7 +877,7 @@ def test_says_that_you_pick_the_night_only_when_you_do(desk):
 
 
 def test_the_menu_says_where_the_log_is_sent(receiver, desk):
-    assert [name for name, line in desk.window.menu.items() if line.after_text] == ["Log"]
+    assert [name for name in app.MENU if desk.window.menu[name].after_text] == ["Log"]
 
 
 def test_trouble_that_lasts_is_in_amber(desk):
@@ -914,7 +960,9 @@ def test_how_it_went_has_room_next_to_the_switch(desk, monkeypatch, scale):
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])
 def test_six_buttons_fit_next_to_each_other(desk, monkeypatch, scale):
     monkeypatch.setattr(app.ui, "S", scale)
-    for page in (app.Options(desk.window, None, None, None), app.Night(desk.window, None, None), app.Enchants(desk.window, None, None)):
+    options = app.Options(desk.window, None, None, None)
+    options.slots.pack(), options.lifts.pack()           # what is only there when you want to choose
+    for page in options, app.Night(desk.window, None, None, None), app.Enchants(desk.window, None, None):
         page.update_idletasks()
         assert 0.97 * 200 * scale < page.winfo_reqwidth() <= round(200 * scale)
         page.destroy()

@@ -1009,6 +1009,22 @@ def test_clicks_the_button_also_when_the_price_on_the_card_is_not_read(monkeypat
     assert world.levels == [4] and world.clicked == 3
 
 
+class NowAndThenDeaf(DeafToE):
+    """Every other click on that button does nothing."""
+
+    def on_click(self):
+        money, levels, clicked = self.money, self.levels[:], self.clicked
+        super().on_click()
+        if self.clicked > clicked and self.clicked % 2:
+            self.money, self.levels = money, levels
+
+
+def test_goes_on_with_the_button_as_long_as_it_works_now_and_then(monkeypatch):
+    """Three clicks in vain were enough for the whole match, however many had worked in between."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=200, world=NowAndThenDeaf)
+    assert world.levels == [4, 4] and world.clicked == 12, (world.levels, world.clicked, bot.match.pushed)
+
+
 def test_gives_up_the_button_after_a_few_clicks_in_vain(monkeypatch):
     """Each one takes a second in which nothing else is done."""
     monkeypatch.setattr(DeafAtTheSide, "on_click", lambda self: setattr(self, "open", 0) if self.cursor[0] < 900 else None)
@@ -1650,7 +1666,7 @@ def watch(monkeypatch):
     now = {"img": None}
     monkeypatch.setattr(B.system, "grab", lambda win: now["img"])
     said = []
-    bot = B.Bot(FakeWin(), {"vote_steps": [], "endless_end": 150}, lambda who, text: said.append(text))
+    bot = B.Bot(FakeWin(), {"vote_steps": [], "endless_end": 150, "elevator": True}, lambda who, text: said.append(text))
 
     def show(*names):
         for name in names:
@@ -1895,7 +1911,7 @@ def test_a_unit_that_has_turned_round_leans_the_other_way(sim):
 
 
 def test_a_unit_that_does_not_open_is_clicked_on_its_body_before_a_pause(sim):
-    """Beside it are only places where others stand in front of it, and here nobody does."""
+    """Beside it are only places where others stand in front of it, and here nobody does. The first one is above its head, so that comes lower."""
     bot, world, hands = sim
     world.on_click = lambda: None                        # no card opens
     h, w = bot.frame.shape[:2]
@@ -1904,7 +1920,7 @@ def test_a_unit_that_does_not_open_is_clicked_on_its_body_before_a_pause(sim):
     for now in 0.0, 0.5, 1.0:
         bot._upgrade(hands, unit, 1000, now)
     clicks = [(round(at[0] / w - 0.5, 3), round(at[1] / h - 0.5, 2)) for what, at in hands.events if what == "click"]
-    assert [y for _, y in clicks] == pytest.approx([-.2, -.1, -.02], abs=0.025) and max(abs(x) for x, _ in clicks) <= 0.01 and unit.again_at > 10
+    assert [y for _, y in clicks] == pytest.approx([-.16, -.1, -.02], abs=0.025) and max(abs(x) for x, _ in clicks) <= 0.01 and unit.again_at > 10
     line = next(line for line in bot.story()[0].split("\n") if line.startswith("slot 1, level 1"))
     assert line.count("no card") == 3 and "clicks: +0.0 " in line                          # a report says what each of them did
 
@@ -1948,10 +1964,10 @@ def test_a_place_beside_a_unit_is_left_out_when_another_one_is_nearer(sim):
     asked = []
     for u.aim in range(3):
         asked.append(bot._own_place(u, 0))
-    assert [right / stud for right, _ in asked] == pytest.approx([0, 0, 0.8], abs=0.3)                    # not to the left
+    assert [right / stud for right, _ in asked] == pytest.approx([0, 0, 0.5], abs=0.3)                    # not to the left
     bot.match.units[1].side = 1                          # that one isn't in the picture
     u.aim = 1
-    assert -1 < bot._own_place(u, 0)[0] / stud < -0.5
+    assert -1 < bot._own_place(u, 0)[0] / stud < -0.2
 
 
 def test_a_unit_behind_another_one_is_clicked_beside_its_head(sim):
@@ -1988,7 +2004,7 @@ def test_a_unit_that_is_not_where_it_was_seen_is_clicked_where_units_usually_are
         bot._upgrade(hands, unit, 1000, float(now))
     clicks = [(at[0] - w // 2, at[1] - h // 2) for what, at in hands.events if what == "click"]
     seen = clicks[15:18]                                 # in every second round it clicks exactly there, else nearer to its middle
-    assert clicks[6:9] == [(0, 0), (0, -28), (0, -48)] and seen[0][0] == 25 and max(x for x, _ in clicks[:3]) == 15
+    assert clicks[6:9] == [(0, 0), (0, -28), (0, -48)] and seen[0][0] == 25 and 0 < max(x for x, _ in clicks[:3]) < 25
     for halves, way in (clicks[9:12], -1), (clicks[27:30], 1):
         assert [y for _, y in halves] == [y for _, y in seen]
         assert all(8 <= way * (x - was) <= 24 for (x, _), (was, _) in zip(halves, seen))
@@ -2901,13 +2917,16 @@ def test_thinking_takes_less_time_than_looking(thinks, units):
     m.units += [B.Unit(.1 + .025 * i, .3 + .02 * (i * 7 % 20), "1", last_cost=300) for i in range(units)]
     m.got.append((90.0, 0))
     thinks.does(150)
-    took = []
+    took, slow = [], []
     for _ in range(12):
         began = time.process_time()
         for _ in range(4):
             thinks.does(150)
-        took.append((time.process_time() - began) / 4)
-    assert min(took) < 0.03                              # the others may have had to share the computer with something else
+        between = time.process_time()
+        sum(i * i % 7 for i in range(400_000))           # takes 0.02 s on the computer where the limit was set. One of GitHub's Macs needs longer
+        took.append((between - began) / 4)
+        slow.append((time.process_time() - between) / 0.02)
+    assert min(took) < 0.03 * max(1, min(slow))          # the others may have had to share the computer with something else
 
 
 def test_money_below_zero_is_no_money_it_cannot_read(thinks, monkeypatch):

@@ -5,6 +5,7 @@ import math
 import pytest
 
 import hall
+from looter import config
 from test_accounts import ENDLESS, NIGHT, Game, Idle, _runner, desk  # noqa: F401
 
 WAYS = {"W": (0, 1), "D": (1, 0), "S": (0, -1), "A": (-1, 0)}
@@ -72,7 +73,7 @@ def evening(desk):  # noqa: F811
     def make(game, seconds, until=lambda game: False, runner=None, **settings):
         if runner is None:
             desk.open(11, game)
-            runner = _runner(**settings)
+            runner = _runner(**{"elevator": True, **settings})
             runner.wrongs, runner.states = [], []
             runner.wrong = lambda what, bot=None, more="": runner.wrongs.append(what)
             runner.refresh()
@@ -176,7 +177,7 @@ def test_leaves_it_to_you_when_the_door_to_christmas_is_shut(evening):
     assert runner.states[-1] == "In the lobby" and len(runner.wrongs) == 1, (runner.states, runner.wrongs)
 
 
-@pytest.mark.parametrize("settings", [{"elevator": False}], ids=["switched off"])
+@pytest.mark.parametrize("settings", [{"elevator": False}, {"elevator": config.DEFAULTS["elevator"]}], ids=["switched off", "as it comes"])
 def test_leaves_that_to_you(evening, settings):
     game = Back(begins="lobby")
     runner = evening(game, 60, **settings)
@@ -185,7 +186,7 @@ def test_leaves_that_to_you(evening, settings):
 
 def test_does_nothing_there_while_it_is_stopped(evening, desk):  # noqa: F811
     desk.open(11, game := Back(begins="lobby"))
-    runner = _runner()
+    runner = _runner(elevator=True)
     runner.refresh()
     for _ in range(100):
         runner.turn()
@@ -299,7 +300,7 @@ def test_your_other_accounts_play_on_meanwhile(evening, desk):  # noqa: F811
 def test_the_lobby_of_another_window_is_left_alone(evening, desk):  # noqa: F811
     """You play there yourself."""
     game, yours = Back(begins="lobby"), desk.open(12, Idle("lobby_3"))
-    runner = _runner()
+    runner = _runner(elevator=True)
     desk.open(11, game)
     runner.refresh()
     runner.play(11, True), runner.toggle()

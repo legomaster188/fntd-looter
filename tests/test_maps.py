@@ -326,6 +326,15 @@ def test_the_first_units_go_where_the_first_waves_walk(monkeypatch, beside):
     assert min(reached()) >= 3, (reached(), world.units, world.said)
 
 
+@pytest.mark.parametrize("name", ["Game 1, Night 1", "Game 1, Night 3"])
+def test_looks_for_the_map_again_after_it_has_turned(monkeypatch, name):
+    """START was pressed in the middle of a night, so nothing says which one it is, and the camera looks at a wall."""
+    one = next(one for one in MAPS if one.name == name)
+    world = Night(one, 180, money=600, income=20)
+    play(monkeypatch, world, 40, until=lambda: world.bot.match and world.bot.match.map)
+    assert world.bot.match.map is one and turned(world), world.said
+
+
 def reached(one, units):
     """How much of each way these units at (x, z) reach together."""
     x, z, _ = one.places()

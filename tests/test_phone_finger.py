@@ -111,7 +111,7 @@ def test_knows_how_the_camera_stands_after_a_finger_has_tilted_it(app, name, tur
     assert one.find(world.frame(), view, False) is None or tilt < 3           # without a finger it only looks for a turn
 
 
-@pytest.mark.parametrize("name, turn, tilt", [("Game 2, Night 1", 9, 2.6), ("Game 1, Night 3", 63, -4.4), ("Game 2, Night 4", -8, 6.2)])
+@pytest.mark.parametrize("name, turn, tilt", [("Game 2, Night 1", 9, 2.6), ("Game 1, Night 3", 90, -4.4), ("Game 2, Night 4", -8, 6.2)])
 def test_only_takes_a_view_that_looks_down_as_steeply_as_the_picture_says(app, name, turn, tilt):
     """The first of these moves is as small as they get. Among all tilts another view fitted as well as the right one, 15 degrees steeper than that."""
     one = known(app, name)
