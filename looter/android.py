@@ -189,6 +189,16 @@ def focus(hwnd) -> bool:
     return front() == hwnd
 
 
+def front_program():
+    """What is in front instead stands in the log already, see LooterService."""
+    return ""
+
+
+def zoom(win):
+    """The chat's place is a part of the picture here, however large Android shows everything."""
+    return 1.0
+
+
 def stay_awake(on):
     bridge.awake(bool(on))
 

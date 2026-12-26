@@ -140,10 +140,12 @@ went wrong.
 - It asks once whether it may report problems by itself. A report has the log since you opened the app, your settings, one or
   two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, and a
   random number that tells your copy from others. A lost night counts as a problem, too.
+  When a window can't come to the front, the log names the program that is in front of it.
   The names of your accounts are taken out of the log, and in the pictures the corners with the chat and the list of players
-  are blurred. A name over somebody's head can still be seen there. Reports are deleted after 30 days, and only the maker of
-  this can read them. Without your yes nothing is sent, unless you press **Send this log**. **Report problems** in Settings
-  switches it off again.
+  are blurred. A name over somebody's head can still be seen there. A page the app doesn't know, such as Roblox's own with your
+  friends on it, is made so small that nobody can read it. Reports are deleted after 30 days, and only the maker of this can
+  read them. Without your yes nothing is sent, unless you press **Send this log**. **Report problems** in Settings switches it
+  off again.
 - Settings are in `%LOCALAPPDATA%\FNTD Looter 2` on Windows and `~/Library/Application Support/FNTD Looter 2` on a Mac.
 - Using macros can break a game's rules; use it on your own account at your own risk.
 

@@ -94,7 +94,10 @@ def test_many_accounts_go_on_in_the_next_row(eyes):
 def test_the_picture_is_as_large_as_the_screen_has_room_for(monkeypatch):
     monkeypatch.setattr(watch.ui, "S", 1.0)
     assert [watch.room_on(*screen) for screen in ((3440, 1440), (1920, 1080), (1366, 768), (1280, 720), (800, 600))] == [
-        (960, 540), (960, 540), (683, 384), (640, 360), (640, 360)]
+        (960, 540), (960, 540), (672, 378), (640, 360), (640, 360)]
+    for wide in range(1280, 1920, 7):                                # a picture of the game that is 16 wide and 9 high fills it all
+        w, h = watch.room_on(wide, 1200)
+        assert w % 16 == 0 and h * 16 == w * 9 and wide // 2 - 16 < w <= wide // 2
     monkeypatch.setattr(watch.ui, "S", 1.5)                          # a screen where everything is half as large again
     assert watch.room_on(1920, 1080) == (960, 540) and watch.room_on(3840, 2160) == (1440, 810)
 

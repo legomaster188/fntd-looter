@@ -628,7 +628,7 @@ def test_says_what_to_do_next(desk):
     desk.look()
     b = r.bots[7]
     for running, screen, says in ((False, "lobby", app.FIRST_STEPS), (True, "lobby", app.ADVICE["Walk"]), (True, "match", ""),
-                                  (False, "match", "")):
+                                  (False, "choose", app.STOPPED), (True, "choose", ""), (False, "match", "")):
         r.running, b.screen = running, screen
         assert hint() == says, (running, screen)
     r.play(7, False)

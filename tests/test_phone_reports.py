@@ -103,7 +103,8 @@ def test_a_report_from_the_apps_page_shows_the_game(app, begin, receiver, name, 
 
 @pytest.mark.parametrize("name", ["end_lost", "votes_game1"])
 def test_a_page_it_did_not_know_is_in_a_report(app, begin, receiver, name):
-    """It passes, and when somebody sends one, the lobby or the next match is there. Only that page shows why it didn't know it."""
+    """It passes, and when somebody sends one, the lobby or the next match is there. It is a third as large: that shows what kind of page it is,
+    and it can be one of Roblox's own, with your friends on it."""
     bridge, page = begin("calm"), cv2.resize(cv2.flip(phone.shot(name), 1), phone.SIZE)       # nothing on it is where or how it looks for it
     assert app.bot.classify(page, app.bot.Templates())[0] in ("loading", "question")
     for img in CALM, page, CALM:
@@ -115,7 +116,20 @@ def test_a_page_it_did_not_know_is_in_a_report(app, begin, receiver, name):
     assert app.phone.report("sent by hand")
     report = got(receiver)
     sent, small = picture(report, "before"), lambda img: cv2.resize(img, (160, 74), interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
-    assert len(sent) % 720 == 0 and np.corrcoef(small(sent[-720:]), small(page))[0, 1] > 0.8 and report["about"].endswith(b", 1 pages it didn't know, the last one 0 minutes ago")
+    assert sent.shape[:2] == (720 + 239, 1561) and np.corrcoef(small(sent[720:, :520]), small(page))[0, 1] > 0.8
+    assert report["about"].endswith(b", 1 pages it didn't know, the last one 0 minutes ago")
+
+
+@pytest.mark.parametrize("name", ["end_lost", "votes_game1"])
+def test_a_page_it_does_not_know_is_sent_a_third_as_large(app, begin, receiver, name):
+    bridge, page = begin("calm"), cv2.resize(cv2.flip(phone.shot(name), 1), phone.SIZE)
+    bridge.world.all = [page]
+    app.phone.bot.observe()
+    app.phone.bot.screen = "loading"
+    looks(app, 3)
+    app.phone.wrong("stuck on a screen it doesn't know")
+    sent = picture(got(receiver)).shape
+    assert sent[1] == (520 if app.phone.bot.screen == "loading" else 1561), (sent, app.phone.bot.screen)
 
 
 @pytest.mark.parametrize("open_", [False, True], ids=["closed again", "still open"])
@@ -133,10 +147,11 @@ def test_nobody_in_robloxs_list_of_players_can_be_read(app, begin, receiver, ope
         looks(app, 5)
     assert app.phone.report("sent by hand")
     report = got(receiver)
-    for sent in [picture(report, "before")[-720:], *([picture(report)] if open_ else [])]:
+    for sent in [picture(report, "before")[-239:, :520], *([picture(report)] if open_ else [])]:
         assert np.corrcoef(cv2.resize(sent, (160, 74)).ravel(), cv2.resize(page, (160, 74)).ravel())[0, 1] > 0.6       # that page is in it
+        there = cv2.resize(page, sent.shape[1::-1], interpolation=cv2.INTER_AREA)
         for y in rows:
-            assert sharp(sent, 0.16, y - 0.05, 0.36, y + 0.01) < 0.2 * sharp(page, 0.16, y - 0.05, 0.36, y + 0.01), y
+            assert sharp(sent, 0.16, y - 0.05, 0.36, y + 0.01) < 0.3 * sharp(there, 0.16, y - 0.05, 0.36, y + 0.01), y
 
 
 @pytest.mark.parametrize("closed", [True, False], ids=["Roblox was closed", "still in the game"])

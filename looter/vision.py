@@ -760,7 +760,8 @@ def error_number(box):
     words = load(ASSETS / "error_code.png", cv2.IMREAD_GRAYSCALE)
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, words, cv2.TM_CCOEFF_NORMED))
     if score >= 0.58 and not layout.now.touch:           # on a phone the letters are 3 % narrower, so its digits aren't so far from the words
-        return _error_digits(gray, x + 88, y, 3)[0]
+        number, clear = _error_digits(gray, x + 88, y, 4)
+        return number if number in ERRORS and clear > 0.7 else _error_digits(gray, x + 88, y, 3)[0]
     # In another language it is still the last line, and all of it is in brackets. The number is between a colon and the
     # bracket at the end, or in Arabic the one at the beginning.
     light = gray[60:-60] > 90
