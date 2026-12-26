@@ -43,8 +43,8 @@ The elevator decides what it plays:
 - **Nights**: the night you chose. Until you choose one, that is Game 1, Night 1 on Easy
 - **Endless**: the game you chose. The night and the difficulty don't matter there
 - **Christmas** event: the night you chose, too. For Christmas 1-1 choose Game 1, Night 1
-- **Christmas Endless**: there is nothing to choose. Walk into its elevator yourself, that is the only one it doesn't find. When the game asks
-  whether you are naughty or nice, it leaves that to you, and without an answer the game takes Nice
+- **Christmas Endless**: there is nothing to choose. When the game asks whether you are naughty or nice, it leaves that to you, and without an
+  answer the game takes Nice
 
 There is nothing to record or to set up. If you would rather pick the night in the game, switch off **Pick it for me**: then
 it remembers what you click there and picks the same after Play Again.
@@ -91,8 +91,9 @@ In every match it then:
 
 When a night ends in the lobby, it goes **back to the elevator** by itself. Nothing on the screen says where you are there, so it goes by the squares
 of the floor: it begins where everybody comes in, and has another look after every few steps. When something isn't as it should be, it stops, says so,
-and leaves it to you. After a Christmas night it goes through the door to the snow and into an elevator for one player there. When that door stays shut,
-the event is over, and it leaves the rest to you. **Back to the elevator** in Settings switches this off.
+and leaves it to you. After a Christmas night it goes through the door to the snow and into an elevator for one player there, and after Christmas
+Endless on through a second door, to the elevators for that. When the door to the snow stays shut, the event is over, and it leaves the rest to you.
+**Back to the elevator** in Settings switches this off.
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (**Endless until** in Settings
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,

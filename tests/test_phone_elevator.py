@@ -17,7 +17,8 @@ import hall  # noqa: E402
 import phone  # noqa: E402
 from test_phone_app import begin, goes_on, notes, shown  # noqa: E402
 
-PHONES = {"a Galaxy A55": dict(size=(1561, 720), point=1.875), "16 to 9": dict(size=(1280, 720), point=2.0), "21 to 9": dict(size=(1680, 720), point=1.6)}
+PHONES = {"a Galaxy A55": dict(size=(1561, 720), point=1.875), "16 to 9": dict(size=(1280, 720), point=2.0), "21 to 9": dict(size=(1680, 720), point=1.6),
+          "a tablet": dict(size=(1152, 720), point=1.8)}
 # the lobby's buttons on a phone, as parts of the picture: the list on the left, the three below it, the list on the right, the swords, Sprint, the jump
 # button, and the units
 BUTTONS = ((0.03, 0.05, 0.12, 0.8), (0.03, 0.86, 0.22, 1), (0.86, 0, 1, 0.56), (0.87, 0.64, 0.96, 0.8), (0.76, 0.77, 0.94, 0.95), (0.35, 0.82, 0.65, 1))
@@ -111,6 +112,17 @@ def test_goes_through_the_door_to_those_for_christmas_by_touch(app, evening, sid
     bridge = evening(world, played="christmas")
     until(app, bridge, lambda: world.hall.gone, 150)
     assert world.hall.gone == "christmas" and not world.wrong, (world.wrong, world.hall.way)
+    assert [text for text in texts(bridge) if text][-3:] == ["Looking around", "Going to an elevator", "In the elevator"] and not bridge.wrong
+
+
+@pytest.mark.parametrize("side, screen, far, follows, barred", [("north", "a Galaxy A55", 0.7, True, 0), ("south", "21 to 9", 1.6, True, 2), ("north", "a tablet", 1.0, False, 2),
+                                                                ("south", "16 to 9", 1.2, True, 0), ("north", "21 to 9", 0.6, False, 0), ("south", "a tablet", 1.0, True, 0)])
+def test_goes_through_two_doors_to_the_one_for_christmas_endless_by_touch(app, evening, side, screen, far, follows, barred):
+    """From the steps in front of the second door a finger can't see where it is. barred: so often that door doesn't let it through."""
+    world = Lobby(2, far=far, side=side, slow=1.5, follows=follows, barred=barred, **PHONES[screen])
+    bridge = evening(world, played="christmas endless")
+    until(app, bridge, lambda: world.hall.gone, 200)
+    assert world.hall.gone == "christmas endless" and not world.wrong and not world.hall.asked, (world.wrong, world.hall.way)
     assert [text for text in texts(bridge) if text][-3:] == ["Looking around", "Going to an elevator", "In the elevator"] and not bridge.wrong
 
 

@@ -741,7 +741,7 @@ class Bot:
             if self.goes <= 0:
                 self.say_once("goes", f"it was sent back to the lobby {GOES} times without a match, so walk into an elevator yourself")
                 return None
-            self.way = lobby.Way(kind, lambda text: self.log(self.name, text), now)
+            self.way = lobby.Way(kind, lambda text: self.log(self.name, text), now, layout.now.touch)
         self.way.see(self.frame, now)
         return self._walk if self.way.wants(now) else None
 
