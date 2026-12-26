@@ -26,6 +26,7 @@ REST_S, POLITE_S = 1.0, 3.0            # while you use the mouse, Play Again is 
 #                                        latest. All that is left of the ten seconds may have to do for several accounts
 PEEK_S = 5.0                           # and so often then it looks at a window it can't see, once the night in there may be over
 FIRST_S = 12.0                         # and so long after a night has begun without a unit
+VOTES_S = 30.0                         # so long the page with the votes is one and the same night
 VISIT_S = 3.0                          # so long a window in a match may keep the mouse. Four of them share it, and the way to the
                                        # next one hardly counts any more after two or three steps
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
@@ -475,6 +476,12 @@ class Runner(threading.Thread):
             self.log(b.name, f"after Play Again it picks {name_of(b.wanted())}" if b.picks_itself() else
                      "remembered the night you picked: after Play Again it picks the same")
             self._save()
+        if layout.now.touch and b.voted:               # Android may close the app before the night has begun
+            before, now = self.cfg.get("voted") or [0.0], time.time()
+            if before[:-1] != b.voted or now - before[-1] > VOTES_S:
+                self.cfg["voted"] = [*b.voted, now]
+                self._save()
+            b.voted = None
         kind = b.plays_in()                            # so it knows to which elevator it has to go back
         if kind and kind != (b.own.get("played") or self.cfg.get("played")):
             for cfg in (b.own, self.cfg) if len(self.bots) == 1 else (b.own,):

@@ -47,6 +47,7 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "played": "",                    # what was played last, because each has its own: "night", "endless" or "christmas"
             "maps": [],
             "turn": None,                    # on a phone: how many times as far as it should a swipe turns the camera
+            "voted": None,                   # and what the votes said last: whether it is a night of Christmas, game, night, how hard, and when
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those, "picked": without its own
 #                                              settings, how you picked a night in its window}
 FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play

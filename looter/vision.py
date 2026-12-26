@@ -644,8 +644,13 @@ def yes_button(img):
 
 def is_over(img):
     """Whether "Play Again?" is there for sure: YES in its green outline, and Back To Lobby in a red one, as far from the middle."""
+    return bool(yes_button(img) and has_lobby_button(img))
+
+
+def has_lobby_button(img):
+    """Whether Back To Lobby is there, beside YES."""
     yes = yes_place(img)
-    return bool(_outlined(img, yes, 1) and _outlined(img, replace(yes, x=img.shape[1] - yes.x - yes.w), 2))
+    return _outlined(img, replace(yes, x=img.shape[1] - yes.x - yes.w), 2) is not None
 
 
 def _outlined(img, want, colour):
@@ -1076,7 +1081,7 @@ def unit_card(img):
     _, upgrade, sell, y, w, h, x = max(found)
     aside = w < SQUARE * h or layout.now.touch and w < LONG * h and h > HIGH_ASIDE * len(img)
     buttons, green = (upgrade, x, sell, y, w, h), img[y:y + h, upgrade:upgrade + w].copy() if upgrade >= 0 else None
-    says = _says_on_phone if layout.now.touch else _says_aside if aside else _says
+    says = _says if not aside else _says_on_phone if layout.now.touch else _says_aside           # above a unit the letters are too small to be told apart
     most, digits = says(green) if green is not None else (False, 0)
     sell = sell + w // 2, y + h // 2
     return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if 0 < digits <= LONGEST else 0, aside,
@@ -1324,7 +1329,8 @@ def _says_on_phone(button):
 CONFIRM = (0.0, 0.79, 0.45, 1.0), (1.03, 4.6), (0.05, 0.2)         # where the button is, how many times as wide as high its inside is, and how high.
 #                                         The button to upgrade a unit ends above that, and on a folding phone Confirm is nearly square or small.
 #                                         Quite square is the frame of a unit in the bar. It can be green too, and is black until its picture is there
-CROSS_AT = 0.27, -4.26                  # where the X of a card is, from the middle of its Sell button, in widths and heights of that
+CROSS_AT = 0.27, -4.26                  # where the X of a card is, from the middle of its Sell button, in widths and heights of that,
+CROSS_ABOVE = 0.44, -3.75               # and on one right above its unit. That is from a PC: nobody has a picture of such a card on a phone
 
 
 def confirm_button(img):
@@ -1346,8 +1352,8 @@ def card_close(img, card):
     has seen it on every kind of screen, and a tap there can only hit the card."""
     if card.sell is None or card.upgrade is None:
         return None
-    _, _, w, h = card.upgrade
-    cx, cy, near = card.sell[0] + CROSS_AT[0] * w, card.sell[1] + CROSS_AT[1] * h, 0.6 * h
+    (_, _, w, h), (right, down) = card.upgrade, CROSS_AT if card.aside else CROSS_ABOVE
+    cx, cy, near = card.sell[0] + right * w, card.sell[1] + down * h, 0.6 * h
     beside = min(near, 0.4 * w)                        # a narrow card has the unit's name right beside it
     x0, y0 = max(0, int(cx - beside)), max(0, int(cy - near))
     light = (img[y0:max(0, int(cy + near)), x0:max(0, int(cx + beside))].min(axis=2) > 100).astype(np.uint8)

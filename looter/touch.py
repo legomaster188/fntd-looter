@@ -124,7 +124,8 @@ class TouchHands(Hands):
         """Roblox's thumbstick rests at the lower left until something touches the floor there, in every match anew. On some phones that is right
         on Confirm. x, y: where the unit in hand has to be again after that touch. Whether Confirm was there then, and got its tap."""
         self._tap(round(STICK[0] * android.GAME.size[0]), round(STICK[1] * android.GAME.size[1]), "the floor")
-        self._tap(x, y)
+        for _ in range(2):                               # one can get lost, and then the unit would go down where the thumbstick was
+            self._tap(x, y)
         for _ in range(3):
             time.sleep(SETTLES_S)
             there = self._sees(confirm_button)

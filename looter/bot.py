@@ -41,8 +41,8 @@ from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
-                     enemies, health, in_hand, in_the_game, is_name, is_over, is_there, name_in, no_more, only_boosts, owner, phone_box,
-                     roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place, yes_state)
+                     enemies, has_lobby_button, health, in_hand, in_the_game, is_name, is_over, is_there, name_in, no_more, only_boosts, owner,
+                     phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -155,6 +155,8 @@ FULL = 2                                # times in a row nothing comes of a clic
 #                                         its limit. Most of the time the game says so right away
 KNOWN, TRUSTED = 2, 5                   # so many matches in a row the game has to say the same limit before it goes by that without a vain try,
 #                                         and after so many more it tries again
+LOST = 3                                # by touch: a swipe can get lost. So many in a row, and the camera can't be turned
+LOADS_S = 40.0                          # by touch: a turn while the game hangs doesn't count so soon after a match has begun
 HANGS = 4                               # by touch: before any of the others is down, one that only makes others stronger waits until each of
 #                                         those was tried in vain so often. A phone can hang for half a minute when a match begins
 NO_PLACE = 3                            # so often in a row nothing found a place at all, before it looks somewhere else
@@ -209,7 +211,7 @@ SURE = 3                                # looks in a row that must show the same
 NO_WAVE_S = 15.0                        # a match whose wave can't be read starts after this long
 SIGNS_S = 4.0                           # but after this long if its money and cards are there and only the counter is hidden, or
 #                                         if a slow computer sees another wave at every look
-BRIGHT = 100                            # red of the title on an end screen, also while it fades in. What is behind it has less than 80
+BRIGHT, DIMMED = 100, 80                # red of the title on an end screen, also while it fades in. What is behind it has less than that
 TITLE, TITLE_BY_TOUCH = (0.08, 0.32), (0.13, 0.34)      # between these heights it is. On a phone the game's line UPDATING IN ... is right above
 #                                         that, down to 0.093, and red as well: with that every won night counted as lost
 DARKENS_S = 20.0                        # an end screen is there for ten seconds and then goes dark, YES first
@@ -241,7 +243,7 @@ BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit
 CARD_STUD = 0.89                        # the size of a stud that a card tells this way, compared with one on the floor under it
 FAR_BACK = 12.0, 20.0                   # studs: so far behind you the camera is at least and at most
 OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
-AROUND, OFTEN, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one whose box the line of sight goes through. Those are so many studs
+AROUND, FADES, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one whose box the line of sight goes through. Those are so many studs
 #                                         high, oblong, and turn with the units. So half of the lines that pass one's middle this close meet it,
 CLOSER, WIDER = 0.5, 0.8                # and more than 9 of 10 that are 0.7 closer. After a click that opened nobody it takes them for so much
 #                                         smaller, and for larger after one that has opened another one
@@ -266,6 +268,7 @@ FADES_S = 2.0                           # so long the message can be on its way 
 CLOSES = 4                              # clicks on the X of a pop-up in a row
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
 LEFT = "votes", "match", "lobby", "enchant", "end", "error"        # on these, the page for picking a night is gone
+RECALLS_S = 600.0                       # Android may close the app at any time: so long after the votes it still goes by those
 BEGINS = 3                              # looks after Start: the Enchant page has to be there within them. The mouse can hide a part of it at first
 GOES = 3                                # times it goes to an elevator by itself before there has to be a match again
 ELSEWHERE_S = 3.0                       # when it was somewhere else for so long, it comes into the lobby anew. That is where everybody does
@@ -476,7 +479,8 @@ class Match:
     within: float = 999.0      # and how far away from there units can be placed
     at: int = 0                # the side it looks at. They are counted from where it looked when the first unit was placed
     sides: dict = field(default_factory=lambda: {0: Side(walked=True)})
-    stuck: bool = False        # the camera can't be turned here
+    stuck: bool = False        # the camera can't be turned here,
+    unmoved: int = 0           # and so many turns in a row have come to nothing
     health: float = None       # what the base has left, 0 to 1
     glance: float = None       # the same at the last look: only when two agree, it counts
     losses: float = 0          # how often it has lost some since it last looked round
@@ -524,7 +528,7 @@ class Match:
     longest: float = 0.0       # and how long the longest one has taken so far
     total: int = None          # waves this night has; None on Endless
     joined: bool = False       # it was going on already, so units of yours can stand here that it doesn't know
-    rests: bool = True         # on a phone: Roblox's thumbstick may still be in its corner, where Confirm comes up
+    rests: int = 3             # on a phone: Roblox's thumbstick may still be in its corner, where Confirm comes up. So often it moves that away
     to_sell: list = None       # where to click to end an Endless run, once it is time
     sold: int = 0              # units, in this run
     searches: int = 0          # how often it has looked for all of them,
@@ -643,6 +647,7 @@ class Bot:
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.plays = None                          # (game, night) that gets played, by the page with the votes,
         self.level = None                          # and how hard it is
+        self.voted = None                          # both, for the settings of a phone
         self.nears = {}                            # (map, how hard): how near to the entrance units go there, how many nights in a row have
         #                                            gone well like that, and after how many they go nearer
         self.before = None                         # the picker that was on this page before it
@@ -878,7 +883,7 @@ class Bot:
         if self.screen == "votes" and self.other_nights:
             return "another night gets played than the chosen one"
         if self.screen == "end":
-            if self.hits.get("strange") and not self._goes_dark():
+            if self.hits.get("strange") and "covered" not in self.hits and not self._goes_dark():
                 return "an end screen it doesn't know"
             if self.asks >= 3 and self.frame is not None and yes_state(self.frame) == "waiting":
                 return "the game doesn't react to clicks"
@@ -990,7 +995,10 @@ class Bot:
         screen, hits = classify(img, self.T, self.games)
         if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
             screen, hits = "loading", {k: v for k, v in hits.items() if k == "popup"}
-        wave = self.waves.read(img) if screen == "match" else None
+        hidden = layout.now.touch and screen == "loading" and bool(layout.others_on(img))         # maybe the button by which it knows a match
+        wave = self.waves.read(img) if screen == "match" or hidden else None
+        if hidden and wave:
+            screen, hits["speed"] = "match", ("no", None)
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"strange": True} if layout.now.touch else {"yes": yes_place(img), "strange": True}
         if self.enchanter or self.begins or screen == "enchant":
@@ -1042,7 +1050,8 @@ class Bot:
                     if not layout.now.touch:           # there it first makes sure that your finger hasn't moved the camera, in _see_map
                         self._check_map()
         if screen == "votes":
-            self.christmas = self.christmas or is_christmas(img)
+            still = self.christmas and not (layout.now.touch and chosen(img))          # there the last thing that this page says counts
+            self.christmas = still or is_christmas(img)
         elif screen in ("choose", "lobby", "enchant"):
             self.christmas, self.plays = False, None
         self._see_endless(img)
@@ -1184,7 +1193,7 @@ class Bot:
         self.waits = self.waits if self.screen == "end" else None
         while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
             self.clicks.pop()                                  # all but the vote is still picked there
-        here = chosen(img) if self.screen == "votes" and (self.asked or not self.plays) else None
+        here = chosen(img) if self.screen == "votes" and (self.asked or not self.plays or layout.now.touch) else None
         night = self.asked and here
         game = {"game": self.hits["endless"]} if self.asked and self.hits.get("endless") else None
         if game:
@@ -1203,6 +1212,7 @@ class Bot:
                          "again to go back to the night chosen in the app")
         if here:
             self.plays, self.level = (here["game"], here["night"]), here["level"]
+            self.voted = [self.christmas, *self.plays, self.level]
         if night or game or self.screen != "votes":
             self.asked = None
 
@@ -1241,7 +1251,7 @@ class Bot:
         return self.bare_at is not None
 
     def _now_on(self, screen, hits):
-        self.hits = hits
+        had, self.hits = self.hits, hits
         if screen == "lobby":
             if self.gone_at and time.monotonic() - self.gone_at > ELSEWHERE_S:
                 self.goes, self.way = self.goes - bool(self.way and self.way.spot), None          # not one that never began
@@ -1250,6 +1260,9 @@ class Bot:
             self.gone_at = self.gone_at or time.monotonic()
         if screen != self.screen:
             self.trail.append((time.monotonic(), screen))
+            if layout.now.touch and self.screen == "end" and self.uncounted and ("yes" in had or "covered" in had):
+                self.uncounted = False                 # it is over all the same: you have tapped YES yourself, or something was in front of that
+                self._counts(had.get("you_lost"), False)
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
             if screen == "end":
@@ -1333,6 +1346,12 @@ class Bot:
             m.health = left
         m.glance = left
 
+    def _recalls(self):
+        """Which night this is, when Android has closed the app since the votes. If it has seen any other page after that, it is another one."""
+        voted, seen = self.cfg.get("voted"), {what for _, what in self.trail}
+        if voted and self.last is None and not seen & {"choose", *LEFT} - {"match"} and 0 <= time.time() - voted[-1] < RECALLS_S:
+            self.christmas, self.plays, self.level = voted[0], tuple(voted[1:3]), voted[3]
+
     def _told(self):
         """The maps of the night that the page with the votes has named: one or none."""
         night = self.christmas, *(self.plays or ())
@@ -1385,7 +1404,8 @@ class Bot:
             return
         right, ahead = right[fine], ahead[fine]
         x, z = ahead * math.sin(m.view.turn) + right * math.cos(m.view.turn), right * math.sin(m.view.turn) - ahead * math.cos(m.view.turn)
-        nearer = 1 + np.linspace(-TALLER, TALLER, 9) / m.view.high                  # or further away, on the line from the camera to there
+        up = max(map(max, m.map.ups), default=0.0)     # as far above the floor as they walk, they seem to be further away
+        nearer = 1 + np.linspace(-TALLER - up, TALLER, 9) / m.view.high             # or further away, on the line from the camera to there
         m.proven = float(np.median([min(m.map.away(m.view.x + k * a, m.view.z + k * b) for k in nearer) for a, b in zip(x, z)])) < OFF_MAP
         if not m.proven:
             self._not_this_map("the enemies walk somewhere else", "it goes by that")
@@ -1478,7 +1498,7 @@ class Bot:
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
             m.view = view
-            self._set_eye(view.eye(), moved)
+            self._set_eye(view.eye(m.map.begin), moved)
             if comes:                                  # those that are down already
                 for u in m.units:
                     u.stands = tuple(map(float, view.after((u.side - m.at) * camera.SIDE).on_map(u.fx, u.fy, self.frame.shape)))
@@ -1552,7 +1572,9 @@ class Bot:
         (x, y), wide = self._chat(), self.frame.shape[1]
         size, players = camera.WIDE / wide, layout.now.players * (wide if layout.now.touch else system.zoom(self.win))
         over = (0, 0, x, y), (wide - players, 0, wide, y), *(layout.others_on(self.frame) or ())
-        return camera.Sight(camera.small(self.frame), np.maximum(np.multiply(over, size), 0))
+        over, small = np.maximum(np.multiply(over, size), 0), camera.small(self.frame)
+        return camera.Sight(small, over[1:], over[0, 2:]) if layout.now.touch else camera.Sight(small, over)         # there it is mostly closed, and
+        #                                                                         where it can be is a quarter of the screen
 
     def _see_floor(self, img):
         """How the camera looks down on the floor, and where the path is. When it has just come to a stop, the first looks at that come one
@@ -1573,15 +1595,17 @@ class Bot:
         m, side = self.match, self.match.side
         m.upright[round(m.facing)] = camera.upright(img)
         down = camera.tilt(sum(m.upright.values()))
-        side.agrees = side.agrees + 1 if down and abs(down - m.eye.down) < 1 else 0
+        begin = max((one.begin for one in self._told()), default=0.0)                   # in some nights you begin on something
+        head = m.eye.head if m.read_eye() else camera.HEAD + begin
+        side.agrees = side.agrees + 1 if down and abs(down - m.eye.down) < 1 and head == m.eye.head else 0
         if down and not side.agrees:
-            self._set_eye(camera.Eye(down))
+            self._set_eye(camera.Eye(down, head=head))
 
     def _set_eye(self, eye, turned=False):
         """Keeps how the camera stands. If it went by something else until now, all it knew about the floor was somewhere else. So it was if
         the camera has turned."""
         m, side = self.match, self.match.side
-        if turned or abs(eye.down - m.eye.down) >= 1:
+        if turned or abs(eye.down - m.eye.down) >= 1 or eye.head != m.eye.head:
             side.trail, side.leaving, side.drawn, side.middle, side.new = {}, [], set(), None, set()
             side.seen.clear()
         m.eye = eye
@@ -1590,7 +1614,7 @@ class Bot:
         """The path is drawn on the floor, so most of the time it can be seen before anybody walks on it. Enemies on it or a chequered
         floor can hide some of it or all, but not from a little lower and higher as well. So the last few looks count together."""
         m, side = self.match, self.match.side
-        eye = camera.Eye(m.eye.down + WAVERS[side.glances % len(WAVERS)])
+        eye = camera.Eye(m.eye.down + WAVERS[side.glances % len(WAVERS)], head=m.eye.head)
         side.glances += 1
         right, ahead, sure = (drawn_path if self.christmas else carpet)(img, eye)
         side.seen.append((*m.eye.ground(*eye.on_screen(right, ahead, img.shape), img.shape), sure))
@@ -1623,6 +1647,8 @@ class Bot:
         if self.unseen:
             self._knows_nothing()
         last = self.match or self.last
+        if layout.now.touch and self.plays is None:
+            self._recalls()
         self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img), night=self.wanted(), partly=self.forgot), True
         self.forgot = False
         if last is not None:
@@ -1923,7 +1949,7 @@ class Bot:
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
         m, after, done, seeks = self.match, self._turn_by(hands, angle), now + camera.hold(angle), why is SEEKS
-        m.sought += seeks
+        had, m.sought = (m.looked, m.turns, m.came), m.sought + seeks
         m.still = m.still and not layout.now.touch     # else it takes the old view for the right one if it doesn't find the new one, and turns on
         if m.came is None:
             m.looked += not seeks
@@ -1933,11 +1959,19 @@ class Bot:
         if after is not None and not has_turned(self.frame, after, m.read_eye()):
             if layout.now.touch and (m.came is None or not why):               # the game can hang while it still loads the map
                 m.facing -= angle
-            else:                                      # it can't be turned here
+                hangs = now - m.started < LOADS_S and self.frame.shape == after.shape and cv2.absdiff(self.frame, after).mean() < 1
+                m.unmoved += not hangs                 # else nothing moves at all, and it needs all of its turns after that
+                if hangs or m.unmoved < LOST:
+                    m.looked, m.turns, _ = had
+            elif self._is_stuck(m):                    # it can't be turned here
                 m.turns = TURNS
-                self._is_stuck(m)
-        elif why and (m.sought if seeks else m.looked + m.turns) == 1:
-            self.log(self.name, why)
+            else:                                      # that swipe got lost, so it does the same once more
+                m.facing -= angle
+                m.looked, m.turns, m.came = had
+        else:
+            m.unmoved = 0
+            if why and (m.sought if seeks else m.looked + m.turns) == 1:
+                self.log(self.name, why)
         m.sides = {0: Side(walked=True)}               # nothing was tried here yet
         self.lately.clear()
         for s in m.slots.values():
@@ -1945,9 +1979,12 @@ class Bot:
         self.next_at = done + 0.3
 
     def _is_stuck(self, m):
-        m.stuck = True
-        if layout.now.touch:                           # on a PC it is known why: you hold the camera's button, or lock it with Shift
+        """A turn has come to nothing. Whether the camera can't be turned here."""
+        m.unmoved += 1
+        m.stuck = not layout.now.touch or m.unmoved >= LOST
+        if layout.now.touch and m.stuck:               # on a PC it is known why: you hold the camera's button, or lock it with Shift
             self.log(self.name, "a swipe didn't turn the camera, so it stays as it is")
+        return m.stuck
 
     def _aside(self, hands, now):
         """Turns the camera a little, so that something else is behind the money. The units stay in sight."""
@@ -1967,7 +2004,7 @@ class Bot:
                 side.picture, side.astray = camera.small(self.frame), True
                 return
             if has_turned(self.frame, img, m.read_eye()):
-                m.turns += 1
+                m.turns, m.unmoved = m.turns + 1, 0
                 m.sides[m.at] = Side(side.walked, time.monotonic())                        # all of it is somewhere else now
                 if layout.now.touch and m.view:        # units and enemies can hide so much of the path that it doesn't find that turn by itself
                     m.view = m.view.after(angle)
@@ -2004,6 +2041,9 @@ class Bot:
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
         time.sleep(0.5 if layout.now.touch else 0.2)   # a slow phone shows the end of a swipe later
         img = self._shot()
+        if layout.now.touch and img is not None and self.frame is not None and not has_turned(self.frame, img, hands.eye):
+            time.sleep(0.5)                            # or later still
+            img = self._shot()
         if layout.now.touch and img is not None and unit_card(img):            # there was one that it doesn't know of
             hands.key("Q")
             time.sleep(0.2)
@@ -2090,10 +2130,10 @@ class Bot:
         m.side.picture = camera.small(self.frame)
         steps = (to - m.at + camera.SIDES // 2) % camera.SIDES - camera.SIDES // 2
         img = self._turn_by(hands, steps * camera.SIDE)
-        if len(m.sides) == 1 and img is not None and not has_turned(self.frame, img, m.read_eye()):                    # the very first time
-            self._is_stuck(m)
+        if img is not None and not has_turned(self.frame, img, m.read_eye()) and (self._stands(img) if layout.now.touch else len(m.sides) == 1):
+            self._is_stuck(m)                          # on a PC that is only looked at the very first time. By touch any swipe can get lost
             return
-        m.at = to
+        m.at, m.unmoved = to, 0
         if m.round and to in m.round:
             m.round.remove(to)
         side = m.sides.setdefault(to, Side())
@@ -2103,6 +2143,12 @@ class Bot:
         if side.picture is not None:
             side.astray = True
             self._find_back(hands, side, img)
+
+    def _stands(self, img):
+        """Whether the camera stands there as it does on the last picture. In the dark two directions can look alike, and with much open at its edges."""
+        before, was, self.frame = self._sight(), self.frame, img
+        now, self.frame = self._sight(), was
+        return now.stays(before)
 
     def touched_by_you(self, since):
         """On a phone: your finger is on the game since then. It may have turned the camera, so afterwards it looks where its units are
@@ -2163,7 +2209,8 @@ class Bot:
             self._moved(change, self.match.at)
         if finger:                                     # a finger tilts the camera as well. And where it couldn't turn back, all it knew
             down = camera.tilt(camera.upright(img))    # about the floor is somewhere else now
-            self._set_eye(camera.Eye(down, self.match.eye.back) if down else self.match.eye, turned=change.angle is None)
+            eye = self.match.eye
+            self._set_eye(replace(eye, down=down) if down else eye, turned=change.angle is None)
         side.astray = side.finger = False
 
     def _same_floor(self, change):
@@ -2196,7 +2243,9 @@ class Bot:
             one = self._told()[0]
             _, view, _ = maps.nearest(self.frame, [one], camera.tilt(sum(m.upright.values())) if m.upright else None)[0]
             self.log(self.name, f"can't see the path of {one.name}, so it turns the camera{self._fits(view)}")
+            had = m.looked + m.turns
             self._turn(hands, camera.SIDE, now, None)
+            m.around -= m.looked + m.turns == had
             m.missed, m.view_at = 0, 0.0
             return
         self._turn_by(hands, DRAGGED[m.around])
@@ -2209,7 +2258,7 @@ class Bot:
         m, down = self.match, camera.tilt(camera.upright(self.frame))
         m.view, m.view_at, m.home, m.around = None, m.view_at if m.map else math.inf, None, m.around + 1
         m.sides[m.at] = Side(True, now)                # all of it is somewhere else now
-        self._set_eye(camera.Eye(down, m.eye.back) if down else m.eye)
+        self._set_eye(camera.Eye(down or m.eye.down, m.eye.back) if down or m.read_eye() else m.eye)     # you stand on the floor there
         if m.units:
             self._lost_sight()
 
@@ -2381,27 +2430,31 @@ class Bot:
             self.uncounted = False
             if self.hits.get("strange"):
                 self.log(self.name, "the match is over, but its end screen looks different: pressing where Play Again always is")
-            elif not self.hits.get("you_lost") and self.last is not None and self.last.wave is None and not self.last.units:
-                # on its way to another server the game can pass for a match that has begun, and this is still the end of the one before
-                self.log(self.name, "an end screen, but it saw no wave of that match and placed no unit: that isn't counted as a win")
             else:
-                self._count("losses" if self.hits.get("you_lost") else "wins")
+                self._counts(self.hits.get("you_lost"))
         self._click(hands, *self.hits["yes"].center)
         self.yes_at, self.asks, self.waits = now, self.asks + 1, now
         if self.last is not None:
             self.last.late = self.last.late if self.last.asked else now - self.since
             self.last.asked += 1
 
-    def _count(self, how):
+    def _counts(self, lost, again=True):
+        if not lost and self.last is not None and self.last.wave is None and not self.last.units:
+            # on its way to another server the game can pass for a match that has begun, and this is still the end of the one before
+            self.log(self.name, "an end screen, but it saw no wave of that match and placed no unit: that isn't counted as a win")
+        else:
+            self._count("losses" if lost else "wins", again)
+
+    def _count(self, how, again=True):
         s, m = self.stats, self.last
         if m is not None and m.endless:                # a run always ends in a loss, so its wave is what counts
             s["runs"] += 1
             s["best_wave"] = max(s["best_wave"], m.wave)
-            self.log(self.name, f"Endless ended at wave {m.wave}, playing again (run {s['runs']}). {self._went(m)}")
+            self.log(self.name, f"Endless ended at wave {m.wave}{', playing again' * again} (run {s['runs']}). {self._went(m)}")
         else:
             s[how] += 1
             s["lost_in_a_row"] = s["lost_in_a_row"] + 1 if how == "losses" else 0
-            self.log(self.name, f"{'lost' if how == 'losses' else 'won'}, playing again ({s['wins']} won, {s['losses']} lost)"
+            self.log(self.name, f"{'lost' if how == 'losses' else 'won'}{', playing again' * again} ({s['wins']} won, {s['losses']} lost)"
                      + (f". {self._went(m)}" if m is not None else ""))
             if m is not None:
                 self._comes_nearer(m, how == "wins")
@@ -2429,6 +2482,10 @@ class Bot:
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
+        if self.picker.failed and not self.picker.tries and self._is_covered((0.25, 0.2, 0.9, 0.9)):
+            self.say_once("pick", "another app is in front of the nights, so it waits until that is gone")
+            self.before, self.picker = self.picker, None                   # by touch only: it has clicked nothing, and goes on right after that
+            return None
         if self.picker.failed and not self.picker.voted:                   # without the ones that did nothing: you go on from there
             del self.clicks[max(0, len(self.clicks) - self.picker.tries):]
         if self.picker.failed and self.cfg.get("from_screen") and not self.came_up:
@@ -2450,6 +2507,12 @@ class Bot:
                     " Pick a night yourself: it remembers that one, difficulty too" if not layout.now.touch else
                     " Choose another night in the app" if other else " Pick it in the game yourself, then it goes on. It tries again in 5 minutes, too"))
         return self._click_on_page if at else None
+
+    def _is_covered(self, part, least=0.02):
+        """On a phone: whether a window of another app lies over that part of the picture (as fractions). Not a small bubble."""
+        (h, w), (x0, y0, x1, y1) = self.frame.shape[:2], part
+        over = [(min(c, x1 * w) - max(a, x0 * w), min(d, y1 * h) - max(b, y0 * h)) for a, b, c, d in layout.others_on(self.frame) or ()]
+        return sum(wide * high for wide, high in over if wide > 0 and high > 0) >= least * w * h
 
     def _come_up(self, hands, now):
         """act() has just brought the window to the front, and that is all: now it has another look at the page."""
@@ -3365,8 +3428,9 @@ class Bot:
             fresh = self.money.read(after) if after is not None else None
             if after is not None and (fresh is None or colour != "red") and self._is_over(after):
                 return hands.key("Q")
-            if colour is None and not red and (blind == BLIND_TRIES or layout.now.touch and after is not None and (
-                    unit_card(after) or blind and confirm_button(after) is None)):
+            opens = layout.now.touch and after is not None and unit_card(after)            # that can look like red, too, or like green
+            if opens and not hands.stays or colour is None and not red and (
+                    blind == BLIND_TRIES or layout.now.touch and after is not None and (opens or blind and confirm_button(after) is None)):
                 break                                    # there is none in your hand: only then does a card open, and Confirm goes away
             tries.spots[p] += 1
             if layout.now.touch and self._by_the_chat(p):
@@ -3385,9 +3449,13 @@ class Bot:
             money = money if fresh is None else fresh
             sure = hands.click()
             if sure is False and green and m.rests:      # by touch: something lies on Confirm
-                m.rests, sure = False, hands.uncover(x, y)
+                sure = hands.uncover(x, y)
+                m.rests = 0 if sure else m.rests - 1     # a touch can get lost
             self.seen.click(self, x, y)
             cost, down, full = self._placed(money, before, after, body, slot.price)
+            down = down and (sure is not False or cost > 0)          # without a tap on Confirm it is still in its hand, and only looks as if it stood there
+            if layout.now.touch and sure and not (down or full) and hands.click():         # Confirm is still there, so that tap got lost
+                cost, down, full = self._placed(money, before, after, body, slot.price)
             if down:
                 slot.price = max(slot.price, cost)
                 slot.refused = tries.refused = tries.vain = side.full = 0
@@ -3410,11 +3478,13 @@ class Bot:
                 self.next_at = now + 0.4
                 self._at_known_limit(slot)
                 return
-            if full or green and (chat or not self._by_the_chat(p)):
+            if full or green and (chat or layout.now.touch or not self._by_the_chat(p)):       # by touch there is none in its hand any more
                 break
             chat = p if green else chat                  # that may be why. Tries it somewhere else
         if chat and not layout.now.touch:                # takes the keys back from it
             self._keys_back(hands)
+        img = self._now() if layout.now.touch and green else None
+        lost = img is not None and confirm_button(img) is not None         # it is in its hand yet, so the game hasn't refused it
         hands.key("Q")                                   # let go of the preview
         if layout.now.touch:                             # nobody has seen most kinds of phones play, so a report has to tell this
             why = (FULL_UP if full else "no money went after Confirm" if sure else "it didn't see Confirm" if sure is False
@@ -3438,7 +3508,7 @@ class Bot:
                 tries.cool_until = now + min(SLOT_COOL_MAX_S, SPOTS_S * 2 ** max(0, tries.vain - PATIENT))         # the next ones
                 return
             side.full += 1
-        vain, had = green and sure is not False and slot.price and money >= slot.price, slot.had
+        vain, had = green and sure is not False and not lost and slot.price and money >= slot.price, slot.had
         img = self._now() if layout.now.touch and vain else None                   # it can have moved once more before the connection went
         slot.had = img is not None and self.money.read(img) or money if vain else had
         if layout.now.touch and vain and had in (None, money):           # that alone doesn't tell. If the money stands still as well, the connection
@@ -3671,7 +3741,7 @@ class Bot:
         m = self.match
         eye = camera.Eye(m.eye.down, float(np.median(m.backs))) if m.backs and not m.view else m.eye
         close, far = eye.passes(x, y, fx, fy, self.frame.shape, TALL_ONE)
-        return 1 / (1 + np.exp(np.clip((close - around) / OFTEN, -50, 50))), far
+        return 1 / (1 + np.exp(np.clip((close - around) / FADES, -50, 50))), far
 
     def _past_others(self, u, right, down):
         """Where to click a unit: so far from its spot as is given, or close to there where it is more likely that the game opens this one and none
@@ -3690,7 +3760,7 @@ class Bot:
             place = (o.fx, o.fy) if o.side == u.side else eye.from_side(o.fx, o.fy, self.frame.shape, u.side - o.side)
             if o is not u and place:
                 meets, there = self._meets(x, y, *place, others)
-                chance = chance * (1 - meets / (1 + np.exp(np.clip((there - far) / OFTEN, -50, 50))))              # and is it met first?
+                chance = chance * (1 - meets / (1 + np.exp(np.clip((there - far) / FADES, -50, 50))))              # and is it met first?
         i = int((chance - 0.01 * np.hypot((x - x[0]) * w / h, y - y[0]) / stud).argmax())
         return (float(x[i]) - u.fx, float(y[i]) - u.fy) if chance[i] > 0.1 else None
 
@@ -3782,7 +3852,7 @@ class Bot:
         def likely(o):
             place = o.fx + o.hit[0], o.fy + o.hit[1]
             (meets, near), (_, far) = self._meets(*place, u.fx, u.fy), self._meets(*place, o.fx, o.fy)
-            return float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / OFTEN)))
+            return float(meets) / (1 + math.exp(min(50.0, (float(near) - float(far)) / FADES)))
         o = max((o for o in self.match.units if o.side == u.side and o.level > had and o.hit and id(o) in u.ahead and not o.sure), key=likely, default=None)
         if o and likely(o) > 0.1:
             o.level, o.last_cost, o.needs, o.most, o.misses, o.aim = had, u.last_cost, 0, 0, max(1, o.misses), (o.aim + 1) % len(AIMS)
@@ -3942,10 +4012,35 @@ def _lost(img, T):
     title = T.find(img, "you_lost")
     if title:
         return title if _red(img, title) else None
+    place, (b, g, r) = _title(img)
+    return place if ((r > BRIGHT) & (g < r // 3) & (b < r // 3)).mean() > 0.004 else None
+
+
+def _has_title(img):
+    """Whether that title is there for sure, red or golden: it is right in the middle, and all behind it is dark."""
+    b, g, r = _title(img)[1]
+    if (np.maximum(np.maximum(b, g), r) < DIMMED).mean() < 0.9:
+        return False
+    for colour in (g < r // 3, g > r // 2):
+        lit = (r > BRIGHT) & (b < r // 3) & colour
+        if lit.mean() > 0.004:
+            left, right = np.percentile(np.nonzero(lit)[1], (2, 98)) / lit.shape[1]
+            if abs(left + right - 1) < 0.08 and 0.2 < right - left < 0.84:       # it takes 0.19 to 0.29 of the picture
+                return True
+    return False
+
+
+def _title(img):
+    """Where that is, and the three colours there."""
     (h, w), (top, low) = img.shape[:2], TITLE_BY_TOUCH if layout.now.touch else TITLE
     place = Hit(w // 4, round(top * h), w // 2, round((low - top) * h), 0.0)
-    b, g, r = cv2.split(img[place.y:place.y + place.h, place.x:place.x + place.w])
-    return place if ((r > BRIGHT) & (g < r // 3) & (b < r // 3)).mean() > 0.004 else None
+    return place, cv2.split(img[place.y:place.y + place.h, place.x:place.x + place.w])
+
+
+def _is_under_another(img, hit):
+    """On a phone: whether a window of another app lies over the middle of that."""
+    x, y = hit.center
+    return any(x0 < x < x1 and y0 < y < y1 for x0, y0, x1, y1 in layout.others_on(img) or ())
 
 
 def _red(img, hit):
@@ -3986,6 +4081,10 @@ def classify(img, T, games=()):
         if lost:
             hits["you_lost"] = lost
         return "end", hits
+    if layout.now.touch and not kind and _is_under_another(img, yes_place(img)):
+        lost = _lost(img, T)                             # it is the end screen all the same, with something of another app over YES
+        if has_lobby_button(img) or _has_title(img):
+            return "end", {"strange": True, "covered": True, **({"you_lost": lost} if lost else {})}
     if layout.now.touch and not kind and phone_box(img):         # one it doesn't know is left to you
         return "question" if in_the_game(img) else "loading", {}
     a, b = T.find(img, "speed_1x"), T.find(img, "speed_15x")

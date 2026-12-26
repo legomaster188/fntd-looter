@@ -27,13 +27,14 @@ def colours(one):
     return dict(drawn=tuple(int(v) for v in 2 ** np.array([bright + 2 * blue / 3, rest - red / 2, rest + red / 2]) - 3), on=floor)
 START = {"Game 1, Night 1": 45, "Game 1, Night 2": 342, "Game 1, Night 3": 32, "Game 2, Night 1": 25, "Game 2, Night 2": 26,
          "Game 2, Night 4": 8, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 1-5": 7,
-         "Christmas 2-3": 120, "Christmas 1-2": 330, "Christmas 2-1": 110}    # where the game makes you look
+         "Christmas 2-3": 120, "Christmas 1-2": 330, "Christmas 2-1": 110, "Christmas 2-2": 197, "Christmas 2-5": 185}    # where the game makes you look
 EACH = pytest.mark.parametrize("one", MAPS, ids=lambda one: one.name)
 
 
 class Night(Practice):
     """One of those maps. You look about where the game makes you look."""
     WALL = 110.0
+    WOOD, RIM = (60, 78, 96), 1.35                      # what the path lies on where that is higher than the floor, and how much wider it is
 
     def __init__(self, one, beside=7.0, **more):
         self.one = one
@@ -41,6 +42,49 @@ class Night(Practice):
         self.yaw = START[one.name] + beside
         for piece in one.pieces:                        # the game's pieces have square ends or pointed ones, and no round ones
             cv2.fillPoly(self.ground, [np.int32((piece * (1, -1) / self.WALL + 1) * 511)], self.drawn)
+
+    def _high(self):
+        return super()._high() + self.one.begin
+
+    def _up(self, x, z):
+        return self.one.up(x, -z) if self.one.ups else 0.0
+
+    def _paint(self, img, x, z, floor):
+        """What lies higher than the floor: a column for each stud of it, the furthest first."""
+        super()._paint(img, x, z, floor)
+        if not self.one.ups:
+            return
+        x, z = (part.ravel() + 0.5 for part in np.meshgrid(*2 * [np.arange(-self.WALL, self.WALL)]))
+        x, z = (part[self._deck(x, z) > 0.05] for part in (x, z))
+        ring, eye = np.array([(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)])[..., None] + (x, z), self._camera()[0]
+        ups, path = self._up(ring[:, 0], ring[:, 1]), self.one.is_path(x, -z)
+        for i in np.argsort(-np.hypot(x - eye[0], z - eye[2])).tolist():
+            top, foot = ([self.to_screen(a, up * high, b) for a, b, up in zip(*ring[..., i].T, ups[:, i])] for high in (1, 0))
+            if all(top + foot):
+                top, foot = (np.int32([at[:2] for at in part]) for part in (top, foot))
+                cv2.fillConvexPoly(img, cv2.convexHull(np.vstack([top, foot])), [round(0.7 * v) for v in self.WOOD])
+                cv2.fillConvexPoly(img, top, self.drawn if path[i] else self.WOOD)
+
+    def _deck(self, x, z):
+        """How high above the floor what the path lies on is there."""
+        return np.where(self._beside(x, z) < self.one.half + self.RIM, self._up(x, z), 0.0)
+
+    def _beside(self, x, z):
+        """How far these places are from the middle of the path."""
+        out = np.full(np.shape(x), np.inf)
+        for a, b in ((a, b) for path in self.paths for a, b in zip(path, path[1:])):
+            along = np.clip(((x - a[0]) * (b - a)[0] + (z - a[1]) * (b - a)[1]) / ((b - a) @ (b - a)), 0, 1)
+            out = np.minimum(out, np.hypot(a[0] + along * (b - a)[0] - x, a[1] + along * (b - a)[1] - z))
+        return out
+
+    def to_floor(self, sx, sy):
+        """That, unless what the path lies on is in front of it."""
+        spot = super().to_floor(sx, sy)
+        if spot and self.one.ups:
+            eye, part = self._camera()[0], np.linspace(0, 1, 200)
+            if (self._deck(*(eye[i] + (at - eye[i]) * part for i, at in zip((0, 2), spot))) > eye[1] * (1 - part)).any():
+                return None
+        return spot
 
     def free(self, spot):
         return (super().free(spot) and self.one.away(spot[0], -spot[1]) > self.one.half + 0.8
@@ -53,9 +97,10 @@ class Night(Practice):
             for a, b in zip(way, way[1:]):
                 for t in np.linspace(0, 1, 9):
                     x, z = np.array(a) + (np.array(b) - a) * t
-                    real = self.to_screen(x, 0, -z)
+                    up = float(self._up(x, -z))
+                    real = self.to_screen(x, up, -z)
                     if real and real[2] < 60 and 0 < real[0] < self.w and 0.2 * self.h < real[1] < self.h:
-                        at = view.on_screen(x, z, (self.h, self.w))
+                        at = view.on_screen(x, z, (self.h, self.w), up)
                         out.append(math.hypot(at[0] * self.w - real[0], at[1] * self.h - real[1]) / self.h)
         assert len(out) >= 5
         return float(np.quantile(out, 0.8))
@@ -140,6 +185,62 @@ def test_a_way_can_turn_by_more_or_less_than_90_degrees():
     x, z, worth = one.places()
     away = np.abs(x + z - 20) / math.sqrt(2) - 2        # how far they are from the edges of the slanted piece
     assert maps.BESIDE <= away[(x > 4) & (x < 16) & (z > 4)].min() < maps.BESIDE + 1.5 and len(x) > 100
+
+
+# ---- a path that isn't flat
+RAISED = maps.Map("", ways=(((-30, 30), (-30, 0), (-24, 0), (-10, 0), (10, 0), (10, -20)),), looks=(-1.75, 3.6, -1.55),
+                  ups=((5, 5, 5, 0, 0, 0),), begin=8.0)
+
+
+def test_a_path_can_lie_higher_than_the_floor():
+    """It comes in high above it, goes down on a ramp and is flat from there on. Where only its height changes it has no corner."""
+    x, z = np.transpose([(-30, 20), (-27.5, 10), (-27, 1), (-17, 2), (-13.5, -3), (0, 1), (10, -10), (14, -30)])
+    assert RAISED.up(x, z) == pytest.approx([5, 5, 5, 2.5, 1.25, 0, 0, 0])
+    assert np.array_equal(RAISED.pieces, maps.Map("", ways=(((-30, 30), (-30, 0), (10, 0), (10, -20)),)).pieces)
+    within, beside = RAISED.edges(0.5)
+    assert np.allclose(np.hypot(*(within - beside)[:2]), 1) and np.array_equal(within[2], beside[2])       # what is beside it is seen past its edge
+    assert np.allclose(within[2], RAISED.up(*within[:2]), atol=0.01) and {0, 5} < set(within[2].tolist())
+    x, z, worth = RAISED.places()
+    assert len(x) > 100 and not RAISED.is_path(x, z).any()                      # units stand on the floor, as on every other map
+
+
+def test_nothing_stands_on_what_a_raised_path_lies_on():
+    """That is wider than the path, and the game lets nobody stand there."""
+    one = next(one for one in LESS_SEEN if one.ups)
+    x, z, _ = one.places()
+    deck = Night(one)._deck
+    assert len(x) > 100 and deck(-38.0, 0.0) == deck(-42.1, 0.0) > 4 and not deck(x, -z).any()
+
+
+@pytest.mark.parametrize("turn, down, back", [(200, 19, 18), (270, 24, 13), (330, 28, 16)])
+def test_sees_what_lies_higher_where_the_camera_has_it(turn, down, back):
+    """And you begin on a heap of presents: so the camera is higher up as well."""
+    world = Practice([], size=(1280, 720), down=down, back=back)
+    world.yaw, world._high = turn, lambda: RAISED.begin
+    view = maps.Stands(*maps.stand(*np.radians([turn, down]), back, camera.HEAD + RAISED.begin), behind=back * math.cos(math.radians(down)))
+    points, seen = RAISED.edges(0.5)[0], maps.Seen(world.frame())
+    there, some = seen.places(points, view.turned())[0], 0
+    for (x, z, up), dot in zip(points.T.tolist(), there.tolist()):
+        real = world.to_screen(x, up, -z)
+        if dot < seen.w * seen.h:
+            assert abs(dot % seen.w - real[0] / 2) < 1.01 and abs(dot // seen.w - real[1] / 2) < 1.01, (x, z, up)
+            at = view.on_screen(x, z, (720, 1280), up)
+            assert (at[0] * 1280, at[1] * 720) == pytest.approx(real[:2], abs=0.1)
+            some += up > 0
+    assert some > 10
+    eye = view.eye(RAISED.begin)
+    assert (eye.down, eye.back, eye.high) == pytest.approx((down, back, view.high))         # it turns around your head, wherever that is
+    assert eye.behind == pytest.approx(view.behind) and eye.high == pytest.approx(world._camera()[0][1])
+
+
+@pytest.mark.parametrize("name", ["Game 1, Night 1", "Christmas 1-1", "Christmas 2-3"])
+def test_heights_of_nothing_change_nothing(name):
+    """To the last bit: on PCs all maps are flat, and there it has to go on seeing exactly what it did."""
+    one = next(one for one in MAPS if one.name == name)
+    world, flat = Night(one), replace(one, ups=tuple((0,) * len(way) for way in one.ways))
+    img = world.frame()
+    (fits, view, _), (same, other, _) = (maps.nearest(img, [which], camera.tilt(camera.upright(img)))[0] for which in (one, flat))
+    assert fits == same and view == other and view.eye() == other.eye(0.0) and np.array_equal(one.places(), flat.places())
 
 
 # ---- playing on it

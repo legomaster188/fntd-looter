@@ -21,6 +21,7 @@ NEAR = 8                                # and so many around a place tell where 
 STILL = 2.0                             # what has moved by less than so many dots hasn't. That is half a degree
 STAYS = 8, 0.4, 0.2                     # the camera stands as it did when so many things are where they were, so much of all that it finds
 #                                         again, and in so much of the picture. When it has turned at most two were
+BESIDE = 3                              # and so many of them have to be beside the place of the chat, if that may be open
 HEAD = 4.5                              # it looks at your head, so many studs above the floor
 FAR = 0.08                              # so little below the horizon a place is as far away as it gets
 ANGLES = np.arange(10, 45.1, 0.5)       # how far it could look down, in degrees,
@@ -47,10 +48,11 @@ class Eye:
     every match, 18 to 30 degrees and 13 to 19 studs."""
     down: float = 24.0
     back: float = 16.0
+    head: float = HEAD                  # so high above the floor your head is. On some maps you begin on something
 
     def __post_init__(self):
         down = np.radians(self.down)
-        for name, value in (("sin", np.sin(down)), ("cos", np.cos(down)), ("high", HEAD + self.back * np.sin(down)),
+        for name, value in (("sin", np.sin(down)), ("cos", np.cos(down)), ("high", self.head + self.back * np.sin(down)),
                             ("behind", self.back * np.cos(down))):             # so high above the floor, so far behind you
             object.__setattr__(self, name, float(value))
 
@@ -229,18 +231,20 @@ def _parts(places, wide):
 
 class Sight:
     """What a small picture shows, to find out later whether the camera stands as it did there, whatever has come in front of it until
-    then. over: parts of the picture (x0, y0, x1, y1) that don't count, because what is there stays in its place, like an open chat."""
+    then. over: parts of the picture (x0, y0, x1, y1) that don't count, because what is there stays in its place, like an open chat.
+    chat: (x, y), if there may be one from the top left corner up to there. Then what is beside that has to say the same."""
 
-    def __init__(self, img, over=()):
-        self.shape, self.things = img.shape, _things(img, over)
+    def __init__(self, img, over=(), chat=(0, 0)):
+        self.shape, self.things, self.chat = img.shape, _things(img, over), chat
 
     def stays(self, other):
         """Whether the camera stands there as it does here."""
         if self.shape != other.shape:
             return False
         at, to = _pairs(self.things, other.things)
-        still, (least, much, parts) = at[np.linalg.norm(at - to, axis=1) < STILL], STAYS
-        return (len(still) >= max(least, much * len(at))
+        fits, beside, (least, much, parts) = np.linalg.norm(at - to, axis=1) < STILL, (at >= self.chat).any(axis=1), STAYS
+        still = at[fits]
+        return (len(still) >= max(least, much * len(at)) and (fits & beside).sum() >= max(BESIDE, much * beside.sum())
                 and _parts(still, self.shape[1]) >= parts * _parts([k.pt for k in self.things[0]], self.shape[1]))
 
 
