@@ -41,7 +41,7 @@ from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
                      enemies, health, in_hand, in_the_game, is_name, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box,
-                     ui_scale, unit_card, yes_button, yes_place, yes_state)
+                     says_else, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -220,6 +220,7 @@ AHEAD_S = 60.0                          # an account that has nothing to place b
 IN_MATCH = "match", "loading", "hidden"                    # what the window of one of those shows while its match goes on: also one
 #                                                            look that it can't make out, or the window minimized for a moment
 DEAR = 3                                # and its next level counts as so many times as dear
+PLENTY = 3                              # with so many times as much money as a level costs, it is the time that is short, not the money
 IDLE_S = 20.0                           # but it comes when there has been money for it for so long without anything being bought
 NIGHTS_TITLE = 0.86                     # CHOOSE GAME over the nights is so large at least, compared with the boxes of the games below it
 BOOSTERS_COST = 1000, 1500, 2000, 15000                    # what those there are in the game cost,
@@ -2823,7 +2824,9 @@ class Bot:
         return money + max(0, money + m.spent - had) / max(1.0, now - began) * NEARLY_S
 
     def _pick_upgrade(self, money, now, everywhere=False):
-        """The unit that gets the next level: the one that was clicked everywhere in vain the least often, and of those the cheapest."""
+        """The unit that gets the next level: the one that was clicked everywhere in vain the least often, and of those the cheapest,
+        so that the money is spent at once. With PLENTY of it the dearest: each takes as long to click, and that one's level does the
+        most."""
         best, booster = None, lambda u: self._slot(u.slot).booster
         for u in self.match.units:
             if u.maxed or now < u.again_at or money < u.needs:
@@ -2832,7 +2835,8 @@ class Bot:
                 continue
             if u.next_cost > money:
                 continue
-            cost = (u.most + u.misses) // len(AIMS), u.next_cost * (DEAR if booster(u) else 1)
+            times, plenty = DEAR if booster(u) else 1, u.next_cost * PLENTY <= money
+            cost = (u.most + u.misses) // len(AIMS), not plenty, -u.next_cost / times if plenty else u.next_cost * times
             if best is None or cost < best[0]:
                 best = (cost, u)
         return best[1] if best else None
@@ -3256,16 +3260,18 @@ class Bot:
         while more:
             self._buy(hands, card)                       # at first also without a card: it may have come up late, or not be readable,
             cost, pressed = self._paid(money, 0.6), True                     # and once when it says MAX: that may be read wrong
+            about = 0 if cost or theirs else self._by_its_card(u, card)
+            cost = cost or about
             if cost and card is not None and card.most:
                 self.misread = True
                 self.log(self.name, "a unit's card said MAX, but it could go up, so from now on it doesn't go by the cards")
             elif cost and odd:
                 self.misread = True
-                self.log(self.name, f"a unit's card said ${card.price:,} or more, but its next level cost ${cost:,}, "
+                self.log(self.name, f"a unit's card said ${card.price:,} or more, but its next level cost {'about ' * bool(about)}${cost:,}, "
                                     "so from now on it doesn't go by the cards")
             if cost:
                 self._is_own(letters)
-                card, money = self._went_up(u, cost)
+                card, money = self._went_up(u, cost, about)
                 front = self._is_in_front(card, u)
                 letters, theirs, ups, odd = None, False, ups + 1, False
             elif theirs:
@@ -3277,12 +3283,14 @@ class Bot:
         if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES:
             clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
+            about = self._by_its_card(u, card) if clicked and not cost else 0
+            cost = cost or about
             self.match.pushed += clicked and not cost
             if cost:                                     # E stays what it tries first: that one is known to work in the game
                 self.say_once("button", "the first tap on Upgrade did nothing, but the second one did" if layout.now.touch else
                                         "E bought no level for a unit, but a click on the button of its card did")
                 self._is_own(letters)
-                card, money = self._went_up(u, cost)
+                card, money = self._went_up(u, cost, about)
                 front, ups = self._is_in_front(card, u), ups + 1
         if pressed and not ups and card is None and not layout.now.touch and self._by_the_chat((at[0] / w, at[1] / h)) and self._typed(hands, img):
             u.again_at, u.aim, u.misses = now + MISSED_COOL_S, (u.aim + 1) % len(AIMS), u.misses + 1
@@ -3466,13 +3474,19 @@ class Bot:
         if o and far(o) < BEHIND:
             o.level, o.last_cost, o.needs, o.most, o.aim = had, u.last_cost, 0, 0, (o.aim + 1) % len(AIMS)
 
-    def _went_up(self, u, cost):
-        """Notes the new level of a unit. What its card says now, and the money that is left."""
+    def _by_its_card(self, u, card):
+        """About what a level cost that only its card tells of: there is another price on it now. 0 if there isn't. Late in a night as much
+        money can come in meanwhile as it cost, and then there is no less of it."""
+        img = self._shot() if card is not None and not card.most else None
+        return min(max(u.next_cost, card.price), round(u.last_cost * NEXT_PRICE)) if img is not None and says_else(card, img) else 0
+
+    def _went_up(self, u, cost, about=False):
+        """Notes the new level of a unit. What its card says now, and the money that is left. about: it only knows about what that cost."""
         was, u.last_cost, u.level, u.needs, u.misses, u.vain, u.most = u.last_cost, cost, u.level + 1, 0, 0, 0, 0
         self.match.spent += cost
         self.match.ups += 1
         self.stats["upgrades"] += 1
-        self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for ${u.last_cost:,}")
+        self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for {'about ' * bool(about)}${u.last_cost:,}")
         for n in range(layout.now.looks if layout.now.touch else 1):
             img = system.grab(self.win) if n else self._now(after=SETTLES_S)
             card, money = self._read_card(img), self.money.read(img) if img is not None else None

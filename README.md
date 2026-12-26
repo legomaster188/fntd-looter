@@ -67,7 +67,8 @@ In every match it then:
   next match it looks there early on. If it finds none on the two nearest sides, it first spends its money and then looks at
   the others
 - buys units first and upgrades them with what is left over: for the same money another unit does more than twice as much.
-  With enough for both it takes turns, until the game allows no more units and all of them are at level 4
+  With enough for both it takes turns, until the game allows no more units and all of them are at level 4. The cheapest
+  upgrade comes first while money is short, and the dearest one when there is plenty
 - puts units that only make others stronger, such as Endo, between your other units: once the first of those are down and
   it pays off, at the spot from which it reaches most of them. A second one goes to those that have none yet. It knows Endo
   by the picture on its card. Another one it learns the first time it opens that unit's card, if the window is big enough
