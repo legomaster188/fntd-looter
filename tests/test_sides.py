@@ -2,7 +2,7 @@
 import math
 import re
 import sys
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -801,6 +801,39 @@ def test_a_booster_comes_when_the_money_lies_idle(monkeypatch):
     bought = [when for when, text in world.said if "placed a unit" in text or "upgraded" in text]
     assert [(u["slot"], u["level"]) for u in world.units] == [("1", 4), ("1", 4), ("3", 1)], (world.now, world.said)
     assert B.IDLE_S <= bought[-1] - bought[-2] < B.IDLE_S + 10, world.said
+
+
+def test_a_booster_does_not_come_before_the_units_it_is_for(monkeypatch):
+    """For 20 seconds there was too little for any of them, then a wave ended and there was enough for the booster. A tester lost 119
+    nights like that, each with two others down when it came. Without it they had won five of six."""
+    class Bonus(Boosted):
+        PRICES = {"1": 700, "2": 2000, "3": 1000}
+
+        def _step(self, dt):
+            self.money += 700 * (self.now < 34 <= self.now + dt)
+            super()._step(dt)
+    world = play(monkeypatch, Bonus([NIGHT_1], money=1500, income=8, caps=(3, 3, 1)), 40, **ALL)
+    assert [u["slot"] for u in world.units] == ["1", "1", "1"], world.said
+    world.income = 80
+    go_on(world, 150, until=lambda: any(u["slot"] == "3" for u in world.units))
+    assert [u["slot"] for u in world.units] == ["1"] * 3 + ["2"] * 3 + ["3"], world.said
+
+
+@pytest.mark.parametrize("money, income, comes", [(1500, 0, True), (1500, 10, True), (1500, 40, False), (2500, 40, True)],
+                         ids=["nothing comes in", "too slowly", "soon enough for the next", "enough for that one as well"])
+def test_a_booster_does_not_take_the_money_for_the_next_unit(money, income, comes):
+    slots = {"1": (700, False), "2": (1000, True), "3": (2000, False)}
+    bot = _in_a_match(slots, money, TWO, idle=99, got=deque([(0.0, money - 10 * income), (10.0, money)]))
+    bot.match.slots["1"].capped = True
+    assert ("2" in [s.key for s in bot._left(0)]) == comes
+
+
+def test_a_unit_there_is_money_for_goes_before_a_booster_that_only_comes_for_idle_money():
+    """The mouse can be busy in other windows for so long."""
+    slots = {"1": (700, False), "2": (1000, True)}
+    bot = _in_a_match(slots, 1500, TWO, idle=99)
+    assert [s.key for s in bot._left(0)] == ["1", "2"] and bot._pick_slot(1500, 100.0).key == "1"
+    assert _in_a_match(slots, 1500, TWO * 2, spent=B.PAYS * 1000)._pick_slot(1500, 100.0).key == "2"           # it is worth it there
 
 
 @pytest.mark.parametrize("units, money, idle, comes", [(TWO, 3000, 21, True), (TWO, 3000, 19, False), (TWO, 900, 99, False), ([], 3000, 99, False)],
