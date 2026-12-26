@@ -69,9 +69,9 @@ def late(app, monkeypatch, name, many):
 
 
 def no_plan(app, monkeypatch, world):
-    """The votes page has named a night that it has no map of, as it does in a real match."""
+    """The votes page has named a night that it has no map of: a new one."""
     play(app, monkeypatch, world, 0.1)
-    world.bot.plays = 2, 5
+    world.bot.plays = 3, 1
     return world
 
 
@@ -193,7 +193,7 @@ def test_a_tap_keeps_the_view_while_units_and_enemies_hide_the_path(app, monkeyp
     one = known(app, "Game 1, Night 2")
     world = play(app, monkeypatch, PhoneNight(one, money=1500, income=60, reach=11), 60)
     view, searched = world.bot.match.view, []
-    monkeypatch.setattr(app.maps.Map, "_tilted", lambda self, seen, last: searched.append(1) or (0.0, 0.0, last))
+    monkeypatch.setattr(app.maps.Map, "_tilted", lambda self, seen, last, tilt=None: searched.append(1) or (0.0, 0.0, last))
     for _ in range(5):
         finger(world, 0, 0)
         play(app, monkeypatch, world, 8)

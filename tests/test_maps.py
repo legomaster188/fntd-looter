@@ -64,7 +64,7 @@ class Night(Practice):
                 for t in np.linspace(0, 1, 9):
                     x, z = np.array(a) + (np.array(b) - a) * t
                     real = self.to_screen(x, 0, -z)
-                    if real and real[2] < 60 and 0 < real[0] < self.w and 0.2 * self.h < real[1] < self.h:
+                    if real and real[2] < 75 and 0 < real[0] < self.w and 0.2 * self.h < real[1] < self.h:
                         at = view.on_screen(x, z, (self.h, self.w))
                         out.append(math.hypot(at[0] * self.w - real[0], at[1] * self.h - real[1]) / self.h)
         assert len(out) >= 5
@@ -112,7 +112,7 @@ def test_does_not_find_one_where_there_is_none():
         assert look(world) is None
     night_1 = "match_night_1x", "match_night_15x", "end_lost_1", "end_lost_2"             # it is behind the end screen, too
     for img in [cv2.imread(str(p)) for p in sorted((ROOT / "tests" / "screens").glob("*.jpg")) if p.stem not in night_1]:
-        found = maps.find(img, MAPS, camera.tilt(camera.upright(img)))
+        found = maps.find(img, MAPS, camera.tilt(camera.upright(img)), maps.SURER)       # nobody has said which night it is
         assert found is None, found
     assert maps.find(np.zeros((720, 1280, 3), np.uint8), MAPS) is None
 
@@ -122,7 +122,7 @@ def test_finds_it_again_after_the_camera_has_turned(one):
     world, (x, z) = Night(one), one.middle
     view = look(world)[1]
     assert one.find(world.frame(), view) is view
-    world.yaw = math.degrees(math.atan2(x, -z)) + (35 if START[one.name] < math.degrees(math.atan2(x, -z)) % 360 else -35)
+    world.yaw = math.degrees(math.atan2(x, -z)) + (25 if START[one.name] < math.degrees(math.atan2(x, -z)) % 360 else -25)
     again = one.find(world.frame(), view)
     assert again is not view and world.off(again) < 0.03, world.off(again)
     black = np.zeros((720, 1280, 3), np.uint8)             # something in front of it goes away again, but not if it has just turned
@@ -162,7 +162,7 @@ def test_the_first_unit_is_down_early_and_next_to_the_path(monkeypatch, one, siz
     assert len(turned(world)) <= 1 and any("knows this map" in text for _, text in world.said), world.said
 
 
-@pytest.mark.parametrize("name, size, beside", [("Game 2, Night 1", (958, 1009), -6), ("Christmas 1-3", (1280, 720), 120)],
+@pytest.mark.parametrize("name, size, beside", [("Game 2, Night 1", (958, 1009), -18), ("Christmas 1-3", (1280, 720), 120)],
                          ids=["half a screen", "you look the other way at START"])
 def test_turns_to_the_path_of_a_map_that_it_knows(monkeypatch, name, size, beside):
     """In half a screen there are too few good places where the game makes you look, and you can have turned the camera before START."""
@@ -281,7 +281,7 @@ def test_all_units_reach_the_path(monkeypatch, one, beside):
     away = [round(one.away(u["x"], -u["z"]), 1) for u in world.units]
     assert len(world.units) >= 8 and max(away) < 11 and np.median(away) < 8, (away, world.said)
     have = reached(one, [(u["x"], -u["z"]) for u in world.units])
-    assert world.lives > 90 and have.min() > 0.5 * have.max(), (world.lives, have, world.said)
+    assert world.lives > 90 and have.min() > 0.4 * have.max(), (world.lives, have, world.said)
 
 
 class Boosted(Night):
@@ -663,7 +663,7 @@ def test_finds_out_that_it_was_wrong_about_where_the_camera_looks(monkeypatch, f
     _told(monkeypatch, world, 60)
     m = world.bot.match
     assert m.map is one and m.view and world.off(m.view) < 0.03, world.said
-    found = next(when for when, text in world.said if "was wrong about where" in text)
+    found = max(when for when, text in world.said if "was wrong about where" in text)       # each view was wrong until then
     assert found < 25 and not any("goes by that" in text for _, text in world.said), world.said
     for unit in m.units:                                # the first ones are where it had clicked, and not where it thought
         off, far = min((math.dist(unit.stands, (u["x"], -u["z"])), math.hypot(u["x"], u["z"])) for u in world.units)

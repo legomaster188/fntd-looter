@@ -202,7 +202,7 @@ def test_tries_it_again_on_another_server(evening):
         assert not game.did and runner.states[-1] == "In the lobby"
         game.more = more
         game.go("loading"), evening(game, 5, runner=runner)
-        game.go("lobby"), evening(game, 40, runner=runner)
+        game.go("lobby"), evening(game, 40 if more else 100, runner=runner)
     assert game.took == ["night"], (runner.said, game.hall.way)
 
 

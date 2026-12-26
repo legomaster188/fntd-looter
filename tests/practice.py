@@ -29,6 +29,7 @@ class Practice:
     WALL = 75.0                                         # how far away the wall is
     bar = 0.375                                         # how wide that of the base is, in widths of the window
     PRICES, UPGRADES = {"1": 200, "2": 800}, (300, 500, 700)
+    BOX = 4.0, 2.9, 7.0                                 # studs: how wide, how deep and how tall the box is that a click has to meet
     BOOSTERS, BOOST = (), 15.0                          # slots whose unit does nothing but make those so close to it stronger
     pictures = 3.0                                      # so many seconds after their prices the pictures come up on the cards
     last_ones = None                                    # the background is the same for all of them
@@ -250,9 +251,18 @@ class Practice:
     def _body(self, x, z, slot):
         return self._box(x, z, 2, 5, 3.5) if slot in self.flies else self._box(x, z, 5, 2.2)
 
-    def _opens(self, x, z, slot):
-        """Where a click opens it: like in the game that is more than what you see of it."""
-        return self._body(x, z, slot) if slot in self.flies else self._box(x, z, 6.5, 4.4)
+    def _meets(self, x, y, u):
+        """How far away the line of sight through that place of the picture meets the box of a unit, or None if it goes past it. As in the real
+        game that box is larger than what you see of the unit, and turns with it: they look at the enemies."""
+        eye, ahead, right, up = self._camera()
+        turn = math.radians(37 * int(u["x"] + 3 * u["z"]) + 47 * int(self.now / 4))
+        sight, away = ahead + (x - self.w / 2) / self.lens * right - (y - self.h / 2) / self.lens * up, eye - (u["x"], self.BOX[2] / 2, u["z"])
+        near, far = 0.0, math.inf
+        for side, large in zip([(math.cos(turn), 0, math.sin(turn)), (-math.sin(turn), 0, math.cos(turn)), (0, 1, 0)], self.BOX):
+            goes, at = float(sight @ side) or 1e-9, float(away @ side)
+            enters, leaves = sorted(((-large / 2 - at) / goes, (large / 2 - at) / goes))
+            near, far = max(near, enters), min(far, leaves)
+        return near if near <= far else None
 
     def frame(self):
         img, things = self._background(), []
@@ -321,15 +331,19 @@ class Practice:
         elif k == "Q":
             self.holding, self.selected = None, None
         elif k == "E" and self.selected and self.selected["level"] < 4:
-            price = self.UPGRADES[self.selected["level"] - 1]
+            price = self.costs(self.selected)
             if self.money >= price:
                 self.money -= price
                 self.selected["level"] += 1
 
+    def costs(self, u):
+        """What the next level of a unit costs, and 0 when it has all of them."""
+        return (*self.UPGRADES, 0)[u["level"] - 1]
+
     def card(self):
         """The card of the unit that is open."""
-        level = self.selected and self.selected["level"]
-        return Card(self.button(), level == 4, 0 if level == 4 else 10 ** (len(str(self.UPGRADES[level - 1])) - 1)) if self.button() else None
+        price = self.selected and self.costs(self.selected)
+        return Card(self.button(), not price, 10 ** (len(str(price)) - 1) if price else 0) if self.button() else None
 
     def button(self):
         """Where the Sell button is on the card of the unit that is open."""
@@ -356,9 +370,8 @@ class Practice:
                     self.told.append(self.now)          # and it is out of your hand
                 self.holding = None
             return
-        hit = [(b[2], u) for u in self.units for b in [self._opens(u["x"], u["z"], u["slot"])]
-               if b and b[0][0] <= x <= b[0][2] and b[0][1] <= y <= b[0][3]]
-        self.selected = min(hit, key=lambda h: h[0])[1] if hit else None
+        there = [(far, i) for i, u in enumerate(self.units) for far in [self._meets(x, y, u)] if far is not None]
+        self.selected = self.units[min(there)[1]] if there else None
 
 
 class Endless(Practice):

@@ -195,6 +195,41 @@ def test_leaves_an_empty_slot_alone(sim):
     assert world.down == {"1": 1, "3": 1, "4": 0} and {k for what, k in hands.events if what == "key"} <= {"1", "3", "Q", "E"}
 
 
+def test_a_slot_that_only_looked_as_if_there_was_a_unit_is_empty_again(sim):
+    """Something was in front of it when it looked first. That counted as a unit without a price until the end of the match, and it pressed that key."""
+    bot, world, hands = sim
+    bot.cfg["slots"], world.PRICES, world.money, looks = ["1", "2"], {"1": 200, "2": 800}, 5000, []
+    world.cap, world.down = {"1": 9, "2": 0}, {"1": 0, "2": 0}
+    bot.prices.read = lambda img: looks.append(1) or ({"1": 200, "2": None} if len(looks) == 1 else {} if len(looks) in (3, 5) else {"1": 200})
+    for i in range(8):
+        bot.frame = world.frame()
+        bot._read_prices(float(i))
+    assert bot.match.cards == {"1"} and [s.key for s in bot._left()] == ["1"]
+    turn(bot, hands, 9.0)
+    assert ("key", "2") not in hands.events and world.down["1"] == 1
+
+
+def test_a_unit_whose_price_is_covered_all_the_time_stays_one(sim):
+    bot, world, hands = sim
+    bot.prices.read = lambda img: {"1": 200, "2": None}
+    for i in range(8):
+        bot._read_prices(float(i))
+    assert bot.match.cards == {"1", "2"} and [s.key for s in bot._left()] == ["1", "2"]
+
+
+@pytest.mark.parametrize("price", [0, 800], ids=["no price", "a price"])
+@pytest.mark.parametrize("money", [1000, None], ids=["the money stays", "it can't read the money"])
+def test_an_enemy_that_walks_by_is_no_unit_as_long_as_the_money_stays(sim, monkeypatch, price, money):
+    """Without a price it was down as soon as something stood there. So it had placed a unit from an empty slot, "for $0"."""
+    bot, world, hands = sim
+    before, body = world.frame(), np.argwhere(np.ones((80, 40))) + (300, 700)
+    after = before.copy()
+    after[300:380, 700:740] = 200, 120, 210
+    monkeypatch.setattr(B.system, "grab", lambda win: after)
+    bot.money.read = lambda img: money
+    assert bot._placed(1000, before, before, body, price) == (0, bool(price) or money is None, False)
+
+
 def test_cards_can_come_up_one_after_the_other(sim):
     """The first look finds slot 3 still black. That doesn't make it an empty one."""
     bot, world, hands = sim
@@ -2747,9 +2782,9 @@ def test_levels_that_went_to_the_unit_in_front_are_taken_from_one_that_had_more_
     """That one was clicked, and the one in front of it got them. Whoever got more only after that has nothing to do with it."""
     front, behind, later = thinks.match.units = [B.Unit(.5, .5, "1", level=1, last_cost=200), B.Unit(.5, .45, "1", level=3, last_cost=900),
                                                  B.Unit(.5, .48, "1", level=4, last_cost=900)]
-    front.ahead, behind.hit, later.hit = frozenset({id(behind)}), (0, -.08), (0, -.05)
-    thinks._levels_went_there(front)
-    assert front.maxed and front.sure and (behind.level, behind.last_cost, later.level) == (1, 200, 4)
+    behind.hit, later.hit, behind.paid, later.paid, thinks._slot("1").price = (0, -.08), (0, -.05), (300, 900), (300, 500, 900), 200
+    thinks._levels_went_there(front, [behind])
+    assert front.maxed and front.paid == (300, 900) and (behind.level, behind.last_cost, later.level) == (1, 200, 4)
 
 
 def test_does_not_wait_for_an_upgrade_it_does_not_buy(thinks):

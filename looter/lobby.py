@@ -58,6 +58,7 @@ WAITS_S, TRIES = 8.0, 8                 # else somebody else is in it, or it is 
 LEAVES_S = 90.0                         # an elevator that has counted you leaves after 8 seconds
 BLIND = 45.0                            # so far it goes without seeing the floor
 STEPS = 240                             # so many turns and walks are enough for one try. To the one for Endless it takes about 100
+TOLD = 15, 45                           # a report tells of so many things that it did and saw at first, and of so many at last
 LAST = {"night": 18.5, "endless": 18.5, "christmas": 6.8}              # so far from the end of the way it walks the rest at once, through the door
 BACK = 4.5                              # the back of the elevator is so far behind the end of the way
 STANDS, AGAIN = 7, 4                    # so often it tries to walk on when it stays where it is, and so often it has another look when it isn't sure
@@ -386,10 +387,12 @@ class Way:
         self.window, self.closed = None, 0              # since when a window of the game has been open in front of all that, and how often it closed one
         self.knows_not = False                          # it doesn't know where you are, so it needs you
         self.failed = None
-        self.steps, self.diary = 0, deque(maxlen=60)    # what it did and saw, for a report
+        self.steps, self.diary = 0, []                  # what it did and saw, for a report
 
     def story(self):
-        return [f"the way to the elevator for {NAMES[self.kind]}: {self.failed or self.state()}. " + "; ".join(self.diary)]
+        cut = len(self.diary) - sum(TOLD)               # how it began, and what it did last
+        what = self.diary if cut <= 0 else [*self.diary[:TOLD[0]], f"({cut} more)", *self.diary[-TOLD[1]:]]
+        return [f"the way to the elevator for {NAMES[self.kind]}: {self.failed or self.state()}. " + "; ".join(what)]
 
     def state(self):
         if self.failed or self.knows_not:
@@ -469,7 +472,7 @@ class Way:
         """A look at the floor, then a turn or some steps. hands: see inputs.Hands. img: a picture from after the last step."""
         button = close_button(img)
         if button or self.spot is None:
-            return self._closes(hands, button, now)
+            return self._shuts(hands, button, now)
         self.closed, dots = 0, img[::16, ::16].copy()
         self.same = self.same + 1 if self.went and self.saw is not None and np.array_equal(dots, self.saw) else 0
         if 0 < self.same < AGAIN:
@@ -522,7 +525,7 @@ class Way:
                 self.out_at, self.looks = now + hands.walked, 0
                 self.next_at = self.out_at + OUT_S
 
-    def _closes(self, hands, button, now):
+    def _shuts(self, hands, button, now):
         """A window of the game is open in front of all that, mostly the one that tells what is new."""
         if button is None:
             return

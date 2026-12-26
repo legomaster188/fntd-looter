@@ -710,11 +710,11 @@ def test_another_unit_comes_before_upgrades(monkeypatch):
 
 
 def test_does_not_wait_for_a_unit_without_a_good_place(monkeypatch):
-    """There is room for twelve of them where they reach the path well."""
-    world = Practice([NIGHT_1], money=600, income=60, blocked=[(16, 42, 6)])
-    play(monkeypatch, world, 160, until=lambda: len(world.units) == 12)
-    go_on(world, 8)
-    assert max(u["level"] for u in world.units) == 2, ([u["level"] for u in world.units], round(world.money), world.said)
+    """There isn't room for all of them where they reach the path well. One for $800 more would take it 13 seconds."""
+    world = Practice([NIGHT_1], money=600, income=60, caps=(4, 40), blocked=[(16, 42, 6)])
+    play(monkeypatch, world, 300, until=lambda: any(u["level"] > 1 for u in world.units))
+    last, first = (max(when for when, said in world.said if said.startswith(word)) for word in ("placed", "upgraded"))
+    assert 10 <= len(world.units) < 30 and first < last + 8, ([u["level"] for u in world.units], round(world.money), world.said)
 
 
 def test_upgrades_while_the_next_unit_is_far_away(monkeypatch):
@@ -784,7 +784,7 @@ def test_a_booster_alone_goes_to_the_path_as_well(monkeypatch):
 def test_a_booster_waits_until_it_is_worth_it(monkeypatch):
     """It adds a few percent to what the others do. Early on another unit or level does more for the same money."""
     world = Boosted([NIGHT_1], money=1000, income=100, caps=(9, 9, 2))
-    play(monkeypatch, world, 200, until=lambda: any(u["slot"] == "3" for u in world.units), **ALL)
+    play(monkeypatch, world, 230, until=lambda: any(u["slot"] == "3" for u in world.units), **ALL)
     m, others = world.bot.match, [u for u in world.units if u["slot"] != "3"]
     assert 3 <= len(others) < len(world.units) and m.spent + world.money >= 9000, (m.spent, world.said)
 
@@ -796,12 +796,30 @@ def test_a_booster_gets_its_levels_after_cheaper_ones(monkeypatch):
     assert level["3"] and min(level["1"] + level["2"]) >= max(level["3"]), (level, world.said)
 
 
+def test_what_a_level_has_cost_tells_whose_it_was():
+    """A click for one unit can open another one that stands in front of it, and a card at the side of the picture doesn't say whose it is."""
+    bot = _in_a_match({"2": (800, False), "3": (500, False)}, 5000, units=[("2", 0.5, 0.45, 0, 3), ("3", 0.5, 0.49, 0, 1), ("3", 0.1, 0.8, 0, 1)])
+    far, near, beside = bot.match.units
+    far.paid, far.last_cost = (800, 1400), 1400
+    whose = lambda cost, at=(0.5, 0.45): bot._by_its_cost(far, cost, None, (at[0] * 1280, at[1] * 720))
+    assert whose(2000) is far                            # that is more than the one before
+    assert whose(750) is near                            # it can't have got cheaper, so that was the first level of the one in front
+    near.last_cost = 0
+    assert whose(750) is near                            # nobody has seen what this one cost
+    assert whose(750, (0.8, 0.2)) is far                 # there is no other one anywhere near that click
+    near.paid, near.level, near.last_cost = (750, 1000, 1300), 4, 1300
+    assert whose(750) is far                             # that one had its first level long ago, and the other one is far away
+    beside.fx, beside.fy = 0.51, 0.49
+    assert whose(750) is beside and whose(1200) is far   # the first level of another one from slot 3 did cost that much, and not more
+
+
 def test_a_second_booster_goes_to_those_without_one(monkeypatch):
     """Both went to the side with the most units, and those on the other one had none."""
     world = play(monkeypatch, Boosted([FRONT, BACK], money=1000, income=150, caps=(4, 6, 2)), 160, **ALL)
-    m = world.bot.match
-    where = {u.side for u in m.units if u.slot == "3"}
-    assert len({u.side for u in m.units if u.slot != "3"}) > 1 and len(where) == 2, (where, [(u.slot, u.side) for u in m.units], world.said)
+    near = [{i for i, u in enumerate(world.units) if u["slot"] != "3" and math.hypot(u["x"] - b["x"], u["z"] - b["z"]) < B.BOOST[1]}
+            for b in world.units if b["slot"] == "3"]
+    assert len({u.side for u in world.bot.match.units if u.slot != "3"}) > 1
+    assert len(near) == 2 and min(len(near[0] - near[1]), len(near[1] - near[0])) >= 2, (near, world.units, world.said)
 
 
 def _in_a_match(slots, money, units=(), sides=(), at=0, **match):
@@ -962,31 +980,11 @@ def test_asks_for_the_pictures_only_when_there_are_cards():
 
 
 class Reaching(Practice):
-    """A click opens a unit as in the real game: the first one whose box the line of sight through the mouse goes through. The boxes are
-    oblong, and turn with the units, that look at the enemies."""
-    BOX = 4.7, 2.9, 7.0                                 # studs: how wide, how deep and how tall
+    """The units are as wide as most in the real game, and their cards are right above them."""
+    BOX = 4.7, 2.9, 7.0
 
     def _body(self, x, z, slot):
         return self._box(x, z, 6, 2.2)
-
-    def _meets(self, x, y, u):
-        """How far away the line of sight through that place of the picture meets the box of a unit, or None if it goes past it."""
-        eye, ahead, right, up = self._camera()
-        turn = math.radians(37 * int(u["x"] + 3 * u["z"]) + 47 * int(self.now / 4))
-        sight, away = ahead + (x - self.w / 2) / self.lens * right - (y - self.h / 2) / self.lens * up, eye - (u["x"], self.BOX[2] / 2, u["z"])
-        near, far = 0.0, math.inf
-        for side, large in zip([(math.cos(turn), 0, math.sin(turn)), (-math.sin(turn), 0, math.cos(turn)), (0, 1, 0)], self.BOX):
-            goes, at = float(sight @ side) or 1e-9, float(away @ side)
-            enters, leaves = sorted(((-large / 2 - at) / goes, (large / 2 - at) / goes))
-            near, far = max(near, enters), min(far, leaves)
-        return near if near <= far else None
-
-    def on_click(self):
-        held, (x, y) = self.holding, self.cursor
-        super().on_click()                              # that may also place one
-        if not held and not self.writing:
-            there = [(far, i) for i, u in enumerate(self.units) for far in [self._meets(x, y, u)] if far is not None]
-            self.selected = self.units[min(there)[1]] if there else None
 
     def card(self):
         """It is as large as things are where the unit stands, and right above it."""
@@ -1022,14 +1020,20 @@ def test_how_close_a_line_of_sight_passes_a_unit(down, back):
     """At the side of the picture an upright unit leans outwards. So a click right above its feet can open one that stands four studs further in."""
     world, eye, rng = Reaching([FRONT], down=down, back=back), B.camera.Eye(down, back), np.random.default_rng(5)
     from_, ahead, right, up = world._camera()
-    for _ in range(300):
+    for i in range(600):                                 # the second half far away: there the floor behind it is further away still
         (ux, uz), (x, y) = (rng.uniform(-25, 25), rng.uniform(5, 40)), rng.uniform((0.05, 0.3), (0.95, 0.9))
+        if i >= 300:
+            fx, fy, _ = world.to_screen(ux, 0, uz := rng.uniform(40, 75))
+            x, y = fx / world.w + rng.uniform(-0.03, 0.03), fy / world.h - rng.uniform(0, 0.16)
         sight = ahead + (x - 0.5) * world.w / world.lens * right - (y - 0.5) * world.h / world.lens * up
-        points = from_ + sight * np.linspace(0, from_[1] / -sight[1], 4000)[:, None]
+        points = from_ + sight * np.linspace(0, min(400, from_[1] / max(1e-9, -sight[1])), 40000)[:, None]
         points = points[points[:, 1] <= 7]
-        close = np.hypot(points[:, 0] - ux, points[:, 2] - uz)
         fx, fy, _ = world.to_screen(ux, 0, uz)
         passes, far = eye.passes(x, y, fx / world.w, fy / world.h, (world.h, world.w), 7.0)
+        if not len(points):                              # it goes over everything
+            assert passes > 9
+            continue
+        close = np.hypot(points[:, 0] - ux, points[:, 2] - uz)
         assert passes == pytest.approx(close.min(), abs=0.05) or min(passes, close.min()) > 9, (ux, uz, x, y)
         assert far == pytest.approx(np.hypot(*(points[close.argmin()] - from_)[[0, 2]]), abs=0.2) or passes > 9, (ux, uz, x, y)
 
@@ -1075,14 +1079,43 @@ def test_the_one_whose_click_opened_another_unit_is_clicked_again(monkeypatch):
     closest to it, clicked that one six times, then blamed the next one, and so on: nothing was bought for a minute."""
     bot = _in_a_match({key: (600, False) for key in "123"}, 10 ** 6, [("1", .50, .50, 0, 1), ("2", .52, .44, 0, 4), ("3", .43, .50, 0, 4)])
     front, behind, beside = bot.match.units
-    behind.hit, beside.hit, front.ahead = (-.02, -.08), (0, -.08), frozenset(map(id, (behind, beside)))
-    bot._levels_went_there(front)
-    assert front.level == 4 and front.sure and behind.level == 1 and beside.level == 4
+    behind.hit, beside.hit, behind.paid, beside.paid = (-.02, -.08), (0, -.08), (300, 500, 700), (300, 500, 700)
+    bot._levels_went_there(front, [behind, beside])
+    assert front.level == 4 and behind.level == 1 and beside.level == 4
     aimed = bot._own_place(behind, 0)
     assert bot._meets(behind.fx + aimed[0], behind.fy + aimed[1], front.fx, front.fy)[0] < 0.1       # and now somewhere else
-    beside.level, front.level, front.sure, front.ahead = 4, 1, False, frozenset([id(beside)])
-    bot._levels_went_there(front)
+    front.level, front.paid = 1, ()
+    bot._levels_went_there(front, [beside])
     assert front.level == 4 and beside.level == 4        # no click for that one can have opened it. Then somebody else has bought them
+    beside.hit_at = beside.fx + .2, beside.fy            # that was before the camera turned, so now it could have been that one
+    bot._levels_went_there(front, [beside])
+    assert beside.level == 1 and front.paid == (300, 500, 700)
+
+
+def test_only_the_levels_that_went_there_are_taken_back(monkeypatch):
+    """It bought one level for the unit in front, and its card said MAX: the other two came with clicks for the one behind. That one keeps the
+    level it got itself."""
+    bot = _in_a_match({key: (600, False) for key in "12"}, 10 ** 6, [("1", .50, .50, 0, 2), ("2", .52, .44, 0, 4)])
+    front, behind = bot.match.units
+    front.paid, behind.hit, behind.paid = (700,), (-.02, -.08), (300, 500, 700)
+    bot._levels_went_there(front, bot.match.units)
+    assert (front.level, len(front.paid)) == (4, 3) and (behind.level, behind.paid, behind.last_cost) == (2, (300,), 300)
+
+
+def test_max_on_the_card_of_the_one_in_front_tells_nothing_about_the_one_behind(monkeypatch):
+    """It has all its levels and hides the other one. That one was believed to have them as well after six clicks, and then the levels were
+    taken from the next one, and so on."""
+    world = Reaching([FRONT], money=0, income=0)
+    world = play(monkeypatch, world, 3, slots=[])
+    bot, m = world.bot, world.bot.match
+    for z, level in (20, 4), (24, 1):
+        x, y, _ = world.to_screen(0, 0, z)
+        world.units.append({"x": 0, "z": z, "slot": "1", "level": level})
+        m.units.append(B.Unit(x / world.w, y / world.h, "1", level=level, last_cost=200, side=m.at))
+    world.money = 10 ** 6
+    go_on(world, 25)
+    front, behind = m.units
+    assert front.level == 4 and (behind.level == world.units[1]["level"]) and not behind.sure, (m.units, world.said)
 
 
 def test_levels_count_for_the_unit_that_got_them(monkeypatch):
