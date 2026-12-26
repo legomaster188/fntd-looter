@@ -1284,8 +1284,9 @@ def _says_on_phone(button):
 
 # ---------------------------------------------------------------- what is only there on a phone
 
-CONFIRM = (0.0, 0.79, 0.45, 1.0), (1.0, 4.6), (0.05, 0.2)          # where the button is, how many times as wide as high its inside is, and how high.
-#                                         The button to upgrade a unit ends above that, and on a folding phone Confirm is nearly square or small
+CONFIRM = (0.0, 0.79, 0.45, 1.0), (1.03, 4.6), (0.05, 0.2)         # where the button is, how many times as wide as high its inside is, and how high.
+#                                         The button to upgrade a unit ends above that, and on a folding phone Confirm is nearly square or small.
+#                                         Quite square is the frame of a unit in the bar. It can be green too, and is black until its picture is there
 CROSS_AT = 0.27, -4.26                  # where the X of a card is, from the middle of its Sell button, in widths and heights of that
 
 

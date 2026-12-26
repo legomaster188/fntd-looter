@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import phone  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
+from test_phone_practice import Behind  # noqa: E402
 
 NIGHT_1 = [(-3, 53), (19, 34), (-11, 16), (-30, 37)]
 TWO = {**dict.fromkeys(PhoneMap.PRICES, 2), "1": 0, "4": 0}
@@ -122,26 +123,9 @@ def test_a_card_that_shows_the_new_level_a_little_later(app, monkeypatch, late):
     assert [(u.slot, u.level) for u in world.bot.match.units] == [(u["slot"], u["level"]) for u in world.units], world.said
 
 
-class Answers(PhoneMap):
-    """What a tap does shows only a moment later, because it goes to the game's server and back."""
-    LATE = 0.3
-
-    def __init__(self, *what, **more):
-        super().__init__(*what, **more)
-        self.due = []
-
-    def on_tap(self, x, y):
-        self.due.append((self.now + self.LATE, x, y))
-
-    def _step(self, dt):
-        super()._step(dt)
-        while self.due and self.due[0][0] <= self.now:
-            super().on_tap(*self.due.pop(0)[1:])
-
-
 def test_a_game_that_answers_every_tap_a_little_later(app, monkeypatch):
     """A picture takes a third of a second. With 0.3 each level took four then, about as long as in the logs of real phones. Two are enough."""
-    world = Answers([NIGHT_1], money=40000, income=30, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 2, "3": 1})
+    world = Behind([NIGHT_1], money=40000, income=30, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 2, "3": 1})
     play(app, monkeypatch, world, 60, lambda: sorted(u["level"] for u in world.units) == [4] * 3, slots=["2", "3"])
     assert sorted(u["level"] for u in world.units) == [4] * 3 and not world.wrong, (world.units, world.wrong, world.said)
     levels = [(now, int(text.split("level ")[1].split()[0])) for now, text in world.said if "upgraded a" in text]

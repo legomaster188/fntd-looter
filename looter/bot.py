@@ -121,6 +121,7 @@ WIDE, TALL, APART_LEAST = 1.9, 6.5, 2.6 # studs: a unit is in the way of the mou
 LATER, WALK_S = 5.0, 30.0               # the end of the path counts so much more than its beginning, where the first enemies have
 #                                         already walked past when a unit gets there. They have walked all of it after so long
 TRAIL = 4                               # with fewer pieces of the path it goes by what moves
+FAR = 90.0                              # studs: only 1 in 45 units has ever found a place that far away. On a phone every try takes a moment
 AT_DOOR, GOES_ON = 4, 6                 # pieces: the drawn path begins that close to where the enemies come out, and up to twice so
 #                                         many of it count beyond the places where some have been
 HIDDEN_S, OUT_S = 2.0, 12.0             # on a phone the base's bar hides some of it, and the enemies there. So it waits no longer than that
@@ -220,6 +221,7 @@ BY_TOUCH_S = 120.0                      # and a Samsung can lock a game that nob
 BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit, and how far to the right of the middle one and below it
 #                                         the unit's spot is. So a card tells how large it is there, and whose it is
 OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
+CLOSER = 1.5                            # but not every time: some clicks 3 studs beside one opened nobody. After such a tap it comes so much closer
 GONE = 0.8                              # when so much of its price has gone away, a unit is paid. More money may have come in meanwhile
 SETTLES_S = 0.2                         # so long after a touch everything on a phone shows what came of it
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
@@ -1894,12 +1896,14 @@ class Bot:
             return
         self.said.discard("front")
         self.behind_at = None
-        self.touched = now
+        since, self.touched = self.touched, now
         if self.cut_short and not over:
             hands.key("Q")                             # a unit may still be in hand, or a card open
         self.cut_short, left = True, over and self.cut_short       # behind a box of Roblox's that is still there when the box is gone
         self.todo(hands, now)
         self.cut_short = left
+        if layout.now.touch and not (hands.diary and hands.diary[-1][0] >= now):
+            self.touched = since                       # nothing was tapped: a unit only waits for the one in front of it
         if layout.now.touch and hands.stays:
             self.say_once("stays", "the card of a unit doesn't close, so it goes on beside that")
 
@@ -2719,7 +2723,9 @@ class Bot:
         """(places for a unit from that slot as fractions, the best first, how many of them are good ones it hasn't tried). After
         those come the ones a unit has to reach far from, and what was red before. path: if that isn't the one it knows."""
         m, side = self.match, self.match.side
-        tried, path = side.tries[slot.key].spots, path or side.path()
+        tried, path, far = side.tries[slot.key].spots, path or side.path(), ()
+        if layout.now.touch and not m.view and not m.units and side.middle:        # one enemy far away must not make it forget the path in sight
+            path = path | side.drawn
         if m.view:
             x, y, away, which = self._in_sight()
             best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in self._hitters() if u.stands])
@@ -2729,6 +2735,8 @@ class Bot:
             worth, path = {p: worth[p] for p in _free(worth)}, [None] * TRAIL
         else:
             worth = self._worth(_free(m.eye.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path)
+            if layout.now.touch:
+                far = {p for p in worth if math.hypot(*m.eye.ground(*p, self.frame.shape)) > FAR}
         close = dict(zip(worth, self._close(list(worth))))
         between = slot.booster and self._between(worth)
         if between:                                      # there it can hardly help hiding one of them from a click a little
@@ -2738,7 +2746,7 @@ class Bot:
         close.update({p: 2 * self._taken(p) for p in marked})                  # a unit stands right there
         seen = lambda p: tried[p] + (p in side.bad)
         least = 5 if between else POOR if m.view and m.map is not endless else 1
-        poor = lambda p: worth[p][0] < least and len(path) >= TRAIL        # it hardly reaches the path, or the others
+        poor = lambda p: (worth[p][0] < least or p in far) and len(path) >= TRAIL                      # it hardly reaches the path, or the others
         places = [p for p in worth if worth[p][2] <= FURTHEST and close[p] < 2 and not self._covered(p)]
         places.sort(key=lambda p: (seen(p), poor(p), close[p], -worth[p][0], poor(p) and worth[p][2], -worth[p][1],
                                    abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
@@ -2978,6 +2986,8 @@ class Bot:
         if layout.now.touch and vain and had in (None, money):           # that alone doesn't tell. If the money stands still as well, the connection
             vain, slot.refused = False, slot.refused - (had == money)    # may be gone, and then it soon tries again
         _refused(it, now)
+        if layout.now.touch and not m.units:             # there is nothing better to do, and it sees more of the path with every second
+            it.cool_until = now + SPOTS_S
         if full or vain and slot.refused >= FULL and any(u.slot == slot.key for u in m.units):
             slot.capped = True
             if not (layout.now.touch and m.joined):      # else that would be too few, and in the next match it would save nothing for the others
@@ -3052,7 +3062,7 @@ class Bot:
         first = u.ways.index(2) if u.most >= len(AIMS) and 2 in u.ways else 0
         aimed = self._own_place(u, u.ways[(first + u.misses // len(AIMS)) % len(u.ways)])
         at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
-        if layout.now.touch and self._waits(u, aimed, money):
+        if layout.now.touch and not u.blind and self._waits(u, aimed, money):          # after a tap that opened nobody none is in front of it
             u.again_at = now + MISSED_COOL_S
             return
         if self._in_the_way(hands, *at) or self.chat_open and self._by_the_chat((at[0] / w, at[1] / h)):
@@ -3186,7 +3196,8 @@ class Bot:
         in front of it, best half a stud past those. A card at the side doesn't tell whose it is. None if they hide all of it."""
         (h, w), (beside, (least, most)), eye = self.frame.shape[:2], OPENS, self.match.eye
         stud, (x0, y0, x1, y1) = float(eye.stud(u.fy)), layout.now.play
-        across, up = np.meshgrid(np.arange(-3.4, 3.5, 0.2), np.arange(0.4, 7.1, 0.2))
+        less = CLOSER * (u.misses % len(AIMS)) if u.blind else 0                 # the ones in front aren't wider than this one either
+        across, up = np.meshgrid(np.arange(-3.4, 3.5, 0.2), np.arange(0.4, 7.1 - less, 0.2))
         x, y = np.append(u.fx + right, u.fx + across * stud * h / w), np.append(u.fy + down, u.fy - up * stud)
         room = np.where((x >= min(u.fx, x0)) & (x <= max(u.fx, x1)) & (y >= min(u.fy, y0)) & (y <= max(u.fy, y1)), 0.5, 0)
         for a, b, c, d in layout.now.hud:
@@ -3195,7 +3206,7 @@ class Bot:
             fx, fy = (o.fx, o.fy) if o.side == u.side else eye.from_side(o.fx, o.fy, self.frame.shape, u.side - o.side) or (0, 0)
             if o is not u and fy > u.fy - 0.005:
                 size = float(eye.stud(fy))
-                aside, high = abs(x - fx) * w / h / size - beside, (fy - y) / size
+                aside, high = abs(x - fx) * w / h / size - beside + less, (fy - y) / size
                 room = np.minimum(room, np.maximum(aside, np.maximum(high - most, least - high)))
         i = int(np.where(room < room.max(), np.inf, np.hypot((x - x[0]) * w / h, y - y[0])).argmin())
         return (float(x[i]) - u.fx, float(y[i]) - u.fy) if room[i] > 0 else None
@@ -3284,12 +3295,10 @@ class Bot:
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.
-        So the nearest one that seemed to have more by then is back at what this one seemed to have, and gets clicked somewhere else. By touch
-        it can as well be hidden itself, and then those in front of it keep what they have."""
+        So the nearest one that seemed to have more by then is back at what this one seemed to have, and gets clicked somewhere else."""
         had, u.level, u.sure = u.level, MAX_LEVEL, True
         far = lambda o: math.hypot(o.fx - u.fx, (o.fy - u.fy) * high)
-        o = min((o for o in self.match.units if o.side == u.side and o.level > had and id(o) in u.ahead and not o.sure
-                 and not (layout.now.touch and o.fy > u.fy)), key=far, default=None)
+        o = min((o for o in self.match.units if o.side == u.side and o.level > had and id(o) in u.ahead and not o.sure), key=far, default=None)
         if o and far(o) < BEHIND:
             o.level, o.last_cost, o.needs, o.most, o.aim = had, u.last_cost, 0, 0, (o.aim + 1) % len(AIMS)
 

@@ -211,12 +211,18 @@ def test_reads_a_match_on_a_tablet_and_inside_a_folding_phone(shape):
         assert world.hits(world._card(), *V.card_close(img, card).center, (378, 246, 414, 292)), (level, V.card_close(img, card))
 
 
-@pytest.mark.parametrize("wide, pitch", [(960, 68.5), (865, 61.8), (799, 57.0), (775, 50.3), (746, 47.8)],
-                         ids=["tablet, 4 to 3", "1.2 to 1", "1.1 to 1", "1.1 to 1, with a hole", "1.04 to 1, with a hole"])
-def test_finds_the_units_in_a_small_bar(wide, pitch):
+@pytest.mark.parametrize("wide, pitch, units", [(960, 68.5, "12345"), (865, 61.8, "12345"), (799, 57.0, "12345"), (799, 57.0, "23"), (775, 50.3, "12345"),
+                                                (746, 47.8, "12345"), (746, 47.8, "23")],
+                         ids=["tablet, 4 to 3", "1.2 to 1", "1.1 to 1", "1.1 to 1, two units", "1.1 to 1, with a hole", "1.04 to 1, with a hole",
+                              "1.04 to 1, with a hole, two units"])
+def test_finds_the_units_in_a_small_bar(wide, pitch, units):
     """The narrower the screen, the smaller is the units' bar. Inside a folding phone with a hole for the camera the frames of its prices are only a
     pixel wide, and it looked for them in vain, or took the numbers in them for the frames and gave up with an error at every look."""
-    bar, prices, all_of_them = full()[0][897:1076, 825:1516], V.PriceReader(), [5000, 600, 500, 7500, 1000]
+    bar, prices, cost = full()[0][897:1076, 825:1516], V.PriceReader(), {"1": 5000, "2": 600, "3": 500, "4": 7500, "5": 1000}
+    for slot in cost.keys() - set(units):               # one without a unit is a white square
+        x = round(345 + (int(slot) - 3) * 126.75)
+        bar[22:172, x - 60:x + 60] = 6
+        cv2.rectangle(bar, (x - 56, 30), (x + 56, 142), (255, 255, 255), 3)
     much, read = 2.8 * pitch / 126.75, []               # as large as it is on a screen with 2016 lines, which gets 2.8 times smaller then
     big = cv2.resize(bar, None, fx=much, fy=much, interpolation=cv2.INTER_CUBIC)
     for dx, dy in itertools.product((0, 0.7, 1.4, 2.1), repeat=2):
@@ -225,9 +231,16 @@ def test_finds_the_units_in_a_small_bar(wide, pitch):
         cv2.warpAffine(big, way, img.shape[1::-1], img, cv2.INTER_LINEAR, cv2.BORDER_TRANSPARENT)
         img = cv2.resize(img, (wide, 720), interpolation=cv2.INTER_AREA)
         places = prices.places(img)
-        assert len(places) == 5 and all(abs(x - wide / 2 - k * pitch) < 3 for k, (x, _) in zip(range(-2, 3), places.values())), (dx, dy, places)
-        read += zip(prices.read(img).values(), all_of_them)
-    assert len(read) == 80 and all(it in (None, price) for it, price in read) and sum(it == price for it, price in read) >= 60, read
+        assert "".join(places) == units and all(abs(x - wide / 2 - (int(slot) - 3) * pitch) < 3 for slot, (x, _) in places.items()), (dx, dy, places)
+        read += [(price, cost[slot]) for slot, price in prices.read(img).items()]
+    assert all(it in (None, price) for it, price in read) and sum(it == price for it, price in read) >= 0.97 * 16 * len(units), read
+
+
+@pytest.mark.parametrize("how", [cv2.INTER_LINEAR, cv2.INTER_CUBIC, cv2.INTER_AREA], ids=["linear", "cubic", "area"])
+def test_reads_the_bar_of_a_real_window_that_is_4_to_3(how):
+    """One on a PC, made as high as every picture of a phone is. By touch it saw none of the five units there, or two."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_2dd06fa.png"))
+    assert V.PriceReader().read(cv2.resize(img, (962, 720), interpolation=how)) == {"1": 600, "2": 1000, "3": 1200, "4": 5000, "5": 25000}
 
 
 def test_a_price_whose_dollar_can_not_be_seen_is_not_the_highest_level():
@@ -245,6 +258,17 @@ def test_a_price_whose_dollar_can_not_be_seen_is_not_the_highest_level():
             assert found and not found.most and found.price == 1000, (size, gone, found)
 
 
+@pytest.mark.parametrize("name", ["card_800", "card_1200"])
+def test_the_highest_level_stands_a_little_below_the_middle(name):
+    """On a real phone MAX is there by a thirtieth of the button's height, so that isn't yet the number below a $."""
+    img = phone.priced(cv2.imread(str(ROOT / "tests" / "phone" / f"{name}.jpg")), ["MAX"])
+    text = img[510:556, 94:184].copy()
+    for down in 0, 5, 6:                                # it is drawn 3 pixels above the middle, and the real one is 2 below that
+        img[510:556, 94:184], img[510 + down:556, 94:184] = 14, text[:46 - down]
+        card = V.unit_card(img)
+        assert card and card.most and not card.price, (down, card)
+
+
 @pytest.mark.parametrize("size", [(126, 116), (136, 115), (128, 123)])
 def test_confirm_inside_a_folding_phone_with_a_hole(size):
     """There the game is nearly as high as wide, and the frame of a button can be as thick on every side."""
@@ -257,3 +281,17 @@ def test_confirm_inside_a_folding_phone_with_a_hole(size):
     img[638 - word.shape[0] // 2:638 - word.shape[0] // 2 + word.shape[0], x + 10:x + 10 + word.shape[1]] = word
     found = V.confirm_button(img)
     assert found and abs(found.center[0] - 150) < 6 and abs(found.center[1] - 638) < 6, found
+
+
+@pytest.mark.parametrize("wide", [74, 75, 76, 77])
+def test_a_unit_in_a_green_frame_is_not_confirm(wide):
+    """The frame of a unit in the bar is square, and black inside until its picture is there. If that counts as Confirm, a unit seems to be in hand all
+    the time, on every phone, and nothing gets placed."""
+    img = full()[1]
+    x, y, w, h = V.PriceReader().cards(img)[1]["1"]         # its price stands on the lower edge of the frame
+    y += int(0.65 * len(img))
+    price, left, low = img[y:y + h, x:x + w].copy(), x + w // 2 - wide // 2, y + h // 2
+    img[low - 74:low + 1, left:left + wide] = 6
+    cv2.rectangle(img, (left, low - 74), (left + wide - 1, low), (20, 250, 16), 2)
+    img[y:y + h, x:x + w] = price
+    assert V.confirm_button(img) is None

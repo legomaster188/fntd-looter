@@ -119,6 +119,16 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
   line of its own at the top, and by its red every night was lost (`TITLE_BY_TOUCH`). An end screen that goes dark is no trouble that anybody has to hear of (`_goes_dark`).
 - A unit's card can still show behind the end screen, where nothing reacts to a touch. 0.3 tried to close it before each tap on YES until the ten seconds were over
   (`TouchHands.over`).
+- A tap opens the unit in front, up to four studs beside it and seven above its feet, and a card at the side of the screen doesn't tell whose it is. So each unit is tapped
+  where none of its units in front of it opens (`_past_others`), and one that is hidden completely waits until those have their levels (`_waits`). When it has opened one
+  of another player there, it tries every place: where those stand it doesn't know (`Unit.theirs`). How far a tap reaches was measured on PCs, so after one that opened
+  nobody the next comes closer (`CLOSER`).
+- Trying a place for a unit costs a phone about a second, a PC a quarter of that. A night on an unknown map was lost that way: the first enemies came out more than 100
+  studs away, ten places there were red, nothing came of Confirm, and then the slot rested. So until the first unit stands, places more than 90 studs away come last
+  (`FAR`), the path in sight counts although the enemies are somewhere else, and no slot rests longer than a second.
+- A card that doesn't close is like something of another app in front of the game: what is behind it waits, and the rest goes on (`TouchHands.stays`).
+- In the lobby nothing goes on until somebody walks into an elevator. So it only looks every 2.5 seconds there (`Player.pause`).
+- On tablets and on open folding phones the units' bar goes by the width of the screen, so it is small and higher up (`layout.fit`).
 - One lost tap says nothing about a unit's limit, an open chat or a place, and neither does the time in which it couldn't look.
 - When something else comes to the front and nobody has touched the phone, it opens the game again (`LooterService`). When Android has closed the app in the middle of a night,
   it goes on by itself, unless that took more than five minutes (`App.LATE_MS`).

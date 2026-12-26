@@ -365,8 +365,8 @@ def test_a_view_that_hardly_fits_does_not_tell_that(app, monkeypatch):
     """All later turns go by it, and the map finds itself again also where it isn't that sure."""
     find = app.maps.Map.find
 
-    def hardly(self, img, last, still=True):
-        view = find(self, img, last, still)
+    def hardly(self, img, last, *more):
+        view = find(self, img, last, *more)
         return view if view is None or view is last else dataclasses.replace(view, fits=0.47)
     monkeypatch.setattr(app.maps.Map, "find", hardly)
     world = PhoneNight(known(app, "Christmas 1-1"), 130, money=1500, begins=14, far=0.6)
@@ -768,6 +768,39 @@ def test_the_first_unit_stands_at_the_path_and_not_at_a_lamp(app, monkeypatch, f
     play(app, monkeypatch, world, 40, lambda: world.units)
     late = world.now - world.begins
     assert world.reaches(world.units[0], 0) >= 13 and world.away(world.units[0]) < 9 and late < 8 and not world.swiped, (late, world.units, world.said)
+
+
+class FarOut(PhoneMap):
+    """The first enemies come out so far away that nothing fits there. The path is only in sight where it comes near, and the tap on Confirm does
+    nothing so many times."""
+    WALL = 175.0
+
+    def __init__(self, vain=0, **more):
+        path = [(84, 66), (70, 74), (58, 66), (33, 50), (22, 36), (4, 47), (-14, 40), (-30, 52), (-60, 40)]
+        super().__init__([path], size=(1560, 720), down=28.5, drawn=(20, 20, 200), money=2500, **more)
+        self.ground[:], self.vain = (225, 229, 233), vain
+        cv2.polylines(self.ground, [np.int32((np.array(path[3:]) / self.WALL + 1) * 511)], False, self.drawn, 15)
+
+    def free(self, spot):
+        return super().free(spot) and math.hypot(*spot) < 68
+
+    def on_tap(self, x, y):
+        if self.vain and self.holding and self.hits("confirm", x, y):
+            self.vain, self.holding = self.vain - 1, None
+        else:
+            super().on_tap(x, y)
+
+
+@pytest.mark.parametrize("vain, most", [(0, 3), (1, 8)], ids=["at once", "nothing comes of Confirm"])
+def test_the_first_unit_does_not_wait_because_the_first_enemies_are_far_away(app, monkeypatch, vain, most):
+    """It cost a night. Ten places more than 100 studs away were red, then nothing came of Confirm, and after that it left the only unit it had enough
+    money for alone for six seconds. The path was in sight all the time, much nearer."""
+    monkeypatch.setattr(app.bot, "MAPS", ())
+    world = FarOut(vain)
+    play(app, monkeypatch, world, 60, lambda: world.units, christmas=True, slots=["2"])
+    first = next((t for t, text in world.said if text.startswith("placed a unit")), math.inf) - world.begins
+    assert first < most and world.reaches(world.units[0], 0) >= 10, (first, world.units, world.said)
+    assert (world.now - world.begins) / len(world.units) < first + 1, world.said                    # nor do the next ones
 
 
 @pytest.mark.parametrize("path, seen, turns, most", [([at(-150, 62), at(-75, 34), at(0, 30), at(40, 45)], None, False, 17),

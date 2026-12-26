@@ -531,11 +531,15 @@ def test_signs_of_life_only_in_a_match(app, holds, img, gives):
     assert bool(bridge.done) == gives and all(what == "swipe" and abs(x1 - x0) < 20 for what, x0, _, x1, _ in bridge.done), bridge.done
 
 
-def test_a_samsung_never_waits_long_enough_to_lock_the_game(app, holds):
+@pytest.mark.parametrize("waits", [False, True], ids=["nothing to do", "a hidden unit waits"])
+def test_a_samsung_never_waits_long_enough_to_lock_the_game(app, holds, waits):
     """Its Touch protection does that after 3 minutes without a touch, unless you change that."""
     bot, hands, bridge, said = bot_with(app, holds, "calm", slots=[], speed=False)
+    looks(bot, hands, bridge, 5)
+    front, hidden = (app.bot.Unit(0.5, y, "2", last_cost=5, needs=needs) for y, needs in ((0.42, 1e9), (0.4, 0)))
+    bot.match.units, before = [front, hidden] if waits else [], len(bridge.done)
     looks(bot, hands, bridge, 170, apart=5)
-    assert bridge.done
+    assert len(bridge.done) > before and (not waits or hidden.again_at > 0 == hidden.misses), (bridge.done, hidden, said)
 
 
 def test_nothing_while_the_game_is_away(app, holds):
