@@ -9,7 +9,7 @@ main() {
     mkdir -p "$dir"
     cd "$dir"
     echo "Getting it..."
-    curl -fsSL https://github.com/legomaster188/fntd-looter/archive/refs/tags/v2.0.5.tar.gz | tar -xz --strip-components 1
+    curl -fsSL https://github.com/legomaster188/fntd-looter/archive/refs/tags/v2.1.2.tar.gz | tar -xz --strip-components 1
     export UV_CACHE_DIR="$dir/.mac/cache" UV_PYTHON_INSTALL_DIR="$dir/.mac/python"
     if [ ! -x .mac/uv ]; then
         curl -fsSL https://astral.sh/uv/0.14.0/install.sh | UV_UNMANAGED_INSTALL="$dir/.mac" sh

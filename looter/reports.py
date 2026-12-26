@@ -1,6 +1,6 @@
-"""Tells whoever makes this app when something goes wrong, if you agreed to that. A report has the log since the app was
-opened, the settings, the versions, and what the game looks like and what the match looked like last. The names of your
-accounts are taken out of the log, and in the pictures the corners with the chat and the list of players can't be read."""
+"""Tells whoever makes this app when something goes wrong, if you agreed to that. A report has the end of the log, the settings,
+the versions, and what the game looks like and what the match looked like last. The names of your accounts are taken out of
+the log, and in the pictures the corners with the chat and the list of players can't be read."""
 import json
 import platform
 import re
@@ -13,7 +13,7 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import __version__, layout, system
+from . import __version__, config, layout, system
 
 if layout.now.touch:
     from .android import trusted        # updates.py isn't there
@@ -24,6 +24,7 @@ ADDRESS = "https://fntd-looter-reports.legomaster188.workers.dev/"      # the re
 AGAIN_S = 3600                          # before the same problem is reported again
 MOST = 20                               # reports from the time the app opens until it closes
 LINES, CHARS = 400, 100_000             # of the log, from its end
+KEPT = "log.json"                       # next to the settings: those lines, from the last time the app was open
 WIDE, QUALITY = 1280, (70,)             # pixels of a picture. A smaller window is sent as it is
 if layout.now.touch:                    # there it is 720 high already. Made smaller once more, nobody could find out why the money can't be read on it
     WIDE, QUALITY = 2000, (90, 70, 50)
@@ -94,6 +95,27 @@ class Reports:
         if who and who not in self.names:
             self.names.append(who)
         self.lines.append(time.strftime("%H:%M:%S  ") + (f"{who}: " if who else "") + text)
+
+    def keep(self):
+        """Keeps the log for the next time: an update closes the app, and right after it many want to send what has happened before."""
+        kept = {"names": self.names, "lines": [*self.lines, time.strftime("%H:%M:%S  closed on %Y-%m-%d")][-LINES:]}
+        try:
+            config.FILE.with_name(KEPT).write_text(json.dumps(kept), encoding="utf-8")
+        except OSError:                                  # a full disk. Then there is no old log
+            pass
+
+    def remember(self):
+        """The lines from the last time."""
+        try:
+            kept = json.loads(config.FILE.with_name(KEPT).read_text(encoding="utf-8"))
+            names, lines = kept["names"], kept["lines"]
+            if not all(isinstance(text, str) for text in names + lines):
+                return []
+        except (OSError, ValueError, TypeError, KeyError):                 # there is none, or it is damaged
+            return []
+        self.names += names
+        self.lines.extend(lines)
+        return lines
 
     def _clean(self, text):
         """Without the names of the accounts, and without yours: that is in the way to every file."""

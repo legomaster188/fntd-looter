@@ -627,9 +627,20 @@ def test_says_that_it_reconnects(app, holds):
 
 def test_leaves_an_account_alone_that_you_have_opened_on_another_device(app, holds):
     """You play with it there. Reconnect would throw you out of that game."""
-    bot, hands, bridge, said = bot_with(app, holds, shapes.error(phone.shot("calm"), 276, phone.POINT), slots=[])
+    bot, hands, bridge, said = bot_with(app, holds, shapes.error(phone.shot("calm"), 273, phone.POINT), slots=[])
     looks(bot, hands, bridge, 60)
     assert not taps(bridge) and len(said) == 1 and "this account was opened somewhere else" in said[0], (said, bridge.done)
+
+
+def test_says_so_when_reconnect_leads_to_no_server(app, holds):
+    """That box has nothing but an OK, so it isn't the one of the reconnect that is still going on."""
+    calm = phone.shot("calm")
+    bot, hands, bridge, said = bot_with(app, holds, shapes.error(calm, 276, phone.POINT), slots=[])
+    looks(bot, hands, bridge, 6)
+    assert said == ["lost the connection (error 276), pressed Reconnect"], said
+    bridge.world.all = [shapes.error(calm, 769, phone.POINT, words="(Error Code: #)", base=267)]
+    looks(bot, hands, bridge, 6)
+    assert len(taps(bridge)) == 1 and "(error 769). That's no ban, just join again" in said[-1], (said, bridge.done)
 
 
 def test_a_message_that_is_still_coming_up_does_not_say_that_you_were_thrown_out(app, holds):

@@ -40,7 +40,7 @@ from .plans import MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
-                     enemies, health, in_hand, in_the_game, is_name, is_ok, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box,
+                     enemies, health, in_hand, in_the_game, is_name, is_there, name_in, no_more, only_boosts, owner, phone_box, roblox_box,
                      ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
@@ -243,11 +243,8 @@ ASKED_S = 60.0                          # a question of Roblox's that nobody ans
 LEFT = "votes", "match", "lobby", "end", "error"        # on these, the page for picking a night is gone
 FRONT_S = 60.0                          # and so is a window that can't be brought to the front for so long
 SHUT = 523, 524                         # error numbers: Roblox doesn't let the account onto that server, most often after Reconnect,
-ELSEWHERE, OUT = (264, 273, 276), (267, 268)             # you opened it on another device, the game threw it out,
+ELSEWHERE, OUT = (264, 273), (267, 268)  # you opened it on another device, the game threw it out,
 MOVING = range(769, 774)                # and it couldn't get from one of the game's servers to the next one
-FAILED, OK_S = 769, 4.0                 # Roblox only says OK about this one, and the game may still be there behind it. So long it leaves
-#                                         the game time to throw the account out by itself, before that click and after it
-OVER_OK_S = 60.0                        # and after so long without the game nothing will come of it any more
 MAP_MATCH = 22.0                        # mean grey difference under which two maps count as the same
 
 
@@ -292,6 +289,7 @@ class Unit:
     misses: int = 0            # times in a row no card opened
     vain: int = 0              # so much money there was when E did nothing on a card with the name of another player
     most: int = 0              # tries since a card there said MAX, without finding one that doesn't
+    ahead: frozenset = frozenset()                      # and which ones had more levels than this one when it first did (their id)
     sure: bool = False         # nothing else can be opened there
     again_at: float = 0.0
 
@@ -417,6 +415,7 @@ class Match:
     map: object = None         # the map of Endless, or of the night if it knows that one,
     proven: bool = False       # whether enemies walk where the path is on it,
     view: object = None        # where the camera stands on it,
+    view_in: object = None     # the small picture it saw that in,
     view_at: float = 0.0       # when it may look for that again,
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
@@ -579,8 +578,6 @@ class Bot:
         self.speed_at = self.vote_at = self.open_at = 0.0
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
-        self.ok_left, self.ok_at, self.after_ok = True, -LATER_S, False          # whether it may press OK on error 769, when it did,
-        #                                            and whether nobody knows yet what came of that
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.plays = None                          # (game, night) that gets played, by the page with the votes
@@ -815,7 +812,6 @@ class Bot:
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"strange": True} if layout.now.touch else {"yes": yes_place(img), "strange": True}
         self._now_on(screen, hits)
-        self._see_after_ok()
         if screen == "loading" and time.monotonic() - self.since > STUCK_S:
             self.say_once("stuck", f"there has been nothing it knows {'on the screen' if layout.now.touch else 'in this window'} for 3 minutes, "
                                    "so it can't go on by itself. Have a look at it. If the game isn't in English there, switch Roblox to "
@@ -1154,7 +1150,7 @@ class Bot:
         if m.map is None and (m.wave is None and not self.plays or m.units or m.missed >= MAP_TRIES):
             return True
         m.map_in = self.looks
-        before = m.view
+        before, turned = m.view, True
         if before and (m.fingered or m.home) and m.map is not endless:
             there, beside = self._has_to_look(before)
             view = before if there is before else m.map.find(self.frame, before, m.still, True, there, beside,
@@ -1166,6 +1162,10 @@ class Bot:
             if before and layout.now.touch and (view is None or view is not before and not m.units):
                 anew = self._which_map()               # the one before was a little off, and after a turn that is more
                 view = max((one for one in (view, anew) if one), key=lambda one: one.fits, default=None)
+            if before and view and view is not before and m.map is not endless:
+                turned = camera.Change(m.view_in, camera.small(self.frame), m.read_eye()).angle != 0
+                if not turned and view.fits < maps.CLEARLY * before.fits:          # then there is only more in front of the path
+                    view, m.view_at = before, now + MAP_AGAIN_S
         if view is None:
             m.still, m.missed = False, m.missed + 1
             m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
@@ -1175,7 +1175,7 @@ class Bot:
             elif before and late and not m.fingered:   # you have turned the camera somewhere else, or walked away
                 m.view = None
             return m.view is None and not self._is_away()
-        turned = layout.now.touch and before is not None or m.fingered                         # by your finger. It can be on the map any time
+        moved = layout.now.touch and before is not None and turned or m.fingered               # by your finger. It can be on the map any time
         if m.fingered:
             m.fingered, m.around, m.before = False, 0, None
             if before and view is not before and m.units:
@@ -1184,10 +1184,12 @@ class Bot:
             view, m.home = m.map.again(self.frame, m.home, view), None
         m.seen_at, m.missed, m.still = now, 0, view is before
         if view is not before:
-            m.view = view
-            self._set_eye(view.eye(), turned)
+            m.view, m.view_in = view, camera.small(self.frame)
+            self._set_eye(view.eye(), moved)
             for u in m.units:
-                if u.stands:
+                if not turned:                           # the view was wrong until now, and not the places it has clicked
+                    u.stands = tuple(map(float, view.on_map(u.fx, u.fy, self.frame.shape)))
+                elif u.stands:
                     u.fx, u.fy = (float(v) for v in view.on_screen(*u.stands, self.frame.shape)[:2])
                     if u.again_at == math.inf:           # it had lost sight of it
                         u.again_at = 0.0
@@ -1300,7 +1302,6 @@ class Bot:
             self.said &= {"speed", "endless", "english", "name", "button"}
         self.left = self.chat_open = False
         self.misread = False                           # that may have been money that went away for another reason
-        self.ok_left = self.ok_left or time.monotonic() - self.ok_at > LATER_S       # never again and again
         self.speed_left = max(self.speed_left, SPEED_AGAIN)
         self.speed_at = min(self.speed_at, time.monotonic() + SPEED_COOL_S)        # it may just have clicked there
         self.lately.clear()                            # the camera may have looked somewhere else in the match before
@@ -1331,8 +1332,6 @@ class Bot:
                 return None
             if why:
                 self.say_once(f"error {self.hits.get('number')}", why)         # the next one can come right after it
-            elif self.hits.get("ok"):
-                return self._press_ok if self.ok_left and now - self.since >= OK_S else None
             elif not self.reconnects and waited >= RECONNECT_S:
                 self.say_once("later", "couldn't reconnect, so from now on it tries again every 5 minutes")
             return self._reconnect if not why and self.hits.get("button") and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
@@ -1600,7 +1599,7 @@ class Bot:
                 m.turns += 1
                 m.sides[m.at] = Side(side.walked, time.monotonic())                        # all of it is somewhere else now
                 if layout.now.touch and m.view:        # units and enemies can hide so much of the path that it doesn't find that turn by itself
-                    m.view = m.view.after(angle)
+                    m.view, m.view_in = m.view.after(angle), camera.small(img)
                 self._moved(camera.Change(camera.small(self.frame), camera.small(img), m.read_eye()), m.at, layout.now.touch and m.view)
                 self.lately.clear()                    # else it takes this turn for one by your finger
                 if not m.aside:
@@ -1940,10 +1939,8 @@ class Bot:
         number = self.hits.get("number")
         if number in ELSEWHERE:
             return "this account was opened somewhere else, so it stays out. To let it play again, press Reconnect yourself"
-        if number == FAILED and self.hits.get("ok") and (self.ok_left or time.monotonic() - self.ok_at < OK_S):
-            return None                                # that click is still to come, or it has just been
-        if layout.now.touch and number not in OUT and not self.hits.get("button") and not self.hits.get("ok") and (
-                time.monotonic() - self.reconnect_at < ASKED_S):
+        if (layout.now.touch and number not in (*OUT, MOVING[0]) and not self.hits.get("button")             # that one only has an OK
+                and time.monotonic() - self.reconnect_at < ASKED_S):
             return None                                # Roblox is at it. Until that is over its box stays there, with a grey button
         if number in MOVING and self.hits.get("button") is None:
             return f"Roblox couldn't move this account to its next server (error {number}). That's no ban, just join again"
@@ -1952,30 +1949,6 @@ class Bot:
         if number in OUT or self.hits.get("button") is None:
             return (f"the game has thrown this account out (error {number}). {'It' if layout.now.touch else 'Its window'} says why, and most "
                     "often you can just join again")
-
-    def _press_ok(self, hands, now):
-        """Once, and only if it is still the same message: right after it the game can throw the account out, and that one stays."""
-        img = system.grab(self.win)
-        screen, hits = classify(img, self.T) if img is not None else (None, {})
-        if screen != "error" or hits["number"] != FAILED or not hits["ok"]:
-            return
-        self._click(hands, *hits["ok"].center)
-        self.ok_left, self.ok_at, self.after_ok = False, now, True
-        self.log(self.name, f"Roblox couldn't move this account to its next server (error {FAILED}), so it pressed OK and looks whether the "
-                            "game is still there")
-
-    def _see_after_ok(self):
-        """What came of that click. Whatever it is, the log has it."""
-        gone = time.monotonic() - self.ok_at
-        if not self.after_ok or gone < OK_S:
-            return
-        if self.screen in ("match", "end", "choose", "votes", "lobby"):
-            self.log(self.name, "the game is still there, so it goes on")
-        elif self.screen == "loading" and gone >= OVER_OK_S:
-            self.log(self.name, "the game didn't come back after OK. Join it again" + ("" if layout.now.touch else " in this window"))
-        elif self.screen != "error":
-            return
-        self.after_ok = False                          # why it stays out after another error is said there
 
     def _reconnect(self, hands, now):
         self._click(hands, *self.hits["button"].center)
@@ -2685,6 +2658,7 @@ class Bot:
         return money + max(0, money + m.spent - had) / max(1.0, now - began) * NEARLY_S
 
     def _pick_upgrade(self, money, now, everywhere=False):
+        """The unit that gets the next level: the one with the fewest clicks in vain so far, and of those the cheapest."""
         best, booster = None, lambda u: self._slot(u.slot).booster
         for u in self.match.units:
             if u.maxed or now < u.again_at or money < u.needs:
@@ -2693,7 +2667,7 @@ class Bot:
                 continue
             if u.next_cost > money:
                 continue
-            cost = u.next_cost * (DEAR if booster(u) else 1)
+            cost = u.most + u.misses, u.next_cost * (DEAR if booster(u) else 1)
             if best is None or cost < best[0]:
                 best = (cost, u)
         return best[1] if best else None
@@ -2960,7 +2934,7 @@ class Bot:
                                     stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape)))))
                 self.stats["placed"] += 1
                 m.spent += cost or slot.price
-                self.log(self.name, f"placed a unit from slot {slot.key} for ${slot.price:,}, {len(m.units)} down now"
+                self.log(self.name, f"placed a unit from slot {slot.key}{f' for ${slot.price:,}' if slot.price else ''}, {len(m.units)} down now"
                          + (f". It is close to {self._near(self._floor(*p))} of the others" if slot.booster else ""))
                 self.next_at = now + 0.4
                 self._at_known_limit(slot)
@@ -3149,6 +3123,8 @@ class Bot:
                 u.needs = card.price if card.price <= most else min(most or card.price, u.needs)
             u.most = 0
         elif not other and (u.most or card is not None and card.most):       # it, or one that stands in front of it
+            if not u.most:
+                u.ahead = frozenset(id(o) for o in self.match.units if o.level > u.level)
             u.aim, u.most = (u.aim + 1) % len(AIMS), u.most + 1
             if u.most == len(AIMS):
                 u.misses = 0                             # now where units usually are, and from there on through the other ways
@@ -3255,10 +3231,10 @@ class Bot:
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.
-        So the nearest one that seems to have more is back at what this one seemed to have, and gets clicked somewhere else."""
+        So the nearest one that seemed to have more by then is back at what this one seemed to have, and gets clicked somewhere else."""
         had, u.level, u.sure = u.level, MAX_LEVEL, True
         far = lambda o: math.hypot(o.fx - u.fx, (o.fy - u.fy) * high)
-        o = min((o for o in self.match.units if o.side == u.side and o.level > had and not o.sure), key=far, default=None)
+        o = min((o for o in self.match.units if o.side == u.side and o.level > had and id(o) in u.ahead and not o.sure), key=far, default=None)
         if o and far(o) < BEHIND:
             o.level, o.last_cost, o.needs, o.most, o.aim = had, u.last_cost, 0, 0, (o.aim + 1) % len(AIMS)
 
@@ -3435,8 +3411,7 @@ def classify(img, T, games=()):
     if kind == "question":
         return kind if not layout.now.touch or in_the_game(img) else "loading", {}
     if kind == "error":
-        only = button is not None and is_ok(button)
-        return kind, {"button": None if only else button, "ok": button if only else None, "number": number}
+        return kind, {"button": button, "number": number}
     if kind:
         hits[kind] = button
     yes = yes_button(img) or T.find(img, "yes")

@@ -961,16 +961,16 @@ def test_goes_on_after_the_connection_was_lost(app, monkeypatch):
 
 
 class NoServer(Cut):
-    """Roblox couldn't move the account to the game's next server. Its box has nothing but an OK, and behind that the game goes on."""
+    """Roblox couldn't move the account to the game's next server. Its box has nothing but an OK."""
     BOX, RIGHT, HALF = {"number": 769, "words": "(Error Code: #)", "base": 267}, 0, 170
 
 
-def test_goes_on_after_the_next_server_did_not_answer(app, monkeypatch):
+def test_leaves_the_ok_alone_when_the_next_server_did_not_answer(app, monkeypatch):
+    """You have to join the game again, and it says so."""
     world, night = NoServer([NIGHT_1], income=60), {"game": 1, "night": 1, "level": "Nightmare"}
-    play(app, monkeypatch, world, 110, lambda: world.stages.count("match") == 2 and world.units, night=night)
-    said = " / ".join(text for _, text in world.said)
-    assert fine(world) and world.stages == ["choose", "votes", "match"] * 2 and world.units, (world.stages, world.wrong, world.said)
-    assert "(error 769), so it pressed OK and looks whether the game is still there / the game is still there, so it goes on" in said, said
+    play(app, monkeypatch, world, 60, night=night)
+    assert world.gone and not world.pressed and not world.wrong, (world.stages, world.wrong, world.said)
+    assert "(error 769). That's no ban, just join again" in world.said[-1][1], world.said
 
 
 def test_from_the_night_page_to_play_again(app, monkeypatch):

@@ -313,6 +313,34 @@ def test_goes_on_when_you_turn_the_camera(monkeypatch, one):
     assert sum(u["level"] for u in world.units) >= before + 6, (before, world.said)
 
 
+def test_the_map_does_not_turn_while_the_camera_stands_still(monkeypatch):
+    """With enough in front of the path another direction can fit better. So it believed that the camera had turned by 92 degrees, clicked
+    beside every unit it had placed, and lost the night with $21,744 left."""
+    one = next(one for one in MAPS if one.name == "Game 2, Night 1")
+    world = play(monkeypatch, Night(one, money=700, income=40, caps=(4, 2)), 30)
+    m = world.bot.match
+    view, places, before = m.view, [(u.fx, u.fy) for u in m.units], sum(u["level"] for u in world.units)
+    other = maps.Stands(*map(float, view.turned(np.array([view.turn - math.radians(92)]))[0]), 0.7 * view.fits, view.behind)
+    monkeypatch.setattr(maps.Map, "find", lambda self, img, last, still=True: other if last is view else last)
+    world.income = 200
+    go_on(world, 40)
+    assert m.view is view and [(u.fx, u.fy) for u in m.units][:len(places)] == places
+    assert sum(u["level"] for u in world.units) >= before + 6, (before, world.said)
+
+
+def test_a_direction_that_fits_far_better_is_right_without_a_turn():
+    """The first one was wrong then, and its units are where it has clicked."""
+    one = MAPS[0]
+    world, bot = Night(one), _in_a_match({"1": (300, False)}, 0, [("1", 0.4, 0.5, 0, 1)])
+    m, bot.frame, bot.looks, right = bot.match, world.frame(), 1, look(world)[1]
+    wrong = maps.Stands(*map(float, right.turned(np.array([right.turn + 2]))[0]), 0.45, right.behind)
+    m.map, m.view, m.view_in, m.still = one, wrong, camera.small(bot.frame), True
+    m.units[0].stands = tuple(map(float, wrong.on_map(0.4, 0.5, bot.frame.shape)))
+    bot._see_map(100.0)
+    assert world.off(m.view) < 0.03 and (m.units[0].fx, m.units[0].fy) == (0.4, 0.5)
+    assert m.units[0].stands == pytest.approx(m.view.on_map(0.4, 0.5, bot.frame.shape))
+
+
 @pytest.mark.parametrize("down", [19, 24], ids=["flat", "usual"])
 def test_goes_by_the_enemies_if_they_walk_somewhere_else(monkeypatch, down):
     """The floor looks like a map that it knows, but it isn't that one."""

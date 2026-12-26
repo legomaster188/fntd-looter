@@ -2456,6 +2456,19 @@ def test_goes_on_after_you_changed_the_size_while_the_camera_was_on_its_way_back
     assert thinks.does(1000) == "place"
 
 
+def test_the_others_do_not_wait_for_a_unit_that_does_not_open(thinks):
+    """Two units stood so close together that each click opened the one with all its levels. They were the cheapest, so it clicked them
+    for 40 seconds, and five others got nothing until the night was over."""
+    a, b, c = thinks.match.units = [B.Unit(x, .5, "1", last_cost=cost) for x, cost in ((.2, 200), (.4, 500), (.6, 9000))]
+    assert thinks._pick_upgrade(20000, 100.0) is a
+    a.most = 1
+    assert thinks._pick_upgrade(20000, 100.0) is b and thinks._pick_upgrade(400, 100.0) is a       # there is only enough for that one
+    b.misses = 2
+    assert thinks._pick_upgrade(20000, 100.0) is c and thinks._pick_upgrade(1000, 100.0) is a
+    c.level = B.MAX_LEVEL
+    assert thinks._pick_upgrade(20000, 100.0) is a
+
+
 def test_does_not_wait_for_an_upgrade_it_does_not_buy(thinks):
     """Three units, and nobody has looked at the last two sides yet. The money is enough for an upgrade, but is kept for the next
     unit, which costs more: then it can look there meanwhile."""

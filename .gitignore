@@ -16,6 +16,7 @@ release/code-screenshots/
 
 # each person's own settings and recorded spots
 settings.json
+log.json
 /boosters/
 selftest*
 

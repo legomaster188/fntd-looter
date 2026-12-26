@@ -2,6 +2,7 @@
 tilts the camera as well. And the bar at the top hides the path where that is far away, with the enemies on it. Whole matches by touch."""
 import math
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -72,6 +73,27 @@ def no_plan(app, monkeypatch, world):
     play(app, monkeypatch, world, 0.1)
     world.bot.plays = 2, 5
     return world
+
+
+@pytest.mark.parametrize("before", ["nothing", "a little turn of its own", "your finger"])
+def test_the_map_does_not_turn_while_the_camera_stands_still(app, monkeypatch, before):
+    """With enough in front of the path another direction can fit better. On a PC it believed for that reason that the camera had turned by 92 degrees,
+    clicked beside every unit it had placed and lost the night with $21,744 left. That mustn't happen after the camera did turn, either."""
+    world = play(app, monkeypatch, PhoneNight(known(app, "Game 1, Night 1"), money=700, income=40, caps=THREE), 40)
+    m, yaw = world.bot.match, world.yaw
+    if before == "your finger":
+        finger(world, 20, 0)
+    elif before != "nothing":
+        world.hidden = yaw - 10, yaw + 10                # it can't read the money there
+        play(app, monkeypatch, world, 60, lambda: abs(world.yaw - yaw) > 10)
+    play(app, monkeypatch, world, 12)
+    view, places, had = m.view, [(u.fx, u.fy) for u in m.units], sum(u["level"] for u in world.units)
+    other = replace(view.after(-92), fits=0.7 * view.fits)
+    monkeypatch.setattr(app.maps.Map, "find", lambda self, img, last, *more: other if last is view else last)
+    world.income = 200
+    play(app, monkeypatch, world, 30)
+    assert m.view is view and [(u.fx, u.fy) for u in m.units][:len(places)] == places, (world.yaw - yaw, world.said)
+    assert sum(u["level"] for u in world.units) >= had + 2 and not world.wrong, (had, world.units, world.wrong, world.said)
 
 
 # ---- on a map it knows

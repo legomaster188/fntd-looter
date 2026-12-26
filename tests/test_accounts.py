@@ -3013,20 +3013,21 @@ def _clicks(game):
     return [at for what, *at in game.events if what == "click"]
 
 
-def test_goes_on_after_the_connection_was_lost(desk):
+@pytest.mark.parametrize("number", [277, 276])
+def test_goes_on_after_the_connection_was_lost(desk, number):
     match = _shot("match_night_15x")
     game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
     _play(desk, runner, 5)
     assert _clicks(game) == []
-    game.image = shapes.error(match, 277)
+    game.image = shapes.error(match, number)
     _play(desk, runner, 5)
     (x, y), = _clicks(game)
     assert abs(x - 640 - 93) < 6 and abs(y - 360 - 87) < 6                  # Reconnect
-    assert ("Account 1", "lost the connection (error 277), pressed Reconnect") in runner.said
-    assert wrong == [("lost the connection, error 277", "Account 1", "")]
+    assert ("Account 1", f"lost the connection (error {number}), pressed Reconnect") in runner.said
+    assert wrong == [(f"lost the connection, error {number}", "Account 1", "")]
     game.image = match
     _play(desk, runner, B.RECONNECT_S)
-    game.image = shapes.error(match, 277)                                   # and once more, later on
+    game.image = shapes.error(match, number)                                # and once more, later on
     _play(desk, runner, 120)
     assert len(_clicks(game)) == 1 + B.RECONNECTS and runner.bots[1].state() == "Reconnecting"
     assert [text for _, text in runner.said if text == LATER] == [LATER]
@@ -3059,15 +3060,15 @@ def test_the_window_can_ask_at_any_moment(desk):
 
 @pytest.mark.parametrize("number, says, reported", [
     (264, "this account was opened somewhere else", False), (273, "this account was opened somewhere else", False),
-    (276, "this account was opened somewhere else", False),
     (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True),
     (524, "Roblox doesn't let this account back onto that server (error 524). That's no ban", True),
+    (769, "couldn't move this account to its next server (error 769). That's no ban", True),
     (770, "couldn't move this account to its next server (error 770). That's no ban", True)])
 def test_does_not_fight_its_way_back_in(desk, number, says, reported):
     """You play this account on your phone, or the game doesn't want it any more."""
     game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
     _play(desk, runner, 2)
-    game.image = _only_ok(number) if number in (524, 770) else shapes.error(_shot("match_night_15x"), number)
+    game.image = _only_ok(number) if number in (524, 769, 770) else shapes.error(_shot("match_night_15x"), number)
     _play(desk, runner, 60)
     assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
     assert [text for _, text in runner.said if says in text] == [runner.said[-1][1]]
@@ -3117,82 +3118,6 @@ def test_a_message_on_its_way_in_is_not_a_kick(desk):
 
 def _only_ok(number, behind="match_teleport_hud"):
     return shapes.error(_shot(behind), number, words="(Error Code: #)", base=267)
-
-
-def test_an_ok_is_only_at_the_bottom_of_its_box():
-    """There is no button above the text of an error. Something white and as wide up there is not one to click."""
-    img = _only_ok(769).copy()
-    kind, ok, number = B.roblox_box(img)
-    assert (kind, number) == ("error", 769) and B.is_ok(ok)
-    bar = img[ok.y:ok.y + ok.h, ok.x:ok.x + ok.w].copy()
-    img[ok.y - 2:ok.y + ok.h + 2, ok.x - 2:ok.x + ok.w + 2] = (61, 59, 58)
-    img[ok.y - 140:ok.y - 140 + ok.h, ok.x:ok.x + ok.w] = bar
-    assert B.roblox_box(img) == ("error", None, 769)
-
-
-PRESSED = "so it pressed OK and looks whether the game is still there"
-NO_BAN = "Roblox couldn't move this account to its next server (error 769). That's no ban, just join again"
-
-
-@pytest.mark.parametrize("then, says, state", [
-    ("end_lost_1", "the game is still there, so it goes on", "Match over"),
-    ("lobby_1", "the game is still there, so it goes on", "In the lobby"),
-    ("loading_waiting", "the game didn't come back after OK. Join it again in this window", "Loading"),
-    (267, "the game has thrown this account out (error 267)", "Disconnected"), (769, NO_BAN, "Disconnected")],
-    ids=["the end screen", "the lobby", "nothing", "thrown out", "the same again"])
-def test_presses_ok_once_when_the_next_server_did_not_answer(desk, then, says, state):
-    """An account never played again after that. What OK leads to is up to the game, so it takes whatever comes, and
-    never presses it again and again."""
-    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
-    _play(desk, runner, 5)
-    game.image = _only_ok(769)
-    note = game.on_click
-
-    def click(x, y):
-        note(x, y)
-        if abs(x - 640) < 170 and abs(y - 447) < 16:
-            game.image = _only_ok(then) if isinstance(then, int) else _shot(then)
-    game.on_click = click
-    _play(desk, runner, 3)
-    assert _clicks(game) == []                           # the game may throw it out by itself
-    _play(desk, runner, 90)
-    oks = [at for at in _clicks(game) if abs(at[1] - 447) < 16]
-    told = [text for _, text in runner.said]
-    assert len(oks) == 1 and sum(PRESSED in text for text in told) == 1 and sum(says in text for text in told) == 1
-    assert runner.bots[1].state() == state and not any("failed" in text for text in told)
-
-
-def test_does_not_press_ok_when_the_game_throws_it_out_meanwhile(desk):
-    """That came right after it for everybody so far. Then the button is the one of another message."""
-    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
-    _play(desk, runner, 5)
-    game.image = _only_ok(769)
-    focus = desk.focus
-
-    def late(hwnd):
-        game.image = _only_ok(267)
-        return focus(hwnd)
-    desk.focus = late
-    _play(desk, runner, 60)
-    assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
-    assert "error 267" in runner.said[-1][1] and [what for what, *_ in wrong] == [f"lost the connection, error {n}" for n in (769, 267)]
-
-
-def test_may_press_ok_again_after_another_match_but_not_soon(desk):
-    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
-    failed, match, over = _only_ok(769), _shot("match_night_15x"), _shot("lobby_1")
-    note = game.on_click
-    game.on_click = lambda x, y: (note(x, y), setattr(game, "image", over if game.image is failed else game.image))
-    for wait, clicks in (5, 1), (60, 1), (B.LATER_S, 2):
-        game.image = match
-        _play(desk, runner, wait)
-        game.image = over
-        _play(desk, runner, 2)
-        game.image = match
-        _play(desk, runner, 3)
-        game.image = failed
-        _play(desk, runner, 10)
-        assert len(_clicks(game)) == clicks
 
 
 def test_goes_on_after_a_failed_move_when_there_is_a_button_for_it(desk):
