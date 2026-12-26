@@ -58,6 +58,7 @@ class Window:
     hwnd: int                           # the Mac calls it the window number
     pid: int
     source: object = None               # what ScreenCaptureKit takes pictures of
+    soon: bool = False                  # only for Windows, see there
 
     def frame(self):
         """(x, y, w, h) of the whole window, or None when it is closed, in the Dock or hidden."""
@@ -357,6 +358,11 @@ def flashes() -> bool:
     return False
 
 
+def under(hwnd) -> bool:
+    """Whether other windows keep it from seeing that one. On a Mac they never do."""
+    return False
+
+
 def stay_awake(on):
     """Not on a Mac yet: there it depends on the settings for the battery and the screen."""
 
@@ -376,6 +382,28 @@ def move(x, y):
 def button(down):
     """The left mouse button, down or up."""
     _mouse(Q.kCGEventLeftMouseDown if down else Q.kCGEventLeftMouseUp, *cursor())
+
+
+def press(x, y, hold):
+    """A click there, for so many seconds, that also lands while somebody moves the mouse: it says itself where it is."""
+    _mouse(Q.kCGEventLeftMouseDown, x, y)
+    time.sleep(hold)
+    _mouse(Q.kCGEventLeftMouseUp, x, y)
+
+
+@_pool
+def comes_back():
+    """Takes note of where the cursor is and which app is in front. What it returns brings both back."""
+    pid, (x, y) = next((w[Q.kCGWindowOwnerPID] for w in _on_screen()), None), cursor()
+
+    @_pool
+    def back():
+        _mouse(Q.kCGEventMouseMoved, x, y)
+        app = None if pid is None else NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if app is not None:
+            app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute, True)
+    return back
 
 
 def key(name, down):

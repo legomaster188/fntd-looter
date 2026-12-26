@@ -282,6 +282,32 @@ def test_clicks_with_the_main_button(monkeypatch, swapped, right):
     assert sent == right
 
 
+@pytest.mark.parametrize("swapped, down, up", [(0, 0x2, 0x4), (1, 0x8, 0x10)], ids=["as usual", "for the left hand"])
+def test_a_click_that_lands_while_you_move_the_mouse(monkeypatch, swapped, down, up):
+    """The cursor goes there in one go with the button, and again and again until that is up: so there is no moment for you to get in."""
+    sent, there = [], windows.MOVE | windows.ABSOLUTE | windows.VDESK
+    screen = {23: swapped, 76: -100, 77: 0, 78: 2001, 79: 1001}
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(GetSystemMetrics=screen.get))
+    monkeypatch.setattr(windows, "_send", lambda *items: sent.append([(i.u.mi.dwFlags, i.u.mi.dx, i.u.mi.dy) for i in items]))
+    windows.press(900, 500, 0.06)
+    at = there, 32767, 32767
+    assert sent[0] == [at, (down, 0, 0)] and sent[-1] == [at, (up, 0, 0)]
+    assert 2 <= len(sent[1:-1]) <= 8 and all(one == [at] for one in sent[1:-1])
+
+
+@pytest.mark.parametrize("front", [55, None])
+def test_brings_back_what_you_had(monkeypatch, front):
+    did = []
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(GetForegroundWindow=lambda: front, SetCursorPos=lambda *at: did.append(at)))
+    monkeypatch.setattr(windows, "cursor", lambda: (30, 40))
+    monkeypatch.setattr(windows, "focus", did.append)
+    back = windows.comes_back()
+    monkeypatch.setattr(windows, "cursor", lambda: (700, 800))
+    assert did == []
+    back()
+    assert did == [(30, 40)] + [55] * bool(front)
+
+
 # where the windows of these tests are. The parts of the tests that run side by side share one screen: each has its own place
 PART = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0")[2:])
 LEFT, TOP = 20 + 110 * (PART % 8), 200 + 110 * (PART // 8 % 4)
@@ -539,6 +565,27 @@ def test_a_window_that_can_be_seen_in_parts_is_rarely_asked(monkeypatch, screen)
     desk = Desk(monkeypatch)
     desk.above = {True: ANOTHER}
     assert 6 <= sum(desk.look() for _ in range(41)) == desk.asked <= 8                   # in 20 seconds
+
+
+def test_near_the_end_of_a_night_it_is_asked_more_often(monkeypatch, screen):
+    """Play Again is there for ten seconds only, and some of the answers are white."""
+    desk = Desk(monkeypatch)
+    desk.above, desk.window.soon = {True: ANOTHER}, True
+    assert 18 <= sum(desk.look() for _ in range(41)) == desk.asked <= 22                 # in 20 seconds
+
+
+def test_knows_which_windows_lie_under_others(monkeypatch, screen):
+    """These have to come to the front to be seen. One under a window of this app hasn't: it plays on with what is left."""
+    desk = Desk(monkeypatch)
+    assert desk.look() and not windows.under(77)
+    for above, under in (({True: ANOTHER}, True), ({True: APP}, False), ({True: ANOTHER, False: ANOTHER}, True), ({}, False)):
+        desk.above = above
+        desk.look()
+        assert windows.under(77) is under, above
+    desk.above = {True: ANOTHER}
+    desk.look()
+    windows.from_screen(False)
+    assert not windows.under(77)
 
 
 def test_switched_off_again_it_has_to_notice_it_anew(monkeypatch, screen):

@@ -37,6 +37,14 @@ class FakeSystem:
         self.done.append(("press" if down else "let go", *self.at))
         self.pressed = self.pressed or down
 
+    def press(self, x, y, hold):
+        self.done.append(("a sure click", x, y))
+        self.pressed = True
+
+    def comes_back(self):
+        before = self.at, self.in_front
+        return lambda: setattr(self, "at", before[0]) or setattr(self, "in_front", before[1])
+
     def clicked(self):
         pressed, self.pressed = self.pressed, False
         return pressed
@@ -229,18 +237,71 @@ def test_waits_for_as_long_as_you_use_the_mouse(pc):
     assert not hands.user_active()
 
 
-def test_play_again_does_not_wait_for_that(pc):
-    """It is only there for ten seconds, so it tries once a second, also while you go on. Then the mouse is yours again."""
+def _using_it(pc):
+    """You are in window 8 with the mouse at 350, 400."""
     hands = inputs.Hands()
-    hands.move(300, 400)
-    hands.pause_s = hands.SHORT_S
-    pc.at = (350, 400)
+    hands.focus(7), hands.move(300, 400)
+    pc.in_front, pc.at = 8, (350, 400)
     assert hands.user_active()
-    pc.clock[0] += 1.1
-    pc.at = (400, 400)
-    assert not hands.user_active()
-    hands.pause_s = hands.PAUSE_S
+    with pytest.raises(inputs.HandsOff):
+        hands.focus(7)
+    del pc.done[:]
+    return hands
+
+
+def test_what_cannot_wait_takes_the_mouse_for_a_moment(pc):
+    """Play Again is only there for ten seconds. After that click all is back as you had it, and the mouse is yours again."""
+    hands = _using_it(pc)
+    with hands.anyway():
+        hands.focus(7)
+        hands.click(500, 600)
+    assert pc.done == [("move", 500, 600), ("a sure click", 500, 600)] and hands.has_clicked()
+    assert (pc.in_front, pc.at) == (8, (350, 400))
     for n in range(10):
         assert hands.user_active()
         pc.clock[0] += 1
         pc.at = (450 + 10 * n, 400)
+    pc.clock[0] += 5.1
+    hands.user_active(), pc.clock.__setitem__(0, pc.clock[0] + 5.1)
+    assert not hands.user_active()
+
+
+@pytest.mark.parametrize("why", ["it was stopped", "something is on top", "you go to another window"])
+def test_what_cannot_wait_has_its_limits(pc, why, monkeypatch):
+    hands = _using_it(pc)
+    if why == "it was stopped":
+        hands.go = lambda: False
+    elif why == "something is on top":
+        pc.over = [(500, 600)]
+    else:
+        move = pc.move
+        monkeypatch.setattr(pc, "move", lambda x, y: move(x, y) or pc.focus(8))
+    with pytest.raises(inputs.HandsOff), hands.anyway():
+        hands.focus(7)
+        hands.click(500, 600)
+    assert not [step for step in pc.done if step[0] == "a sure click"] and (pc.in_front, pc.at) == (8, (350, 400))
+    with pytest.raises(inputs.HandsOff):                 # and after that it waits for you as ever
+        hands.focus(7)
+
+
+def test_tells_what_it_did(pc):
+    """For the reports. Not what it was kept from doing."""
+    hands, told = inputs.Hands(), []
+    hands.tells = lambda *what: told.append(what)
+    hands.focus(7)
+    hands.click(300, 400), hands.key("E"), hands.sell(lambda: True), hands.sell(lambda: False), hands.click()
+    pc.in_front = 8
+    with pytest.raises(inputs.HandsOff):
+        hands.key("Q")
+    with hands.anyway():
+        hands.focus(7), hands.click(500, 600)
+    assert told == [("click", 300, 400), ("E",), ("X",), ("click", 300, 400), ("click", 500, 600)]
+
+
+def test_knows_how_long_you_have_rested(pc):
+    hands = _using_it(pc)
+    assert hands.rests() == 0
+    pc.clock[0] += 3
+    assert hands.user_active() and hands.rests() == 3
+    pc.at = (360, 410)
+    assert hands.user_active() and hands.rests() == 0

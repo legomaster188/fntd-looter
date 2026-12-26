@@ -83,11 +83,13 @@ with you, the run goes on until their units are gone, too. It never sells at any
 or Notify Me.
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it, and the macro waits until you have
-left it alone for 5 seconds. While **Play Again?** is on the screen it only waits 1, because that is gone after 10.
+left it alone for 5 seconds. Only **Play Again?** can't wait, because that is gone after 10. So it presses YES as soon as you rest
+for a second, or else after about 3, and right after that your mouse and your window are back where you had them.
 It only clicks and types while Roblox is in front, never into another window. **F1** stops it.
 
 On some Windows computers Roblox flashes white whenever a picture is taken of it. The app notices that and copies the picture
-from your screen instead (**Stop white flashes** in Settings).
+from your screen instead (**Stop white flashes** in Settings). Then it can only see a window that nothing lies over. If yours
+overlap, they come to the front in turn, so it plays best with your Roblox windows side by side.
 
 ## Several accounts
 
@@ -102,7 +104,7 @@ from your screen instead (**Stop white flashes** in Settings).
   that is how the app knows that two of your accounts play the same match. Both stay on your computer. A window without
   such a file is called Account 1, 2 and so on.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
-  them.
+  them. With **Stop white flashes** on, side by side is faster.
 
 ## Keys
 

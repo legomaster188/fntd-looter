@@ -1357,7 +1357,8 @@ def test_presses_q_every_ten_minutes_so_roblox_stays_connected(sim):
     assert set(hands.events) == {("key", "Q")}
 
 
-def test_says_when_a_window_gives_no_picture(sim, monkeypatch):
+@pytest.mark.parametrize("under", [True, False], ids=["another one lies over it", "nobody knows why"])
+def test_says_when_a_window_gives_no_picture(sim, monkeypatch, under):
     """With "Stop white flashes" on the picture comes from the screen, and a window that lies under another program's has none.
     A tester's second account never pressed Play Again like that, and nothing told them why."""
     bot, world, hands = sim
@@ -1366,6 +1367,7 @@ def test_says_when_a_window_gives_no_picture(sim, monkeypatch):
     bot.cfg["from_screen"] = True
     monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(B.system, "grab", lambda win: world.frame() if there[0] else None)
+    monkeypatch.setattr(B.system, "under", lambda hwnd: under)
     bot.win = FakeWin()
     bot.observe()
     was, there[0] = bot.state(), False
@@ -1375,7 +1377,7 @@ def test_says_when_a_window_gives_no_picture(sim, monkeypatch):
     clock[0] = 500.0 + B.UNSEEN_S + 6
     bot.observe()
     bot.observe()
-    assert len(said) == 1 and "can't see this window" in said[0] and "Stop white flashes" in said[0], said
+    assert len(said) == 1 and "can't see this window" in said[0] and ("Stop white flashes" in said[0]) is under, said
     assert bot.state() == "Can't see it"                # the app marks a line that begins like this
     there[0] = True
     bot.observe()
@@ -1388,6 +1390,105 @@ def test_says_when_a_window_gives_no_picture(sim, monkeypatch):
     bot.win.hidden = True                               # a minimized one has its own words
     bot.observe()
     assert bot.state() == "Minimized"
+
+
+@pytest.mark.parametrize("wave, units, waits", [((3, 15), 1, B.UNDER_S), ((15, 15), 1, B.HIDDEN_S), ((0, 15), 0, B.HIDDEN_S)],
+                         ids=["in the middle", "in the last wave", "nothing stands there yet"])
+def test_comes_to_the_front_to_be_seen(sim, monkeypatch, wave, units, waits):
+    """Others lie over it and there is no picture. That isn't any input for Roblox, which closes a window without one after a while."""
+    bot, world, hands = sim
+    clock, front, there = [500.0], [8], [True]
+    monkeypatch.setattr(bot, "_next_in_match", lambda now: None)               # there is nothing to do
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame() if there[0] else None)
+    monkeypatch.setattr(B.system, "under", lambda hwnd: not there[0])
+    monkeypatch.setattr(B.system, "front", lambda: front[0])
+    bot.win, bot.touched = FakeWin(), 499.0
+    bot.observe()
+    bot.screen = "match"
+    bot.match = B.Match(500.0, units=[B.Unit(0.5, 0.5, "1")] * units)
+    (bot.match.wave, bot.match.total), bot.match.wave_at = wave, 500.0
+
+    def comes(after):
+        clock[0] += after
+        bot.observe()
+        assert (bot.frame is None) is (clock[0] >= 500 + B.KEPT_S) and bot.win.soon is (wave == (15, 15))
+        return bot.wants_hands(clock[0])
+    there[0] = False
+    assert not comes(0.1) and not comes(waits - 0.2) and comes(0.3)
+    bot.act(hands, clock[0])
+    assert hands.events == [] and bot.touched == 499.0
+    assert not comes(waits - 0.2) and comes(0.3)             # something is over it all the same: the others get their turn first
+    front[0] = bot.win.hwnd                                  # and when it is in front that is no use at all
+    assert not comes(30)
+
+
+def test_nothing_gets_a_picture_for_itself(sim, monkeypatch):
+    """A window that can be seen in part gives a new one only now and then. The runner looked whether another account needed the mouse, saw
+    Play Again there, and then the look that was to press it got no picture: a tester's account stood in the lobby every few nights."""
+    bot, world, hands = sim
+    clock, front, new = [500.0], [8], [cv2.imread(str(ROOT / "tests" / "screens" / "end_lost_1.jpg"))]
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(B.system, "grab", lambda win: new.pop() if new else None)
+    monkeypatch.setattr(B.system, "under", lambda hwnd: front[0] != hwnd)
+    monkeypatch.setattr(B.system, "front", lambda: front[0])
+    bot.win, end = FakeWin(), new[0]
+    assert bot.cannot_wait() and not new
+    for clock[0] in 500.2, 502.9:
+        bot.observe()
+        assert bot.screen == "end" and bot.wants_hands(clock[0])
+        assert hands.events == [] and bot.todo == bot._come_forward      # it is an old one, so it looks again before it clicks
+    clock[0] = 503.1
+    bot.observe()
+    assert bot.frame is None
+    front[0], new[:] = bot.win.hwnd, [end]
+    bot.observe()
+    assert bot.wants_hands(clock[0]) and bot.todo == bot._end
+    bot.act(hands, clock[0])
+    front[0], clock[0] = 8, 503.3
+    bot.observe()
+    assert [what for what, _ in hands.events] == ["click"] and bot.frame is None        # that one is from before the click
+
+
+def test_makes_up_its_mind_once_about_a_picture(sim, monkeypatch):
+    """What counts its looks would run out while there is nothing new to see."""
+    bot, world, hands = sim
+    clock, front, new, asked = [500.0], [8], [1], []
+    monkeypatch.setattr(B.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(B.system, "grab", lambda win: new.pop() and world.frame() if new else None)
+    monkeypatch.setattr(B.system, "under", lambda hwnd: True)
+    monkeypatch.setattr(B.system, "front", lambda: front[0])
+    monkeypatch.setattr(bot, "_next", lambda now: asked.append(now) or bot._stay_connected)
+    bot.win = FakeWin()
+    for clock[0] in 500.0, 500.5, 501.0:
+        bot.observe()
+        assert bot.wants_hands(clock[0]) and (bot.todo == bot._come_forward) is (clock[0] > 500)
+    front[0] = bot.win.hwnd                              # something small on top of it: there it can't be seen any better
+    bot.observe()
+    assert bot.wants_hands(501.0) and bot.todo == bot._stay_connected and asked == [500.0]
+    new.append(1)
+    bot.observe()
+    assert bot.wants_hands(501.0) and asked == [500.0, 501.0]
+
+
+def test_a_night_it_cannot_see_may_be_over(sim, monkeypatch):
+    """Then it counts the waves on, with the shortest ones there are. Endless has no end that would go by."""
+    bot, _, _ = sim
+    bot.screen, bot.match, bot.dark = "match", B.Match(900.0), 1000.0
+    assert not bot._may_be_over(1e6)
+    bot.match.wave, bot.match.total, bot.match.wave_at = 12, 15, 950.0
+    assert not bot._may_be_over(1000 + 3 * B.WAVE_S - 1) and bot._may_be_over(1000 + 3 * B.WAVE_S)
+    bot.dark = None                                          # it sees that it is still at that wave
+    assert not bot._may_be_over(1e6)
+    bot.match.wave = 15
+    assert bot._may_be_over(0.0)
+    bot.dark = 1000.0
+    bot.match.total = None
+    assert not bot._may_be_over(1e6)
+    bot.screen = "end"
+    assert bot._may_be_over(0.0)
+    bot.screen = "lobby"
+    assert not bot._may_be_over(1e6)
 
 
 def test_opens_a_minimized_window_again(sim, monkeypatch):
@@ -1404,9 +1505,15 @@ def test_opens_a_minimized_window_again(sim, monkeypatch):
 
 def test_does_nothing_from_an_old_picture(sim, monkeypatch):
     bot, world, hands = sim
-    monkeypatch.setattr(B.system, "grab", lambda win: None)         # black while the game loads
+    there = [cv2.imread(str(ROOT / "tests" / "screens" / "end_lost_1.jpg"))]
+    monkeypatch.setattr(B.system, "grab", lambda win: there.pop() if there else None)       # black while the game loads
+    monkeypatch.setattr(B.system, "under", lambda hwnd: False)
+    monkeypatch.setattr(B.system, "front", lambda: bot.win.hwnd)
     bot.observe()
-    assert not turn(bot, hands, 0.0)
+    now = B.time.monotonic()
+    assert bot.wants_hands(now)
+    bot.observe()
+    assert not turn(bot, hands, now) and hands.events == []
 
 
 # ---------------------------------------------------------------- which match, which wave

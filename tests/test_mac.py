@@ -239,6 +239,42 @@ def test_moves_then_clicks_at_that_point(mac, monkeypatch):
     assert [e["at"] for e in mac.posted[1:]] == [(300, 400)] * 3
 
 
+def test_a_click_that_lands_while_you_move_the_mouse(mac, monkeypatch):
+    """For Play Again. After it you are back in your own app, with the cursor where you had it."""
+    looter = mac.load(monkeypatch)
+    monkeypatch.setattr(inputs, "system", looter)
+    looter.roblox_windows()
+    hands, mac.at = inputs.Hands(), (900.0, 500.0)
+    hands.yours()
+    mac.on_event = lambda event: event.get("kind") != 2 and setattr(mac, "at", (mac.at[0] + 40, mac.at[1]))     # you go on
+    with hands.anyway():
+        assert hands.focus(10) and mac.active == GAME
+        hands.click(300, 400)
+    assert [(e["kind"], e["at"]) for e in mac.posted[1:4]] == [(5, (300, 400)), (1, (300, 400)), (2, (300, 400))]
+    assert mac.active == BROWSER and mac.windows[0].pid == BROWSER
+    assert (mac.posted[-1]["kind"], mac.posted[-1]["at"]) == (5, (900, 500)) and hands.user_active()
+
+
+@pytest.mark.parametrize("gone", ["the app was closed", "nothing was in front"])
+def test_brings_back_only_what_is_still_there(mac, monkeypatch, gone):
+    looter = mac.load(monkeypatch)
+    looter.roblox_windows()
+    if gone == "nothing was in front":
+        mac.windows, there = [], mac.windows
+    back = looter.comes_back()
+    if gone == "nothing was in front":
+        mac.windows = there
+    else:
+        del mac.apps[BROWSER]
+    assert looter.focus(10)
+    back()
+    assert mac.active == GAME
+
+
+def test_nothing_hides_a_window_from_it(mac, monkeypatch):
+    assert mac.load(monkeypatch).under(10) is False
+
+
 def test_notices_a_click_once(mac, monkeypatch):
     m = mac.load(monkeypatch)
     assert not m.clicked() and not m.clicked()
