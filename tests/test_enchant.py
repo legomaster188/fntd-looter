@@ -1,5 +1,6 @@
 """Rolling for an enchant (looter/enchant.py), on a page that is drawn like the real one (enchant_page.py). Every press costs a Soul, an enchant that
 is rolled away is gone, and right beside it Souls cost Robux. So most of this is about what it must not do."""
+import math
 import sys
 from pathlib import Path
 
@@ -367,6 +368,21 @@ def test_a_slow_server_is_waited_for(monkeypatch, lag):
     """A second press before the answer to the first one is there would roll away what that has brought."""
     page = Enchants(has="Damage I", comes=["Range I", "Speed II", "Shadow", "Damage I"], lag=lag)
     assert goes_on(start(monkeypatch, page)) == "Got Shadow" and page.presses == 3 and "Shadow" not in page.lost
+
+
+@pytest.mark.parametrize("stays, lag", [(True, 0.3), (True, 1.5), (True, 2.5), (True, 4.0), (True, 8.0), (False, 9.5)])
+def test_yes_is_pressed_once_for_each_question(monkeypatch, stays, lag):
+    """Nobody has seen yet whether the question stays until the server has answered. A second press would roll away what the first one has brought."""
+    page = Enchants(has="Withered", comes=["Shadow", "Damage I", "Damage II"], lag=lag, stays=stays)
+    assert goes_on(start(monkeypatch, page, ["Shadow"])) == "Got Shadow"
+    assert [what for _, what in page.did] == ["ENCHANT", "YES"] and "Shadow" not in page.lost
+
+
+def test_a_yes_that_does_nothing_is_left_to_you(monkeypatch):
+    page = Enchants(has="Withered", lag=math.inf, stays=True)
+    bot = start(monkeypatch, page, ["Shadow"])
+    assert goes_on(bot) == "Press YES yourself" and bot.problem() == "enchanting: YES does nothing"
+    assert goes_on(bot, 60, past=True) == "Press YES yourself" and [what for _, what in page.did].count("YES") == enchant.VAIN
 
 
 @pytest.mark.parametrize("deaf", [(1,), (3, 4)])
