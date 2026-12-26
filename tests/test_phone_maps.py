@@ -20,7 +20,7 @@ import shapes  # noqa: E402
 import test_phone_practice  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
 from practice import at  # noqa: E402
-from test_maps import LESS_SEEN, MAPS, START, Jumping, Night, Tall, _meets, reached  # noqa: E402
+from test_maps import LESS_SEEN, MAPS, START, Jumping, Night, Tall, _meets, colours, reached  # noqa: E402
 from test_phone_end import ended  # noqa: E402
 
 FRONT, RIGHT, BACK = [at(-45, 45), at(-15, 20), at(40, 24)], [at(80, 42), at(105, 18), at(140, 40)], [at(140, 42), at(185, 18), at(225, 40)]
@@ -540,6 +540,38 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     assert max(off) < 1.7, (off, world.units)           # they stand on the floor, however high the path is. Far away a pixel is some studs
     x, _, z = world._camera()[0]                        # so far behind you the camera is: that tells how far the next swipe turns it
     assert m.eye.behind == pytest.approx(math.hypot(x, z), abs=2), m.eye
+
+
+class LoadsLate(PhoneNight):
+    """On a slow connection the map comes in late: until then only the bare floor and the walls are there."""
+
+    def __init__(self, one, after, **more):
+        super().__init__(one, **more)
+        self.after, self.bare = self.now + after, PhoneMap([[(200, 200), (210, 210)]], drawn=self.drawn, **{"on": colours(one)["on"], **more})
+
+    def _background(self):
+        if self.now >= self.after:
+            return super()._background()
+        self.bare.yaw = self.yaw
+        return self.bare._background()
+
+
+@pytest.mark.parametrize("name", ["Game 1, Night 1", "Christmas 1-1"])
+def test_a_map_that_comes_after_the_first_units_still_helps_the_next_ones(app, monkeypatch, name):
+    """It has looked all round for it by then, in vain, and gone by where the enemies walk."""
+    one = known(app, name)
+    christmas, *plays = one.nights[0]
+    world = play(app, monkeypatch, LoadsLate(one, 20, money=600, income=40, begins=8), 0, christmas=christmas)
+    world.bot.plays = tuple(plays)
+    play(app, monkeypatch, world, 50, christmas=christmas)
+    m, found = world.bot.match, next((t for t, text in world.said if "knows this map" in text), math.inf)
+    assert m.map is one and m.view and world.off(m.view) < 0.03 and found < world.after + 6, world.said
+    before, later = ([u for u in world.units if (u["born"] < found) == early] for early in (True, False))
+    assert before and later and max(map(world.away, later)) < 7.5 + one.half and not world.wrong, (world.units, world.said)
+    for unit in m.units:                                # and those that were there before are where they are on the map. Far away a pixel is some studs
+        off, far = min((math.dist(unit.stands, (u["x"], -u["z"])), math.hypot(u["x"], u["z"])) for u in world.units)
+        assert off < 3 * max(1, far / 50) ** 2, (unit, world.units)
+    assert world.bot.nowhere is None                    # so in the next match it looks round for it again
 
 
 def test_keeps_the_map_where_the_enemies_come_in_high_above_the_floor(app, monkeypatch):

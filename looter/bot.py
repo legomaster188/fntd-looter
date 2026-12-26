@@ -1365,10 +1365,12 @@ class Bot:
         night = self.christmas, *(self.plays or ())
         return [one for one in MAPS + LESS_SEEN if night in one.nights]
 
-    def _map_comes(self):
-        """Whether the map of this night can't be seen yet, but has to come up any moment. On a phone it looks round for it instead."""
+    def _map_comes(self, late=False):
+        """Whether the map of this night can't be seen yet, but has to come up any moment. On a phone it looks round for it instead. late: after
+        that, too."""
         m = self.match
-        return bool(not layout.now.touch and self.plays and not m.map and not m.endless and m.view_at < math.inf and self._told())
+        looks = layout.now.touch and not (late and (self.christmas, *(self.plays or ())) == self.nowhere)
+        return bool(not looks and self.plays and not m.map and not m.endless and m.view_at < math.inf and self._told())
 
     def _which_map(self):
         """Where the camera stands on the map of this night, if that is one it knows. The page with the votes says which night it is.
@@ -1465,7 +1467,7 @@ class Bot:
         if self.looks == m.map_in or now < m.view_at:
             return m.view is None and not self._is_away() or m.still
         # Without the waves it could be Endless, unless the page with the votes said which night it is
-        comes = self._map_comes()
+        comes = self._map_comes(late=True)
         if m.map is None and not comes and (m.wave is None and not self.plays or m.units or m.missed >= MAP_TRIES):
             return True
         m.map_in = self.looks
