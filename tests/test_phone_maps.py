@@ -503,7 +503,7 @@ def test_a_map_has_to_fit_well(app, monkeypatch, plays, chosen, reads):
     """On a PC less is enough when it knows the night. Of 137 pictures of a phone whose player had walked away one fits as well as that, and 14 do
     when the picture doesn't say how far down the camera looks."""
     asked, find = [], app.maps.find
-    monkeypatch.setattr(app.maps, "find", lambda img, which, tilt, sure: asked.append(sure) or find(img, which, tilt, sure))
+    monkeypatch.setattr(app.maps, "find", lambda img, which, tilt, sure, *others: asked.append(sure) or find(img, which, tilt, sure, *others))
     if not reads:
         monkeypatch.setattr(app.camera, "tilt", lambda upright: None)
     monkeypatch.setattr(app.maps, "SAID", 0.99)        # so it has to look more than once
