@@ -2506,7 +2506,7 @@ def thinks():
     b = B.Bot(FakeWin(), {"slots": ["1"], "maps": [], "upgrade": True}, lambda *a: None)
     b.frame, b.screen, b.hits = np.zeros((720, 1280, 3), np.uint8), "match", {"speed": ("1.5x", None)}
     m = b.match = B.Match(0.0)
-    m.wave, m.total, m.cards, m.looks, m.came = 5, 15, {"1"}, 9, 0.0
+    m.wave, m.total, m.cards, m.looks, m.came = 5, 15, {"1"}, B.PICTURES, 0.0
     m.slots["1"] = B.Slot("1", price=200)
     m.side.trail = {(x, 9): float(x + 9) for x in range(-9, 10)}
     steps = []
