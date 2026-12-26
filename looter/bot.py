@@ -262,6 +262,7 @@ FADES_S = 2.0                           # so long the message can be on its way 
 CLOSES = 4                              # clicks on the X of a pop-up in a row
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
 LEFT = "votes", "match", "lobby", "enchant", "end", "error"        # on these, the page for picking a night is gone
+RECALLS_S = 600.0                       # Android may close the app at any time: so long after the votes it still goes by those
 BEGINS = 3                              # looks after Start: the Enchant page has to be there within them. The mouse can hide a part of it at first
 GOES = 3                                # times it goes to an elevator by itself before there has to be a match again
 ELSEWHERE_S = 3.0                       # when it was somewhere else for so long, it comes into the lobby anew. That is where everybody does
@@ -637,6 +638,7 @@ class Bot:
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.plays = None                          # (game, night) that gets played, by the page with the votes,
         self.level = None                          # and how hard it is
+        self.voted = None                          # both, for the settings of a phone
         self.nears = {}                            # (map, how hard): how near to the entrance units go there, how many nights in a row have
         #                                            gone well like that, and after how many they go nearer
         self.before = None                         # the picker that was on this page before it
@@ -1192,6 +1194,7 @@ class Bot:
                          "again to go back to the night chosen in the app")
         if here:
             self.plays, self.level = (here["game"], here["night"]), here["level"]
+            self.voted = [self.christmas, *self.plays, self.level]
         if night or game or self.screen != "votes":
             self.asked = None
 
@@ -1324,6 +1327,12 @@ class Bot:
                 m.hurt.append((now - m.started, left))
             m.health = left
         m.glance = left
+
+    def _recalls(self):
+        """Which night this is, when Android has closed the app since the votes. If it has seen any other page after that, it is another one."""
+        voted, seen = self.cfg.get("voted"), {what for _, what in self.trail}
+        if voted and self.last is None and not seen & {"choose", *LEFT} - {"match"} and 0 <= time.time() - voted[-1] < RECALLS_S:
+            self.christmas, self.plays, self.level = voted[0], tuple(voted[1:3]), voted[3]
 
     def _told(self):
         """The maps of the night that the page with the votes has named: one or none."""
@@ -1615,6 +1624,8 @@ class Bot:
         if self.unseen:
             self._knows_nothing()
         last = self.match or self.last
+        if layout.now.touch and self.plays is None:
+            self._recalls()
         self.match, self.uncounted = Match(time.monotonic(), sig=map_signature(img), night=self.wanted(), partly=self.forgot), True
         self.forgot = False
         if last is not None:

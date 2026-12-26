@@ -652,6 +652,36 @@ def test_the_votes_that_are_there_last_count(app, monkeypatch, first, then, name
     assert world.bot.christmas == name.startswith("Christmas") and world.bot.plays == (1, 1)
 
 
+@pytest.mark.parametrize("name, beside", [("Christmas 1-1", 40), ("Game 1, Night 1", 40)])
+def test_knows_the_night_when_android_has_closed_it_during_the_votes(app, monkeypatch, name, beside):
+    """Then it was a night with no name: it knew neither its map nor that it was one of Christmas, turned ten times, and seven came through."""
+    world = Revoted(known(app, name), beside, money=600)
+    world.first = world.then = "votes_christmas" if name.startswith("Christmas") else "votes_game1"
+    world.go("votes")
+    play(app, monkeypatch, world, 20, lambda: world.now - world.since > 2)
+    kept = dict(world.runner.cfg)
+    del world.runner                                   # what comes back knows only what is in its settings
+    while world.stage == "votes":
+        world.advance(0.5)
+    play(app, monkeypatch, world, 40, lambda: world.units, **kept)
+    assert world.bot.plays == (1, 1) and world.bot.christmas == name.startswith("Christmas") and world.units and not world.wrong, (world.bot.plays, world.said)
+
+
+@pytest.mark.parametrize("ago, seen, plays", [(5, ("loading", "match"), (1, 1)), (3600, ("loading", "match"), None), (5, ("lobby", "loading", "match"), None),
+                                               (5, ("end", "choose", "match"), None)])
+def test_does_not_go_by_votes_from_another_time(app, monkeypatch, ago, seen, plays):
+    """If it has seen the lobby or an end screen since, this is another night, and nobody has told it which."""
+    world = Revoted(known(app, "Christmas 1-1"), money=600)
+    world.go("match")
+    play(app, monkeypatch, world, 0.01, voted=[True, 1, 1, "Easy", time.time() - ago])
+    bot = world.bot
+    bot.plays, bot.christmas, bot.last = None, False, None
+    bot.trail.clear()
+    bot.trail.extend(enumerate(seen))
+    bot._recalls()
+    assert (bot.plays, bot.christmas) == (plays, plays is not None)
+
+
 def test_looks_round_only_once_for_a_map_that_the_game_has_changed(app, monkeypatch):
     """Else every match would begin with five turns for nothing. When it knows the map again, it looks round the next time as well."""
     find, matches = app.maps.find, lambda: world.stages.count("match")
