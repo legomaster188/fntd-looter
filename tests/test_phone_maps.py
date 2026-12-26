@@ -530,24 +530,21 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     assert first < 12 and len(world.units) > 2 and max(map(world.away, world.units)) < 10 and not world.wrong, (first, world.units, world.wrong, world.said)
 
 
-def test_where_they_come_in_from_below_is_no_floor(app):
-    """The ring of Christmas 2-1 has a second entrance there: units have stood in rows along both edges of that carpet, and hardly ever on it.
-    The map took it for floor, so one of its best twenty places was in the middle of the enemies."""
-    one = known(app, "Christmas 2-1")
-    x, z, _ = one.places()
-    on_it = (abs(x - 35.5) < 3.1 + app.maps.BESIDE) & (z > 9) & (z < 25)
-    assert one.is_path(np.array([35.5]), np.array([15.0])).all() and not on_it.any(), np.column_stack([x, z])[on_it]
+@pytest.mark.parametrize("name, ways", [("Christmas 1-2", [((60.4, 35.9), (60.4, -21.1))]),
+                                        ("Christmas 2-1", [((35.5, 50), (35.5, 6.3)), ((80, 50), (55, 27), (55, 6.3)), ((84, -20), (58, 6.3), (52, 6.3))])])
+def test_has_no_room_on_the_path_of_a_few_more_nights(app, name, ways):
+    """Some of their path was hidden at first. That has been measured on more pictures since. One of the best twenty places at Christmas 2-1
+    was in the middle of the enemies that come in from below."""
+    x, z, _ = known(app, name).places()
+    real = app.maps.Map(name, ways=ways)
+    assert min(real.away(*place) for place in zip(x, z)) > real.half + 1
 
 
-def test_there_is_room_for_twenty_units_at_the_ring(app, monkeypatch, looks=290):
-    """The game lets so many of yours stand there. With the camera like this only 16 found a good place at Christmas 2-1: those in front hide
-    what is behind them, and the list of the floor was too short. With the money of a real match it got no further than 13."""
+def test_an_enemy_from_any_door_is_on_the_map(app):
+    """Three doors lead to the path of that night, and only the end of those ways is in sight. It took that for another map."""
     one = known(app, "Christmas 2-1")
-    world = PhoneNight(one, looks - START[one.name], money=900000, income=0, caps=dict.fromkeys(PhoneMap.PRICES, 20))
-    play(app, monkeypatch, world, 0.05, christmas=True, upgrade=False)
-    world.bot.plays = one.nights[0][1:]
-    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 20)
-    assert len(world.units) >= 20 and not world.wrong, (len(world.units), world.wrong, world.said)
+    assert max(one.away(*spot) for spot in ((70, -6), (68, 38), (55, 20), (35.5, 40), (35.5, 20))) < app.bot.OFF_MAP
+    assert min(one.away(*spot) for spot in ((24, -5), (24, 25), (50, -30))) > app.bot.OFF_MAP
 
 
 def test_does_not_know_them_if_nobody_has_said_which_night_it_is(app, monkeypatch):

@@ -91,6 +91,7 @@ class Map:
     floor: tuple = ()                   # where units can stand: x and z of two corners. Empty if that isn't known
     half: float = 3.1                   # half of how wide the path is
     since: tuple = ()                   # the first wave that takes each way, where that isn't the first one for all of them
+    doors: tuple = ()                   # where else enemies come in, on ways too far off or too often hidden to find the map by them
 
     @cached_property
     def pieces(self):
@@ -225,7 +226,7 @@ class Map:
     def away(self, x, z):
         """How far that place is from the middle of the path."""
         out = []
-        for way in self.ways:
+        for way in (*self.ways, *self.doors):
             for a, b in zip(way, way[1:]):
                 a, b, p = np.array(a), np.array(b), np.array((x, z))
                 out.append(np.linalg.norm(a + (b - a) * np.clip((p - a) @ (b - a) / max(1e-9, (b - a) @ (b - a)), 0, 1) - p))
