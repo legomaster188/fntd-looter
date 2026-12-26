@@ -36,7 +36,7 @@ from . import camera, config, endless, layout, maps, system
 from .config import night_of
 from .inputs import YOURS, HandsOff, Unseen
 from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
-from .plans import MAPS
+from .plans import MAPS, ON_PHONES
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
@@ -1182,6 +1182,11 @@ class Bot:
             m.health = left
         m.glance = left
 
+    def _told(self):
+        """The maps of the night that the page with the votes has named: one or none."""
+        night = self.christmas, *(self.plays or ())
+        return [one for one in (MAPS + ON_PHONES if layout.now.touch else MAPS) if night in one.nights]
+
     def _which_map(self):
         """Where the camera stands on the map of this night, if that is one it knows. The page with the votes says which night it is.
         Without that it is the chosen one most of the time, else maybe any other."""
@@ -1189,7 +1194,7 @@ class Bot:
         this = self.christmas, *(self.plays or [(m.night or {}).get(part) for part in ("game", "night")])
         moved = layout.now.touch and (m.units or m.fingered or m.view)             # a finger can have tilted it since it has read that
         tilt = camera.tilt(camera.upright(self.frame) if moved else sum(m.upright.values())) if m.upright else None
-        first = [m.map] if m.map else [one for one in MAPS if this in one.nights]
+        first = [m.map] if m.map else [one for one in MAPS if this in one.nights] or self._told()
         sure = maps.SAID if self.plays else maps.SURE
         if layout.now.touch and (moved or not tilt or not self.plays):             # you may have walked, or units hide much of it
             sure = maps.SURER
@@ -1958,7 +1963,7 @@ class Bot:
         seen that map yet, the votes tell which one it is. But where it sees some path or enemies, it goes by those then: you may have walked.
         At the beginning of a match the camera can look beside the path as well, on phones up to 70 degrees further than on a PC."""
         m, night = self.match, (self.christmas, *(self.plays or ()))
-        told = self.plays and not m.map and any(night in one.nights for one in MAPS)
+        told = not m.map and self._told()
         if not m.fingered:
             begins = m.missed >= BESIDE_IT[0] and m.side.heat.still and night != self.nowhere
             return bool(layout.now.touch and told and (m.around or begins) and m.around < camera.SIDES
@@ -1973,7 +1978,7 @@ class Bot:
         if not m.fingered:
             if m.facing > camera.SIDE:                 # it has turned all round, or nearly. The game may have changed the map
                 self.nowhere = self.christmas, *self.plays
-            one = next(one for one in MAPS if (self.christmas, *self.plays) in one.nights)
+            one = self._told()[0]
             _, view, _ = maps.nearest(self.frame, [one], camera.tilt(sum(m.upright.values())) if m.upright else None)[0]
             self.log(self.name, f"can't see the path of {one.name}, so it turns the camera{self._fits(view)}")
             self._turn(hands, camera.SIDE, now, None)

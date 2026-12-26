@@ -20,7 +20,7 @@ import shapes  # noqa: E402
 import test_phone_practice  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
 from practice import at  # noqa: E402
-from test_maps import MAPS, START, Jumping, Night, Tall, reached  # noqa: E402
+from test_maps import MAPS, ON_PHONES, START, Jumping, Night, Tall, reached  # noqa: E402
 
 FRONT, RIGHT, BACK = [at(-45, 45), at(-15, 20), at(40, 24)], [at(80, 42), at(105, 18), at(140, 40)], [at(140, 42), at(185, 18), at(225, 40)]
 SCREENS = {"16 to 9": dict(size=(1280, 720), point=2.0, side=0), "19.5 to 9": {}, "20 to 9": dict(size=(1600, 720), point=2.33, side=50),
@@ -41,7 +41,7 @@ def app(tmp_path_factory):
 
 
 def known(app, name):
-    return next(one for one in app.plans.MAPS if one.name == name)
+    return next(one for one in (*app.plans.MAPS, *app.plans.ON_PHONES) if one.name == name)
 
 
 def look(app, img, among=None):
@@ -516,6 +516,25 @@ def test_looks_round_for_a_map_that_must_be_there(app, monkeypatch, name, looks)
     m = world.bot.match
     assert m.map is known(app, name) and world.off(m.view) < 0.03, (m.map, world.yaw, world.said)
     assert world.units and world.now < 15 and world.away(world.units[0]) < 10 and not world.wrong, (world.now, world.swiped, world.said)
+
+
+@pytest.mark.parametrize("looks", range(0, 360, 45))
+@pytest.mark.parametrize("name", ["Christmas 1-2", "Christmas 2-1"])
+def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
+    """Whichever way the camera looks at first. Players lost these nights: it had to wait there until it saw where the enemies walk, and where the
+    camera looks when they begin there is often nothing of the path in sight."""
+    world = begins(app, monkeypatch, name, looks)
+    play(app, monkeypatch, world, 60, lambda: len(world.units) > 2, christmas=name.startswith("Christmas"))
+    m, first = world.bot.match, next((t for t, text in world.said if text.startswith("placed a unit")), math.inf)
+    assert m.map is known(app, name) and world.off(m.view) < 0.04, (m.map, world.yaw, world.said)
+    assert first < 12 and len(world.units) > 2 and max(map(world.away, world.units)) < 10 and not world.wrong, (first, world.units, world.wrong, world.said)
+
+
+def test_does_not_know_them_if_nobody_has_said_which_night_it_is(app, monkeypatch):
+    """They have been seen on a few pictures only. So for one of these it never takes another night."""
+    one = app.plans.ON_PHONES[0]
+    world = play(app, monkeypatch, PhoneNight(one, 60, money=600), 8, christmas=True, night=dict(zip(("game", "night"), one.nights[0][1:])) | {"level": "Easy"})
+    assert world.bot.match.map is None, world.said
 
 
 def test_does_so_when_it_sees_the_path_but_not_which_map_it_is(app, monkeypatch):
