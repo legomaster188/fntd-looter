@@ -1,0 +1,171 @@
+"""Back from the lobby into an elevator by touch: a finger on the left walks, a swipe turns, and the floor tells how far that went. The lobby is
+that of tests/hall.py. How it finds its way there is in test_lobby.py."""
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import hall  # noqa: E402
+import phone  # noqa: E402
+from test_phone_app import begin, goes_on, notes, shown  # noqa: E402
+
+PHONES = {"a Galaxy A55": dict(size=(1561, 720), point=1.875), "16 to 9": dict(size=(1280, 720), point=2.0), "21 to 9": dict(size=(1680, 720), point=1.6)}
+# the lobby's buttons on a phone, as parts of the picture: the list on the left, the three below it, the list on the right, the swords, Sprint, the jump
+# button, and the units
+BUTTONS = ((0.03, 0.05, 0.12, 0.8), (0.03, 0.86, 0.22, 1), (0.86, 0, 1, 0.56), (0.87, 0.64, 0.96, 0.8), (0.76, 0.77, 0.94, 0.95), (0.35, 0.82, 0.65, 1))
+
+
+@pytest.fixture
+def app(tmp_path):
+    with phone.on_android(tmp_path) as app:
+        yield app
+        app.phone.end()
+
+
+class Lobby:
+    """You stand where everybody comes in, or it shows `before` until that is gone. In the elevator a match begins."""
+
+    def __init__(self, at=0, size=phone.SIZE, point=phone.POINT, before=None, **more):
+        self.hall, self.point, self.before = hall.Hall(*hall.SPOTS[at], size=size, swords=(0.914, 0.72), **more), point, before
+        self.now, self.wrong, self.walks = self.hall.now, [], 0
+
+    def advance(self, seconds):
+        self.now += seconds
+        if self.before is None:
+            self.hall.advance(seconds)
+
+    def frame(self):
+        return self.before if self.before is not None else phone.shot("calm") if self.hall.gone else self.hall.frame()
+
+    def on_tap(self, x, y):
+        self.wrong.append(("tap", x, y))
+
+    def on_swipe(self, x0, y0, x1, y1):
+        (w, h), at = self.hall.size, (x0, y0)
+        if x0 < 0.4 * w or any(a * w <= x0 <= c * w and b * h <= y0 <= d * h for a, b, c, d in BUTTONS):
+            self.wrong.append(("swipe", *at))
+        self.hall.rotate((x1 - x0) / self.point)
+
+    def on_walk(self, x0, y0, x1, y1, seconds):
+        w, h = self.hall.size
+        if x0 > 0.4 * w or y0 < h / 3 or any(a * w <= x0 <= c * w and b * h <= y0 <= d * h for a, b, c, d in BUTTONS):
+            self.wrong.append(("walk", x0, y0))
+        self.walks += 1
+        self.hall.go(math.degrees(math.atan2(x1 - x0, y0 - y1)), seconds)
+
+
+@pytest.fixture
+def evening(app, monkeypatch):
+    """evening(lobby, settings): START was pressed on a phone that shows that."""
+    def make(world, **settings):
+        monkeypatch.setattr(time, "sleep", lambda s: world.advance(max(0.001, s)))
+        monkeypatch.setattr(time, "monotonic", lambda: world.now)
+        bridge = begin(app, False, world)
+        bridge.point = world.point
+        app.phone.cfg.update(settings)
+        bridge.wrong, app.phone.runner.wrong = [], lambda what, *_: bridge.wrong.append(what)
+        app.phone.play(True)
+        return bridge
+    return make
+
+
+def until(app, bridge, what, seconds):
+    end = bridge.world.now + seconds
+    while not what():
+        assert bridge.world.now < end, (notes(bridge), app.phone.bot.story()[0], bridge.world.hall.way)
+        goes_on(app, bridge, 0.1)
+
+
+def texts(bridge):
+    """What the bar has said, in that order."""
+    return [text for text, _ in shown(bridge)]
+
+
+# ---- it goes there
+@pytest.mark.parametrize("at, kind, screen, far", [(0, "night", "a Galaxy A55", 1.0), (3, "night", "16 to 9", 0.6), (6, "night", "21 to 9", 1.8),
+                                                   (4, "endless", "a Galaxy A55", 1.3)])
+def test_goes_there_by_touch(app, evening, at, kind, screen, far):
+    """On a phone that has never turned the camera, too: how far a swipe turns that, it finds out on the way."""
+    world = Lobby(at, far=far, **PHONES[screen])
+    bridge = evening(world, played=kind)
+    until(app, bridge, lambda: world.hall.gone, 150)
+    assert world.hall.gone == kind and not world.wrong, (world.wrong, world.hall.way)
+    assert abs(app.phone.cfg["turn"] / far - 1) < 0.05
+    said = [text for text in texts(bridge) if text]
+    assert said[-3:] == ["Looking around", "Going to an elevator", "In the elevator"] and "Walk into an elevator" not in said, said
+    assert goes_on(app, bridge, 5).startswith("Wave") and not bridge.wrong
+
+
+def test_a_picture_that_comes_late_is_no_problem(app, evening):
+    """A slow phone takes a third of a second to read one, and it is old by then."""
+    world = Lobby(1)
+    bridge = evening(world)
+    bridge.slow = 0.35
+    until(app, bridge, lambda: world.hall.gone, 200)
+    assert world.hall.gone == "night" and not world.wrong
+
+
+def test_goes_on_when_you_leave_the_phone_alone_again(app, evening):
+    world = Lobby(2)
+    bridge = evening(world)
+    until(app, bridge, lambda: world.walks == 3, 60)
+    bridge.yours = world.now
+    assert goes_on(app, bridge, 4) == "Waits for you" and world.walks == 3
+    until(app, bridge, lambda: world.hall.gone, 100)
+    assert world.hall.gone == "night"
+
+
+def test_an_elevator_after_a_night_is_reported_once(app, evening):
+    """That shows how it goes on other phones: nobody could try it before it was out."""
+    app_is, sent = "0.5, a phone", []
+    world = Lobby(before=phone.shot("calm"))
+    bridge = evening(world)
+    app.phone.about, app.phone.cfg["reports"] = app_is, True
+    app.phone.mail.wrong = lambda what, *_: sent.append(what)
+    goes_on(app, bridge, 5)
+    world.before = None
+    until(app, bridge, lambda: world.hall.gone, 100)
+    assert bridge.wrong == ["back in the lobby after a match"] and set(sent) == {"the first way to an elevator of 0.5: in it"}, (bridge.wrong, sent)
+
+
+# ---- it doesn't
+def test_says_so_when_it_does_not_know_the_way(app, evening):
+    """The bar says it, and the page what that means."""
+    world = Lobby(0, light=0.01)
+    bridge = evening(world)
+    assert goes_on(app, bridge, 10) == "Looking around"
+    assert goes_on(app, bridge, 60) == "Walk into an elevator" and not world.walks and not bridge.done
+    assert any("walk into an elevator yourself" in line for line in notes(bridge)) and "no night begins until you do" in json.loads(app.phone.state())["todo"]
+    world.hall.light = 1.0
+    until(app, bridge, lambda: world.hall.gone, 120)            # it still has a look now and then
+    assert "Going to an elevator" in texts(bridge)
+
+
+def test_can_be_switched_off_on_the_page(app, evening):
+    world = Lobby()
+    bridge = evening(world)
+    assert json.loads(app.phone.settings())["elevator"] is True
+    assert json.loads(app.phone.change("elevator", "false"))["elevator"] is False
+    assert goes_on(app, bridge, 30) == "Walk into an elevator" and not bridge.done
+    app.phone.change("elevator", "true")
+    until(app, bridge, lambda: world.hall.gone, 100)
+
+
+def test_the_phone_stays_cool_until_it_goes(app, evening, monkeypatch):
+    """It can be there until the morning. Only on its way it looks as often as in a match."""
+    world = Lobby(light=0.01)
+    bridge = evening(world)
+    looks, real = [], app.bot.Bot.observe
+    monkeypatch.setattr(app.bot.Bot, "observe", lambda self: (looks.append(world.now), real(self))[1])
+    goes_on(app, bridge, 300)
+    assert len(looks) < 130, len(looks)
+    world.hall.light = 1.0
+    until(app, bridge, lambda: world.walks > 1, 60)
+    looks.clear()
+    goes_on(app, bridge, 5)
+    assert len(looks) >= 4, looks

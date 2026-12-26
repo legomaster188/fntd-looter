@@ -172,7 +172,7 @@ def desk(monkeypatch, tmp_path):
 
 def test_every_setting_has_a_control_and_is_kept(desk):
     w = desk.window
-    before = {k: w.cfg[k] for k in ("upgrade", "speed", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
+    before = {k: w.cfg[k] for k in ("upgrade", "speed", "elevator", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
     for name in before:
         w.controls[name].press()
     assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}
@@ -633,13 +633,40 @@ def test_what_needs_you_is_in_amber(desk):
     desk.open = [7]
     desk.look()
     w, b = desk.window, desk.window.runner.bots[7]
-    b.cfg["night"], b.hits = False, {"choose_game": None}           # that title is on the page where you pick one
+    b.cfg["night"], b.cfg["elevator"], b.hits = False, False, {"choose_game": None}           # that title is on the page where you pick one
     for running, screen, needs in ((False, "question", True), (False, "lobby", False), (True, "lobby", True), (False, "choose", True)):
         w.runner.running, b.screen = running, screen
         w.refresh()
         assert (w.accounts[7].itemcget(w.accounts[7].second, "fill") == app.ui.AMBER) == needs, screen
         assert (w.accounts[7].below == "Walk into an elevator") == (running and screen == "lobby")
     w.runner.running = False
+
+
+def test_tells_you_to_walk_only_when_it_does_not_go_there_by_itself(desk):
+    desk.open = [7]
+    desk.look()
+    w, r = desk.window, desk.window.runner
+    b = r.bots[7]
+    r.running, b.screen, b.trouble, b.since = True, "lobby", "back in the lobby after a match", app.time.monotonic() - 400
+
+    def line():
+        w.refresh()
+        return w.accounts[7].below, w.accounts[7].alarm, w.hint["text"]
+    yours = "Walk into an elevator", True, app.ADVICE["Walk"]
+    assert line() == ("In the lobby", False, ""), "it is about to look around"
+    b.way = SimpleNamespace(state=lambda: "Going to an elevator", failed=None, knows_not=False)
+    assert line() == ("Going to an elevator", False, "")
+    b.way.knows_not = True
+    assert line() == yours
+    b.way.knows_not, b.way.failed = False, "something is in the way"
+    assert line() == yours
+    b.way, b.goes = None, 0
+    assert line() == yours
+    b.goes = 3
+    assert line()[0] == "In the lobby"
+    w.controls["elevator"].press()
+    assert line() == yours
+    r.running = False
 
 
 def test_says_what_to_do_next(desk):
@@ -652,7 +679,10 @@ def test_says_what_to_do_next(desk):
     r.running, desk.open = False, [7]
     desk.look()
     b = r.bots[7]
-    for running, screen, says in ((False, "lobby", app.FIRST_STEPS), (True, "lobby", app.ADVICE["Walk"]), (True, "match", ""),
+    b.screen = "lobby"
+    assert hint() == app.FIRST_STEPS and "by itself" in app.FIRST_STEPS
+    w.controls["elevator"].press()
+    for running, screen, says in ((False, "lobby", app.FIRST_WALK), (True, "lobby", app.ADVICE["Walk"]), (True, "match", ""),
                                   (False, "choose", app.STOPPED), (True, "choose", ""), (False, "match", "")):
         r.running, b.screen = running, screen
         assert hint() == says, (running, screen)
@@ -672,6 +702,7 @@ def test_says_what_to_do_about_what_is_in_amber(desk):
     desk.sign_in(7, "Kiki_77"), desk.sign_in(8, "Momo88")
     desk.look()
     w, r = desk.window, desk.window.runner
+    w.controls["elevator"].press()
     r.running, r.chosen = True, {7, 8}
     r.bots[7].screen, r.bots[8].screen = "lobby", "question"
     w.refresh()
@@ -755,7 +786,7 @@ def test_many_nights_lost_in_a_row_are_in_amber(desk):
     desk.open = [7]
     desk.look()
     w, b = desk.window, desk.window.runner.bots[7]
-    w.runner.running, b.match = True, botmod.Match(app.time.monotonic(), wave=7, total=15)
+    w.runner.running, b.match, b.cfg["elevator"] = True, botmod.Match(app.time.monotonic(), wave=7, total=15), False
 
     def line(in_a_row, screen="match", endless=False):
         b.stats.update(losses=40, lost_in_a_row=in_a_row)
@@ -791,9 +822,10 @@ def test_how_it_went_has_room_next_to_the_switch(desk, monkeypatch, scale):
             w.refresh()
             forms.add(re.sub(r"\d", "0", row.below))
     assert len(forms) == 1
-    b.state = lambda: "Waits while you pick"
-    w.refresh()
-    assert row.below == row.itemcget(row.second, "text") == "Waits while you pick"
+    for state in "Waits while you pick", "Waits for the elevator", "Going to an elevator":
+        b.state = lambda: state  # noqa: B023
+        w.refresh()
+        assert row.below == row.itemcget(row.second, "text") == state
 
 
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])

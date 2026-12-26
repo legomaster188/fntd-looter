@@ -284,6 +284,33 @@ def test_stands_still_at_once_when_it_may_not_go_on(slowly, happens):
     with pytest.raises(inputs.HandsOff):
         hands.walk(-45, 5)
     assert slowly.done[1:] == [("W", "down"), ("A", "down"), ("A", "up"), ("W", "up")] and slowly.clock[0] < 100.7
+    assert hands.walked == pytest.approx(slowly.clock[0] - 100)      # so it still knows where it is
+
+
+def test_notices_your_mouse_also_while_it_only_uses_keys(slowly):
+    """On its way through the lobby it moves no mouse, so there was nothing to tell yours by."""
+    hands = inputs.Hands()
+    hands.begin(), hands.focus(7)
+    slowly.then[100.5] = lambda: setattr(slowly, "at", (70, 70))
+    with pytest.raises(inputs.HandsOff):
+        hands.walk(0, 5)
+    assert slowly.clock[0] < 100.7 and hands.waits() == inputs.YOURS
+    slowly.clock[0] += 6
+    hands.begin(), hands.turn(30)
+    slowly.at = 300, 300
+    assert hands.user_active()
+
+
+@pytest.mark.parametrize("angle, key", [(90, "RIGHT"), (-45, "LEFT"), (3.5, "RIGHT")])
+def test_turns_the_camera_with_an_arrow_key(slowly, angle, key):
+    """Always as fast on a computer, so there is nothing to find out about that."""
+    hands = inputs.Hands()
+    hands.focus(7)
+    assert hands.knows_turns and hands.eight
+    hands.turn(angle)
+    hands.went(1.1 * angle)
+    assert slowly.done == [(key, "down"), (key, "up")]
+    assert slowly.clock[0] == pytest.approx(100 + abs(angle) / 120 + 0.026)
 
 
 def test_lets_go_of_the_keys_when_windows_refuses_one(slowly, monkeypatch):

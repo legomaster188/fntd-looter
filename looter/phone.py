@@ -23,7 +23,7 @@ CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LE
            "enchants": sorted(list(enchant.CHANCES)[:9]) + list(enchant.CHANCES)[9:], "enchant_souls": [25, 50, 100, 250, 500, 0]}           # 0: all of them
 LISTS = "slots", "endless_slots", "enchants"
 COUNTS = "wins", "losses", "runs", "best_wave"
-SWITCHES = "upgrade", "speed", "reports"
+SWITCHES = "upgrade", "speed", "elevator", "reports"
 SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In the lobby": "Walk into an elevator",
         "Pick a night": "Can't pick that night"}
 WAITS, COVERED = "Waits for you", "Waits: something is in front"
@@ -55,7 +55,8 @@ DAY_S = 24 * 3600
 UNSAID = "can't read the money", "the wave hasn't changed for 5 minutes", "the game doesn't react to clicks"          # the log has no line of its own for these
 SURE_S = 0.5                            # so long after a picture it is known whether something else was about to come up on it
 TIMED = 40                              # after so many looks at a match, and at the lobby, the log says how long they take here
-LOBBY_S = 2.5                           # so far apart are its looks at the lobby. Then it knows within three seconds that you are in an elevator
+LOBBY_S = 2.5                           # so far apart are its looks at the lobby. Then it knows within three seconds that you are in an elevator. On its
+#                                         way there it looks as often as in a match
 ODD, OTHER = ("loading", "question"), 8  # what it takes a page for that it doesn't know, and how much the colours of two of them differ at least
 TABLET, OWN = 600, "maybe Roblox's own page"     # from so many points on (its shorter side) Roblox shows its own pages sideways as well, with your friends on them
 LONG_S = 60                             # none of the game's own pages that it doesn't know is there for so long
@@ -109,8 +110,8 @@ class Player(Runner):
 
     def pause(self):
         """In the lobby nothing goes on until you walk into an elevator, and that can take until the morning."""
-        pause = super().pause()
-        return max(pause, LOBBY_S - self.looking) if self.running and bot.screen == "lobby" else pause
+        pause, goes = super().pause(), bot.way and bot.way.spot and bot.on_its_way()
+        return max(pause, LOBBY_S - self.looking) if self.running and bot.screen == "lobby" and not goes else pause
 
     def _step(self, b):
         tell()                          # it goes on now, and that can take some seconds. Until then the bar would say that it waits
@@ -276,11 +277,13 @@ def _firsts():
     """What is reported once for each version: (where the settings keep that, how the report begins, how it went or None)."""
     app, s = about.split(",")[0], bot.stats
     return (("first_night", f"the first night of {app}: ", "won" if s["wins"] else "lost" if s["losses"] else None),
-            ("first_run", f"the first run on Endless of {app}: ", f"wave {s['best_wave']}" if s["runs"] else None))
+            ("first_run", f"the first run on Endless of {app}: ", f"wave {s['best_wave']}" if s["runs"] else None),
+            ("first_way", f"the first way to an elevator of {app}: ", "in it" if bot.way and bot.way.inside is not None else None))
 
 
 def _first_night():
-    """Also a good night is reported once for each version, and a run on Endless: that shows how it goes on other phones."""
+    """Also a good night is reported once for each version, a run on Endless, and that it got into an elevator: that shows how it goes on other
+    phones."""
     for kept, what, how in _firsts():
         if how and cfg["reports"] and cfg.get(kept) != about.split(",")[0]:
             mail.wrong(what + how, bot)
@@ -353,7 +356,7 @@ def doing():
     if bot.screen not in ("hidden", "lobby") and not state.startswith(NEEDS_YOU):
         wrong, why = trouble(bot), _without_units()
         state = why if why and (wrong or "Lost").startswith("Lost") else wrong or state         # why they get lost says more than how many
-    return SAYS.get(state, state)
+    return state if bot.on_its_way() else SAYS.get(state, state)
 
 
 def _without_units():

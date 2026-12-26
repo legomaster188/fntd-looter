@@ -29,7 +29,8 @@ SEND = "Send this log"
 START = "Move the mouse yourself and it waits 5 seconds." + ("" if ui.MAC else " If the F1 key does nothing, hold fn with it.")
 FLASHES = "For computers where Roblox flashes white while this is open. There it switches itself on."
 NO_GAME = "Open Five Nights TD Legacy in Roblox. It shows up here by itself."
-FIRST_STEPS = "Choose the night above and press Start. Then walk into an elevator in the game."
+FIRST_STEPS = "Choose the night above and press Start. From the lobby it goes to an elevator by itself."
+FIRST_WALK = "Choose the night above and press Start. Then walk into an elevator in the game."
 STOPPED = "It is stopped, so it picks no night here. Press Start to go on."
 SWITCH_ON = "Switch on the accounts that should play, then press Start."
 OWN_NIGHT = "To give an account its own night, click its name."
@@ -72,7 +73,8 @@ HELP = (
     ("Getting started",
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
      f"2. Choose the night under Night to play, and press Start or {F1}.",
-     "3. Walk into an elevator in the game. In the lobby it does nothing, but from there on it does everything, again and again.",
+     "3. From where you come into the lobby it goes to an elevator by itself: the one you played in last, or else the one for nights. "
+     "For another one, or from anywhere else, walk there yourself. In the elevator it takes over, again and again.",
      "You don't need certain units: it plays with the ones in the bar at the bottom of the game.",
      CHRISTMAS,
      "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "
@@ -155,7 +157,8 @@ def next_step(bots, chosen, running, needs):
         return ""
     ready = [b for b in bots if b.win.hwnd in chosen]
     screens = {b.screen for b in ready}
-    step = SWITCH_ON if not ready else FIRST_STEPS if "lobby" in screens else STOPPED if "choose" in screens else ""
+    first = FIRST_STEPS if all(b.on_its_way() for b in ready if b.screen == "lobby") else FIRST_WALK
+    step = SWITCH_ON if not ready else first if "lobby" in screens else STOPPED if "choose" in screens else ""
     return "\n\n".join(filter(None, (step, OWN_NIGHT if len(bots) > 1 else "")))
 
 
@@ -207,7 +210,9 @@ class Options(tk.Frame):
         self._slots("Unit slots for nights", "slot", "slots", "on a night")
         self._slots("Unit slots for Endless", "endless slot", "endless_slots", "on Endless")
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
-                                 ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts.")):
+                                 ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts."),
+                                 ("elevator", "Back to the elevator", "When you are back in the lobby, it goes to the elevator you played in "
+                                                                      "last. Not to those of an event.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
         self.wave = tk.StringVar()
         self._switch("endless", "Endless until", lambda: self._set("endless_end", 0 if self.cfg["endless_end"] else
@@ -268,7 +273,7 @@ class Options(tk.Frame):
         for name, key in (("slot", "slots"), ("endless slot", "endless_slots")):
             for k in "123456":
                 self.controls[f"{name} {k}"].set(look="picked" if k in cfg[key] else "plain")
-        for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("endless", "endless_end")):
+        for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("elevator", "elevator"), ("endless", "endless_end")):
             self.controls[name].set(on=bool(cfg[key]))
         if self.night:
             self.night.set(below=night_in_words(cfg))
@@ -605,7 +610,7 @@ class App(tk.Tk):
         for hwnd, b in bots.items():
             row, plays = self.accounts[hwnd], hwnd in r.chosen
             line = doing(b, row.fits)
-            if plays and r.running and b.screen == "lobby":
+            if plays and r.running and b.screen == "lobby" and not b.on_its_way():
                 line = "Walk into an elevator"
             elif plays and r.running and b.screen != "hidden" and not line.startswith((*NEEDS_YOU, "Waits")):
                 line = trouble(b) or line

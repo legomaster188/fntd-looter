@@ -2500,11 +2500,14 @@ def test_the_log_says_how_a_match_went(watch, monkeypatch):
     ("waiting", 3, "", "Play Again didn't react to 3 clicks"), ("waiting", 0, "", "it was too late for Play Again"),
     ("pressed", 1, "", "Play Again was pressed, but the game went back anyway"), ("dim", 0, "", None), (None, 0, "", None)])
 def test_says_why_it_is_back_in_the_lobby(yes, asked, held, why):
-    """Two testers' logs only said "in the lobby": neither answer was lit up on their end screens."""
-    bot = B.Bot(FakeWin(), {}, lambda who, text: None)
-    bot.last, bot.page = B.Match(0.0, yes=yes, asked=asked, held=held), "end"
-    assert bot._in_lobby() == (f"back in the lobby: {why}. Walk into an elevator" if why else
-                               "in the lobby: walk into an elevator, it takes over from there")
+    """Two testers' logs only said "in the lobby": neither answer was lit up on their end screens. And when it doesn't go on from there by itself,
+    it says that you have to."""
+    for goes in True, False:
+        bot = B.Bot(FakeWin(), {"elevator": goes}, lambda who, text: None)
+        bot.last, bot.page, bot.screen = B.Match(0.0, yes=yes, asked=asked, held=held), "end", "lobby"
+        assert bot._in_lobby() == (f"back in the lobby: {why}" + ("" if goes else ". Walk into an elevator") if why else
+                                   "in the lobby: " + ("once it is started, it goes to an elevator by itself" if goes else
+                                                       "walk into an elevator, it takes over from there"))
 
 
 def test_says_only_once_that_it_is_in_the_lobby(watch):
@@ -2517,9 +2520,9 @@ def test_says_only_once_that_it_is_in_the_lobby(watch):
 
 
 @pytest.mark.parametrize("pages, says", [
-    ([], "back in the lobby: Play Again didn't react to 1 click. Walk into an elevator"),
-    (["loading_grey"], "back in the lobby: Play Again didn't react to 1 click. Walk into an elevator"),
-    (["loading_grey", "choose_1"], "in the lobby: walk into an elevator, it takes over from there")],
+    ([], "back in the lobby: Play Again didn't react to 1 click"),
+    (["loading_grey"], "back in the lobby: Play Again didn't react to 1 click"),
+    (["loading_grey", "choose_1"], "in the lobby: once it is started, it goes to an elevator by itself")],
     ids=["right away", "after a black moment", "you left when it was about to go on"])
 def test_blames_play_again_only_when_it_came_from_there(watch, pages, says):
     bot = watch("choose_1", "match_night_15x", "end_lost_2")

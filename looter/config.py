@@ -42,13 +42,15 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "endless_steps": [],             # and how you did it on Endless, that has another page for it
             "enchants": [],                  # the ones to roll for on the Enchant page, by their names there
             "enchant_souls": 100,            # and how many Souls that may cost at most each time, 0 for all of them
+            "elevator": True,                # go back into an elevator when a night ends in the lobby
+            "played": "",                    # what was played last, because each has its own: "night", "endless" or "christmas"
             "maps": [],
             "turn": None,                    # on a phone: how many times as far as it should a swipe turns the camera
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those, "picked": without its own
 #                                              settings, how you picked a night in its window}
 FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play
 # what they can be
-PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "endless_end", "night", "vote_steps", "steps_before", "endless_steps")
+PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "elevator", "endless_end", "night", "vote_steps", "steps_before", "endless_steps")
 
 
 def night_of(cfg):

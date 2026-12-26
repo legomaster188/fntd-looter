@@ -104,8 +104,9 @@ public class MainActivity extends Activity {
         add(play, text("Loading", 15, DIM, false), 8);
 
         head(page, "3. Play");
-        add(page, text("Join Five Nights TD Legacy. A small bar is at the right edge there: press START on it and walk into an elevator. From there it does everything: "
-                + "it picks the night, places and upgrades units, and presses Play Again. In the elevator to Endless it plays that instead. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
+        add(page, text("Join Five Nights TD Legacy. A small bar is at the right edge there: press START on it. From where you come into the lobby it goes to an elevator by "
+                + "itself, and from anywhere else you walk into one. Then it does everything: it picks the night, places and upgrades units, and presses Play Again. In the "
+                + "elevator to Endless it plays that instead. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
                 + "want to go on yourself. Leave the phone on the charger, with the game in front, and for a whole night set its screen timeout to 10 minutes. "
                 + "In Roblox's own settings Movement Mode has to be Default, not Tap to Move.",
                 15, DIM, false), 8);
@@ -258,7 +259,10 @@ public class MainActivity extends Activity {
         choose(play, "Units it may place, by their slot", "slots", all.getJSONArray("slots"), 6);
         choose(play, "Upgrade units", "upgrade", new JSONArray().put(true).put(false), 6);
         choose(play, "1.5x speed", "speed", new JSONArray().put(true).put(false), 6);
-        add(play, text("For Endless walk into its own elevator. There only the game counts of what you chose above, and not the night.", 13, DIM, false), 14);
+        choose(play, "Go to the elevator by itself", "elevator", new JSONArray().put(true).put(false), 6);
+        add(play, text("When you are back in the lobby, it goes to the elevator that you played in last: the one for nights or the one for Endless. The one of an event it "
+                + "doesn't find.", 13, DIM, false), 8);
+        add(play, text("For Endless walk into its own elevator the first time. There only the game counts of what you chose above, and not the night.", 13, DIM, false), 14);
         choose(play, "Units on Endless, by their slot", "endless_slots", all.getJSONArray("endless_slots"), 6);
         choose(play, "On Endless sell everything at wave", "endless_end", all.getJSONArray("endless_end"), 6);
         add(play, text("Then the run ends, and the next one begins. The last present comes at wave 150.", 13, DIM, false), 8);

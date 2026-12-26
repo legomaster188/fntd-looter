@@ -3,7 +3,7 @@ computer takes the mouse, so the macro can back off, and that nothing goes into 
 import threading
 import time
 
-from . import layout, system
+from . import camera, layout, system
 
 
 COVERED, YOURS = (("something else is in front of the game, so it waits until that is gone",
@@ -31,6 +31,9 @@ class Hands:
     one that focus() brought to the front."""
 
     PAUSE_S, SHORT_S = 5.0, 1.0      # the short one is for Play Again, which is there for ten seconds only
+    knows_turns = True               # how far the camera turns
+    eight = True                     # it only walks in the eight directions that there are keys for
+    walked = 0.0                     # so many seconds the last walk really was
 
     def __init__(self, go=lambda: True):
         self.go = go
@@ -119,7 +122,8 @@ class Hands:
 
     def walk(self, angle, seconds):
         """Walks for so long, that many degrees to the right of where the camera looks. Only in the lobby: in a match you have to stay where it
-        has begun. Returns how long it really was."""
+        has begun. Returns how long it really was. That is in `walked` as well, for when it had to stop."""
+        self._keeps_the_mouse_in_mind()
         self._reaches()
         keys, began = WAYS[round(angle / 45) % 8], time.monotonic()
         try:
@@ -131,7 +135,20 @@ class Hands:
         finally:
             for name in keys[::-1]:
                 system.key(name, False)
-        return time.monotonic() - began
+            self.walked = time.monotonic() - began
+        return self.walked
+
+    def turn(self, angle):
+        """Turns the camera so many degrees to the right, or to the left if that is less than 0. In the lobby: in a match see key()."""
+        self._keeps_the_mouse_in_mind()
+        self.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
+
+    def _keeps_the_mouse_in_mind(self):
+        """In the lobby it moves no mouse. So it has to know where that is to notice that you do."""
+        self.left_at = self.left_at or (system.cursor(),)
+
+    def went(self, angle):
+        """So far it has really turned. With a key that is the same on every computer."""
 
     def sell(self, is_open, hold=0.05):
         """X, which sells the unit whose card is open. It can't be taken back, so is_open() has a look right before whether there still is

@@ -30,6 +30,7 @@ BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from
 
 class TouchHands(Hands):
     """See inputs.Hands. cfg: the settings, where it keeps how far a swipe turns the camera."""
+    eight = False
 
     def __init__(self, go=lambda: True, cfg=None):
         super().__init__(go)
@@ -229,9 +230,12 @@ class TouchHands(Hands):
         (w, h), far, way = android.GAME.size, DRAG * android.point(), math.radians(angle)
         places = [(x * w, y * h) for x, y in WALKS]
         x, y = next((place for place in places if not self.covered(*place)), places[0])
+        self.walked = 0.0
         self._reaches(x, y)
-        self._did(f"walks {seconds:.1f} s, {angle:.0f} degrees to the right,", x, y,
-                  android.walk(x, y, x + far * math.sin(way), y - far * math.cos(way), 1000 * seconds))
+        began = time.monotonic()
+        went = android.walk(x, y, x + far * math.sin(way), y - far * math.cos(way), 1000 * seconds)
+        self.walked = seconds if went else min(seconds, time.monotonic() - began)
+        self._did(f"walks {seconds:.1f} s, {angle:.0f} degrees to the right,", x, y, went)
         return seconds
 
     # ---- swipes
@@ -241,8 +245,21 @@ class TouchHands(Hands):
         if not self.cfg.get("turn") and abs(angle) >= TRY and time.monotonic() - self.tried_at >= AGAIN_S:
             self.tried_at = time.monotonic()
             angle -= self._try_out(math.copysign(TRY, angle))
+        self._swipes(angle)
+
+    @property
+    def knows_turns(self):
+        return bool(self.cfg.get("turn"))
+
+    def turn(self, angle):
+        """See Hands. There the floor tells how far that really was, see went(), so it doesn't try that out first."""
+        self.points, self.units = 0.0, []                # those were in the match
+        self._swipes(angle, 0.4)                         # a longer one to the left would begin on the buttons at the right edge there
+
+    def _swipes(self, angle, part=0.8):
+        """Each of them takes at most that part of the room there is."""
         points = angle / (self.cfg.get("turn") or 1.0)
-        most = (FREE[1] - FREE[0]) * 0.8 * android.GAME.size[0] / android.point()
+        most = (FREE[1] - FREE[0]) * part * android.GAME.size[0] / android.point()
         for _ in range(math.ceil(abs(points) / most)):
             self._swipe(points / math.ceil(abs(points) / most))
 

@@ -125,6 +125,13 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 - The Enchant page (`looter/enchant.py`) is the same on a PC and on a phone. Right beside ENCHANT Souls are sold for Robux, so it taps nothing there but ENCHANT, and YES when
   the game asks before a rare enchant goes. The Souls and the new enchant come one after the other, and the button ignores a second after each press: it never presses again
   before it knows what the last press has brought, and what it can't read ends it. It rolls only on a page that was open when you pressed START.
+- From the lobby it goes back into an elevator by itself (`looter/lobby.py`), on a PC and on a phone. Nothing on the screen says where you stand there, and the colours of the
+  walls look different on each phone, so it reads the floor: how its black and white squares lie tells to a fifth of a stud where the camera is. They all look the same, so
+  it begins only where everybody comes in, on a round carpet whose edges tell which square that is, and after each stretch of at most 17.5 studs it looks again. It never
+  taps there: a finger on the left walks, a swipe turns, and the floor tells how far that swipe has turned the camera. What isn't where it should be ends it, and then the bar
+  says "Walk into an elevator". Which elevator it is, it knows from the last match (`Bot.plays_in`, `played` in the settings). The places were measured on pictures of the
+  lobby of December 2026: when the game changes that, `WAYS` has to change, too. The tests walk through a drawn lobby (`tests/hall.py`). **Nobody has seen it walk in the real
+  game yet**: the first time it gets into an elevator on a phone is reported once for each version, and each time it doesn't as well.
 - When something else comes to the front and nobody has touched the phone, it opens the game again (`LooterService`). When Android has closed the app in the middle of a night,
   it goes on by itself, unless that took more than five minutes (`App.LATE_MS`).
 
@@ -146,6 +153,7 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 | `looter/touch.py` (new) | `TouchHands`: the methods of `inputs.Hands`, done with taps and swipes |
 | `looter/phone.py` (new) | What the app calls: begin, toggle, settings, report. Has the loop for one phone |
 | `looter/enchant.py` (new) | Reads the game's Enchant page, and rolls there |
+| `looter/lobby.py` (new) | Finds the way from where you come into the lobby to an elevator |
 | `looter/vision.py`, `picker.py`, `camera.py`, `bot.py`, `config.py`, `system.py`, `reports.py` | Learn the phone, see the tasks |
 | `android/settings.gradle`, `build.gradle`, `gradle.properties`, `gradlew*`, `gradle/wrapper/` | The Gradle project |
 | `android/app/build.gradle`, `src/main/AndroidManifest.xml`, `res/` | The app |

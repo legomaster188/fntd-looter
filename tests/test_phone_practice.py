@@ -139,7 +139,12 @@ def test_a_card_that_does_not_close_holds_nothing_up(app, monkeypatch):
     assert levels(world) == [4] * 6 and world.selected, (world.units, world.said)
     known = world.bot.match.units
     assert sorted((u.slot, u.level) for u in known) == sorted((u["slot"], u["level"]) for u in world.units), world.said
-    assert sum("doesn't close" in text for _, text in world.said) == 1 and sum(world.bot.match.waited.values()) < 20, (world.bot.match.waited, world.said)
+    said = [text for _, text in world.said if "doesn't close" in text]
+    assert len(said) == 1 and sum(world.bot.match.waited.values()) < 20, (world.bot.match.waited, world.said)
+    x0, y0, x1, y1 = map(float, re.fullmatch(r".* It is from (\S+) (\S+) to (\S+) (\S+)", said[0]).groups())      # or what looked like one, for a report
+    x, y, w, h = world.box(world._card())
+    high, wide = world.frame().shape[:2]
+    assert math.dist((x0, y0), (x / wide, y / high)) < 0.04 and math.dist((x1, y1), ((x + w) / wide, (y + h) / high)) < 0.04, said
 
 
 def test_no_level_goes_to_the_unit_whose_card_does_not_close(app, monkeypatch):

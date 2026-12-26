@@ -33,13 +33,17 @@ STOP. All of its code is here.
 ## Play
 
 1. Open the game. At the right edge there is a small bar now. You can move it up and down. Close small windows and chat bubbles of other apps: it can't tap through them.
-2. Press **START** and walk into an elevator. From there on it does everything: it picks the night, places and upgrades units, turns the camera, and presses Play
+2. Press **START**. From where you come into the lobby it goes to an elevator by itself: the one you played in last, or the one for nights the first time.
+   For another one, or from anywhere else, walk there yourself. From there on it does everything: it picks the night, places and upgrades units, turns the camera, and presses Play
    Again.
 3. Leave the phone on the charger with the game in front. When you touch the game yourself, it waits for 5 seconds. If you want to go on yourself, press **STOP**.
    If something else comes up while nobody touches the phone, it opens the game again soon, but never over a call or an alarm. For a whole night set the phone's
    **screen timeout** to 10 minutes: if Android closes this app, it is back within a minute and plays on, but only if the screen hasn't gone dark meanwhile.
 
-It plays the nights, the Christmas nights and Endless. For Endless walk into its own elevator: there it votes for the game you chose, places units near the exit, and at
+When a night ends in the lobby, it goes back to that elevator by itself. The bar says **Going to an elevator** then. The elevators of an event, such as Christmas, it
+doesn't find. When it can't tell where you stand, or something is in the way, the bar says **Walk into an elevator**. A switch in step 2 of the app's page turns this off.
+
+It plays the nights, the Christmas nights and Endless. For Endless walk into its own elevator the first time: there it votes for the game you chose, places units near the exit, and at
 wave 150 it sells everything, so that the run ends and the next one begins. Which units it places there and the wave are on the app's page, too. It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as
 on a PC. It closes the game's chat if you have left it open, because that lies on top of the units' cards. When Roblox asks anything else, it waits for you.
 
@@ -68,7 +72,8 @@ closes then: open it again afterwards. Use that button, also if you have a link:
 **Version 0.3 doesn't look while it plays**, and it still plays when you have only closed the game. If its page says nothing about a newer version, open the game, press
 **STOP** on the bar, and open the page again. Restarting the phone does it, too.
 
-If you said yes to reports, it sends one when something goes wrong, and one after your first night with each version: the log, your settings, the kind of phone and
+If you said yes to reports, it sends one when something goes wrong, and with each version one after your first night, your first run on Endless and the first time it has
+gone to an elevator: the log, your settings, the kind of phone and
 pictures of the game. The chat, the list of players and the names over units can't be read on them, and other apps on top of the game are black. A name above a
 player can be read. With each report goes a random number of this copy of the app, so that several from one phone can be told apart. Nobody but the maker of this app
 sees them, and after 30 days they are deleted. **Send a report** on the page sends one right away.

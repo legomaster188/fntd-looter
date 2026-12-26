@@ -1,0 +1,360 @@
+"""The way from the lobby back into an elevator, in a lobby that is drawn from what was measured on pictures of the real one."""
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import hall  # noqa: E402
+from looter import lobby  # noqa: E402
+from looter.inputs import HandsOff  # noqa: E402
+
+SCREENS = {path.stem: path for path in (ROOT / "tests" / "screens").glob("*.jpg")}
+OTHERS = [*(path for name, path in SCREENS.items() if "lobby" not in name), *(ROOT / "tests" / "frames").glob("match_*.png"), *(ROOT / "tests" / "phone").glob("*.jpg")]
+SMALL = 960, 540
+
+
+class Feet:
+    """What turns and walks there. wrong: so many degrees every turn is off, to one side and to the other. A computer only knows eight
+    directions to walk in."""
+
+    def __init__(self, place, wrong=0.0, eight=True):
+        self.place, self.wrong, self.eight, self.did = place, wrong, eight, []
+        self.knows_turns, self.walked, self.k, self.asked = True, 0.0, 1.0, 0.0
+
+    def turn(self, angle):
+        self.did.append(("turn", round(angle, 1)))
+        self.asked = angle / self.k
+        self.place.rotate(self.asked + self.wrong)
+        self.wrong = -self.wrong
+        self.place.advance(0.1 + abs(angle) / 120)
+
+    def went(self, angle):
+        """That is how far it has really turned."""
+        if not self.eight and abs(self.asked) > 24:
+            self.k, self.knows_turns = angle / self.asked, True
+
+    def walk(self, angle, seconds):
+        self.did.append(("walk", round(angle, 1), round(seconds, 2)))
+        self.place.go(round(angle / 45) * 45 if self.eight else angle, seconds)
+        self.place.advance(seconds)
+        self.walked = seconds
+        return seconds
+
+
+def goes(place, kind="night", seconds=240, feet=None, until=lambda: False):
+    """Lets it find its way for so long. (the way, what it said, what did it)"""
+    said, feet = [], feet or Feet(place)
+    way, end = lobby.Way(kind, said.append, place.now), place.now + seconds
+    while place.now < end and not place.gone and not way.failed and not until():
+        img = place.frame()
+        way.see(img, place.now)
+        if way.wants(place.now):
+            way.step(feet, img, place.now)
+        place.advance(0.4)
+    return way, said, feet
+
+
+def near(spot, x, z, turn, far=0.4, much=0.7):
+    return spot is not None and abs(spot.x - x) <= far and abs(spot.z - z) <= far and abs((spot.turn - turn + 180) % 360 - 180) <= much
+
+
+# ---- where you are when you come in
+@pytest.mark.parametrize("size", [(1280, 720), (1561, 720), (816, 638), (1920, 1017)], ids="{0[0]}x{0[1]}".format)
+@pytest.mark.parametrize("at", hall.SPOTS)
+def test_knows_where_you_have_come_in(at, size):
+    found = lobby.come_in(hall.Hall(*at, size=size).frame())
+    assert found and near(found[0], *at, 0, far=0.6), found
+
+
+@pytest.mark.parametrize("tall", [-0.4, -0.2, 0.2, 0.5])
+def test_knows_it_whatever_you_look_like(tall):
+    """The camera is as high above the floor as your head."""
+    spot, high = lobby.come_in(hall.Hall(1.3, 2.5, tall=tall).frame())
+    assert near(spot, 1.3, 2.5, 0) and abs(high - 8.09 - tall) < 0.1, (spot, high)
+
+
+def test_knows_it_on_a_real_picture():
+    spot, high = lobby.come_in(cv2.imread(str(SCREENS["lobby_3"])))
+    assert near(spot, 2.8, -2.6, 0) and abs(high - 7.67) < 0.1, (spot, high)
+
+
+def test_is_not_sure_when_somebody_stands_in_front_of_all_that():
+    """On this one that is a huge yellow head. When they are gone it can still go."""
+    assert lobby.come_in(cv2.imread(str(SCREENS["lobby_1"]))) is None
+
+
+@pytest.mark.parametrize("at", [(0, 0, 90), (0, 0, 180), (1.3, 2.5, 180), (-1.5, -5.4, 180), (0, 0, 15), (0, 0, -8), (31, -1, 90), (31, -1, 0), (62, -7, 90), (98, -7, 0), (98, -7, 90), (45, -26, 0),
+                                (-40, 20, 0), (66, 60, 0), (0, 40, 0), (97.6, 19.7, 0), (18, 0, 0), (0, -16, 0)], ids=str)
+def test_takes_no_other_place_for_that(at):
+    """You have walked or looked around there yourself."""
+    assert lobby.come_in(hall.Hall(*at).frame()) is None
+
+
+@pytest.mark.parametrize("path", [SCREENS["lobby_2"], *OTHERS], ids=lambda path: path.stem)
+def test_takes_nothing_else_of_the_game_for_that(path):
+    img = cv2.imread(str(path))
+    assert lobby.come_in(img) is None and lobby.leave_button(img) is None
+
+
+# ---- where you are after some steps
+@pytest.mark.parametrize("at", [(7, -1, 90), (18, -1, 90), (31, -1, 100), (45, -4, 100), (62, -7, 90), (76, -7, 90), (98, -7, 90), (98, -7, 0), (98, -7, 180),
+                                (45, 28, 45), (67, 44, 0), (67, 74, 0), (110, 87, 90), (163, 90, 0), (57, 86, 90), (98, -22, 0)], ids=str)
+@pytest.mark.parametrize("off", [(0, 0, 0), (1.3, 0, 8), (-1.3, 0, -8), (0.3, 0.7, 20), (0, -0.7, -20)], ids=str)
+def test_the_floor_tells_where_you_are(at, off):
+    """It knows about where that is, by how long it has walked. off: how far that is off, along the way and beside it, and in degrees."""
+    x, z, turn = at
+    place, (ahead, beside, more) = hall.Hall(*at), off
+    sin, cos = np.sin(np.radians(turn)), np.cos(np.radians(turn))
+    about, high = lobby.Spot(x + ahead * sin + beside * cos, z + ahead * cos - beside * sin, turn + more), 7.69 + place.height()
+    assert near(lobby.look(place.frame(), about, high), x, z, turn), lobby.look(place.frame(), about, high)
+
+
+@pytest.mark.parametrize("at", [(97.6, 19.7, 0), (97.6, 21, 5), (163.6, 119.7, 0)], ids=str)
+def test_in_an_elevator_there_is_no_such_floor(at):
+    assert lobby.look(hall.Hall(*at).frame(), lobby.Spot(*at), 7.69) is None
+
+
+def test_nor_on_a_black_picture():
+    assert lobby.look(np.zeros((720, 1280, 3), np.uint8), lobby.Spot(31, -1, 90), 7.69) is None
+
+
+# ---- all of the way
+@pytest.mark.parametrize("kind", ["night", "endless"])
+@pytest.mark.parametrize("at", hall.SPOTS)
+def test_finds_its_way(at, kind):
+    place = hall.Hall(*at, size=SMALL)
+    way, said, feet = goes(place, kind)
+    assert place.gone == kind, (way.failed, place.way, feet.did)
+    assert place.now - 100 < (60 if kind == "night" else 110), place.now
+
+
+@pytest.mark.parametrize("wrong, far, late, door, tall", [(3, 1, 0, 0, 0), (-3, 1, 0.06, 0, 0.4), (0, 1.12, 0, 0, 0), (0, 0.88, 0.09, 0, -0.4), (0, 1, 0, 1.2, 0), (0, 1, 0, -1.2, 0),
+                                                          (2, 0.95, 0.05, 0.8, 0.2)])
+def test_finds_it_when_not_all_of_it_is_exact(wrong, far, late, door, tall):
+    place = hall.Hall(-1.5, -5.4, size=SMALL, far=far, late=late, door=door, tall=tall)
+    way, said, feet = goes(place, feet=Feet(place, wrong))
+    assert place.gone == "night", (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("far", [0.45, 0.7, 1.4, 2.2])
+def test_finds_out_how_far_a_turn_goes_on_this_phone(far):
+    """You can set how fast the camera turns, and nobody has turned it here before."""
+    place = hall.Hall(1.3, 2.5, size=(1040, 480), far=far)
+    feet = Feet(place, eight=False)
+    feet.knows_turns = False
+    way, said, _ = goes(place, feet=feet)
+    assert place.gone == "night", (way.failed, place.way, feet.did)
+
+
+def test_others_may_stand_around():
+    people = [(3, 9, (70, 190, 210)), (12, 1, (60, 200, 90)), (24, -3, (30, 30, 30)), (45, -5, (240, 240, 240)), (70, -9, (90, 60, 200)), (99, -2, (20, 160, 220))]
+    place = hall.Hall(-2.2, 3.4, size=SMALL, people=people)
+    way, said, feet = goes(place)
+    assert place.gone == "night", (way.failed, place.way, feet.did)
+
+
+@pytest.mark.parametrize("light", [(1, 0.8, 0.5), (0.55, 0.8, 1), (0.4, 0.32, 0.2), (0.25, 0.4, 0.25)], ids=["blue", "orange", "dark blue", "dark green"])
+def test_knows_where_you_come_in_whatever_the_light_is(light):
+    """On one player's PC it was dark and blue in there, so the wood round the carpet wasn't brown."""
+    for x, z in hall.SPOTS[::3]:
+        got = lobby.come_in(hall.Hall(x, z, light=light).frame())
+        assert got and near(got[0], x, z, 0, far=0.6), (got, x, z)
+
+
+def test_is_never_wrong_about_where_you_come_in_when_others_stand_there():
+    """Most of the time it knows it anyway. If not, they will go on."""
+    rng, found = np.random.default_rng(1), 0
+    for i in range(24):
+        x, z = hall.SPOTS[i % 8]
+        people = [(x + rng.uniform(-9, 9), z + rng.uniform(1, 16), tuple(map(int, rng.integers(20, 240, 3)))) for _ in range(rng.integers(1, 6))]
+        got = lobby.come_in(hall.Hall(x, z, people=people).frame())
+        assert got is None or near(got[0], x, z, 0, far=0.6), (got, x, z, people)
+        found += got is not None
+    assert found >= 18, found
+
+
+# ---- when it begins
+def test_waits_while_you_walk_around_yourself():
+    place = hall.Hall(0, 0, size=SMALL)
+    way = lobby.Way("night", lambda text: None, place.now)
+    for i in range(30):                                 # up and down on the carpet
+        img = place.frame()
+        way.see(img, place.now)
+        assert not way.wants(place.now), i
+        place.go(0 if i // 3 % 2 else 180, 0.15)
+        place.advance(0.5)
+
+
+def test_waits_until_the_lights_are_on_again():
+    place = hall.Hall(-1.3, 3.3, size=SMALL, light=0.01)
+    way, _, feet = goes(place, seconds=20)
+    assert not feet.did and not way.failed
+    place.light = 1.0
+    while not place.gone and place.now < 220:
+        img = place.frame()
+        way.see(img, place.now)
+        if way.wants(place.now):
+            way.step(feet, img, place.now)
+        place.advance(0.4)
+    assert place.gone == "night"
+
+
+def test_leaves_it_to_you_when_it_does_not_know_where_it_is():
+    """You have walked there yourself before you pressed Start. It still has a look now and then: the lights can be out for a while."""
+    place, reads = hall.Hall(45, -26, 90, size=SMALL), []
+    way, said, feet = goes(place, seconds=100)
+    assert not feet.did and way.state() == "In the lobby" and way.knows_not, (feet.did, way.state())
+    assert len(said) == 1 and "walk into an elevator yourself" in said[0], said
+    place.x, place.z, place.turn = 1.3, 2.5, 0
+    end = place.now + 60
+    while place.now < end and not feet.did:
+        img = place.frame()
+        way.see(img, place.now)
+        if way.wants(place.now):
+            way.step(feet, img, place.now)
+        place.advance(0.4)
+    assert feet.did and way.state() == "Going to an elevator"
+
+
+# ---- when something is in the way
+def test_gives_up_when_it_cannot_get_through():
+    """The game was changed, say. Then it doesn't walk against that until the morning."""
+    place = hall.Hall(1.3, 2.5, size=SMALL, stones=[(50, -40, 50, 14, 14, hall.GREY)])
+    way, said, feet = goes(place)
+    assert way.failed and not place.gone and sum(did[0] == "walk" for did in feet.did) <= 9 and place.now < 160, (way.failed, feet.did, place.now)
+
+
+def test_waits_for_the_elevator_while_somebody_else_is_in_it():
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    place.taken = 135.0
+    way, said, feet = goes(place)
+    assert place.gone == "night" and 135 < place.now < 175, (way.failed, place.now, place.way)
+
+
+@pytest.mark.parametrize("seconds", [22, 40])
+def test_waits_for_the_elevator_until_it_has_come_back(seconds):
+    """While it is away its door is shut, so it stands in front of that."""
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    place.away = 100.0 + seconds
+    way, said, feet = goes(place)
+    assert place.gone == "night" and place.now < 150 + seconds, (way.failed, place.now, place.way)
+
+
+def test_does_not_try_forever_to_get_in():
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    place.counts = False
+    way, said, feet = goes(place, seconds=600)
+    assert way.failed and place.now < 340, (way.failed, place.now)
+
+
+def test_gives_up_when_the_elevator_never_leaves():
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    place.seconds = 1e9
+    way, said, feet = goes(place, seconds=600)
+    assert way.failed and place.inside is not None and place.now < 300, (way.failed, place.now)
+
+
+def test_finds_its_way_again_after_it_was_stopped_in_the_middle_of_a_step():
+    """You have touched the mouse, or something else came to the front."""
+    place, stop = hall.Hall(1.3, 2.5, size=SMALL), [3]
+    feet = Feet(place)
+    walk = feet.walk
+
+    def stops(angle, seconds):
+        stop[0] -= 1
+        if not stop[0]:
+            walk(angle, 0.4 * seconds)
+            raise HandsOff
+        return walk(angle, seconds)
+    feet.walk = stops
+    way = lobby.Way("night", lambda text: None, place.now)
+    while place.now < 260 and not place.gone and not way.failed:
+        img = place.frame()
+        way.see(img, place.now)
+        if way.wants(place.now):
+            try:
+                way.step(feet, img, place.now)
+            except HandsOff:
+                place.advance(5)
+        place.advance(0.4)
+    assert stop[0] < 0 and place.gone == "night", (way.failed, place.way, feet.did)
+
+
+def test_does_not_walk_around_there_forever():
+    """Something pushes you back each time, say."""
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    go = place.go
+
+    def pushed(angle, seconds):
+        go(angle, seconds)
+        if place.x > 40:
+            place.x, place.z = 31.0, -1.0
+    place.go = pushed
+    way, said, feet = goes(place, seconds=900)
+    assert way.failed and place.now < 400, (way.failed, place.now)
+
+
+# ---- what it says
+def test_a_report_says_how_it_went():
+    """Nobody can see it otherwise when it goes wrong on another computer."""
+    place = hall.Hall(1.3, 2.5, size=SMALL, stones=[(50, -40, 50, 14, 14, hall.GREY)])
+    way, said, feet = goes(place)
+    story, = way.story()
+    assert "for nights" in story and way.failed in story, story
+    assert "in at 1." in story and story.count("walk") >= 3 and story.count("turn") >= 1 and " off" in story, story
+    assert len(story) < 4000
+
+
+def test_says_what_it_does():
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    states = []
+    way, said, _ = goes(place, until=lambda: False)
+    assert len(said) == 1 and "elevator" in said[0], said
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    way = lobby.Way("night", said.append, place.now)
+    feet = Feet(place)
+    while not place.gone:
+        img = place.frame()
+        way.see(img, place.now)
+        states.append(way.state())
+        if way.wants(place.now):
+            way.step(feet, img, place.now)
+        place.advance(0.4)
+    assert [state for i, state in enumerate(states) if state != (states[i - 1] if i else None)] == ["Looking around", "Going to an elevator", "In the elevator"], states
+
+
+def test_goes_on_when_it_was_put_out_on_the_way():
+    """Such a button shows up before it is at the elevator, and goes away again."""
+    place = hall.Hall(1.3, 2.5, size=SMALL)
+    real = place.frame
+
+    def frame():
+        img = real().copy()
+        if 108 < place.now < 113:
+            hall.leave(img)
+        return img
+    place.frame = frame
+    way, said, feet = goes(place)
+    assert place.gone == "night" and place.now < 175 and "not taken" not in way.story()[0], (way.story(), place.now)
+
+
+# ---- the button that is there while an elevator counts you
+@pytest.mark.parametrize("size", [(1280, 720), (816, 638), (1024, 768), (1561, 720), (1920, 1017), (2560, 1377)], ids="{0[0]}x{0[1]}".format)
+@pytest.mark.parametrize("big, down", [(1.0, 0.77), (0.8, 0.77), (1.2, 0.72)])
+def test_sees_the_button_to_leave_an_elevator(size, big, down):
+    img = hall.Hall(97.6, 19.7, size=size).frame()
+    assert lobby.leave_button(img) is None
+    x, y = hall.leave(img, y=down, size=big * size[1] / 720)
+    found = lobby.leave_button(img)
+    assert found and abs(found.center[0] - x) < 4 and abs(found.center[1] - y) < 4, found
+
+
+@pytest.mark.parametrize("x, text, colour", [(0.2, "EXIT", (0, 0, 255)), (0.8, "EXIT", (0, 0, 255)), (0.5, "EXIT", (0, 255, 0)), (0.5, "", (0, 0, 255))])
+def test_takes_no_other_button_for_that(x, text, colour):
+    img = hall.Hall(97.6, 19.7).frame()
+    hall.leave(img, x=x, text=text, colour=colour)
+    assert lobby.leave_button(img) is None

@@ -34,7 +34,8 @@ It isn't signed, so your computer doesn't know it and asks once before it runs:
    the name of its account.
 2. Click **Night to play** and choose a game, a night and a difficulty.
 3. Press **Start** or **F1** (hold **fn** on a Mac).
-4. Walk into an elevator. In the lobby the app does nothing, but from there on it does everything by itself.
+4. From where you come into the lobby it goes to an elevator by itself: the one you played in last, or the one for nights the first time. For
+   another one, or from anywhere else, walk there yourself. In the elevator it takes over and does everything.
 
 The elevator decides what it plays:
 - **Nights**: the night you chose. Until you choose one, that is Game 1, Night 1 on Easy
@@ -75,6 +76,10 @@ In every match it then:
 - presses **Reconnect** when the connection was lost, unless you opened the account somewhere else or the game threw it out.
   If that doesn't help, it tries again every 5 minutes
 - waits when Roblox itself asks something, such as whether you want to buy an item, until you have answered
+
+When a night ends in the lobby, it goes **back to the elevator** by itself. Nothing on the screen says where you are there, so it goes by the squares
+of the floor: it begins where everybody comes in, and has another look after every few steps. When something isn't as it should be, it stops, says so,
+and leaves it to you. The elevators of an event, such as Christmas, it doesn't find. **Back to the elevator** in Settings switches this off.
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (**Endless until** in Settings
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,

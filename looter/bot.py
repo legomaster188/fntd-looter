@@ -32,7 +32,7 @@ from dataclasses import dataclass, field, replace
 import cv2
 import numpy as np
 
-from . import camera, config, enchant, endless, layout, maps, system
+from . import camera, config, enchant, endless, layout, lobby, maps, system
 from .config import night_of
 from .inputs import YOURS, HandsOff, Unseen
 from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
@@ -242,6 +242,8 @@ CLOSES = 4                              # clicks on the X of a pop-up in a row
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
 LEFT = "votes", "match", "lobby", "enchant", "end", "error"        # on these, the page for picking a night is gone
 BEGINS = 3                              # looks after Start: the Enchant page has to be there within them. The mouse can hide a part of it at first
+GOES = 3                                # times it goes to an elevator by itself before there has to be a match again
+GONE_S = 3.0                            # when it was somewhere else for so long, it comes into the lobby anew. That is where everybody does
 FRONT_S = 60.0                          # and so is a window that can't be brought to the front for so long
 SHUT = 523, 524                         # error numbers: Roblox doesn't let the account onto that server, most often after Reconnect,
 ELSEWHERE, OUT = (264, 273), (267, 268)  # you opened it on another device, the game threw it out,
@@ -599,21 +601,61 @@ class Bot:
         self.played = None                         # the last picture that it took for a match
         self.seen = Seen()                         # for the window that shows what it sees
         self.begins = 0                            # BEGINS when you press Start, and one less with every look
+        self.way, self.goes = None, GOES           # the one that goes from the lobby to an elevator, and how often it may still begin that
+        self.gone_at = None                        # since when it isn't in the lobby any more
         self.enchanter = None                      # the one that rolls for an enchant on the page for that
         self.needs = None                          # what you have to choose before it can do that
 
     def _in_lobby(self):
         """What to do there, and after a night also why it wasn't played again."""
-        m = self.last
+        m, goes = self.last, self.on_its_way()
         if m is None or self.page != "end" or m.yes not in ("waiting", "pressed") and not (m.asked or m.held):
-            return "in the lobby: walk into an elevator, it takes over from there"
+            return "in the lobby: " + ("once it is started, it goes to an elevator by itself" if goes else
+                                       "walk into an elevator, it takes over from there")
         why = ("Play Again was pressed, but the game went back anyway" if m.yes == "pressed" else
                f"Play Again didn't react to {m.asked} click" + "s" * (m.asked != 1) if m.asked and m.yes == "waiting" else
                f"Play Again was clicked {m.asked} time" + "s" * (m.asked != 1) + ", but the game went back anyway" if m.asked else
                ("you touched the game" if layout.now.touch else "you used the mouse") + " while Play Again was there" if m.held == YOURS else
                ("something else" if layout.now.touch else "another window") + " was in front of Play Again" if m.held else
                "it was too late for Play Again")
-        return f"back in the lobby: {why}. Walk into an elevator"
+        return f"back in the lobby: {why}" + ("" if goes else ". Walk into an elevator")
+
+    # ---- from the lobby into an elevator, see lobby.py
+    def elevator(self):
+        """Which one it goes to by itself, or None. There is one for nights and one for Endless. Those of an event are somewhere else."""
+        kind = self.own.get("played") or self.cfg.get("played") or "night"
+        return kind if self.cfg.get("elevator", True) and kind in lobby.WAYS else None
+
+    def on_its_way(self):
+        """Whether it goes on from the lobby by itself. If not, that is up to you."""
+        if self.screen != "lobby" or not self.elevator():
+            return False
+        return self.goes > 0 if self.way is None else not self.way.failed and not self.way.knows_not
+
+    def plays_in(self):
+        """What it plays right now: "night", "endless", or "christmas" for the nights of the event. None as long as that isn't known."""
+        m = self.match
+        if self.screen != "match" or m is None or m.wave is None:
+            return None
+        return "christmas" if self.christmas else "endless" if m.endless else "night"
+
+    def _to_elevator(self, now):
+        kind = self.elevator()
+        if not kind or self.begins:                    # right after Start it first has to see whether the Enchant page is open
+            self.way = self.way if kind else None
+            return None
+        if self.way is None:
+            if self.goes <= 0:
+                self.say_once("goes", f"it was sent back to the lobby {GOES} times without a match, so walk into an elevator yourself")
+                return None
+            self.way = lobby.Way(kind, lambda text: self.log(self.name, text), now)
+        self.way.see(self.frame, now)
+        return self._walk if self.way.wants(now) else None
+
+    def _walk(self, hands, now):
+        img = self._now(self.frame)                    # the last one can be from before it stood still
+        if img is not None:
+            self.way.step(hands, img, now)
 
     def say_once(self, key, text):
         if key not in self.said:
@@ -642,6 +684,8 @@ class Bot:
             return "Stuck? Have a look"
         if self.screen == "enchant":
             return self.enchanter.state() if self.enchanter else self.needs or "On the Enchant page"
+        if self.screen == "lobby" and self.way:
+            return self.way.state()
         if self.screen == "error":
             return "Reconnecting" if self._stays_out() is None else "Disconnected"
         return {"hidden": "Minimized", "lobby": "In the lobby", "choose": "Picking a night", "votes": "About to start",
@@ -649,7 +693,8 @@ class Bot:
 
     def story(self):
         """What it knew about this match, or the one before, for a report. And what the sides it isn't looking at look like."""
-        m, picking = self.match or self.last, self._picking_story() + (self.enchanter.story() if self.enchanter else [])
+        m, picking = self.match or self.last, [*self._picking_story(), *(self.enchanter.story() if self.enchanter else []),
+                                               *(self.way.story() if self.way else [])]
         if m is None:
             return "\n".join(picking), []
         many = Counter(u.side for u in m.units)
@@ -738,8 +783,10 @@ class Bot:
             return "one of Roblox's pop-ups doesn't close"
         if self.behind_at is not None and self.behind - self.behind_at > FRONT_S > now - self.behind:
             return "can't bring the window to the front"
+        if self.screen == "lobby" and self.way and self.way.failed:
+            return f"couldn't get into an elevator: {self.way.failed}"
         if self.screen == "lobby" and self.last is not None and not self.left:
-            return "back in the lobby after a match"
+            return "couldn't tell where it stands in the lobby" if self.way and self.way.knows_not else "back in the lobby after a match"
         if self.screen == "error" and self.hits.get("number") not in ELSEWHERE:
             return f"lost the connection, error {self.hits.get('number')}"
         if self.screen == "choose" and self.picker is not None and self.picker.failed:
@@ -779,7 +826,7 @@ class Bot:
         """On a phone it has seen nothing for so many seconds: you had stopped it, or something else was in front. What has lasted until then
         isn't what lasts now, and it can be another match, see _is_other_match."""
         now, m = time.monotonic(), self.match
-        self.unseen, self.since = after, now
+        self.unseen, self.since, self.waits = after, now, self.waits and now
         if m is not None:
             m.blind, m.wave_at = None, m.wave_at and now
 
@@ -1067,6 +1114,12 @@ class Bot:
 
     def _now_on(self, screen, hits):
         self.hits = hits
+        if screen == "lobby":
+            if self.gone_at and time.monotonic() - self.gone_at > GONE_S:
+                self.goes, self.way = self.goes - bool(self.way and self.way.spot), None          # not one that never began
+            self.gone_at = None
+        elif screen not in ("hidden", "question"):     # behind these you still stand where you did
+            self.gone_at = self.gone_at or time.monotonic()
         if screen != self.screen:
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
@@ -1358,7 +1411,8 @@ class Bot:
                                 if s and side.walked and (s in used or side.in_vain() < PATIENT)]
             if last.rounds and not self.match.known and last.night == self.match.night:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
-        self.said.discard("lobby")
+        self.said -= {"lobby", "goes"}
+        self.way, self.goes = None, GOES
         if layout.now.touch:                           # there the app stays open for weeks, and each night that goes badly has to say why
             self.said &= {"speed", "english", "name", "button"}
         self.left = self.chat_open = False
@@ -1410,6 +1464,8 @@ class Bot:
             todo = self._next_in_match(now)
         elif s == "enchant" and self.enchanter and self.enchanter.next(now):
             todo = self._enchant
+        elif s == "lobby":
+            todo = self._to_elevator(now)
         if todo is None and now - self.touched >= (BY_TOUCH_S if layout.now.touch else KEEP_AWAKE_S) and (s == "match" or not layout.now.touch):
             todo = self._stay_connected                # with a finger that is only safe there: elsewhere a shop could be open
         return todo
@@ -1938,7 +1994,8 @@ class Bot:
     def act(self, hands, now):
         """Does the step wants_hands() came up with."""
         self.fresh = False
-        hands.over = over = layout.now.touch and (self.screen in ("end", "error", "enchant") or "popup" in self.hits)          # nothing behind those reacts
+        # nothing behind those reacts, and in the lobby there are neither units nor cards
+        hands.over = over = layout.now.touch and (self.screen in ("end", "error", "enchant", "lobby") or "popup" in self.hits)
         if not hands.focus(self.win.hwnd):
             if self.came_up == "due":                  # that was only to see all of a page. Once is enough: it goes on with what it sees
                 self.came_up = True
@@ -1958,7 +2015,9 @@ class Bot:
         self.todo(hands, now)
         self.cut_short = left
         if layout.now.touch and hands.stays:
-            self.say_once("stays", "the card of a unit doesn't close, so it goes on beside that")
+            (_, _, w, h), (x0, y0, x1, y1) = self.win.client_rect(), hands.stays                  # maybe it only looks like one
+            self.say_once("stays", "the card of a unit doesn't close, so it goes on beside that. "
+                                   f"It is from {x0 / w:.2f} {y0 / h:.2f} to {x1 / w:.2f} {y1 / h:.2f}")
 
     def _click(self, hands, x, y):
         cx, cy, _, _ = self.win.client_rect()

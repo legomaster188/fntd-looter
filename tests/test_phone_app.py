@@ -149,6 +149,7 @@ def test_the_bar_says_when_it_waits_for_you(app):
                                           ("question", "Roblox asks something")])
 def test_the_bar_says_what_to_do(app, screen, says):
     begin(app, thread=False)
+    app.phone.change("elevator", "false")
     app.phone.play(True)
     app.phone.bot.screen = screen
     assert app.phone.doing() == says
@@ -157,6 +158,7 @@ def test_the_bar_says_what_to_do(app, screen, says):
 def test_the_bar_says_what_is_wrong(app):
     """In the words of the PC. Otherwise it would say "Wave 7 of 15" for as long as something covers the money."""
     begin(app, thread=False)
+    app.phone.change("elevator", "false")
     app.phone.play(True)
     b, now = app.phone.bot, time.monotonic()
     b.screen, b.since, b.match = "match", now - 400, app.bot.Match(now - 400, wave=7, total=15)
@@ -253,10 +255,27 @@ def test_a_long_call_in_a_match_is_no_problem(app, monkeypatch):
         assert goes_on(app, bridge, 1).startswith("Wave") and not bridge.wrong, bridge.wrong
 
 
+def test_a_long_pause_after_play_again_is_no_problem(app, monkeypatch):
+    """A player came back to the page for picking after 20 minutes, and a report said that it was stuck on Endless. The title there was in
+    another language, so at first that could be the page of Endless."""
+    bridge = started(app, monkeypatch, "end_lost")
+    goes_on(app, bridge, 4)
+    assert bridge.done                                                                   # YES
+    app.phone.play(False)
+    bridge.world.advance(1200)
+    page = phone.shot("choose")
+    at = app.vision.Templates().find(page, "choose_game").center
+    page[at[1] - 30:at[1] + 30, at[0] - 250:at[0] + 250] = 0
+    bridge.world.all, bridge.wrong[:] = [page], []
+    app.phone.play(True)
+    assert goes_on(app, bridge, 4) == "Picking a night" and not bridge.wrong, bridge.wrong
+
+
 @pytest.mark.parametrize("comes", ["the lobby", "one of Roblox's pages", "the match"])
 def test_the_lobby_after_a_match_you_have_left_yourself(app, monkeypatch, comes):
     """After STOP that is no problem of the macro's. When it has seen that match again since, it is one."""
     bridge = started(app, monkeypatch, "calm")
+    app.phone.change("elevator", "false")
     goes_on(app, bridge, 5)
     app.phone.play(False)
     bridge.world.advance(8)
@@ -308,8 +327,9 @@ def test_another_night_is_no_advice_when_vote_does_nothing(app, monkeypatch):
 
 def test_every_text_fits_in_the_bar(app):
     """That is about 13 letters wide and has room for three lines."""
-    states = re.findall(r'"([A-Z][^"]+)"', "".join(inspect.getsource(it).split('"""')[2] for it in (app.bot.Bot.state, app.phone.trouble)))
-    assert {"Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading", "Can't reconnect"} <= set(states), states
+    states = re.findall(r'"([A-Z][^"]+)"', "".join(inspect.getsource(it).split('"""')[2] for it in (app.bot.Bot.state, app.phone.trouble))
+                        + inspect.getsource(app.lobby.Way.state))
+    assert {"Going to an elevator", "Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading", "Can't reconnect"} <= set(states), states
     assert set(app.phone.SAYS) <= set(states)
     says = [app.phone.SAYS.get(it, it) for it in states]
     for text in [*(re.sub("{.*?}", "150", it) for it in says), app.phone.WAITS, app.phone.COVERED, app.phone.ASKS, app.phone.MISTAKE,
@@ -480,11 +500,11 @@ def test_settings_stay_after_a_restart(tmp_path):
             begin(app, thread=False)
             if not _:
                 for name, value in {"game": 2, "night": 4, "level": "Hard", "slots": ["3", "1"], "upgrade": False, "speed": False,
-                                    "endless_slots": ["6", "2"], "endless_end": 0}.items():
+                                    "elevator": False, "endless_slots": ["6", "2"], "endless_end": 0}.items():
                     app.phone.change(name, json.dumps(value))
             have = json.loads(app.phone.settings())
-            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "endless_slots", "endless_end")} == {
-                "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False,
+            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "elevator", "endless_slots", "endless_end")} == {
+                "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False, "elevator": False,
                 "endless_slots": ["2", "6"], "endless_end": 0}
 
 
@@ -502,8 +522,8 @@ def test_what_a_card_said_about_a_unit_stays_after_a_restart(tmp_path):
 def test_the_first_settings(app):
     begin(app)
     have = json.loads(app.phone.settings())
-    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "endless_slots", "endless_end", "reports")] == [
-        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, ["1", "2", "3", "4", "5"], 150, None]
+    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "elevator", "endless_slots", "endless_end", "reports")] == [
+        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, True, ["1", "2", "3", "4", "5"], 150, None]
     assert have["endless_end"] in have["choices"]["endless_end"] and 0 in have["choices"]["endless_end"]            # 0: never
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
 
@@ -576,7 +596,7 @@ def test_bridge_has_what_python_calls():
     for name, types in has.items():
         assert len(inspect.signature(getattr(phone.Bridge, name)).parameters) == 1 + len(types), name
     assert {name: types for name, types in has.items() if types} == {
-        "covered": ["int"] * 2, "tap": ["int"] * 3, "swipe": ["int"] * 5, "show": ["String", "boolean"], "awake": ["boolean"], "note": ["String"]}
+        "covered": ["int"] * 2, "tap": ["int"] * 3, "swipe": ["int"] * 5, "walk": ["int"] * 5, "show": ["String", "boolean"], "awake": ["boolean"], "note": ["String"]}
 
 
 def test_a_picture_has_what_python_reads():

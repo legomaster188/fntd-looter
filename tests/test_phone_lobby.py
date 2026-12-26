@@ -115,6 +115,7 @@ def test_notices_soon_that_you_have_walked_into_an_elevator(app, monkeypatch, pa
 def test_start_counts_at_once_in_the_lobby(app, monkeypatch):
     """It is in its break then, and that is a long one there."""
     bridge = stands(app, monkeypatch, lobby())
+    app.phone.change("elevator", "false")
     goes_on(app, bridge, 60)
     pressed = []
     later(bridge, 0.5, lambda: (app.phone.play(False), later(bridge, 0.3, lambda: (app.phone.play(True), pressed.append(bridge.world.now)))))
@@ -128,7 +129,8 @@ def test_start_counts_at_once_in_the_lobby(app, monkeypatch):
 # ---- who hears of it
 def test_a_night_that_ends_in_the_lobby_is_reported_once(tmp_path, monkeypatch):
     """About every 18 minutes the game takes whoever stands there to another server, and then that was a new report, at most one an hour. Nothing new
-    has happened either when you press STOP and START there, when Android has closed the app, or when there is another version."""
+    has happened either when you press STOP and START there, when Android has closed the app, or when there is another version. That it didn't find
+    the way from there is a second one: with the picture that shows why."""
     sent, here = [], lobby()
     for version, by_itself in ("0.4", False), ("0.4", True), ("0.5", False):
         with phone.on_android(tmp_path) as app, monkeypatch.context() as patch:
@@ -154,7 +156,7 @@ def test_a_night_that_ends_in_the_lobby_is_reported_once(tmp_path, monkeypatch):
                 bridge.world.advance(5)
             assert sum(screen == "loading" for _, screen in bridge.read) >= 2
             app.phone.end()
-    assert sent == [("0.4", "back in the lobby after a match")]
+    assert sent == [("0.4", "back in the lobby after a match"), ("0.4", "couldn't tell where it stands in the lobby")]
 
 
 def test_the_page_says_that_nothing_goes_on_in_the_lobby(app, monkeypatch):
