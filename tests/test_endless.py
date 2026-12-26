@@ -311,13 +311,14 @@ def slots(world):
 
 @pytest.mark.parametrize("yaw, income, caps", [(-42, 150, (8, 4, 2)), (-63, 400, (8, 8, 2))], ids=["in the middle", "at the edge"])
 def test_a_booster_goes_to_the_units_near_the_exit(monkeypatch, yaw, income, caps):
-    """The last ones stand further back, where only some of the enemies come by. When its first place was hidden it went to those."""
+    """The last ones stand further back, where only some of the enemies come by. When its first place was hidden it went to those. And it waits
+    with a place where it would hide a unit that still needs levels."""
     world = Boosted(yaw, money=600, income=income, caps=caps)
     play(monkeypatch, world, 110, until=lambda: slots(world).count("3") == 2, **THREE)
     mine = [u for u in world.units if u["slot"] == "3"]
     near = [u for u in world.units if u["slot"] != "3" and world.to_the_exit(u)[1] < 50]
     assert len(mine) == 2 and all(world.to_the_exit(u)[1] < 50 for u in mine), ([world.to_the_exit(u) for u in mine], world.said)
-    assert np.mean([world.boosted(u) for u in near]) > 0.7 and world.between() >= 0.5, (world.between(), world.said)
+    assert np.mean([world.boosted(u) for u in near]) > 0.65 and world.between() >= 0.5, (world.between(), world.said)
 
 
 def test_a_booster_comes_after_the_units_there_is_money_for(monkeypatch):

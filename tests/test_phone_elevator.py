@@ -65,13 +65,13 @@ class Lobby:
 
 @pytest.fixture
 def evening(app, monkeypatch):
-    """evening(lobby, settings): START was pressed on a phone that shows that."""
+    """evening(lobby, settings): START was pressed on a phone that shows that, and it may walk there itself."""
     def make(world, **settings):
         monkeypatch.setattr(time, "sleep", lambda s: world.advance(max(0.001, s)))
         monkeypatch.setattr(time, "monotonic", lambda: world.now)
         bridge = begin(app, False, world)
         bridge.point = world.point
-        app.phone.cfg.update(settings)
+        app.phone.cfg.update({"elevator": True, **settings})
         bridge.wrong, app.phone.runner.wrong = [], lambda what, *_: bridge.wrong.append(what)
         app.phone.play(True)
         return bridge
@@ -250,13 +250,12 @@ def test_says_so_when_it_does_not_know_the_way(app, evening):
     assert "Going to an elevator" in texts(bridge)
 
 
-def test_can_be_switched_off_on_the_page(app, evening):
+def test_does_so_only_when_that_is_switched_on_the_page(app, evening):
     world = Lobby()
-    bridge = evening(world)
-    assert json.loads(app.phone.settings())["elevator"] is True
-    assert json.loads(app.phone.change("elevator", "false"))["elevator"] is False
+    bridge = evening(world, elevator=app.config.DEFAULTS["elevator"])
+    assert json.loads(app.phone.settings())["elevator"] is False
     assert goes_on(app, bridge, 30) == "Walk into an elevator" and not bridge.done
-    app.phone.change("elevator", "true")
+    assert json.loads(app.phone.change("elevator", "true"))["elevator"] is True
     until(app, bridge, lambda: world.hall.gone, 100)
 
 

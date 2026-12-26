@@ -637,7 +637,7 @@ def test_why_you_are_in_the_lobby_again(app, monkeypatch, comes, why):
         phone.play(app, monkeypatch, world, 0.5)
     monkeypatch.setattr(app.bot, "classify", lambda *_: ("lobby", {}))                   # there is no picture of it from a phone yet
     phone.play(app, monkeypatch, world, 2)
-    assert len(world.bridge.done) == done and world.said[-1][1] == f"back in the lobby: {why}", world.said
+    assert len(world.bridge.done) == done and world.said[-1][1] == f"back in the lobby: {why}. Walk into an elevator", world.said
 
 
 # ---- what the app has

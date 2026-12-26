@@ -724,7 +724,7 @@ def test_finds_its_way_to_the_elevator_for_christmas_endless(at, side):
     assert len(said) == 1 and "goes to the elevator for Christmas Endless by itself" in said[0], said
 
 
-@pytest.mark.parametrize("side, wrong, far, late, tall, slow", [("north", 3, 1, 0, 0, 0.8), ("south", -3, 1, 0.06, 0.4, 0), ("north", 0, 1.12, 0, 0, 2.5), ("south", 0, 0.88, 0.09, -0.4, 0.8),
+@pytest.mark.parametrize("side, wrong, far, late, tall, slow", [("north", 3, 1, 0, 0, 0.8), ("south", -3, 1, 0.06, 0.4, 0), ("north", 0, 1.12, 0, 0, 2.5), ("south", 0, 0.9, 0.08, -0.4, 0.8),
                                                                 ("north", 0, 0.9, 0.09, 0.45, 5), ("south", 2, 1.08, 0.05, 0.2, 5)])
 def test_finds_that_one_when_not_all_of_it_is_exact(side, wrong, far, late, tall, slow):
     place = hall.Hall(-1.5, -5.4, size=SMALL, far=far, late=late, tall=tall, side=side, slow=slow)

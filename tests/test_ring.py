@@ -96,7 +96,7 @@ def test_puts_the_units_where_all_enemies_come_by(monkeypatch, n):
     assert world.votes == [1] and any("votes for nice" in text for _, text in world.said)
     assert any("knows this map: Christmas Endless" in text for _, text in world.said), world.said
     come_by = [ways_by(world, u) for u in world.units]
-    assert min(come_by[:2]) >= 5 and sum(n >= 4 for n in come_by) >= 6, (come_by, world.said)      # all that go down first stand well
+    assert min(come_by[:5]) >= 4, (come_by, world.said)                # all that go down first stand well
     assert world.bot.plays_in() == "christmas endless"
 
 

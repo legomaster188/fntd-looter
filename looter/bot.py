@@ -1545,6 +1545,7 @@ class Bot:
                 m.nearly += [(*one, at) for one in nearly]
             if view is None and m.fingered:            # nothing of the path is in sight there, but it can turn back
                 view = there
+            m.check_at = now                           # and then it has to know what this one looks like
         else:
             finger = (True,) if layout.now.touch and m.map is endless else ()        # maybe before it has seen the map for the first time
             view = m.map.find(self.frame, before, m.still, *finger) if before or m.map is endless else self._which_map()

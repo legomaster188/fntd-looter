@@ -140,6 +140,7 @@ def test_a_night_that_ends_in_the_lobby_is_reported_once(tmp_path, monkeypatch):
             patch.setattr(app.phone, "begin", lambda bridge, about, thread, real=app.phone.begin: real(bridge, f"Android app {version}, a phone", thread))
             bridge = stands(app, patch, here if sent else "calm")
             app.phone.change("reports", "true")
+            app.phone.change("elevator", "true")
             app.phone.play(False)
             app.phone.runner.wrong = app.phone.mail.wrong
             if by_itself:
