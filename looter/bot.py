@@ -2039,7 +2039,8 @@ class Bot:
             if self.behind_at is None or now - self.behind > FRONT_S:          # else that one was an hour ago, and this is a new one
                 self.behind_at = now
             self.behind, who = now, system.front_program()
-            self.say_once("front", "couldn't bring the window to the front" + (f": {who} stays there" if who else "") + ", so it keeps trying")
+            self.say_once("front", f"couldn't bring the window to the front: {who or 'the lock screen or a question from the system'} "
+                                   "stays there, so it keeps trying")
             self.next_at = now + (1 if self.screen == "end" else 3)
             self.open_at = now + OPEN_COOL_S
             return

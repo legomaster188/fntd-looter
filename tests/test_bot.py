@@ -355,6 +355,10 @@ def test_says_what_stays_in_front_of_the_game(sim, monkeypatch):
     assert tries(30) is None                                                     # you may only be typing something
     assert tries(60) == "can't bring the window to the front"
     assert said == ["couldn't bring the window to the front: taskmgr.exe stays there, so it keeps trying"]
+    said.clear(), bot.said.clear()
+    monkeypatch.setattr(B.system, "front_program", lambda: "")
+    tries(3)
+    assert said == ["couldn't bring the window to the front: the lock screen or a question from the system stays there, so it keeps trying"]
     clock[0] += 100
     assert bot.problem() is None and tries(3) is None                            # nothing to do there for a while, and then one more
     comes[0] = True
