@@ -359,6 +359,15 @@ def test_a_camera_that_does_not_turn_is_left_alone(monkeypatch):
     assert len(turned(world)) == 1 and len(world.units) >= 3
 
 
+def test_only_looks_at_the_very_first_turn_whether_the_camera_turns(monkeypatch):
+    """To compare the two pictures takes a fifth of a second, and it has your mouse meanwhile."""
+    world, real, sides = Practice([FRONT, BACK], money=900, income=250), B.has_turned, []
+    monkeypatch.setattr(B, "has_turned", lambda *a: sides.append(len(world.bot.match.sides)) or real(*a))
+    play(monkeypatch, world, 120, until=lambda: len(turned(world)) > 2)
+    assert len(turned(world)) > 2, world.said
+    assert sides == [1], sides
+
+
 def test_sells_the_units_on_every_side_at_the_end_of_endless(monkeypatch):
     world = Practice([FRONT, BACK], money=900, income=60, slip=-0.04)
     world.waves = None

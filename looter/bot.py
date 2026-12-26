@@ -2137,8 +2137,9 @@ class Bot:
         m.side.picture = camera.small(self.frame)
         steps = (to - m.at + camera.SIDES // 2) % camera.SIDES - camera.SIDES // 2
         img = self._turn_by(hands, steps * camera.SIDE)
-        if img is not None and not has_turned(self.frame, img, m.read_eye()) and (self._stands(img) if layout.now.touch else len(m.sides) == 1):
-            self._is_stuck(m)                          # on a PC that is only looked at the very first time. By touch any swipe can get lost
+        looks = layout.now.touch or len(m.sides) == 1  # on a PC only at the very first turn. By touch any swipe can get lost
+        if img is not None and looks and not has_turned(self.frame, img, m.read_eye()) and (not layout.now.touch or self._stands(img)):
+            self._is_stuck(m)
             return
         m.at, m.unmoved = to, 0
         if m.round and to in m.round:
