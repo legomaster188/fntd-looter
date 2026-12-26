@@ -174,6 +174,15 @@ def test_turns_to_the_path_of_a_map_that_it_knows(monkeypatch, name, size, besid
     assert world.units and len(turned(world)) == 1, world.said
 
 
+@pytest.mark.parametrize("name", ["Game 1, Night 1", "Game 1, Night 3"])
+def test_looks_for_the_map_again_after_it_has_turned(monkeypatch, name):
+    """START was pressed in the middle of a night, so nothing says which one it is, and the camera looks at a wall."""
+    one = next(one for one in MAPS if one.name == name)
+    world = Night(one, 180, money=600, income=20)
+    play(monkeypatch, world, 40, until=lambda: world.bot.match and world.bot.match.map)
+    assert world.bot.match.map is one and turned(world), world.said
+
+
 def reached(one, units):
     """How much of each way these units at (x, z) reach together."""
     x, z, _ = one.places()

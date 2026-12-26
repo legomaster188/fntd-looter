@@ -34,8 +34,7 @@ It isn't signed, so your computer doesn't know it and asks once before it runs:
    the name of its account.
 2. Click **Night to play** and choose a game, a night and a difficulty.
 3. Press **Start** or **F1** (hold **fn** on a Mac).
-4. From where you come into the lobby it goes to an elevator by itself: the one you chose under **Settings**, or else the one you played in last.
-   From anywhere else, walk there yourself. In the elevator it takes over and does everything.
+4. Walk into an elevator in the game. From there it takes over and does everything, again and again.
 
 The elevator decides what it plays:
 - **Nights**: the night you chose. Until you choose one, that is Game 1, Night 1 on Easy
@@ -47,8 +46,8 @@ The elevator decides what it plays:
 There is nothing to record or to set up. If you would rather pick the night in the game, switch off **Pick it for me**: then
 it remembers what you click there and picks the same after Play Again.
 
-You don't need certain units: it plays with the ones in the bar at the bottom of the game and reads what they cost. Slots 1
-to 5 are on. In Settings you can switch on a sixth, or switch off a unit it shouldn't place.
+You don't need certain units: it plays with the ones in all five slots of the bar at the bottom of the game and reads what they
+cost. If it shouldn't place one of them, or if you have a sixth slot, switch off **All unit slots** in Settings and choose there.
 
 It reads the words and numbers of the game, so Roblox should be in English and has to have its own font. Bloxstrap is fine, but
 a custom font from there is not: with that one it doesn't even see that a match is running. On Windows it tells you when it
@@ -87,11 +86,11 @@ In every match it then:
   If that doesn't help, it tries again every 5 minutes. **Reconnect** in Settings switches that off
 - waits when Roblox itself asks something, such as whether you want to buy an item, until you have answered
 
-When a night ends in the lobby, it goes **back to the elevator** by itself. Nothing on the screen says where you are there, so it goes by the squares
-of the floor: it begins where everybody comes in, and has another look after every few steps. When something isn't as it should be, it stops, says so,
-and leaves it to you. After a Christmas night it goes through the door to the snow and into an elevator for one player there, and after Christmas
-Endless on through a second door, to the elevators for that. When the door to the snow stays shut, the event is over, and it leaves the rest to you.
-**Walk to the elevator** in Settings switches this off, and below that you choose which elevator it takes.
+When a night ends in the lobby, you walk into an elevator again. With **Walk to the elevator** in Settings it does that by itself, also right after
+Start, and you choose there which elevator it takes. That is new and switched off until you want it. Nothing on the screen says where you are in the
+lobby, so it goes by the squares of the floor: it begins where everybody comes in, and has another look after every few steps. When something isn't as
+it should be, it stops, says so, and leaves it to you. For Christmas nights it goes through the door to the snow and into an elevator for one player
+there, and for Christmas Endless on through a second door, to the elevators for that. When the door to the snow stays shut, the event is over.
 
 **Endless** ends only by losing, and the last present comes at wave 150. So at wave 150 (**Endless until** in Settings
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,
@@ -112,7 +111,7 @@ overlap, they come to the front in turn, so it plays best with your Roblox windo
 
 It can press ENCHANT for you until a unit has one of the enchants you want.
 
-1. Click **Auto enchant** and choose the enchants, and how many Souls that may cost each time. It says how many Souls to expect, by the
+1. Click **Auto enchant** at the end of Settings and choose the enchants, and how many Souls that may cost each time. It says how many Souls to expect, by the
    chances that the game itself lists.
 2. Open the Enchant page in the game and choose a unit there.
 3. Press **Start** or **F1**. If it is started already, stop it first: it only rolls on a page that was open when you pressed Start.
@@ -153,7 +152,7 @@ below the accounts what you can do about it. **Log** says what the app did and w
 at the bottom sends it to the maker of this, with your settings and pictures of the game. The end of the log from the last
 time is still there when you open the app again.
 
-**What it sees** opens a window with the game as the app reads it: the path, the places it weighs for a unit and the one it
+**What it sees**, at the end of Settings, opens a window with the game as the app reads it: the path, the places it weighs for a unit and the one it
 chose, its units, its last click, and one line that says what it is about to do. With several accounts it follows the one
 that is playing. **Save picture** puts that picture into the folder "FNTD Looter 2" in your pictures, to show somebody what
 went wrong.
@@ -164,7 +163,7 @@ went wrong.
   Roblox. So far people use it in the real game on Windows. On a Mac one tester has played with 2.0.5: it won nights there, but
   couldn't pick them again. That should work since 2.1.2.
 - If it can't find its way on the page where a night is picked, it says so, and you pick the night yourself.
-- **Night guide** in the sidebar shows what each night pays and, where that is known, how long a win takes, the tokens per hour
+- **Night guide** at the end of Settings shows what each night pays and, where that is known, how long a win takes, the tokens per hour
   and the units that won it most often. You don't need those units.
 - On Windows it updates itself. It looks for a newer version when you open it and every hour, but not while it plays. A small
   window tells you when there is one: **Update now** puts it in, with **Later** that happens the next time you open the app.

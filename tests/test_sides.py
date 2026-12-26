@@ -762,11 +762,13 @@ def test_a_booster_goes_between_the_others(monkeypatch, path):
 
 
 def test_a_booster_goes_where_most_of_the_others_are(monkeypatch):
-    world = play(monkeypatch, Boosted([FRONT, BACK], money=1000, income=70, caps=(4, 6, 1)), 130, **ALL)
-    m = world.bot.match
-    sides = Counter(u.side for u in m.units if u.slot != "3")
-    mine = [u for u in m.units if u.slot == "3"]
-    assert len(sides) > 1 and len(mine) == 1 and world.between() >= 0.5, (sides, mine, world.said)
+    """And there to those that are good for the most. The very best place can be one that leaves no click to open one of them."""
+    world = Boosted([FRONT, BACK], money=1000, income=70, caps=(4, 6, 1))
+    play(monkeypatch, world, 130, until=lambda: any(u["slot"] == "3" for u in world.units), **ALL)
+    mine, others = world.units[-1], world.units[:-1]
+    good = lambda x, z: sum(math.sqrt(world.PRICES[u["slot"]]) * (1 + u["level"]) for u in others if math.dist((u["x"], u["z"]), (x, z)) < world.BOOST)
+    most = max(good(x, z) for x in range(-60, 61, 2) for z in range(-60, 61, 2))
+    assert len({u.side for u in world.bot.match.units}) > 1 and mine["slot"] == "3" and good(mine["x"], mine["z"]) >= 0.6 * most, (world.units, world.said)
 
 
 def test_a_booster_does_not_wait_for_units_that_cannot_come(monkeypatch):

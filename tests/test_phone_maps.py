@@ -44,6 +44,12 @@ def known(app, name):
     return next(one for one in (*app.plans.MAPS, *app.plans.LESS_SEEN) if one.name == name)
 
 
+def walked(one, x, z):
+    """The same map as you have it before you after a walk of so many studs."""
+    moved = lambda ways: tuple(tuple((a - x, b - z) for a, b in way) for way in ways)
+    return dataclasses.replace(one, ways=moved(one.ways), shown=moved(one.shown), more=moved(one.more))
+
+
 def look(app, img, among=None):
     """(the map, how the camera stands there) as the macro finds them on a phone, or None."""
     return app.maps.find(img, among or app.plans.MAPS, app.camera.tilt(app.camera.upright(img)), app.maps.SURER)
@@ -146,9 +152,8 @@ def test_finds_none_on_all_the_other_pictures(app):
 def test_finds_none_after_you_have_walked_away(app, name, x, z):
     """Else units would go to places that are somewhere else. It knows which night it is, so there is no other map that fits better."""
     one = known(app, name)
-    walked = dataclasses.replace(one, ways=tuple(tuple((a - x, b - z) for a, b in way) for way in one.ways))
     for beside in -25, 7, 40:
-        found = look(app, PhoneNight(walked, beside).frame(), [one])
+        found = look(app, PhoneNight(walked(one, x, z), beside).frame(), [one])
         assert found is None, (beside, found)
 
 
@@ -490,8 +495,7 @@ def test_does_not_find_a_map_that_you_have_walked_away_on(app):
     world.advance(12)
     one, view = look(app, world.frame())
     for x, z, turned, down in (12, 10, 20, 33), (-15, 5, -60, 18), (0, 18, 140, 38), (9, -14, 80, 15), (20, 20, -120, 29):
-        walked = dataclasses.replace(one, ways=tuple(tuple((a - x, b - z) for a, b in way) for way in one.ways))
-        found = one.find(PhoneNight(walked, turned, down=down).frame(), view, False)
+        found = one.find(PhoneNight(walked(one, x, z), turned, down=down).frame(), view, False)
         assert found is None, (x, z, turned, down, found)
 
 

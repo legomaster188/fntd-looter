@@ -42,7 +42,7 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "endless_steps": [],             # and how you did it on Endless, that has another page for it
             "enchants": [],                  # the ones to roll for on the Enchant page, by their names there
             "enchant_souls": 100,            # and how many Souls that may cost at most each time, 0 for all of them
-            "elevator": True,                # go from the lobby into an elevator
+            "elevator": False,               # go from the lobby into an elevator
             "lift": "",                      # and which one that is, one of lobby.WAYS. Empty: the one it played in last
             "reconnect": True,               # press Reconnect when the connection was lost
             "faster": True,                  # once a night went well, place units nearer to where the enemies come in

@@ -44,7 +44,8 @@ ENCHANT = "Auto enchant"
 ROLLS = ("Open the Enchant page in the game and choose a unit there. Then press Start: it presses ENCHANT until that unit has one of the "
          "enchants you choose here.")
 KEEPS = "It keeps a rarer one, too. It only spends Souls that you have, and never buys any."
-MENU = ("Settings", ENCHANT, "Night guide", "Log", "Help")
+MENU = "Settings", "Log", "Help"
+MORE = ENCHANT, "Night guide"                            # these are at the end of the settings
 NOBODY = "No account is switched on. Click on the switch beside its name."
 # What to do about such a line, by how it begins
 ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the Endless elevator.",
@@ -65,8 +66,8 @@ ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the E
           "ENCHANT does": f"Is something on top of that button? {SEND_IT}",
           "Press YES": f"Then press Stop and Start again. {SEND_IT}"}
 NIGHT = "Night to play"
-CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, and under Settings the elevator for Christmas."
-ENDLESS = "For Endless choose the game here, and under Settings the elevator for Endless. The night and the difficulty don't matter there."
+CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, and walk into the elevator for Christmas."
+ENDLESS = "For Endless choose the game here, and walk into the elevator for Endless. The night and the difficulty don't matter there."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
 SQUARE, GAP = 29, 4.6                                    # buttons with a digit: six of them fit into WIDE at any scaling
@@ -76,8 +77,8 @@ HELP = (
     ("Getting started",
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
      f"2. Choose the night under Night to play, and press Start or {F1}.",
-     "3. From where you come into the lobby it goes to an elevator by itself: the one you chose under Settings, or else the one you played "
-     "in last. From anywhere else, walk there yourself. In the elevator it takes over, again and again.",
+     "3. Walk into an elevator in the game. From there it does the rest, again and again. If it should walk there as well, switch on Walk to "
+     "the elevator under Settings: it goes from where you come into the lobby.",
      "You don't need certain units: it plays with the ones in the bar at the bottom of the game.",
      CHRISTMAS,
      "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "
@@ -204,6 +205,9 @@ LIFTS = ((("Last played", "", "The elevator you played in last, or else the one 
          (("Christmas Endless", "christmas endless", "The one in the room behind the snow."),))
 
 
+SLOTS = "slots", "endless_slots"
+
+
 class Options(tk.Frame):
     """The settings that an account can have for itself."""
 
@@ -215,24 +219,28 @@ class Options(tk.Frame):
         if pick:
             self.controls["night to play"] = self.night
             self.night.pack(anchor="w", pady=(0, px(4)))
-        self._slots("Unit slots for nights", "slot", "slots", "on a night")
-        self._slots("Unit slots for Endless", "endless slot", "endless_slots", "on Endless")
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
                                  ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts."),
                                  ("faster", "Faster nights", "After a night without lost health it places units closer to where the "
                                                              "enemies come in. If the base gets hurt, it goes back again."),
                                  ("reconnect", "Reconnect", "When the connection is lost, it presses Reconnect in Roblox and plays on. "
                                                             "Switched off, the account stays out."),
-                                 ("elevator", "Walk to the elevator", "From the lobby it goes by itself to the elevator you choose below. "
+                                 ("elevator", "Walk to the elevator", "From the lobby it goes to an elevator by itself, and you choose which. "
                                                                       "Switched off, you walk into one yourself.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
+        self.lifts = tk.Frame(self, bg=ui.BG)
         for row in LIFTS:
-            line = tk.Frame(self, bg=ui.BG)
+            line = tk.Frame(self.lifts, bg=ui.BG)
             line.pack(anchor="w", pady=(0, px(6)))
             for text, lift, note in row:
                 button = ui.Button(line, text, lambda lift=lift: self._set("lift", lift), None, 30, tell=tell, note=note)
                 button.pack(side="left", padx=(0, px(GAP) if lift != row[-1][1] else 0))
                 self.controls[f"lift {lift}"] = button
+        self._switch("all slots", "All unit slots", self._all_slots, "It plays with the units in all five slots of the bar at the bottom of the game. "
+                                                                     "Switched off, you choose them here.")
+        self.slots, self.picks = tk.Frame(self, bg=ui.BG), False       # and whether you choose, even if that is all of them right now
+        self._slots("For nights", "slot", "slots", "on a night")
+        self._slots("For Endless", "endless slot", "endless_slots", "on Endless")
         self.wave = tk.StringVar()
         self._switch("endless", "Endless until", lambda: self._set("endless_end", 0 if self.cfg["endless_end"] else
                                                                   int(self.wave.get() or config.DEFAULTS["endless_end"])),
@@ -250,8 +258,8 @@ class Options(tk.Frame):
                      "the waves are harder, but every boss can drop a present.")
 
     def _slots(self, title, name, key, where):
-        ui.label(self, title).pack(anchor="w", pady=(px(4), px(6)))
-        row = tk.Frame(self, bg=ui.BG)
+        ui.label(self.slots, title, colour=ui.DIM).pack(anchor="w", pady=(0, px(6)))
+        row = tk.Frame(self.slots, bg=ui.BG)
         row.pack(anchor="w", pady=(0, px(8)))
         for k in "123456":
             slot = ui.Button(row, k, lambda k=k: self._set(key, sorted(set(self.cfg[key]) ^ {k})), SQUARE, 30, tell=self.tell,
@@ -266,6 +274,17 @@ class Options(tk.Frame):
     def _set(self, name, value):
         self.cfg[name] = value
         self.changed()
+
+    def _all_slots(self):
+        self.picks = self.controls["all slots"].on
+        if not self.picks:
+            self.cfg.update({key: config.DEFAULTS[key][:] for key in SLOTS})
+        self.changed()
+
+    def _fold(self, what, below, shown):
+        """What only matters while the switch above it stands one way is only there then."""
+        if shown != bool(what.winfo_manager()):
+            what.pack(anchor="w", after=self.controls[below]) if shown else what.pack_forget()
 
     def _wave_typed(self):
         """With every key there is another number, and at a wave that is over already it sells every unit. So a lower one has to
@@ -289,7 +308,7 @@ class Options(tk.Frame):
         """Shows the settings in `cfg`, and changes them from now on."""
         if cfg is not self.cfg:
             self._take_wave()                            # what you have just typed is for the account before
-            self.cfg = None
+            self.cfg, self.picks = None, False
             self.wave.set(str(cfg["endless_end"] or config.DEFAULTS["endless_end"]))
             self.cfg = cfg
         for name, key in (("slot", "slots"), ("endless slot", "endless_slots")):
@@ -297,8 +316,11 @@ class Options(tk.Frame):
                 self.controls[f"{name} {k}"].set(look="picked" if k in cfg[key] else "plain")
         for name in "upgrade", "speed", "faster", "reconnect", "elevator", "endless", "naughty":
             self.controls[name].set(on=bool(cfg["endless_end" if name == "endless" else name]))
-        for lift in "", *lobby.WAYS:                     # none is blue while it doesn't walk
-            self.controls[f"lift {lift}"].set(look="picked" if cfg["elevator"] and cfg["lift"] == lift else "plain")
+        for lift in "", *lobby.WAYS:
+            self.controls[f"lift {lift}"].set(look="picked" if cfg["lift"] == lift else "plain")
+        picks = self.picks or any(cfg[key] != config.DEFAULTS[key] for key in SLOTS)
+        self.controls["all slots"].set(on=not picks)
+        self._fold(self.slots, "all slots", picks), self._fold(self.lifts, "elevator", cfg["elevator"])
         if self.night:
             self.night.set(below=night_in_words(cfg))
 
@@ -520,9 +542,6 @@ class App(tk.Tk):
             self.menu[name] = ui.Button(self.nav, name, lambda name=name: self.show(name), WIDE + 16, 34, "quiet", left=8,
                                         after="send it here" if name == "Log" and reports.ADDRESS else "")
             self.menu[name].pack()
-        self.controls["watch"] = ui.Button(self.nav, watch.NAME, self._watch, WIDE + 16, 34, "quiet", left=8, tell=self.tell,
-                                           note="Opens a window with the game and what this makes out of it.")
-        self.controls["watch"].pack()
         self.foot = tk.Frame(self, bg=ui.BG)
         self.foot.pack(side="bottom", fill="x", padx=(px(EDGE) - 1, px(EDGE)), pady=px(10))
         self.line = ui.label(self.foot, size=12, wraplength=px(WIDE), justify="left", anchor="w")
@@ -715,6 +734,11 @@ class App(tk.Tk):
                   if reports.ADDRESS else [])):
             self.controls[name] = ui.Switch(side, text, command, WIDE, h=36, note=note, tell=self.tell)
             self.controls[name].pack(anchor="w")
+        for name in MORE:
+            self.menu[name] = ui.Link(side, name, lambda name=name: self.show(name, before="Settings"), WIDE, 36, tell=self.tell)
+        self.controls["watch"] = ui.Link(side, watch.NAME, self._watch, WIDE, 36, tell=self.tell, note="Opens a window with the game and what this makes out of it.")
+        for link in (*(self.menu[name] for name in MORE), self.controls["watch"]):
+            link.pack(anchor="w")
         ui.label(side, f"Version {__version__}", colour=ui.DIM).pack(anchor="w", pady=px(10))
         return page
 

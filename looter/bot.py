@@ -93,8 +93,7 @@ BEST, POOR = 0.9, 2                     # some places that are worth so much hav
 #                                         fifths of the best one are poor,
 HIDES = 1.5                             # on Endless one where a unit hides another is as good as a clear one that is worth so many fifths less,
 LEAVES, BURIES = 0.5, 1.9               # when no click opens a unit with more than that chance, for all that stand in front of it, it can't get its levels.
-#                                         That counts for so much as if one only hides some of another one,
-COSTS = 5                               # and for one that makes others stronger so many tenths of the most that it could reach
+#                                         Such a place is a poor one, and that counts for so much as if one only hides some of another one
 SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
 #                                         them may be next to it as well
 OFF_MAP, SEEN_ON_MAP = 7.0, 8           # it was the wrong map if most enemies walk so many studs beside the path, at so many pieces
@@ -184,7 +183,7 @@ LOST_S = 20.0                           # and this much time in which nothing co
 ASIDE_S, ASIDE, ASIDES = 3.0, 15.0, 6   # but after this long the camera turns by so many degrees, up to so often
 ASIDE_AGAIN_S = 1.0                     # and that long after a turn that didn't help
 MAX_LEVEL = 4                           # every unit in the game has three upgrades
-PUSHES = 3                              # clicks in vain on the green button of a card after E bought nothing, in one match
+PUSHES = 3                              # clicks in vain in a row on the green button of a card after E bought nothing
 NO_UNIT, RED, FULL_UP = 3, "most of it was red", "the game says there can't be more"           # so often no unit gets into the game by touch, for
 #                                         other reasons than these two, until the log and the bar say so
 NO_UPGRADES = 6                         # tries in vain, with enough money and before the first upgrade, until the log says what they saw
@@ -713,7 +712,7 @@ class Bot:
         """Which one it goes to by itself, or None. There is one for nights, one for Endless and, as long as the event is on, one for Christmas nights."""
         lift = self.cfg.get("lift")
         kind = lift if lift in lobby.WAYS else self.own.get("played") or self.cfg.get("played") or "night"
-        return kind if self.cfg.get("elevator", True) and kind in lobby.WAYS else None
+        return kind if self.cfg.get("elevator") and kind in lobby.WAYS else None
 
     def on_its_way(self):
         """Whether it goes on from the lobby by itself. If not, that is up to you."""
@@ -2023,6 +2022,8 @@ class Bot:
                 self._is_stuck(m)
         elif why and (m.sought if seeks else m.looked + m.turns) == 1:
             self.log(self.name, why)
+        if m.map is None and m.view_at < math.inf and not layout.now.touch:
+            m.missed, m.view_at = 0, 0.0               # there may be more of the map to be seen now
         m.sides = {0: Side(walked=True)}               # nothing was tried here yet
         self.lately.clear()
         for s in m.slots.values():
@@ -3021,7 +3022,7 @@ class Bot:
         windows are on the same server. Two that begin the same night at the same second, each for itself, are not. On a map it
         doesn't know there are none: nobody could tell where their units are."""
         m, found = self.match, [o.match for o in self.others() if self.server and o.server == self.server and o.screen in IN_MATCH]
-        return [o for o in found if o and m.map and m.map is not endless and o.map is m.map]
+        return [o for o in found if o and m.map and o.map is m.map]
 
     def _theirs(self):
         """The units of those: (unit, where on the map it stands, its slot)."""
@@ -3265,22 +3266,26 @@ class Bot:
             worth = self._worth(_free(m.eye.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path)
             if layout.now.touch and (self.christmas or not m.units):
                 far = {p for p in worth if math.hypot(*m.eye.ground(*p, self.frame.shape)) > FAR}
-        close, buries = dict(zip(worth, self._close(list(worth)))), ()
+        close = dict(zip(worth, self._close(list(worth))))
+        buries = {p for p, it in close.items() if it == BURIES}
         between = slot.booster and self._between(worth)
         if between:                                      # there it can hardly help hiding one of them from a click a little
             worth, path = {p: (much - (close[p] > 0), *rest) for p, (much, *rest) in between.items()}, [None] * TRAIL
-            buries, close = {p for p, it in close.items() if it == BURIES}, {p: 2 * (it == 2) for p, it in close.items()}
+            close = {p: 2 * (it == 2) for p, it in close.items()}
         worth.update({p: (math.inf, -i, 0) for i, p in enumerate(marked)})     # in the order you marked them, and only gone when
         close.update({p: 2 * self._taken(p) for p in marked})                  # a unit stands right there
         seen = lambda p: tried[p] + (p in side.bad)
         least = 5 if between else POOR if m.view else 1
-        # it hardly reaches the path, or the others. Or it is very far away, on a floor that shows all of the path however far that is
-        poor = lambda p: (worth[p][0] < least or p in far and self.christmas) and len(path) >= TRAIL
+        # It hardly reaches the path, or the others. Or it is very far away, on a floor that shows all of the path however far that is. Or a
+        # unit would lose its next levels: those come first then, and after them it may be a good one
+        poor = lambda p: p in buries or (worth[p][0] < least or p in far and self.christmas) and len(path) >= TRAIL
         places = [p for p in worth if worth[p][2] <= FURTHEST and close[p] < 2 and not self._covered(p)]
         cost = HIDES if m.map is endless else 11       # more than any place is worth, so the clear ones come first
-        places.sort(key=lambda p: (seen(p), poor(p), p in far, cost * close[p] + COSTS * (p in buries) - worth[p][0], close[p], poor(p) and worth[p][2],
+        places.sort(key=lambda p: (seen(p), poor(p), p in far, cost * close[p] - worth[p][0], close[p], poor(p) and worth[p][2],
                                    -worth[p][1], abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
         good = sum(not seen(p) and not poor(p) for p in places)
+        if good:                                       # else it would go on to those when the good ones are red
+            places = [p for p in places if p not in buries]
         first = (layout.now.touch and self.christmas and not m.view and not m.units
                  and all(seen(p) or p in far or not worth[p][0] for p in places))        # they are still far away
         if side.middle and not between and (first or not good and (self.christmas or not m.units) and self._hides_some(time.monotonic())):
@@ -3379,13 +3384,19 @@ class Bot:
             stands = np.hypot(floor[0] - at[0], floor[1] - at[1]) < APART_LEAST
             stands |= (beside < WIDE * there) & (behind >= 0) & (behind < TALL * there)
             found = np.maximum(found, np.where(stands, 2, hides))
-        return np.maximum(found, BURIES * self._buried(floor.T, units)).tolist()
+        return np.maximum(found, BURIES * self._buried(x, y, units)).tolist()
 
-    def _buried(self, places, units):
-        """Which of these places on the floor would leave nearly no click that opens one of its units: the new one, or one that still needs levels.
+    def _buried(self, x, y, units):
+        """Which of these places would leave nearly no click that opens one of its units: the new one, or one that still needs levels.
         Two in front of it can hide all of it together, though each leaves enough."""
-        eye, (beside, up), opens = self.match.eye, DOTS, _fades(abs(DOTS[0]) - AROUND)
-        there = np.array([eye.ground(u.fx, u.fy, self.frame.shape) for u in units]).reshape(-1, 2)
+        eye, (beside, up), (h, w) = self.match.eye, DOTS, self.frame.shape[:2]
+        fx, fy = np.array([(u.fx, u.fy) for u in units], float).reshape(-1, 2).T
+        places, there = (np.stack(eye.ground(*at, self.frame.shape), axis=1) for at in ((x, y), (fx, fy)))
+
+        def opens(x, y):
+            """How likely a click on each dot of a unit there opens it, with nobody in front of it. On a phone a button can lie over some."""
+            x, y, stud = x[:, None], y[:, None], eye.stud(y)[:, None]
+            return _fades(abs(beside) - AROUND) * _clickable(x + beside * stud * h / w, y - up * stud, x, y)
 
         def hidden(those, others):
             """(which of those another one may hide some of, by which one, and how likely each dot of it stays in sight for all that)."""
@@ -3397,16 +3408,15 @@ class Bot:
             close, before = eye.stops(dots, others[j].T[..., None], TALL_ONE + SPARE)
             return i, j, 1 - _fades(close - FRONT) * _fades(-before)
 
-        def in_sight(those):
-            left = np.tile(opens, (len(those), 1))
+        def in_sight(those, left):
             i, _, stays = hidden(those, there)
             np.multiply.at(left, i, stays)
             return left
 
-        buried = in_sight(places).max(axis=1) < LEAVES
-        needs = there[[not u.maxed for u in units]]
-        left = in_sight(needs)
-        i, j, stays = hidden(needs, places)
+        buried = in_sight(places, opens(x, y)).max(axis=1) < LEAVES
+        needs = [not u.maxed for u in units]
+        left = in_sight(there[needs], opens(fx[needs], fy[needs]))
+        i, j, stays = hidden(there[needs], places)
         buried[j[((left[i] * stays).max(axis=1) < LEAVES) & (left[i].max(axis=1) >= LEAVES)]] = True
         return buried
 
@@ -3720,6 +3730,7 @@ class Bot:
             cost = cost or about
             self.match.pushed += clicked and not cost
             if cost:                                     # E stays what it tries first: that one is known to work in the game
+                self.match.pushed = 0
                 self.say_once("button", "the first tap on Upgrade did nothing, but the second one did" if layout.now.touch else
                                         "E bought no level for a unit, but a click on the button of its card did")
                 if not about:
@@ -3835,15 +3846,13 @@ class Bot:
     def _past_others(self, u, right, down):
         """Where to click a unit: so far from its spot as is given, or close to there where it is more likely that the game opens this one and none
         of its units in front of it. A card at the side doesn't tell whose it is. None if they hide all of it."""
-        (h, w), eye, (x0, y0, x1, y1) = self.frame.shape[:2], self.match.eye, layout.now.play
+        (h, w), eye = self.frame.shape[:2], self.match.eye
         stud, tried = float(eye.stud(u.fy)), (u.most + u.misses) % len(AIMS)
         own = AROUND - CLOSER * tried if u.blind else AROUND                     # the ones in front aren't wider than this one either
         others = own if u.blind else FRONT + WIDER * tried
         across, up = np.meshgrid(np.arange(-4.4, 4.5, 0.2), np.arange(-0.6, 7.1, 0.2))
         x, y = np.append(u.fx + right, u.fx + across * stud * h / w), np.append(u.fy + down, u.fy - up * stud)
-        free = (x >= min(u.fx, x0)) & (x <= max(u.fx, x1)) & (y >= min(u.fy, y0)) & (y <= max(u.fy, y1))
-        for a, b, c, d in layout.now.hud:
-            free &= (x < a) | (x > c) | (y < b) | (y > d)
+        free = _clickable(x, y, u.fx, u.fy)
         places = [(o.fx, o.fy) if o.side == u.side else eye.from_side(o.fx, o.fy, self.frame.shape, u.side - o.side)
                   for o in [*self.match.units, *self._theirs_here()] if o is not u]          # a wide picture shows those of the next side as well
         for spare in SPARE, 0:
@@ -4103,6 +4112,15 @@ def _on_body(body, x, y, w, h, stud):
     stud = max(stud, 0)
     right = min(max(float(np.median(body[:, 1])) - x, -LEANS * stud), LEANS * stud) / w
     return tuple((right, (max(row, y - UPMOST * stud) - y) / h) for row in np.quantile(body[:, 0], BODY).tolist())
+
+
+def _clickable(x, y, fx, fy):
+    """Which of these places in the picture are on the map, or no further out than the spot of the unit they are for, and under no button."""
+    x0, y0, x1, y1 = layout.now.play
+    out = (x >= np.minimum(fx, x0)) & (x <= np.maximum(fx, x1)) & (y >= np.minimum(fy, y0)) & (y <= np.maximum(fy, y1))
+    for a, b, c, d in layout.now.hud:
+        out &= (x < a) | (x > c) | (y < b) | (y > d)
+    return out
 
 
 def _fades(studs):
