@@ -60,23 +60,26 @@ Leave developer mode off: turning it on erases everything on the Chromebook. Thi
 ## Play
 
 1. Open the game. At the right edge there is a small bar now. You can move it up and down. Close small windows and chat bubbles of other apps: it can't tap through them.
-2. Press **START**. From where you come into the lobby it goes to an elevator by itself: the one you chose on the app's page, or else the one you played in last. From anywhere
-   else, walk there yourself. From there on it does everything: it picks the night, places and upgrades units, turns the camera, and presses Play Again.
+2. Press **START** and walk into an elevator. From there on it does everything: it picks the night, places and upgrades units, turns the camera, and presses Play Again.
 3. Leave the phone on the charger with the game in front. When you touch the game yourself, it waits for 5 seconds. If you want to go on yourself, press **STOP**.
    If something else comes up while nobody touches the phone, it opens the game again soon, but never over a call or an alarm. For a whole night set the phone's
    **screen timeout** to 10 minutes: if Android closes this app, it is back within a minute and plays on, but only if the screen hasn't gone dark meanwhile.
 
-When a night ends in the lobby, it goes back to that elevator by itself. The bar says **Going to an elevator** then. For Christmas nights it goes through the door to the snow
-and into an elevator for one player there, and for Christmas Endless on through a second door, to the one for that. When it can't tell where you stand, or something is in the
-way, the bar says **Walk into an elevator**. A switch in step 2 of the app's page turns this off.
+It plays the nights, the Christmas nights, Endless and Christmas Endless. On Endless it votes for the game you chose, places units near the exit, and at wave 150 it sells
+everything, so that the run ends and the next one begins. The wave can be changed under **Settings** on the app's page.
 
-It plays the nights, the Christmas nights, Endless and Christmas Endless. **Which elevator**, in step 2 of the app's page, picks between them. On Endless it votes for the game you chose, places
-units near the exit, and at wave 150 it sells everything, so that the run ends and the next one begins. Which units it places there and the wave are on the app's page, too.
+**Walk to the elevator**, under **Settings**, is off at first. With it on, it goes to an elevator by itself from where you come into the lobby, also when a night ends there or the
+connection was lost: to the one you choose below that, or else the one you played in last. The bar says **Going to an elevator** then. For Christmas nights it goes through the
+door to the snow and into an elevator for one player there, and for Christmas Endless on through a second door, to the one for that. When it can't tell where you stand, or
+something is in the way, the bar says **Walk into an elevator**.
 
-On **Christmas Endless** the game asks whether you are naughty or nice. It votes Nice: every boss pays 25% more Cookies. **Vote Naughty** on the app's page changes that: the waves
+It places the units of all five slots. If you don't want that, switch **All unit slots** off under **Settings** and choose them, for nights and for Endless. There you can also
+add a sixth one, if you have it.
+
+On **Christmas Endless** the game asks whether you are naughty or nice. It votes Nice: every boss pays 25% more Cookies. **Vote Naughty** under **Settings** changes that: the waves
 are harder then, but every boss can drop a present. Then it looks round until it knows where on the ring it stands, and places units where all ways come by. Every tenth wave pays there, so it plays until the run is lost.
 
-It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as on a PC. **Reconnect** on the app's page switches that off. It closes the game's chat if you have left it open, because that lies on
+It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as on a PC. **Reconnect** under **Settings** switches that off. It closes the game's chat if you have left it open, because that lies on
 top of the units' cards. When Roblox asks anything else, it waits for you.
 
 On a Samsung, **Touch protection** in Game Booster can lock the game while nobody touches it. Set that to Never.
@@ -92,9 +95,9 @@ Tap to Move you walk to every place that it taps.
 Units that only make others stronger, such as Endo, go between your other units once the first of those are down.
 
 **Faster nights**: after a night without lost health on a map that it knows, it places units closer to where the enemies come in, because a wave is over when its last enemy
-is down. When the base gets hurt, it goes back again. The app's page has a switch for that, too.
+is down. When the base gets hurt, it goes back again. There is a switch for that under **Settings**, too.
 
-**Auto enchant**: choose the enchants you want on the app's page, below step 3, and how many Souls that may cost. It says how many to expect. Then open the Enchant page in
+**Auto enchant**: press that on the app's page, and choose the enchants you want and how many Souls that may cost. It says how many to expect. Then open the Enchant page in
 the game, choose a unit there and press **START**, or **STOP** and **START** if it is started already. It presses ENCHANT until the unit has one of them, or a rarer one. When it
 can't read what the unit has, it stops, so that nothing good gets rolled away. It never buys Souls. For this the game has to be in English. The game has an **AUTO ENCHANT** of
 its own now, which rolls until something comes that you haven't crossed out there. Use only one of them at a time.

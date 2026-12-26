@@ -36,15 +36,15 @@ TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP
          "Can't see the money": "Is something on top of the money in the game? Move it away.",
          "Can't see the game": "Leave the game open. If that goes on, restart the phone.",
          "Walk into an elevator": "The game is in the lobby, and no night begins until you do.",
-         "Can't pick": "Pick it in the game yourself, then it goes on. If that doesn't work there either, choose another night in step 2.",
+         "Can't pick": "Pick it in the game yourself, then it goes on. If that doesn't work there either, choose another night here.",
          "Can't place": "Is something on top of the units' cards in the game, or did you walk away from where the night begins? If not, press Send a report.",
          "Waits for money": "A cheaper unit in one of the slots would help.",
          "Can't reconnect": "Check your internet, then join the game again.",
          "Disconnected": "The game says why. Most often you can just join again.",
          "Roblox": "Answer it in the game, then it goes on.",
          "Stuck": "Have a look at the game: is something in the way? If not, press Send a report.",
-         "Lost the last": "Choose an easier night in step 2, or bring stronger units.",
-         "Choose an enchant": "Choose the ones you want under Auto enchant, below. Then open the Enchant page again, and press STOP and START on the bar.",
+         "Lost the last": "Choose an easier night here, or bring stronger units.",
+         "Choose an enchant": "Press Auto enchant here and choose the ones you want. Then open the Enchant page again, and press STOP and START on the bar.",
          "Choose a unit": "Choose the unit on the Enchant page first, and press STOP and START on the bar while it is there.",
          "ENCHANT does": "Is something on top of that button? If not, press Send a report.",
          "The game rolls": "Its own auto enchant is on. To roll with this app, press STOP ENCHANTING there, and then STOP and START on the bar.",
@@ -397,12 +397,12 @@ def state():
 
 
 def guide(want):
-    """What is known about the night that was chosen, or "". On a PC all of them are in the Night guide."""
+    """What is known about the night that was chosen, and with which units it was won, or "" twice. On a PC all of them are in the Night guide."""
     try:
         nights = {(n["game"], n["night"]): n for n in json.loads((ASSETS.parent / "data" / "nights.json").read_text(encoding="utf-8"))["nights"]}
     except (OSError, ValueError):
-        return ""
-    says, n = [], nights.get((want["game"], want["night"]))
+        return "", ""
+    says, won, n = [], "", nights.get((want["game"], want["night"]))
     if n:
         win, hour, setups = n.get("secs_fast"), (n.get("tokens_per_hour") or {}).get("fast"), n.get("setups") or []
         says.append(f"Boss: {n['boss']}. A win pays {n['tokens'][want['level']]} tokens" + (f" and takes about {win / 60:.0f} minutes at 1.5x speed." if win else "."))
@@ -410,17 +410,18 @@ def guide(want):
             says[-1] += f" On Easy that is about {hour:,} tokens an hour."
         if setups:
             units = ", ".join(f"{u['count']} {u['name']}" for u in max(setups, key=lambda one: one["wins"])["units"])
-            says[-1] += f" Won most often with {units}. You don't need those units."
+            won = f"Game {want['game']}, Night {want['night']} was won most often with {units}. You don't need those units."
     n = nights.get((799 + want["game"], want["night"]))       # those of Christmas have the same numbers
     if n:
         says.append(f"At Christmas: the boss is {n['boss']}, and a win pays {n['tokens'][want['level']]} tokens.")
-    return "\n".join(says)
+    return "\n".join(says), won
 
 
 def settings():
     night = config.night_of(cfg)
+    about, won = guide(night)
     return json.dumps({**night, **{name: cfg[name] for name in (*LISTS, "endless_end", "enchant_souls", "lift", *SWITCHES)}, "choices": CHOICES,
-                       "guide": guide(night), "takes": enchant.advice(cfg["enchants"])})
+                       "guide": about, "won": won, "takes": enchant.advice(cfg["enchants"])})
 
 
 def change(name, value):

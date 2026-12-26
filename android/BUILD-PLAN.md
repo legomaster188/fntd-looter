@@ -186,7 +186,7 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 | `looter/vision.py`, `picker.py`, `camera.py`, `bot.py`, `config.py`, `system.py`, `reports.py` | Learn the phone, see the tasks |
 | `android/settings.gradle`, `build.gradle`, `gradle.properties`, `gradlew*`, `gradle/wrapper/` | The Gradle project |
 | `android/app/build.gradle`, `src/main/AndroidManifest.xml`, `res/` | The app |
-| `android/app/src/main/java/fntd/looter/` | `App`, `LooterService`, `Eyes`, `Fingers`, `Bar`, `Brain`, `Bridge`, `Notes`, `Sender`, `Updater`, `MainActivity` |
+| `android/app/src/main/java/fntd/looter/` | `App`, `LooterService`, `Eyes`, `Fingers`, `Bar`, `Brain`, `Bridge`, `Notes`, `Sender`, `Updater`, and the pages: `Page`, `MainActivity`, `SettingsPage`, `EnchantPage` |
 | `android/release.py` | Builds, signs and checks the APK, writes `version.json` |
 | `tests/phone.py`, `tests/test_phone_*.py`, `tests/phone/` | A simulated phone, the tests, and pictures without names |
 | `android/README.md` | How to build it, and the steps for a tester |
@@ -282,7 +282,7 @@ only knows touches, gives 3 pictures a second and has a clock of its own.
 - [x] `Eyes`, `Fingers`: from the test app. A touch that isn't its own counts as the player's, a cancelled one of its own as well
 - [x] `Bar`: START / STOP and one line of text, at the right edge, moves up and down between 12 % and 74 % of the height, there as long as Roblox is in front
 - [x] `Brain`: starts Python on a thread of its own. If that fails, the bar and the page say "This phone can't run it yet", with the reason in the log
-- [x] `MainActivity`: the three steps with what is done, the night, the units, wins and losses, the log, report, version
+- [x] `MainActivity`: how to set it up as long as something of that is missing, the night, wins and losses, report, version. `SettingsPage`: all else that can be changed, what to know, the log
 - [x] `test_bridge_has_what_python_calls` and `test_java_calls_what_phone_has`: compare names and numbers of arguments in both languages
 - [x] The Java part runs on the PC with stand-ins for Android's classes: on, off, bar, tap, cancelled tap, no picture, Python missing
 - [x] Commit

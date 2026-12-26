@@ -422,7 +422,7 @@ def test_the_page_says_what_to_do_about_what_is_wrong(app, monkeypatch):
 def test_the_page_says_more_when_the_bar_sends_you_there(app):
     sends = [text for text in vars(app.phone).values() if isinstance(text, str) and text.endswith(": see the app")]
     assert {app.phone.NO_UNIT, app.phone.MISTAKE} <= set(sends)
-    assert not [text for text in sends if text != app.phone.ASKS and not text.startswith(tuple(app.phone.TO_DO))]          # that one stands below step 1
+    assert not [text for text in sends if text != app.phone.ASKS and not text.startswith(tuple(app.phone.TO_DO))]          # that one the page asks itself
 
 
 def test_there_is_advice_for_all_that_needs_you(app):
@@ -539,10 +539,10 @@ def test_what_a_card_said_about_a_unit_stays_after_a_restart(tmp_path):
 
 
 def test_every_setting_can_be_changed_on_the_page(app):
-    page = java("MainActivity")
-    there = set(re.findall(r'choose\(\w+, "[^"]+", "(\w+)"', page)) | set(re.findall(r'change\("(\w+)"', page))
+    page = "".join(map(java, PAGES))
+    there = set(re.findall(r'(?:choose|onOff)\(\w+, "[^"]+", "(\w+)"', page)) | set(re.findall(r'change\("(\w+)"', page))
     begin(app)
-    assert there == set(json.loads(app.phone.settings())) - {"choices", "guide", "takes"}
+    assert there == set(json.loads(app.phone.settings())) - {"choices", "guide", "won", "takes"}
     assert set(re.findall(r'case "([^"]*)":\s+return', page)) == set(app.phone.CHOICES["lift"]), "each elevator needs a name there"
 
 
@@ -563,6 +563,16 @@ def test_enchants_can_be_chosen_on_the_page(app):
     have = json.loads(app.phone.change("enchants", '["Shadow", "Range I", "Shadow"]'))
     assert have["enchants"] == ["Range I", "Shadow"] and "About 6 Souls on average" in have["takes"]
     assert json.loads(app.phone.change("enchant_souls", "0"))["enchant_souls"] == app.phone.cfg["enchant_souls"] == 0
+
+
+def test_the_settings_say_with_which_units_a_night_was_won(app):
+    """Players found the first page crowded, so that stands beside the units' slots."""
+    begin(app)
+    have = json.loads(app.phone.settings())
+    assert re.fullmatch(r"Game 1, Night 1 was won most often with (\d+ [^,.]+)(, \d+ [^,.]+)*\. You don't need those units\.", have["won"]), have["won"]
+    assert "Won" not in have["guide"], have["guide"]
+    app.phone.change("night", "3")
+    assert json.loads(app.phone.settings())["won"].startswith("Game 1, Night 3 was won")
 
 
 def test_the_page_says_what_a_night_pays(app):
@@ -608,6 +618,16 @@ def test_a_full_disk_is_no_disaster(app, monkeypatch):
 
 
 # ---- both languages
+PAGES = "Page", "MainActivity", "SettingsPage", "EnchantPage"
+
+
+def test_android_knows_all_pages():
+    """One that isn't in the manifest ends the app when it is opened. Other apps have no business on any but the first."""
+    here = (Path(__file__).resolve().parent.parent / "android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+    there = dict(re.findall(r'<activity\s+android:name="\.(\w+)"[^>]*?android:exported="(\w+)"', here))
+    assert there == {"MainActivity": "true", "SettingsPage": "false", "EnchantPage": "false", "Allow": "false"}
+
+
 def java(name):
     return (JAVA / f"{name}.java").read_text(encoding="utf-8")
 
@@ -650,7 +670,7 @@ def calls(source, start):
 
 
 def test_java_calls_what_phone_has(app):
-    asked = [call[1:] for name in ("App", "Bar", "LooterService", "MainActivity") for how in ("Brain.ask(", "Brain.askAside(") for call in calls(java(name), how)]
+    asked = [call[1:] for name in ("App", "Bar", "LooterService", *PAGES) for how in ("Brain.ask(", "Brain.askAside(") for call in calls(java(name), how)]
     asked += [call[1:] for call in calls(java("Brain"), "        ask(")] + list(calls(java("Brain"), "module.callAttr("))
     assert {name.strip('"') for name, *_ in asked} == {"again", "begin", "change", "play", "report", "settings", "state", "wrong"}
     for name, *arguments in asked:
@@ -661,7 +681,7 @@ def test_all_say_the_same_about_reports():
     """One of the three stands where Android asks whether it may see the screen and tap on it."""
     here = Path(__file__).resolve().parent.parent / "android"
     for text in ((here / "README.md").read_text(encoding="utf-8"), (here / "app/src/main/res/values/strings.xml").read_text(encoding="utf-8"),
-                 re.sub(r'"\s*\+\s*"', "", java("MainActivity"))):
+                 re.sub(r'"\s*\+\s*"', "", java("Page"))):
         assert "the log, your settings, the kind of phone and pictures of the game" in " ".join(text.split())
         assert "a random number of this copy of the app" in " ".join(text.split())
         assert "your first night, your first run on Endless and your first way to each kind of elevator" in " ".join(text.split()), "what _firsts() has"

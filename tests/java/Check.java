@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import com.chaquo.python.Python;
@@ -46,7 +47,7 @@ public final class Check {
     static int endless;
     static boolean runs;                                        // what Python says about that
     static Bridge bridge;
-    static MainActivity page;
+    static Page page;
 
     public static void main(String[] a) throws Exception {
         Phone.files = new File(a[1]);
@@ -107,7 +108,11 @@ public final class Check {
     }
 
     static void page() {
-        page = new MainActivity();
+        page(new MainActivity());
+    }
+
+    static void page(Page which) {
+        page = which;
         main(page::open);
     }
 
@@ -1738,7 +1743,7 @@ public final class Check {
         Sender.to = "http://127.0.0.1:" + server(Map.of()).getAddress().getPort() + "/";
         open();
         page();
-        until("the choices", () -> see(page.root, "Units it may place") != null);
+        until("the choices", () -> see(page.root, "Difficulty") != null);
         press("Send a report");
         until("it says how that went", () -> see(page.root, "Sent. Thank you!") != null || see(page.root, "It couldn't be sent") != null);
         must(got.get("report") != null, "nothing has arrived, and the page says: " + (see(page.root, "Is the phone online") != null ? "It couldn't be sent. Is the phone online?" : "?"));
@@ -1750,13 +1755,13 @@ public final class Check {
     static void badConnection() {
         ready();
         page();
-        until("the choices", () -> see(page.root, "Units it may place") != null);
+        until("the choices", () -> see(page.root, "Difficulty") != null);
         sending = new CountDownLatch(1);
         press("Send a report");
         until("it is on its way", () -> asked.contains("report [sent by hand]") && see(page.root, "Sending") != null);
         bar("START");
         until("START works", () -> asked.contains("play [true]"));
-        choose("Upgrade units", "Off", "change [upgrade, false]");
+        choose("Difficulty", "Hard", "change [level, \"Hard\"]");
         bar("STOP");
         until("STOP works", () -> asked.contains("play [false]"));
         press("Send a report");
@@ -1769,14 +1774,14 @@ public final class Check {
         until("the next one arrives", () -> see(page.root, "Sent. Thank you!") != null);
     }
 
+    /** Until it is set up, that comes first. After that only what you need for each night stands there: players found it crowded. */
     static void thePage() {
         open();
         page();
-        until("the choices", () -> see(page.root, "Units it may place") != null);
+        until("the choices", () -> see(page.root, "Difficulty") != null);
+        must(see(page.root, "Set it up") != null && see(page.root, "It will play") == null, "it can't play yet");
         must(see(page.root, "not Tap to Move") != null, "with that a tap on the floor makes you walk there");
         must(see(page.root, "screen timeout to 10 minutes") != null, "in the dark it can't go on after the phone has closed it");
-        must(see(page.root, "Game 1, Night 1 on Easy") != null || until1("how it goes", "It will play Game 1, Night 1 on Easy.\nNights won: 3, lost: 1"), "how it goes");
-        must(see(page.root, "Can't see the money. Move it away.") != null, "what was wrong, and what to do about it");
         must(see(page.root, "A win pays 100 tokens") != null, "what that night pays");
         press("Open Accessibility");
         press("Open App info");
@@ -1788,37 +1793,153 @@ public final class Check {
         on();
         Phone.battery = true;
         until("both are done", () -> see(page.root, "\u2713 It is switched on") != null && see(page.root, "\u2713 It may run") != null);
-        must(button(page.root, "Open Accessibility") == null && see(page.root, "Restricted setting") == null && button(page.root, "Let it run") == null, "nothing left to do");
-
-        must(!button(page.root, "Yes").selected && !button(page.root, "No").selected, "nobody has said anything yet");
-        until("it asks for it", () -> see(page.root, "Please say yes or no to problem reports") != null);
-        press("Yes");
-        until("yes", () -> asked.contains("change [reports, true]") && button(page.root, "Yes").selected && !button(page.root, "No").selected);
-        until("no more of that", () -> see(page.root, "Please say yes or no") == null);
-        choose("Night", "3", "change [night, 3]");
-        choose("Difficulty", "Hard", "change [level, \"Hard\"]");
-        choose("Units it may place", "6", "change [slots, [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]]");
-        choose("Units it may place", "2", "change [slots, [\"1\",\"3\",\"4\",\"5\",\"6\"]]");
-        choose("Upgrade units", "Off", "change [upgrade, false]");
-        choose("Which elevator", "Christmas Endless", "change [lift, \"christmas endless\"]");
-        choose("Which elevator", "Last played", "change [lift, \"\"]");
-        choose("Reconnect", "Off", "change [reconnect, false]");
-        choose("Vote Naughty", "On", "change [naughty, true]");
-        choose("Units on Endless", "2", "change [endless_slots, [\"1\",\"3\",\"4\",\"5\"]]");
-        choose("On Endless sell everything at wave", "Never", "change [endless_end, 0]");
+        must(button(page.root, "Open Accessibility") == null && see(page.root, "Restricted setting") == null && button(page.root, "Let it run") == null, "nothing left to do there");
+        until1("how it goes", "It will play Game 1, Night 1 on Easy.\nNights won: 3, lost: 1");
+        must(see(page.root, "Can't see the money. Move it away.") != null, "what was wrong, and what to do about it");
         must(see(page.root, "Endless runs") == null, "there was none yet");
         endless = 2;
         until("how far they went", () -> see(page.root, "Endless runs: 2, the best until wave 151") != null);
+
+        until("it asks for it", () -> see(page.root, "Please say yes or no to problem reports") != null);
+        press("Got it");
+        until("what you have read is gone", () -> see(page.root, "Tap to Move") == null);
+        must(see(page.root, "Set it up") != null, "it still wants to know something");
+        press("Yes");
+        until("yes, and that was all", () -> asked.contains("change [reports, true]") && see(page.root, "Set it up") == null && button(page.root, "Yes") == null);
+        until("no more of that", () -> see(page.root, "Please say yes or no") == null);
+        must(see(page.root, "\u2713") == null && see(page.root, "It is turned on") != null && button(page.root, "Turn off") != null, "only whether it is on");
+        for (String rare : new String[] {"unit slots", "Upgrade units", "Faster nights", "Reconnect", "Walk to the elevator", "Which elevator", "Naughty", "Souls",
+                "Share the log", "==== opened"}) must(see(page.root, rare) == null, rare + " belongs on another page");
+        choose("Night", "3", "change [night, 3]");
+        choose("Difficulty", "Hard", "change [level, \"Hard\"]");
         press("Send a report");
         until("it is sent", () -> asked.contains("report [sent by hand]") && see(page.root, "Sent. Thank you!") != null);
-        press("Share the log");
-        Intent last = Phone.opened.get(Phone.opened.size() - 1);
-        must(last.action.equals("SEND") && last.getStringExtra(Intent.EXTRA_TEXT).contains("samsung SM-A556B") && last.getStringExtra(Intent.EXTRA_TEXT).contains("==== opened"), "the log");
+
+        main(() -> Phone.service.onUnbind(null));
+        until("that step is back when the phone has switched it off", () -> see(page.root, "Set it up") != null && button(page.root, "Open Accessibility") != null);
+        must(see(page.root, "Tap to Move") == null && button(page.root, "Yes") == null, "but not what you have read and answered");
         main(page::leave);
         quiet(0);
         int many = asked.size();
         quiet(1500);
         must(asked.size() == many, "it asks nothing while nobody looks");
+    }
+
+    /** Whoever says no isn't asked again either, and what was read once stays away the next time. */
+    static void setUpOnlyOnce() throws Exception {
+        settings.put("reports", false);
+        Phone.battery = true;
+        open();
+        on();
+        page();
+        until("only that is left", () -> button(page.root, "Got it") != null && button(page.root, "Yes") == null);
+        press("Got it");
+        until("nothing is left", () -> see(page.root, "Set it up") == null);
+        main(page::leave);
+        page();
+        until("the choices", () -> see(page.root, "Difficulty") != null);
+        must(see(page.root, "Set it up") == null, "the next time it isn't there");
+    }
+
+    /** The other pages open from the first one, and it knows what has changed there. */
+    static void theOtherPages() throws Exception {
+        settings.put("elevator", false);
+        open();
+        on();
+        page();
+        until("the choices", () -> see(page.root, "Difficulty") != null);
+        must(see(page.root, "then walk into an elevator") != null, "it doesn't do that by itself");
+        press("Settings");
+        press("Auto enchant");
+        must(Phone.opened.stream().map(i -> i.kind).toList().equals(List.of(SettingsPage.class, EnchantPage.class)), "" + Phone.opened);
+        Page first = page;
+        main(first::leave);
+        settingsPage();
+        flip("Walk to the elevator", "change [elevator, true]");
+        main(page::leave);
+        press("Back");
+        must(page.finished, "then the first page is there again");
+        page = first;
+        main(first::back);
+        until("the first page knows", () -> see(page.root, "goes to an elevator by itself") != null && see(page.root, "then walk into an elevator") == null);
+    }
+
+    static void theSettings() throws Exception {
+        settings.put("elevator", false).put("reports", JSONObject.NULL);
+        open();
+        settingsPage();
+        must(!isOn("Walk to the elevator") && see(page.root, "Which elevator") == null, "you walk there yourself, so it doesn't matter which");
+        flip("Walk to the elevator", "change [elevator, true]");
+        choose("Which elevator", "Christmas Endless", "change [lift, \"christmas endless\"]");
+        choose("Which elevator", "Last played", "change [lift, \"\"]");
+        flip("Walk to the elevator", "change [elevator, false]");
+        until("it is gone again", () -> see(page.root, "Which elevator") == null);
+        must(isOn("Upgrade units") && isOn("1.5x speed") && isOn("Faster nights") && isOn("Reconnect") && !isOn("Vote Naughty") && !isOn("Problem reports"), "how they are at first");
+        flip("Upgrade units", "change [upgrade, false]");
+        flip("1.5x speed", "change [speed, false]");
+        flip("Faster nights", "change [faster, false]");
+        flip("Reconnect", "change [reconnect, false]");
+        flip("Vote Naughty", "change [naughty, true]");
+        flip("Problem reports", "change [reports, true]");
+        flip("Problem reports", "change [reports, false]");
+        choose("Sell everything at wave", "Never", "change [endless_end, 0]");
+        must(see(page.root, "not Tap to Move") != null, "what to know can be read here again");
+        until("the log", () -> see(page.root, "==== opened") != null);
+        press("Share the log");
+        Intent last = Phone.opened.get(Phone.opened.size() - 1);
+        must(last.action.equals("SEND") && last.getStringExtra(Intent.EXTRA_TEXT).contains("samsung SM-A556B") && last.getStringExtra(Intent.EXTRA_TEXT).contains("==== opened"), "the log");
+        long changes = asked.stream().filter(a -> a.startsWith("change")).count();
+        quiet(1500);
+        must(asked.stream().filter(a -> a.startsWith("change")).count() == changes, "what it shows by itself changes nothing");
+    }
+
+    /** All of them is the norm. Who doesn't want that sees a button for each. */
+    static void theSlots() {
+        open();
+        settingsPage();
+        must(isOn("All unit slots") && see(page.root, "Units on nights") == null && see(page.root, "Units on Endless") == null, "nothing to choose");
+        main(see(page.root, "All unit slots")::performClick);
+        must(!isOn("All unit slots") && asked.stream().noneMatch(a -> a.startsWith("change")), "that alone takes none away");
+        choose("Units on nights", "2", "change [slots, [\"1\",\"3\",\"4\",\"5\"]]");
+        choose("Units on Endless", "6", "change [endless_slots, [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]]");
+        choose("Units on nights", "2", "change [slots, [\"1\",\"3\",\"4\",\"5\",\"2\"]]");
+        must(see(page.root, "Units on nights") != null, "they don't go away under your finger");
+        choose("Units on nights", "4", "change [slots, [\"1\",\"3\",\"5\",\"2\"]]");
+        main(page::leave);
+        page(new SettingsPage());
+        until("the next time they are there at once", () -> see(page.root, "Units on nights") != null && !isOn("All unit slots"));
+        main(see(page.root, "All unit slots")::performClick);
+        until("all of them again", () -> asked.contains("change [slots, [\"1\",\"2\",\"3\",\"4\",\"5\"]]") && isOn("All unit slots") && see(page.root, "Units on nights") == null);
+        must(settings.getJSONArray("endless_slots").toString().equals("[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]"), "a sixth one stays, for those who have it: " + settings);
+    }
+
+    static void theEnchants() {
+        open();
+        page(new EnchantPage());
+        until("the choices", () -> see(page.root, "The enchants you want") != null);
+        must(see(page.root, "in English") != null && see(page.root, "never buys any") != null, "what to know about it");
+        choose("The enchants you want", "Shadow", "change [enchants, [\"Shadow\"]]");
+        choose("Souls it may spend", "250", "change [enchant_souls, 250]");
+        press("Back");
+        must(page.finished, "back to the first page");
+    }
+
+    private static void settingsPage() {
+        page(new SettingsPage());
+        until("the switches", () -> see(page.root, "All unit slots") != null);
+        main(() -> {                                            // the main thread has put all of them there by then
+        });
+    }
+
+    private static boolean isOn(String title) {
+        return ((Switch) see(page.root, title)).isChecked();
+    }
+
+    /** Presses that switch. */
+    private static void flip(String title, String asks) {
+        boolean was = isOn(title);
+        main(see(page.root, title)::performClick);
+        until(asks, () -> asked.contains(asks) && isOn(title) != was);
     }
 
     private static boolean until1(String what, String words) {
@@ -1842,6 +1963,7 @@ public final class Check {
     static void thePageWhileItPlays() {
         runs = true;
         open();
+        on();
         page();
         until("it says that nothing is played now", () -> see(page.root, "It only plays while the game is in front") != null && see(page.root, "STOP is on its bar") != null);
     }

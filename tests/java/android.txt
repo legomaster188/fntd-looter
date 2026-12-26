@@ -481,7 +481,7 @@ public final class Display { public static final int DEFAULT_DISPLAY = 0; public
 
 //// android/view/Gravity.java
 package android.view;
-public final class Gravity { public static final int CENTER = 17, TOP = 48, LEFT = 3; }
+public final class Gravity { public static final int CENTER_VERTICAL = 16, CENTER = 17, TOP = 48, LEFT = 3; }
 
 //// android/view/ViewConfiguration.java
 package android.view;
@@ -603,6 +603,23 @@ public class TextView extends android.view.View {
         for (String line : text.toString().split("\n", -1)) { int at = 0; n++; for (String word : line.split(" ")) { if (at > 0 && at + word.length() > per) { n++; at = 0; } at += word.length() + 1; } } return n; }
     public int needs(int w) { return Math.max(least, padTop + padBottom + (int) Math.ceil(Math.min(lines, linesIn(w)) * size * 1.17 * spacing)); }
 }
+
+//// android/widget/CompoundButton.java
+package android.widget;
+public class CompoundButton extends TextView {
+    public interface OnCheckedChangeListener { void onCheckedChanged(CompoundButton b, boolean on); }
+    private OnCheckedChangeListener tells; private boolean on;
+    public CompoundButton(android.content.Context c) { super(c); }
+    public void setOnCheckedChangeListener(OnCheckedChangeListener l) { tells = l; }
+    public boolean isChecked() { return on; }
+    /** It tells that as well when the app does it, and not a finger. */
+    public void setChecked(boolean now) { if (now == on) return; on = now; changed("setChecked"); if (tells != null) tells.onCheckedChanged(this, on); }
+    public boolean performClick() { setChecked(!on); super.performClick(); return true; }
+}
+
+//// android/widget/Switch.java
+package android.widget;
+public class Switch extends CompoundButton { public Switch(android.content.Context c) { super(c); } }
 
 //// android/widget/Toast.java
 package android.widget;

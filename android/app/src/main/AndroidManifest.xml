@@ -34,6 +34,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SettingsPage"
+            android:exported="false" />
+
+        <activity
+            android:name=".EnchantPage"
+            android:exported="false" />
+
         <!-- Only up to Android 11: it asks there whether the screen may be recorded. -->
         <activity
             android:name=".Allow"
