@@ -125,7 +125,11 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
   nobody the next comes closer (`CLOSER`).
 - Trying a place for a unit costs a phone about a second, a PC a quarter of that. A night on an unknown map was lost that way: the first enemies came out more than 100
   studs away, ten places there were red, nothing came of Confirm, and then the slot rested. So until the first unit stands, places more than 90 studs away come last
-  (`FAR`), the path in sight counts although the enemies are somewhere else, and no slot rests longer than a second.
+  (`FAR`), it tries fewer of them in a row (`FEW_SPOTS`), and no slot rests longer than a second. At Christmas the floor shows the path however far away it is, so the
+  part in sight counts although the enemies are still somewhere else. On other nights the track nearby can be one that nobody takes.
+- A map can have a second track on which nobody comes for a long time, or ever. 0.4 took everything drawn on the floor for the enemies' path when no good place was left
+  where they walked, so units stood where nobody came. Now only the track next to where they walked counts (`Side.track`). And on Christmas 1-3 the first two waves only
+  take one of the two ways (`Map.since`), so the first units stand there. On PCs they still go to both from the start: five of five nights were lost there, on Easy.
 - A card that doesn't close is like something of another app in front of the game: what is behind it waits, and the rest goes on (`TouchHands.stays`).
 - In the lobby nothing goes on until somebody walks into an elevator. So it only looks every 2.5 seconds there (`Player.pause`).
 - On tablets and on open folding phones the units' bar goes by the width of the screen, so it is small and higher up (`layout.fit`).

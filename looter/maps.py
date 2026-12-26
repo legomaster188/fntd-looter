@@ -37,6 +37,7 @@ KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if i
 #                                         another direction is that good, and so many times better than this one
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
 LATER = 1.0                             # the end of a way counts so much more than where the enemies come in
+NOBODY = 0.05                           # and a way that nobody takes yet only counts so much
 PARTS, TOGETHER = 18, 80                # a picture is worked out in so many parts, and so many views are laid over it at once: what doesn't
 #                                         fit into the quick memory of a processor takes it two to four times as long, and there is a
 #                                         look at the map three times a second
@@ -82,6 +83,7 @@ class Map:
     looks: tuple = (0, 0, 0)            # how the path differs from the floor beside it: how bright, how red and how blue it is
     floor: tuple = ()                   # where units can stand: x and z of two corners. Empty if that isn't known
     half: float = 3.1                   # half of how wide the path is
+    since: tuple = ()                   # the first wave that takes each way, where that isn't the first one for all of them
 
     @cached_property
     def pieces(self):
@@ -179,15 +181,17 @@ class Map:
         out = self._reached(x, z)
         return out / out.max(axis=1, keepdims=True)
 
-    def worth(self, units):
+    def worth(self, units, wave=None):
         """What each of those places is worth when these units stand there already, as (x, z, level). They have to stop the enemies on every
-        way, so the one that they reach least counts most."""
-        if len(self.ways) < 2 or not units:
+        way, so the one that they reach least counts most. wave: the one that it is in. A way that nobody takes in this one or the next
+        counts for next to nothing then."""
+        comes = 1.0 if wave is None else np.where(np.array(self.since or [0] * len(self.ways)) > wave + 1, NOBODY, 1.0)
+        if len(self.ways) < 2 or not units and np.all(comes == 1):
             return self.places()[2]
-        x, z, level = np.array(units, float).T
+        x, z, level = np.array(units, float).reshape(-1, 3).T
         near = np.hypot(self.places()[0][:, None] - x, self.places()[1][:, None] - z).argmin(axis=0)
         have = self.shares()[:, near] @ level
-        out = (1 / (1 + have)) @ self.shares()
+        out = (comes / (1 + have)) @ self.shares()
         return out / out.max()
 
     @cached_property

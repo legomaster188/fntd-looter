@@ -143,3 +143,18 @@ def test_yes_gets_its_tap_in_time_and_a_second_one_if_that_got_lost(app, monkeyp
         all_taps.append(world.taps)
         assert not [at for at in world.others if math.dist(at[1:], world.NO) < 110], world.others
     assert all(len(taps) == 2 and taps[0] < 5.5 and taps[1] < 7.5 for taps in all_taps), (all_taps, world.said)
+
+
+def test_a_slot_that_the_end_screen_hides_is_no_trouble(app, monkeypatch):
+    """The night ended right before the tap on it. The log said that it can't see that unit, and that it goes on without it until it can."""
+    world = phone.play(app, monkeypatch, Over(), 3, speed=False, slots=[])
+    bot = world.bot
+
+    def step(hands, now):
+        world.ends(0)
+        world.advance(0.5)
+        bot._place(hands, bot._slot("2"), [(0.5, 0.6)], 9000, now)
+    step_in(world, monkeypatch, step)
+    phone.play(app, monkeypatch, world, 6)
+    assert world.taps and world.taps[0] < 3 and not bot.last.unplaced, (world.taps, bot.last.unplaced, world.said)
+    assert not [text for _, text in world.said if "can't see the unit" in text], world.said

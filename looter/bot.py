@@ -121,7 +121,8 @@ WIDE, TALL, APART_LEAST = 1.9, 6.5, 2.6 # studs: a unit is in the way of the mou
 LATER, WALK_S = 5.0, 30.0               # the end of the path counts so much more than its beginning, where the first enemies have
 #                                         already walked past when a unit gets there. They have walked all of it after so long
 TRAIL = 4                               # with fewer pieces of the path it goes by what moves
-FAR = 90.0                              # studs: only 1 in 45 units has ever found a place that far away. On a phone every try takes a moment
+FAR, FEW_SPOTS = 90.0, 4                # studs: only 1 in 45 units has ever found a place that far away. On a phone every try takes a moment, so
+#                                         for its first unit it tries only so many in a row there
 AT_DOOR, GOES_ON = 4, 6                 # pieces: the drawn path begins that close to where the enemies come out, and up to twice so
 #                                         many of it count beyond the places where some have been
 HIDDEN_S, OUT_S = 2.0, 12.0             # on a phone the base's bar hides some of it, and the enemies there. So it waits no longer than that
@@ -396,6 +397,16 @@ class Side:
         path, rest = set(self.trail), set(self.drawn)
         more = {q for q in ends if any(gap(p, q) <= AT_DOOR for p in self.trail)}
         for _ in range(GOES_ON):
+            path, rest = path | more, rest - more
+            more = {q for q in rest if any(gap(p, q) <= 2 for p in more)}
+        return path
+
+    def track(self):
+        """All of the drawn path that is closest to where they have walked. Not the others: there can be tracks that nobody ever takes."""
+        gap = lambda p, q: max(abs(p[0] - q[0]), abs(p[1] - q[1]))
+        path, rest = set(), set(self.drawn)
+        more = {min(rest, key=lambda q: min(gap(p, q) for p in self.trail))} if rest and self.trail else rest
+        while more:
             path, rest = path | more, rest - more
             more = {q for q in rest if any(gap(p, q) <= 2 for p in more)}
         return path
@@ -1433,7 +1444,11 @@ class Bot:
         up = self._pick_upgrade(self._spare(money, now, {slot.key: good} if slot else {}), now) if ups else None
         self.seen.weighed(self, slot, spots, good, up)
         first = slot and not slot.price and not slot.refused and not m.side.tries[slot.key].vain         # to learn its price
-        if slot and good and (not up or first or m.turn == "place"):
+        # by touch each try with one that may well be at its top or hidden takes long. With money for it and for the dearest unit that is still
+        # missing it is the time that is short, so they take turns then, also when only a poor place is left
+        doubt = (layout.now.touch and slot and up and up.most + up.misses > 0
+                 and money - up.next_cost >= slot.price == max(s.price for s in self._left()))
+        if slot and (good or doubt) and (not up or first or m.turn == "place"):
             return lambda hands, now: self._place(hands, slot, spots, money, now, good)
         if up:                                         # that is better than a poor place, also if there is enough for one soon
             return lambda hands, now: self._upgrade(hands, up, money, now)
@@ -1567,9 +1582,12 @@ class Bot:
         else:
             m.turns, m.came = m.turns + 1, done
         m.facing += angle
-        if after is not None and not has_turned(self.frame, after, m.read_eye()):                  # it can't be turned here
-            m.turns = TURNS
-            self._is_stuck(m)
+        if after is not None and not has_turned(self.frame, after, m.read_eye()):
+            if layout.now.touch and (m.came is None or not why):               # the game can hang while it still loads the map
+                m.facing -= angle
+            else:                                      # it can't be turned here
+                m.turns = TURNS
+                self._is_stuck(m)
         elif why and m.looked + m.turns == 1:
             self.log(self.name, why)
         m.sides = {0: Side(walked=True)}               # nothing was tried here yet
@@ -1747,6 +1765,8 @@ class Bot:
                 old = [picture for when, _, picture in self.lately if when < since - BEFORE_S]
                 m.before = camera.small(old[-1]) if old else None
                 self.lately.clear()
+            if m.around and not m.map:                 # it was looking round for the map, and hasn't seen where they walk by that
+                m.looked = m.turns = 0
             m.still, m.fingered, m.missed, m.around, m.view_at = False, True, 0, 0, 0.0
         if m is None or self.screen not in ("match", "none") or m.view or not self._knows_where():                 # none: you press START just now
             return
@@ -1821,7 +1841,7 @@ class Bot:
         m = self.match
         m.around += 1
         if not m.fingered:
-            if m.around > camera.SIDES / 2:            # that was all round, or nearly. The game may have changed the map
+            if m.facing > camera.SIDE:                 # it has turned all round, or nearly. The game may have changed the map
                 self.nowhere = self.christmas, *self.plays
             one = next(one for one in MAPS if (self.christmas, *self.plays) in one.nights)
             _, view, _ = maps.nearest(self.frame, [one], camera.tilt(sum(m.upright.values())) if m.upright else None)[0]
@@ -2724,18 +2744,17 @@ class Bot:
         those come the ones a unit has to reach far from, and what was red before. path: if that isn't the one it knows."""
         m, side = self.match, self.match.side
         tried, path, far = side.tries[slot.key].spots, path or side.path(), ()
-        if layout.now.touch and not m.view and not m.units and side.middle:        # one enemy far away must not make it forget the path in sight
-            path = path | side.drawn
         if m.view:
             x, y, away, which = self._in_sight()
-            best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in self._hitters() if u.stands])
+            best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in self._hitters() if u.stands],
+                                                                          m.wave if layout.now.touch else None)
             near = [one for one in zip(x.tolist(), y.tolist(), away.tolist(), best[which].tolist()) if one[2] < m.within]
             most = max((best for *_, best in near), default=1)
             worth = {(x, y): (round(5 * best / most), -away, 0) for x, y, away, best in near}     # as good ones: the nearest first
             worth, path = {p: worth[p] for p in _free(worth)}, [None] * TRAIL
         else:
             worth = self._worth(_free(m.eye.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path)
-            if layout.now.touch:
+            if layout.now.touch and (self.christmas or not m.units):
                 far = {p for p in worth if math.hypot(*m.eye.ground(*p, self.frame.shape)) > FAR}
         close = dict(zip(worth, self._close(list(worth))))
         between = slot.booster and self._between(worth)
@@ -2746,13 +2765,18 @@ class Bot:
         close.update({p: 2 * self._taken(p) for p in marked})                  # a unit stands right there
         seen = lambda p: tried[p] + (p in side.bad)
         least = 5 if between else POOR if m.view and m.map is not endless else 1
-        poor = lambda p: (worth[p][0] < least or p in far) and len(path) >= TRAIL                      # it hardly reaches the path, or the others
+        # it hardly reaches the path, or the others. Or it is very far away, on a floor that shows all of the path however far that is
+        poor = lambda p: (worth[p][0] < least or p in far and self.christmas) and len(path) >= TRAIL
         places = [p for p in worth if worth[p][2] <= FURTHEST and close[p] < 2 and not self._covered(p)]
-        places.sort(key=lambda p: (seen(p), poor(p), close[p], -worth[p][0], poor(p) and worth[p][2], -worth[p][1],
+        places.sort(key=lambda p: (seen(p), poor(p), p in far, close[p], -worth[p][0], poor(p) and worth[p][2], -worth[p][1],
                                    abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
         good = sum(not seen(p) and not poor(p) for p in places)
-        if not good and not between and self._hides_some(time.monotonic()) and side.middle and not side.drawn <= path:
-            return self._spots(marked, slot, path | side.drawn)          # it doesn't see how the two belong together
+        first = (layout.now.touch and self.christmas and not m.view and not m.units
+                 and all(seen(p) or p in far or not worth[p][0] for p in places))        # they are still far away
+        if side.middle and not between and (first or not good and (self.christmas or not m.units) and self._hides_some(time.monotonic())):
+            track = side.track()                         # it doesn't see how the two belong together
+            if not track <= path:
+                return self._spots(marked, slot, path | track)
         return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
 
     def _floor(self, x, y):
@@ -2872,6 +2896,9 @@ class Bot:
         try:
             hands.key(slot.key)
         except Unseen as why:                            # maybe for hours, so it goes on with the others
+            img = self._now()
+            if img is not None and self._is_over(img):   # or it is the end screen that hides it
+                return
             self.say_once(str(why), str(why))
             self._not_placed(slot, str(why).partition(", so ")[0])
             slot.floor, slot.tried_at, self.next_at = max(slot.floor, money), now, now + 0.4
@@ -2881,7 +2908,8 @@ class Bot:
             return
         time.sleep(0.3)
         red, blind, green, full, asked, chat, sure = [], 0, False, False, began, None, None
-        for p in itertools.islice((p for p in spots if not (chat and self._covered(p, chat))), SPOTS):
+        few = layout.now.touch and not m.view and not m.units and math.hypot(*m.eye.ground(*spots[0], img.shape)) > FAR       # they come closer
+        for p in itertools.islice((p for p in spots if not (chat and self._covered(p, chat))), FEW_SPOTS if few else SPOTS):
             if time.monotonic() - asked >= HURRY_S:
                 if self.hurry():
                     return hands.key("Q")

@@ -2308,6 +2308,28 @@ def test_saves_for_an_upgrade_when_only_poor_places_are_left(thinks):
     assert thinks.does(250, 102.0) == "place"            # better than money that lies around
 
 
+@pytest.mark.parametrize("touch", [False, True], ids=["pc", "phone"])
+def test_by_touch_a_poor_place_takes_turns_with_units_that_seem_to_be_at_the_top(thinks, monkeypatch, touch):
+    """A phone needs a second and a half for each tap on such a one, and up to six for each of them. With $50,000 there it bought nothing for
+    100 seconds, while there was still room for more units."""
+    m = thinks.match
+    monkeypatch.setattr(B.layout, "now", B.layout.PHONE if touch else B.layout.PC)
+    monkeypatch.setattr(thinks, "_spots", lambda *a: ([(.5, .7)], 0))
+    m.units += [B.Unit(x, .5, "1", last_cost=200) for x in (.2, .35, .5, .65, .8)]
+    assert thinks.does(5000, 100.0) == "upgrade"         # one that can surely get better is worth more than a poor place
+    for kind in "most", "misses":
+        for u in m.units:
+            u.most, u.misses = int(kind == "most"), int(kind == "misses")
+        for m.turn in "place", "upgrade":
+            assert thinks.does(5000, 101.0) == (m.turn if touch else "upgrade"), (kind, m.turn)
+        m.turn = "place"
+        assert thinks.does(479, 102.0) == "upgrade"      # never with the money for that one
+    m.slots["2"], thinks.cfg["slots"] = B.Slot("2", price=7500), ["1", "2"]
+    m.cards.add("2")
+    assert thinks.does(5000, 103.0) == "upgrade"         # nor does a cheap one take the last places from a dear one
+    assert thinks.does(8000, 104.0) == ("place" if touch else "upgrade")
+
+
 def test_buys_what_it_can_before_it_looks_at_the_last_sides(thinks):
     """In half of the nights that players lost, the base died while it looked at four empty sides, with money for more units.
     Whenever it did find enemies in the logs, that was on one of the first two."""
