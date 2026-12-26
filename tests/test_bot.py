@@ -629,7 +629,7 @@ def test_a_unit_at_its_highest_level_is_left_alone(monkeypatch, world):
 
 class BehindTheSpeedButton(AtTheSide):
     """Its card is on the left, where the game's round button for the speed lies over the lower left corner of the green one."""
-    size, off = (1280, 720), 0
+    size, off, light = (1280, 720), 0, 1
 
     def __init__(self, money, bodies):
         super().__init__(money, bodies)
@@ -646,7 +646,7 @@ class BehindTheSpeedButton(AtTheSide):
         card, _, _ = shapes.side_card(w, h, price, left=True)
         green = unit_card(np.pad(card, ((9, 9), (9, 9), (0, 0)))).buttons
         x, y = round(0.038 * h) - (green[0] - 9), round(0.677 * h) + self.off - (green[3] - 9)     # where the green one is in the game
-        img[y:y + card.shape[0], max(0, x):x + card.shape[1]] = card[:, max(0, -x):]
+        img[y:y + card.shape[0], max(0, x):x + card.shape[1]] = card[:, max(0, -x):] * self.light
         real = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))[540:614, 9:83]       # the round one, from a window 720 high
         shape = np.zeros(real.shape[:2], np.uint8)
         cv2.fillConvexPoly(shape, np.array([(22, 1), (51, 1), (72, 22), (72, 51), (51, 72), (22, 72), (1, 51), (1, 22)]), 255)
@@ -674,6 +674,44 @@ def test_max_is_read_with_the_speed_button_over_a_corner_of_the_card(monkeypatch
     where = [(round(0.6 * size[0]), round(0.4 * size[1]))]
     world, bot, hands = _upgrade_run(monkeypatch, where, plays=60, world=BehindTheSpeedButton, levels=[4])
     assert _e(hands) == 1 and bot.match.units[0].maxed
+
+
+@pytest.mark.parametrize("price, most, digits", [("MAX", True, 0), ("$ 900", False, 3), ("$ 1800", False, 4), ("$ 10000", False, 5)])
+@pytest.mark.parametrize("light", [1, 0.4, 0.2], ids=["as bright as ever", "half", "still dark"])
+def test_a_card_that_is_still_dark_is_read_behind_the_bright_speed_button(price, most, digits, light):
+    """A card comes up out of the dark. A tester's said MAX, and beside the corner of that button nothing on it seemed to be lit."""
+    world = BehindTheSpeedButton(0, [])
+    world.light = light
+    card = unit_card(world.drawn(price))
+    assert card and (card.most, card.digits) == (most, digits), card
+
+
+class Rich(BehindTheSpeedButton):
+    """Late in a night as much money comes in as a level costs, before the next picture."""
+
+    def on_key(self, k):
+        had = self.money
+        super().on_key(k)
+        self.money = had
+
+
+def test_sees_on_the_card_that_a_level_was_bought_when_the_money_does_not_tell(monkeypatch):
+    """$2,000 came in every second, so after a level for $800 there was no less than before. A tester's units got eight levels like that.
+    To the app those clicks were in vain, and it clicked the same units again, at other places."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=20, world=Rich)
+    assert world.levels == [4] and _e(hands) == 3 and bot.match.units[0].maxed, (world.levels, hands.events)
+    assert bot.match.ups == 3 and not bot.match.vain and not bot.misread
+
+
+@pytest.mark.parametrize("theirs", [False, True], ids=["E buys nothing", "another player's"])
+def test_a_card_that_says_the_same_as_before_got_no_level(monkeypatch, theirs):
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=0, world=Rich)
+    monkeypatch.setattr(world, "on_key", lambda k: None if k == "E" else Rich.on_key(world, k))
+    monkeypatch.setattr(bot, "_whose", lambda letters: not theirs)
+    for i in range(10):
+        bot.frame = world.frame()
+        turn(bot, hands, 100.0 + 2 * i)
+    assert world.levels == [1] and bot.match.ups == 0 and bot.match.units[0].level == 1 and _e(hands) >= 1
 
 
 @pytest.mark.parametrize("money, level, presses", [(50000, 4, 3), (3000, 3, 2), (2500, 2, 1)],
@@ -2578,14 +2616,30 @@ def test_goes_on_after_you_changed_the_size_while_the_camera_was_on_its_way_back
 def test_the_others_do_not_wait_for_a_unit_that_does_not_open(thinks):
     """Two units stood so close together that each click opened the one with all its levels. They were the cheapest, so it clicked them
     for 40 seconds, and five others got nothing until the night was over."""
-    a, b, c = thinks.match.units = [B.Unit(x, .5, "1", last_cost=cost) for x, cost in ((.2, 200), (.4, 500), (.6, 9000))]
-    assert thinks._pick_upgrade(20000, 100.0) is a
+    a, b, c = thinks.match.units = [B.Unit(x, .5, "1", last_cost=cost) for x, cost in ((.2, 200), (.4, 500), (.6, 900))]
+    assert thinks._pick_upgrade(1400, 100.0) is a
     a.most = 3
-    assert thinks._pick_upgrade(20000, 100.0) is b and thinks._pick_upgrade(400, 100.0) is a       # there is only enough for that one
+    assert thinks._pick_upgrade(1400, 100.0) is b and thinks._pick_upgrade(400, 100.0) is a        # there is only enough for that one
     b.misses = 4
-    assert thinks._pick_upgrade(20000, 100.0) is c and thinks._pick_upgrade(1000, 100.0) is a
+    assert thinks._pick_upgrade(1400, 100.0) is c and thinks._pick_upgrade(1000, 100.0) is a
     c.level = B.MAX_LEVEL
-    assert thinks._pick_upgrade(20000, 100.0) is a
+    assert thinks._pick_upgrade(1400, 100.0) is a
+
+
+def test_with_plenty_of_money_the_dear_units_get_their_levels_first(thinks):
+    """A night was lost with $138,000 left. It had always gone for the cheapest level, so it clicked the small units for two minutes,
+    and the six that cost the most stayed at level 1. With little money the cheapest is still the first: that is spent at once then."""
+    small, middle, large = thinks.match.units = [B.Unit(x, .5, "1", last_cost=cost) for x, cost in ((.2, 500), (.4, 2000), (.6, 6000))]
+    assert thinks._pick_upgrade(1000, 100.0) is small and thinks._pick_upgrade(3500, 100.0) is small
+    assert thinks._pick_upgrade(9000, 100.0) is middle and thinks._pick_upgrade(35000, 100.0) is large
+    large.misses = 3                                     # that one doesn't open, and the others don't wait for it
+    assert thinks._pick_upgrade(35000, 100.0) is middle
+    thinks.match.slots["2"] = B.Slot("2", price=2500, booster=True)
+    middle.slot, large.misses = "2", 0
+    large.level = B.MAX_LEVEL                            # a booster's level is worth less than what it costs
+    assert thinks._pick_upgrade(35000, 100.0) is middle
+    small.last_cost = 1500
+    assert thinks._pick_upgrade(35000, 100.0) is small
 
 
 def test_one_click_in_vain_does_not_change_which_unit_is_next(thinks):

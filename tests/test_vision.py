@@ -15,7 +15,7 @@ import shapes  # noqa: E402
 from looter import camera, vision  # noqa: E402
 from practice import Practice, at  # noqa: E402
 from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
-                           in_hand, is_there, no_more, preview_verdict, ui_scale, unit_card)
+                           in_hand, is_there, no_more, preview_verdict, says_else, ui_scale, unit_card)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
 TREE = sorted((ROOT / "tests" / "tree").glob("*.png"))          # wave_money. On the maps of Christmas there are a fir tree
@@ -490,6 +490,24 @@ def test_tells_from_a_unit_card_whether_there_is_an_upgrade_and_how_long_its_pri
         got = unit_card(scene)
         assert (got.most, got.price) == (price == "max", least)
         assert got.sell[0] == pytest.approx(400 + 0.79 * w, abs=0.05 * w) and got.sell[1] == pytest.approx(200 + 0.58 * h, abs=0.1 * h)
+
+
+@pytest.mark.parametrize("size", [0.5, 0.8, 1, 1.7])
+def test_sees_that_a_card_says_another_price(size):
+    """In 1,049 pictures of the game nothing on that button changed as long as nobody bought a level, and after 22 of 23 levels it did."""
+    card = cv2.imread(str(ROOT / "tests" / "unit_cards" / "1800.png"))
+    other = card.copy()                                  # its 8 and the 0 after that change places
+    other[13:32, 50:60], other[13:32, 61:71] = card[13:32, 61:71], card[13:32, 50:60]
+
+    def scene(card, light=1.0):
+        part = cv2.resize(card, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_CUBIC)
+        out = np.full((720, 1280, 3), 70, np.uint8)
+        out[200:200 + part.shape[0], 400:400 + part.shape[1]] = part * light
+        return out
+    before = unit_card(scene(card))
+    assert says_else(before, scene(other)) and says_else(before, scene(other, 0.6))
+    assert not says_else(before, scene(card)) and not says_else(before, scene(card, 0.6))         # it only got darker
+    assert not says_else(before, np.full((720, 1280, 3), 70, np.uint8)), "it is closed"
 
 
 @pytest.mark.parametrize("name", ["1200", "1800", "10000", "max"])
