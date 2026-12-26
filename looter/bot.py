@@ -34,14 +34,14 @@ import numpy as np
 
 from . import camera, config, endless, maps, system
 from .config import night_of
-from .inputs import YOURS
+from .inputs import YOURS, HandsOff
 from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, drawn_path, enemies, health, in_hand,
-                     is_name, is_there, name_in, no_more, only_boosts, owner, roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place,
-                     yes_state)
+                     is_name, is_over, is_there, name_in, no_more, only_boosts, owner, roblox_box, says_else, ui_scale, unit_card, yes_button,
+                     yes_place, yes_state)
 
 PLAY_AREA = (0.07, 0.19, 0.93, 0.805)  # where spots may go (clear of the HUD and the hotbar)
 BUTTON = 0.7                            # the round one for the speed is to the left of that, and further down than this
@@ -417,7 +417,9 @@ class Match:
     chat: tuple = (0.0, 0.0)   # up to here from the top left it is known to be covered by the chat, as fractions
     yes: str = None            # what its end screen showed last, see vision.yes_state,
     asked: int = 0             # how often it has clicked YES there,
+    late: float = 0.0          # for how many seconds that had been there at the first click,
     held: str = ""             # and what kept it from doing so
+    gap: float = 0.0           # the longest time between two looks in which it saw something, in seconds
     waited: Counter = field(default_factory=Counter)       # for how many seconds nothing could be done here, and why
     fits: set = field(default_factory=set)                 # the slots of which a card was where it has to be for the unit it clicked,
     fronts: int = 0            # and how often the card of another one of its units opened instead
@@ -520,7 +522,7 @@ class Bot:
         self.in_vain = 0                           # how often all the clicks it knows by now didn't pick one on this page
         self.others_did, self.turned = 0, None     # matches in a row that took the other clicks, and the ones it turned round
         self.row = 0                               # clicks since it began with those
-        self.looks = 0                             # how often it has seen something here
+        self.looks, self.looked_at = 0, time.monotonic()    # how often it has seen something here, and when it last did
         self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
         self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait
@@ -637,9 +639,10 @@ class Bot:
         lines.append("health " + (", ".join(f"{left:.2f} after {after:.0f} s" for after, left in m.hurt[-20:]) or "never lost"))
         lines += [f"{much:.0f} s lost {why}" for why, much in m.waited.items()]
         if self.took:
-            lines.append(f"a look takes {np.median(self.took):.2f} s")
+            lines.append(f"a look takes {np.median(self.took):.2f} s, the longest time between two was {m.gap:.0f} s")
         if self.match is None:
-            lines.append(f"YES: {m.asked} clicks, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
+            late = f", the first after {m.late:.0f} s" if m.asked else ""
+            lines.append(f"YES: {m.asked} clicks{late}, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
                          "no end screen seen")
         return "\n".join(first + lines), [it.picture for s, it in sorted(m.sides.items()) if it.picture is not None and s != m.at]
 
@@ -723,8 +726,9 @@ class Bot:
 
     def _may_be_over(self, now):
         """Whether Play Again may be there, or come up any moment: it is, or the last wave has come, or could have since it last saw one."""
-        m, gone = self.match, now - self.dark if self.dark is not None else 0.0
-        return self.screen == "end" or self.screen == "match" and bool(m and m.total) and (m.total - m.wave) * WAVE_S <= gone
+        m, blind = self.match, self.since if self.screen == "hidden" else self.dark
+        gone = now - blind if blind is not None else 0.0
+        return self.screen == "end" or self.screen in ("match", "hidden") and bool(m and m.total) and (m.total - m.wave) * WAVE_S <= gone
 
     def _is_under(self, now, seconds):
         """Whether it has had no new picture of this window for so long because others lie over it. In front only something that always
@@ -742,8 +746,8 @@ class Bot:
         return min(seconds * 2 ** min(self.peeks, 9), max(seconds, longest))
 
     def hurries(self, now, seconds=HIDDEN_S):
-        """The same when its night may be over by now. Then it can't wait for its turn."""
-        return self._may_be_over(now) and self._is_under(now, seconds)
+        """The same when its night may be over by now, or when it is minimized then. That can't wait for its turn."""
+        return self._may_be_over(now) and (self.screen == "hidden" or self._is_under(now, seconds))
 
     def _newest(self):
         """A picture of its window, or None. One that others lie over gives a new one only now and then, no matter who asks. So whoever
@@ -774,7 +778,10 @@ class Bot:
             return
         if not self.peeks:                             # else that one is from the front, and it is under the others again right after
             self.said.discard("unseen")
-        self.looks += 1
+        self.looks, now = self.looks + 1, time.monotonic()
+        if self.match is not None:
+            self.match.gap = max(self.match.gap, now - self.looked_at)
+        self.looked_at = now
         screen, hits = classify(img, self.T, self.games)
         if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
             screen, hits = "loading", {k: v for k, v in hits.items() if k == "popup"}
@@ -973,6 +980,8 @@ class Bot:
             self.trail.append((time.monotonic(), screen))
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
+            if screen == "end":
+                self.next_at = 0.0                     # what has to wait there was for the match, and Play Again is gone after ten seconds
             self.said = {key for key in self.said if key.split()[0] not in ("error", "question", "pick", "stuck")}
             self.asks = self.peeks = 0
 
@@ -1235,7 +1244,8 @@ class Bot:
             m = self.match
             early = self.screen == "match" and (not m or not (m.endless or m.units) and now - m.started < EARLY_S)
             unseen = self.hurries(now) or self._is_under(now, HIDDEN_S if early else UNDER_S)
-            self.todo = self._come_forward if unseen or self.plan and self.old and system.front() != self.win.hwnd else self.plan
+            unseen = unseen or self.plan and self.old and system.front() != self.win.hwnd
+            self.todo = self._come_forward if unseen and self.screen != "hidden" else self.plan
         return self.todo is not None
 
     def _next(self, now):
@@ -1446,7 +1456,7 @@ class Bot:
             self.match.view_at = 0.0
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
         time.sleep(0.2)
-        return system.grab(self.win)
+        return self._shot()
 
     # ---- enemies that come from several sides
     def _where(self, money, now):
@@ -1589,6 +1599,14 @@ class Bot:
         self.todo(hands, now)
         self.cut_short = False
 
+    def _shot(self):
+        """A picture of its window in the middle of a step, or None. When the night is over in it, the step ends right there: Play Again is
+        gone after ten seconds, and with a card open a slow computer was still busy with that one for nine of them."""
+        img = system.grab(self.win)
+        if img is not None and self.screen == "match" and is_over(img):
+            raise HandsOff
+        return img
+
     def _click(self, hands, x, y):
         cx, cy, _, _ = self.win.client_rect()
         hands.click(cx + x, cy + y)
@@ -1613,10 +1631,12 @@ class Bot:
         """The window was minimized, and act() just brought it back."""
         self.log(self.name, "opened the minimized window again")
         self.open_at = now + OPEN_COOL_S
+        hands.notices()
 
     def _come_forward(self, hands, now):
         """Others lay over the window, so there was no new picture of it. act() has just brought it to the front, and that is all."""
         self.came_at, self.peeks = now, self.peeks + 1
+        hands.notices()
 
     def _stay_connected(self, hands, now):
         hands.key("Q")                                 # lets go of nothing: just a sign of life
@@ -1672,6 +1692,7 @@ class Bot:
         self._click(hands, *self.hits["yes"].center)
         self.yes_at, self.asks, self.waits = now, self.asks + 1, now
         if self.last is not None:
+            self.last.late = self.last.late if self.last.asked else now - self.since
             self.last.asked += 1
 
     def _count(self, how):
@@ -1975,7 +1996,7 @@ class Bot:
 
     def _is_open(self, card):
         """Whether that card is still there."""
-        img = system.grab(self.win)
+        img = self._shot()
         now = unit_card(img) if img is not None else None
         return now is not None and math.dist(_place(now), _place(card)) < SAME
 
@@ -2089,7 +2110,7 @@ class Bot:
         looks, more, before = max(1, round(seconds / 0.1)), SLIDES, None
         while looks:
             time.sleep(0.1)
-            img = system.grab(self.win)
+            img = self._shot()
             card = self._read_card(img)
             if (card is not None) == wanted:
                 if not wanted or not card.aside or before and before.sell == card.sell:
@@ -2526,7 +2547,7 @@ class Bot:
             colour, body, after = None, (), None
             for wait in 0.18, LATE_PREVIEW_S:
                 time.sleep(wait)
-                after = system.grab(self.win)
+                after = self._shot()
                 if before is not None and after is not None:
                     colour, body = in_hand(before, after, x, y, s)
                 if len(body) or not self.tints and colour:
@@ -2688,7 +2709,8 @@ class Bot:
                 self.log(self.name, f"a unit's card said ${card.price:,} or more, but its next level cost {'about ' * bool(about)}${cost:,}, "
                                     "so from now on it doesn't go by the cards")
             if cost:
-                self._is_own(letters)
+                if not about:                            # else another player may have bought that one, for a unit of their own
+                    self._is_own(letters)
                 card, money = self._went_up(u, cost, about)
                 front = self._is_in_front(card, u)
                 letters, theirs, ups, odd = None, False, ups + 1, False
@@ -2706,7 +2728,8 @@ class Bot:
             self.match.pushed += clicked and not cost
             if cost:                                     # E stays what it tries first: that one is known to work in the game
                 self.say_once("button", "E bought no level for a unit, but a click on the button of its card did")
-                self._is_own(letters)
+                if not about:
+                    self._is_own(letters)
                 card, money = self._went_up(u, cost, about)
                 front, ups = self._is_in_front(card, u), ups + 1
         if pressed and not ups and card is None and self._by_the_chat((at[0] / w, at[1] / h)) and self._typed(hands, img):
@@ -2867,7 +2890,7 @@ class Bot:
         most = 0
         for _ in range(round(seconds / 0.1)):
             time.sleep(0.1)
-            img = system.grab(self.win)
+            img = self._shot()
             money = self.money.read(img) if img is not None else None
             if img is not None and look and not most and look(img):
                 break

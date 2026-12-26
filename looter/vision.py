@@ -9,7 +9,7 @@ import json
 import os
 import re
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -621,10 +621,21 @@ def yes_place(img) -> Hit:
 
 def yes_button(img):
     """YES under "Play Again?", known by its green outline, or None. In a match nothing green is that big there."""
-    want = yes_place(img)
+    return _outlined(img, yes_place(img), 1)
+
+
+def is_over(img):
+    """Whether "Play Again?" is there for sure: YES in its green outline, and Back To Lobby in a red one, as far from the middle."""
+    yes = yes_place(img)
+    return bool(_outlined(img, yes, 1) and _outlined(img, replace(yes, x=img.shape[1] - yes.x - yes.w), 2))
+
+
+def _outlined(img, want, colour):
+    """A box as big as `want` about there, in an outline of that colour (0 to 2: blue, green, red), or None."""
     x0, y0, wide = want.x - want.w // 4, want.y - want.h // 2, want.w * 3 // 2
-    b, g, r = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + wide])
-    _, _, boxes, _ = cv2.connectedComponentsWithStats(_mostly(g, (r, b), 60, 255), connectivity=8)
+    parts = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + wide])
+    others = [part for i, part in enumerate(parts) if i != colour]
+    _, _, boxes, _ = cv2.connectedComponentsWithStats(_mostly(parts[colour], others, 60, 255), connectivity=8)
     for x, y, w, h, _ in boxes[1:]:              # the first one is the background. What goes on at an edge is a wider button
         if 0.88 < w / want.w < 1.12 and 0.8 < h / want.h < 1.25 and 0 < x < wide - w:
             return Hit(int(x0 + x), int(y0 + y), int(w), int(h), 1.0)
