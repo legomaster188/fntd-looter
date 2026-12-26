@@ -3483,8 +3483,8 @@ class Bot:
             chat = p if green else chat                  # that may be why. Tries it somewhere else
         if chat and not layout.now.touch:                # takes the keys back from it
             self._keys_back(hands)
-        img = self._now() if layout.now.touch and green else None
-        lost = img is not None and confirm_button(img) is not None         # it is in its hand yet, so the game hasn't refused it
+        held = self._now() if layout.now.touch and green else None
+        lost = held is not None and confirm_button(held) is not None       # it is in its hand yet, so the game hasn't refused it
         hands.key("Q")                                   # let go of the preview
         if layout.now.touch:                             # nobody has seen most kinds of phones play, so a report has to tell this
             why = (FULL_UP if full else "no money went after Confirm" if sure else "it didn't see Confirm" if sure is False
