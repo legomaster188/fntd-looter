@@ -530,6 +530,26 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     assert first < 12 and len(world.units) > 2 and max(map(world.away, world.units)) < 10 and not world.wrong, (first, world.units, world.wrong, world.said)
 
 
+def test_where_they_come_in_from_below_is_no_floor(app):
+    """The ring of Christmas 2-1 has a second entrance there: units have stood in rows along both edges of that carpet, and hardly ever on it.
+    The map took it for floor, so one of its best twenty places was in the middle of the enemies."""
+    one = known(app, "Christmas 2-1")
+    x, z, _ = one.places()
+    on_it = (abs(x - 35.5) < 3.1 + app.maps.BESIDE) & (z > 9) & (z < 25)
+    assert one.is_path(np.array([35.5]), np.array([15.0])).all() and not on_it.any(), np.column_stack([x, z])[on_it]
+
+
+def test_there_is_room_for_twenty_units_at_the_ring(app, monkeypatch, looks=290):
+    """The game lets so many of yours stand there. With the camera like this only 16 found a good place at Christmas 2-1: those in front hide
+    what is behind them, and the list of the floor was too short. With the money of a real match it got no further than 13."""
+    one = known(app, "Christmas 2-1")
+    world = PhoneNight(one, looks - START[one.name], money=900000, income=0, caps=dict.fromkeys(PhoneMap.PRICES, 20))
+    play(app, monkeypatch, world, 0.05, christmas=True, upgrade=False)
+    world.bot.plays = one.nights[0][1:]
+    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 20)
+    assert len(world.units) >= 20 and not world.wrong, (len(world.units), world.wrong, world.said)
+
+
 def test_does_not_know_them_if_nobody_has_said_which_night_it_is(app, monkeypatch):
     """They have been seen on a few pictures only. So for one of these it never takes another night."""
     one = app.plans.LESS_SEEN[0]
