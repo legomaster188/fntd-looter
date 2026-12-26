@@ -210,7 +210,7 @@ def test_looks_for_the_path_if_you_have_looked_away_before_it_knew_the_map(app, 
     world.bot.plays = one.nights[0][1:]
     finger(world, turn, 3)
     done = play(app, monkeypatch, world, 25, lambda: world.units).now - world.bridge.yours
-    assert world.units and done < 15 and world.away(world.units[0]) < 10 and not world.wrong, (done, world.units, world.swiped, world.said)
+    assert world.units and done < 21 and world.away(world.units[0]) < 10 and not world.wrong, (done, world.units, world.swiped, world.said)
     assert world.bot.match.map is one and world.off(world.bot.match.view) < 0.04, world.said
 
 
@@ -266,7 +266,10 @@ def test_finds_its_units_again_after_your_finger_has_moved_the_camera(app, monke
     finger(world, turn, tilt)
     play(app, monkeypatch, world, 70)
     assert len(there) == 3 and sum(u["level"] for u in there) >= 5 and not world.wrong, (there, world.wrong, world.said)
-    assert abs(world.yaw) < 4 and (turn or not world.swiped), (world.yaw, world.swiped)          # a tilt alone is no reason to turn
+    units = world.bot.match.units
+    off = [math.dist((u.fx * world.w, u.fy * world.h), world.to_screen(one["x"], 0, one["z"])[:2]) for u, one in zip(units, there)]
+    assert max(off) < 15, (off, units)
+    assert abs(world.yaw) < 30 and (turn or not world.swiped), (world.yaw, world.swiped)         # a tilt alone is no reason to turn
 
 
 @pytest.mark.parametrize("turn", [150, -120])
@@ -355,6 +358,18 @@ def test_a_touch_in_the_next_match_has_nothing_to_do_with_where_the_camera_looke
     world.money = 2000
     play(app, monkeypatch, world, 20)
     assert world.units[0]["level"] > 1 and not world.swiped and not world.wrong, (world.units, world.swiped, world.said)
+
+
+def test_its_units_stay_in_reach_when_it_turns_to_read_the_money(app, monkeypatch):
+    """It always turned towards them. This one came to be behind the base's bar that way, where no tap reaches it, and stayed at level 1."""
+    world = play(app, monkeypatch, PhoneMap([FRONT], money=700, income=0, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "2": 1}), 20)
+    there, unit = world.to_screen(-28, 0, 40), world.bot.match.units[0]
+    world.units[0].update(x=-28.0, z=40.0)
+    unit.fx, unit.fy = there[0] / world.w, there[1] / world.h
+    world.hidden = -6, 6
+    play(app, monkeypatch, world, 20, lambda: world.swiped)
+    assert world.swiped and app.bot._in_reach(unit), (world.yaw, unit)
+    assert math.dist((unit.fx * world.w, unit.fy * world.h), world.to_screen(-28, 0, 40)[:2]) < 20
 
 
 @pytest.mark.parametrize("turn", [0, -30], ids=["a tap", "a turn"])

@@ -79,6 +79,14 @@ def test_what_gets_lost_once_takes_no_places_away(app, monkeypatch, name, what):
     assert world.lost and len(world.units) >= 11 and have.min() > 6.4 and not world.wrong, (have, world.lost, world.said)
 
 
+def test_an_open_chat_that_it_does_not_see_costs_some_touches_and_not_the_night(app, monkeypatch):
+    """Roblox can draw its button another way. Every touch there was swallowed then, and two units stood after a minute and a half."""
+    monkeypatch.setattr(app.touch, "open_chat", lambda *_: None)
+    world = PhoneNight(known(app, "Game 1, Night 1"), money=7000, income=0, caps=dict.fromkeys(PhoneMap.PRICES, 20), chatting=True)
+    play(app, monkeypatch, world, 60, lambda: len(world.units) >= 11, slots=["2", "3"], upgrade=False)
+    assert len(world.units) >= 11 and not world.wrong, (len(world.units), world.said)
+
+
 # ---- Confirm
 @pytest.mark.parametrize("name", ["Christmas 1-1", "Game 1, Night 1"])
 def test_places_units_while_robloxs_thumbstick_lies_on_confirm(app, monkeypatch, name):
@@ -804,7 +812,7 @@ def owned(app, img, name):
     card = app.vision.unit_card(img)
     _, middle, _, y, w, h = card.buttons
     img = img.copy()
-    shapes.owner(img, name, middle + w / 2, y - 4.9 * h, min(0.41 * h, 3.61 * w / len(f"Owner: @{name}")))
+    shapes.owner(img, name, middle + 0.485 * w, y - 4.9 * h, min(0.41 * h, 3.61 * w / len(f"Owner: @{name}")))
     return app.vision.owner(img, card)
 
 
@@ -823,7 +831,7 @@ def test_learns_its_own_name_from_its_cards(app, monkeypatch, screen):
         assert world.bot.mine and world.bot._whose(letters) is not False and others == [False] * 4, (name, world.bot.mine, others)
 
 
-@pytest.mark.parametrize("name", ["Blue_Fox99", "abc", "NightGuard_87"])
+@pytest.mark.parametrize("name", ["Blue_Fox99", "abc", "NightGuard_87", "SeventeenLetters1", "AVeryLongName_123456"])
 def test_whose_unit_it_is(app, name):
     for picture in "card_800", "card_1200":
         letters = owned(app, phone.shot(picture), name)

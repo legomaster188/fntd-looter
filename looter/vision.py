@@ -1005,7 +1005,8 @@ BRIDGE = 11                             # so many pixels of a button's frame may
 FRAMED = 0.6                            # and so much of all of it has to be there
 LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is lower than that much of a button is no line of text
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
-LONG = 2.6                              # But on the long screen of a folding phone they are up to 2.2 times as wide
+LONG, HIGH_ASIDE = 2.6, 0.07            # But on the long screen of a folding phone they are up to 2.4 times as wide, and 0.077 of the picture high at
+#                                         least. Small ones above a unit can look as wide as that, but they are only up to 0.05 high
 
 
 def _buttons(mask):
@@ -1057,7 +1058,8 @@ def unit_card(img):
     if max(found, default=(0,))[0] < FRAMED:
         return None
     _, upgrade, sell, y, w, h, x = max(found)
-    aside, buttons = w < (LONG if layout.now.touch else SQUARE) * h, (upgrade, x, sell, y, w, h)
+    aside = w < SQUARE * h or layout.now.touch and w < LONG * h and h > HIGH_ASIDE * len(img)
+    buttons = upgrade, x, sell, y, w, h
     says = _says_on_phone if layout.now.touch else _says_aside if aside else _says
     most, digits = says(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
     sell = sell + w // 2, y + h // 2
@@ -1163,6 +1165,8 @@ def owner(img, card):
     between = sell - middle if upgrade < 0 else middle - upgrade if sell + w > wide else (sell - upgrade) / 2    # one can be cut off
     x, size = middle + w / 2, between / 8 if not card.aside else 0.36 * w
     y += h / 2 - (12.95 * size if not card.aside else 5.36 * h)
+    if card.aside and layout.now.touch:
+        x -= 0.015 * w                                 # so much further left the line is on a real phone. With a long name that is a whole dot
     if size < NARROW:
         return None
     x0, x1, y0, y1 = (max(0, round(v)) for v in (x - (HALF + 1) * size, x + (HALF + 1) * size, y - 2 * size, y + 2 * size))
@@ -1187,12 +1191,13 @@ def _soft(dots, size):
 def _owner_line(light, x, y, size):
     """That line, taken apart into dots: 8 of them are as wide as a letter, that is `size` pixels. (how much it looks like it begins
     with "Owner: @", the dots, the column and the row where the name begins, size). The middle of it is about at (x, y)."""
-    dot, wide, high = size / 8, 16 * HALF, 8 + 2 * ROOM
+    half = HALF + layout.now.touch                     # a name of 20 letters fills all of it, and the dark edge in front of the line belongs to it
+    dot, wide, high = size / 8, 16 * half, 8 + 2 * ROOM
     several = max(1, round(dot))
     way = np.array([[dot, 0, x - (wide / 2 - 1) * dot - 0.5], [0, dot, y - (high - 1) / 2 * dot - 0.5]])
     dots = cv2.warpAffine(cv2.blur(light, (several, several), borderType=cv2.BORDER_REPLICATE), way, (wide, high),
                           flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=GONE)
-    likes = cv2.matchTemplate(np.maximum(dots, 0)[:, :8 * (HALF + 3)], _soft(np.pad(OWNER, 1), size), cv2.TM_CCOEFF_NORMED)
+    likes = cv2.matchTemplate(np.maximum(dots, 0)[:, :8 * (half + 3)], _soft(np.pad(OWNER, 1), size), cv2.TM_CCOEFF_NORMED)
     _, like, _, (column, row) = cv2.minMaxLoc(likes)
     return like, dots, column + 1 + OWNER.shape[1], row + 1, size
 
@@ -1208,7 +1213,7 @@ def _font(size):
 def _letters(dots, column, row, size):
     """How much each letter of the name looks like each of the font. How many there are, tells the place where it begins, because
     the line has its middle where the card has it. None if that is between two numbers, or if there is one more letter after that."""
-    many = 2 * (8 * HALF - column) / 8 + 8
+    many = (dots.shape[1] - 2 * column) / 8 + 8
     if abs(many - round(many)) > 0.3 or not 3 <= round(many) <= 20:
         return None
     many, dots = round(many) + 1, np.pad(dots, ((0, 0), (0, 24)))

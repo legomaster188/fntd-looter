@@ -659,6 +659,18 @@ def test_no_wait_goes_on_into_the_end_screen(app, monkeypatch):
     assert near(taps_of(world.bridge)[:1], (672, 614)), (world.bridge.done, world.said)
 
 
+def test_does_not_measure_every_turn_in_vain(app, holds):
+    """On a floor where that can't be measured each try takes more than a second, and looking all the way round takes nine turns."""
+    hands, bridge = holds(phone.Shown(np.zeros((720, 1561, 3), np.uint8)), turn=None)
+    for _ in range(9):
+        hands.key("RIGHT", app.camera.hold(40))
+    assert len(bridge.done) == 3 * 2 + 6, bridge.done
+    bridge.world.advance(700)
+    app.android.grab()
+    hands.key("RIGHT", app.camera.hold(40))
+    assert len(bridge.done) == 14, bridge.done
+
+
 class Behind(phone.PhoneMap):
     """A slow phone shows the last part of a swipe a third of a second later."""
     rest = 1e9, 0.0
@@ -681,6 +693,33 @@ def test_measures_the_first_turn_on_a_slow_phone(app, holds):
     hands.key("RIGHT", app.camera.hold(72))
     world.advance(1)
     assert hands.cfg["turn"] == pytest.approx(1, rel=0.04) and world.yaw == pytest.approx(72, abs=3), (hands.cfg["turn"], world.yaw)
+
+
+class Shows(phone.PhoneMap):
+    """It shows a third of a second late what is in hand. The game itself has got the tap right away."""
+    showed = ()
+
+    def frame(self):
+        now, self.holding = self.holding, next((what for at, what in reversed(self.showed) if at <= self.now - 0.3), self.holding)
+        img, self.holding = super().frame(), now
+        return img
+
+    def _step(self, dt):
+        super()._step(dt)
+        self.showed = [*self.showed[-60:], (self.now, self.holding)]
+
+
+@pytest.mark.parametrize("yours", ["2", "3"])
+def test_puts_back_what_you_had_in_hand(app, holds, yours):
+    """You press START with a unit in hand, and the game shows late what a tap did. It took one again, and went on with that in hand."""
+    world = Shows([WAY], money=3000, income=0)
+    hands, bridge = holds(world, ready=False)
+    hands.slot, world.holding = "2", yours
+    world.advance(3)
+    app.android.grab()
+    hands.focus(app.android.GAME.hwnd)
+    world.advance(1)
+    assert world.holding is None, hands.diary
 
 
 def test_puts_a_unit_back_only_once(app, holds):

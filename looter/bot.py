@@ -134,6 +134,7 @@ SLOT_COOL_MAX_S = 300.0
 COVERED_S = 20.0                        # on a phone something can lie on the card of a unit, and be gone at any moment. So often it looks again
 MORE_MONEY = 1.15                       # a slot whose price isn't known is also tried again with this much more money
 BLIND_TRIES = 3                         # clicks on spots whose preview tint could not be read
+SILENT = 3                              # by touch: after so many in a row that showed nothing there, Roblox's chat is open and it can't see that
 HURRY_S = 2.0                           # how often it looks at the other windows while it searches a spot
 FULL = 2                                # times in a row nothing comes of a click on a green spot, before the unit counts as being at
 #                                         its limit. Most of the time the game says so right away
@@ -436,7 +437,8 @@ class Match:
     rounds: int = 0            # how often that was in vain
     look_at: float = 0.0       # when it may do so again
     known: list = field(default_factory=list)              # directions in which enemies walked in the match before, in degrees
-    chat: tuple = (0.0, 0.0)   # up to here from the top left it is known to be covered by the chat, as fractions
+    chat: tuple = (0.0, 0.0)   # up to here from the top left it is known to be covered by the chat, as fractions,
+    silent: int = 0            # and so many touches in a row have shown nothing there
     yes: str = None            # what its end screen showed last, see vision.yes_state,
     asked: int = 0             # how often it has clicked YES there,
     held: str = ""             # and what kept it from doing so
@@ -493,8 +495,11 @@ class Match:
     dear: int = 0              # what the cheapest unit costs, as long as none is down in the first wave
 
     def no_unit(self):
-        """Whether it has tried a few times on a phone, and no unit is down."""
-        return not (self.units or self.joined) and sum(n for (_, why), n in self.unplaced.items() if why not in (RED, FULL_UP)) >= NO_UNIT
+        """Whether it has tried a few times on a phone, and no unit is down. Red only says something about those places, so that takes more of them."""
+
+        def often(*but):
+            return sum(n for (_, why), n in self.unplaced.items() if why not in but)
+        return not (self.units or self.joined) and (often(RED, FULL_UP) >= NO_UNIT or often(FULL_UP) >= 2 * NO_UNIT)
 
     def why_none(self):
         return "; ".join(f"slot {slot} wasn't placed {n} times: {why}" for (slot, why), n in self.unplaced.most_common(2))
@@ -1561,8 +1566,13 @@ class Bot:
     def _aside(self, hands, now):
         """Turns the camera a little, so that something else is behind the money. The units stay in sight."""
         m, side, why = self.match, self.match.side, "couldn't read the money there, so it turned the camera a little"
-        here = sum(u.fx - 0.5 for u in m.units if u.side == m.at)
-        angle = math.copysign(ASIDE, m.aside or here)
+        units = [u for u in m.units if u.side == m.at]
+        angle = math.copysign(ASIDE, m.aside or sum(u.fx - 0.5 for u in units))
+        if layout.now.touch and not m.aside:           # there the other way can be the better one: the base's bar hides a lot of the map
+
+            def left(angle):
+                return sum(_in_reach(replace(u, fx=x, fy=y)) for u in units for x, y in [m.eye.after(u.fx, u.fy, self.frame.shape, angle)])
+            angle = max((angle, -angle), key=left)
         if not m.units:
             self._turn(hands, angle, now, why)
         else:
@@ -2852,9 +2862,9 @@ class Bot:
                 asked = time.monotonic()
             x, y = px(p)
             self._move(hands, x, y)
-            colour, body, after = None, (), None
-            for late in False, True:
-                time.sleep(LATE_PREVIEW_S if late else 0.18)
+            colour, body, after, astray = None, (), None, False
+            for late in False, True:                     # so soon after a tap a slow phone still shows it at the spot before
+                time.sleep(0.4 if layout.now.touch and (not late or astray) else LATE_PREVIEW_S if late else 0.18)
                 after = system.grab(self.win)
                 if before is not None and after is not None:
                     colour, body = in_hand(before, after, x, y, s)
@@ -2875,6 +2885,8 @@ class Bot:
                     unit_card(after) or blind and confirm_button(after) is None)):
                 break                                    # there is none in your hand: only then does a card open, and Confirm goes away
             tries.spots[p] += 1
+            if layout.now.touch and self._by_the_chat(p):
+                m.silent = 0 if colour else m.silent + 1
             if colour == "red":
                 red.append(p)
                 continue
@@ -2898,7 +2910,8 @@ class Bot:
                 slot.had, slot.cool_until, tries.cool_until = None, 0.0, 0.0
                 self.tints = self.tints or green
                 side.bad.update(red)                     # it could be placed, only not there
-                if chat and not layout.now.touch:        # nor there: the chat is open, and swallowed the click. A phone closes it before
+                # nor there: the chat is open, and swallowed the click. A phone closes it before, and one touch can get lost
+                if chat and (not layout.now.touch or m.silent >= SILENT):
                     m.chat = max(m.chat[0], chat[0]), max(m.chat[1], chat[1])
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for
@@ -2942,7 +2955,8 @@ class Bot:
                 return
             side.full += 1
         vain, had = green and sure is not False and slot.price and money >= slot.price, slot.had
-        slot.had = money if vain else had
+        img = self._now() if layout.now.touch and vain else None                   # it can have moved once more before the connection went
+        slot.had = img is not None and self.money.read(img) or money if vain else had
         if layout.now.touch and vain and had in (None, money):           # that alone doesn't tell. If the money stands still as well, the connection
             vain, slot.refused = False, slot.refused - (had == money)    # may be gone, and then it soon tries again
         _refused(it, now)

@@ -91,7 +91,8 @@ public class MainActivity extends Activity {
         itsOwnRules();
         add(page, text("Report problems by itself? When something goes wrong, and once after your first night with each version, the log, your settings, the kind of phone "
                 + "and pictures of the game go to the maker of this. The chat, the list of players and the names over units can't be read on them, and other apps on top of "
-                + "the game are black. A name above a player can be read.", 15, DIM, false), 16);
+                + "the game are black. A name above a player can be read. With each report goes a random number of this copy of the app, so that several from one "
+                + "phone can be told apart.", 15, DIM, false), 16);
         LinearLayout both = row(page);
         yes = cell(both, "Yes", () -> change("reports", true));
         no = cell(both, "No", () -> change("reports", false));

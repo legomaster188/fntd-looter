@@ -114,6 +114,8 @@ def publish():
     new = subprocess.run(["gh", "release", "view", RELEASE, "--repo", REPO], capture_output=True).returncode
     for_players = (HERE / "README.md").read_text(encoding="utf-8").split("\n## For whoever builds it")[0]
     for_players = re.sub(r"(?<=[^\n])\n(?!\n|#|- |\d+\. |\|) *", " ", for_players)       # GitHub shows every line break of a release's text as one
+    for_players = for_players.replace("All of its code is here.", f"All of its code is [here](https://github.com/{REPO}/tree/{about['commit']}).")
+    must("its text leads to the code of this version", about["commit"] in for_players)      # the tag stays where the first version was
     run("gh", "release", "create" if new else "edit", RELEASE, "--repo", REPO, *(["--target", about["commit"]] if new else []), "--title",
         "FNTD Looter 2 for Android (test)", "--notes-file", "-", "--prerelease", "--latest=false", input=for_players)   # PCs take their updates from the latest one
     for file in APK, ABOUT:                                             # in this order: nobody hears of an update that isn't there yet

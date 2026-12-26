@@ -36,6 +36,7 @@ public final class Updater extends BroadcastReceiver {
     private static final String MAKER = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON";        // newer than what this is built with
     private static final int NOT_REGISTERED = 2;                // 0 and 1: the phone couldn't find out
     private static final long AGAIN_MS = 3_600_000, SOONER_MS = 300_000;                                           // sooner if there was no answer
+    private static final String THEN = "Your phone will ask whether to install it. The app closes then. Open it again afterwards.";
     private static final ExecutorService work = Executors.newSingleThreadExecutor();
 
     private static volatile JSONObject newer;                   // what version.json says about it, once there is one
@@ -92,8 +93,9 @@ public final class Updater extends BroadcastReceiver {
                     return;
                 }
                 if (newer == null) Notes.add("there is a newer version: " + v.getString("name"));
+                // Only what is new: else it may be saying what you have to do in the phone's settings, or that the next press ends the night
+                if (newer == null || newer.getLong("code") != v.getLong("code")) says = "Version " + v.getString("name") + " is there. " + v.optString("news");
                 newer = v;
-                says = "Version " + v.getString("name") + " is there. " + v.optString("news");
                 LooterService s = LooterService.on;
                 if (s != null) s.bar.paint();
             } catch (FileNotFoundException e) {
@@ -136,12 +138,12 @@ public final class Updater extends BroadcastReceiver {
             return;
         }
         busy = true;
-        says = "Downloading";
+        says = "Downloading. " + THEN;                          // now: once Android asks, the page behind that isn't drawn any more
         Context c = here.getApplicationContext();
         work.execute(() -> {
             try {
                 download(c);
-                says = "Your phone will ask whether to install it. The app closes then. Open it again afterwards.";
+                says = THEN;
             } catch (Sorry e) {
                 says = e.getMessage();
                 Notes.add("no update: " + e.getMessage() + " " + e.getCause());
@@ -201,7 +203,7 @@ public final class Updater extends BroadcastReceiver {
             for (int n; got <= size && (n = in.read(part)) >= 0; got += n) {
                 digest.update(part, 0, n);
                 out.write(part, 0, n);
-                says = "Downloading: " + Math.min(100, 100 * (got + n) / Math.max(1, size)) + " %";
+                says = "Downloading: " + Math.min(100, 100 * (got + n) / Math.max(1, size)) + " %. " + THEN;
             }
             s.fsync(out);
         } finally {
