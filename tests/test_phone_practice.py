@@ -1152,6 +1152,56 @@ def test_from_the_night_page_to_play_again(app, monkeypatch):
     assert world.units and world.bot.stats["placed"] > 3
 
 
+class Beside(Night):
+    """A small window of another app lies in front of the game as long as `on` says so."""
+    at = None
+
+    def frame(self):
+        img = super().frame().copy()
+        self.bridge.above = [self.at] if self.on() else []
+        if self.on():
+            x0, y0, x1, y1 = self.at
+            img[y0:y1, x0:x1] = cv2.resize(phone.shot("full"), (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+        return img
+
+
+class OverTheNights(Beside):
+    def on(self):
+        return self.stage == "choose" and self.now - self.since < 20
+
+
+@pytest.mark.parametrize("at", [(936, 252, 1358, 446), (1100, 440, 1522, 634), (560, 180, 982, 374), (0, 252, 422, 446)],
+                         ids=["over the nights", "over VOTE", "over the games and the title", "beside it all"])
+def test_picks_the_night_soon_after_a_window_in_front_of_that_page_is_gone(app, monkeypatch, at):
+    """It took that for a page that it can't read, and tried again five minutes later. The window was gone after twenty seconds."""
+    world = OverTheNights([NIGHT_1], money=600)
+    world.at = at
+    play(app, monkeypatch, world, 60, lambda: world.stage != "choose", night={"game": 1, "night": 1, "level": "Nightmare"})
+    assert world.stage != "choose" and not world.wrong, (world.now - world.since, world.wrong, world.said)
+
+
+class OverYes(Beside):
+    """That window stays over YES. After eleven seconds the game goes on without an answer."""
+    at = (500, 500, 922, 694)
+
+    def on(self):
+        return self.stage == "end"
+
+    def _step(self, dt):
+        super()._step(dt)
+        if self.stage == "end" and self.now - self.since > 11:
+            self.go("choose")
+
+
+def test_counts_a_night_whose_yes_it_cannot_tap(app, monkeypatch):
+    """The end screen without its YES was a question of Roblox's, and the night was neither won nor lost."""
+    world = OverYes([NIGHT_1], money=600, income=50)
+    play(app, monkeypatch, world, 120, lambda: world.stages.count("choose") > 1 and world.now - world.since > 2, night={"game": 1, "night": 1, "level": "Nightmare"})
+    asked = [text for _, text in world.said if "asks something" in text]
+    assert "end" in world.stages and not world.wrong and not asked, (world.stages, world.wrong, asked)
+    assert (world.bot.stats["wins"], world.bot.stats["losses"]) == (0, 1), world.said
+
+
 # ---- what a report says when it doesn't work on somebody's phone
 @pytest.mark.parametrize("broken, why", [("bar", "there was none in hand after the tap on its slot"), ("confirm", "it didn't see Confirm"),
                                          ("red", "most of it was red")])

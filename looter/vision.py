@@ -644,8 +644,13 @@ def yes_button(img):
 
 def is_over(img):
     """Whether "Play Again?" is there for sure: YES in its green outline, and Back To Lobby in a red one, as far from the middle."""
+    return bool(yes_button(img) and has_lobby_button(img))
+
+
+def has_lobby_button(img):
+    """Whether Back To Lobby is there, beside YES."""
     yes = yes_place(img)
-    return bool(_outlined(img, yes, 1) and _outlined(img, replace(yes, x=img.shape[1] - yes.x - yes.w), 2))
+    return _outlined(img, replace(yes, x=img.shape[1] - yes.x - yes.w), 2) is not None
 
 
 def _outlined(img, want, colour):

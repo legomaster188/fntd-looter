@@ -41,8 +41,8 @@ from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LOW_MEMORY, REF_H, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
-                     enemies, health, in_hand, in_the_game, is_name, is_over, is_there, name_in, no_more, only_boosts, owner, phone_box,
-                     roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place, yes_state)
+                     enemies, has_lobby_button, health, in_hand, in_the_game, is_name, is_over, is_there, name_in, no_more, only_boosts, owner,
+                     phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -210,7 +210,7 @@ SURE = 3                                # looks in a row that must show the same
 NO_WAVE_S = 15.0                        # a match whose wave can't be read starts after this long
 SIGNS_S = 4.0                           # but after this long if its money and cards are there and only the counter is hidden, or
 #                                         if a slow computer sees another wave at every look
-BRIGHT = 100                            # red of the title on an end screen, also while it fades in. What is behind it has less than 80
+BRIGHT, DIMMED = 100, 80                # red of the title on an end screen, also while it fades in. What is behind it has less than that
 TITLE, TITLE_BY_TOUCH = (0.08, 0.32), (0.13, 0.34)      # between these heights it is. On a phone the game's line UPDATING IN ... is right above
 #                                         that, down to 0.093, and red as well: with that every won night counted as lost
 DARKENS_S = 20.0                        # an end screen is there for ten seconds and then goes dark, YES first
@@ -866,7 +866,7 @@ class Bot:
         if self.screen == "votes" and self.other_nights:
             return "another night gets played than the chosen one"
         if self.screen == "end":
-            if self.hits.get("strange") and not self._goes_dark():
+            if self.hits.get("strange") and "covered" not in self.hits and not self._goes_dark():
                 return "an end screen it doesn't know"
             if self.asks >= 3 and self.frame is not None and yes_state(self.frame) == "waiting":
                 return "the game doesn't react to clicks"
@@ -1229,7 +1229,7 @@ class Bot:
         return self.bare_at is not None
 
     def _now_on(self, screen, hits):
-        self.hits = hits
+        had, self.hits = self.hits, hits
         if screen == "lobby":
             if self.gone_at and time.monotonic() - self.gone_at > ELSEWHERE_S:
                 self.goes, self.way = self.goes - bool(self.way and self.way.spot), None          # not one that never began
@@ -1238,6 +1238,9 @@ class Bot:
             self.gone_at = self.gone_at or time.monotonic()
         if screen != self.screen:
             self.trail.append((time.monotonic(), screen))
+            if layout.now.touch and self.screen == "end" and self.uncounted and ("yes" in had or "covered" in had):
+                self.uncounted = False                 # it is over all the same: you have tapped YES yourself, or something was in front of that
+                self._counts(had.get("you_lost"), False)
             self.page = self.screen if self.screen in ("end", "choose", "votes") else self.page
             self.screen, self.since = screen, time.monotonic()
             if screen == "end":
@@ -2369,27 +2372,31 @@ class Bot:
             self.uncounted = False
             if self.hits.get("strange"):
                 self.log(self.name, "the match is over, but its end screen looks different: pressing where Play Again always is")
-            elif not self.hits.get("you_lost") and self.last is not None and self.last.wave is None and not self.last.units:
-                # on its way to another server the game can pass for a match that has begun, and this is still the end of the one before
-                self.log(self.name, "an end screen, but it saw no wave of that match and placed no unit: that isn't counted as a win")
             else:
-                self._count("losses" if self.hits.get("you_lost") else "wins")
+                self._counts(self.hits.get("you_lost"))
         self._click(hands, *self.hits["yes"].center)
         self.yes_at, self.asks, self.waits = now, self.asks + 1, now
         if self.last is not None:
             self.last.late = self.last.late if self.last.asked else now - self.since
             self.last.asked += 1
 
-    def _count(self, how):
+    def _counts(self, lost, again=True):
+        if not lost and self.last is not None and self.last.wave is None and not self.last.units:
+            # on its way to another server the game can pass for a match that has begun, and this is still the end of the one before
+            self.log(self.name, "an end screen, but it saw no wave of that match and placed no unit: that isn't counted as a win")
+        else:
+            self._count("losses" if lost else "wins", again)
+
+    def _count(self, how, again=True):
         s, m = self.stats, self.last
         if m is not None and m.endless:                # a run always ends in a loss, so its wave is what counts
             s["runs"] += 1
             s["best_wave"] = max(s["best_wave"], m.wave)
-            self.log(self.name, f"Endless ended at wave {m.wave}, playing again (run {s['runs']}). {self._went(m)}")
+            self.log(self.name, f"Endless ended at wave {m.wave}{', playing again' * again} (run {s['runs']}). {self._went(m)}")
         else:
             s[how] += 1
             s["lost_in_a_row"] = s["lost_in_a_row"] + 1 if how == "losses" else 0
-            self.log(self.name, f"{'lost' if how == 'losses' else 'won'}, playing again ({s['wins']} won, {s['losses']} lost)"
+            self.log(self.name, f"{'lost' if how == 'losses' else 'won'}{', playing again' * again} ({s['wins']} won, {s['losses']} lost)"
                      + (f". {self._went(m)}" if m is not None else ""))
             if m is not None:
                 self._comes_nearer(m, how == "wins")
@@ -2417,6 +2424,10 @@ class Bot:
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
+        if self.picker.failed and not self.picker.tries and self._is_covered((0.25, 0.2, 0.9, 0.9)):
+            self.say_once("pick", "another app is in front of the nights, so it waits until that is gone")
+            self.before, self.picker = self.picker, None                   # by touch only: it has clicked nothing, and goes on right after that
+            return None
         if self.picker.failed and not self.picker.voted:                   # without the ones that did nothing: you go on from there
             del self.clicks[max(0, len(self.clicks) - self.picker.tries):]
         if self.picker.failed and self.cfg.get("from_screen") and not self.came_up:
@@ -2438,6 +2449,12 @@ class Bot:
                     " Pick a night yourself: it remembers that one, difficulty too" if not layout.now.touch else
                     " Choose another night in the app" if other else " Pick it in the game yourself, then it goes on. It tries again in 5 minutes, too"))
         return self._click_on_page if at else None
+
+    def _is_covered(self, part, least=0.02):
+        """On a phone: whether a window of another app lies over that part of the picture (as fractions). Not a small bubble."""
+        (h, w), (x0, y0, x1, y1) = self.frame.shape[:2], part
+        over = [(min(c, x1 * w) - max(a, x0 * w), min(d, y1 * h) - max(b, y0 * h)) for a, b, c, d in layout.others_on(self.frame) or ()]
+        return sum(wide * high for wide, high in over if wide > 0 and high > 0) >= least * w * h
 
     def _come_up(self, hands, now):
         """act() has just brought the window to the front, and that is all: now it has another look at the page."""
@@ -3903,10 +3920,35 @@ def _lost(img, T):
     title = T.find(img, "you_lost")
     if title:
         return title if _red(img, title) else None
+    place, (b, g, r) = _title(img)
+    return place if ((r > BRIGHT) & (g < r // 3) & (b < r // 3)).mean() > 0.004 else None
+
+
+def _has_title(img):
+    """Whether that title is there for sure, red or golden: it is right in the middle, and all behind it is dark."""
+    b, g, r = _title(img)[1]
+    if (np.maximum(np.maximum(b, g), r) < DIMMED).mean() < 0.9:
+        return False
+    for colour in (g < r // 3, g > r // 2):
+        lit = (r > BRIGHT) & (b < r // 3) & colour
+        if lit.mean() > 0.004:
+            left, right = np.percentile(np.nonzero(lit)[1], (2, 98)) / lit.shape[1]
+            if abs(left + right - 1) < 0.08 and 0.2 < right - left < 0.84:       # it takes 0.19 to 0.29 of the picture
+                return True
+    return False
+
+
+def _title(img):
+    """Where that is, and the three colours there."""
     (h, w), (top, low) = img.shape[:2], TITLE_BY_TOUCH if layout.now.touch else TITLE
     place = Hit(w // 4, round(top * h), w // 2, round((low - top) * h), 0.0)
-    b, g, r = cv2.split(img[place.y:place.y + place.h, place.x:place.x + place.w])
-    return place if ((r > BRIGHT) & (g < r // 3) & (b < r // 3)).mean() > 0.004 else None
+    return place, cv2.split(img[place.y:place.y + place.h, place.x:place.x + place.w])
+
+
+def _is_under_another(img, hit):
+    """On a phone: whether a window of another app lies over the middle of that."""
+    x, y = hit.center
+    return any(x0 < x < x1 and y0 < y < y1 for x0, y0, x1, y1 in layout.others_on(img) or ())
 
 
 def _red(img, hit):
@@ -3947,6 +3989,10 @@ def classify(img, T, games=()):
         if lost:
             hits["you_lost"] = lost
         return "end", hits
+    if layout.now.touch and not kind and _is_under_another(img, yes_place(img)):
+        lost = _lost(img, T)                             # it is the end screen all the same, with something of another app over YES
+        if has_lobby_button(img) or _has_title(img):
+            return "end", {"strange": True, "covered": True, **({"you_lost": lost} if lost else {})}
     if layout.now.touch and not kind and phone_box(img):         # one it doesn't know is left to you
         return "question" if in_the_game(img) else "loading", {}
     a, b = T.find(img, "speed_1x"), T.find(img, "speed_15x")
