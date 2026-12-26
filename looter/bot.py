@@ -52,6 +52,8 @@ GAP, SMALLER = (0.055, 0.088), (25, 45) # fractions of the width and the height 
 #                                         camera than so many studs: they look smaller, but none may hide behind another one
 # For the same money another unit does two to three times as much as an upgrade, so the units come first.
 NEARLY_S, INCOME_S = 30.0, 15.0         # no upgrades while there will be enough for one this soon, going by what came in within so long
+THROUGH_S = 30.0                        # and not that long while the base has lost health within the last so many seconds. For the same money a
+LEVEL, DEARER = 0.25, 0.45              # level does so much of what another unit of that price does, and a dearer one (price / price) ** so much less
 FEW = 6                                 # and with fewer units than that, none unless there is enough for all that are missing
 LONGEST_S = 30.0                        # the first unit goes down after so long at the latest, even if nobody has come out
 CLEAR = 400                             # so much has moved around the best spot: that is where they walk, on the maps of Christmas. On
@@ -3042,15 +3044,26 @@ class Bot:
         if not left:
             return money
         slot = min(left, key=lambda s: (s.price > money, abs(s.price - money)))         # the dearest it can pay for, or the cheapest
-        if slot.price > self._soon(money, now) or not (good[slot.key] if slot.key in good else self._spots((), slot)[1]):
+        if slot.price > self._soon(money, now, self._saves_for(slot, now)) or not (
+                good[slot.key] if slot.key in good else self._spots((), slot)[1]):
             return money
         return max(0, money - slot.price * max(1, FEW - len(m.units)))
 
-    def _soon(self, money, now):
+    def _soon(self, money, now, seconds=NEARLY_S):
         """How much money there will be soon if it goes on coming in like that."""
         m = self.match
         began, had = m.got[0] if m.got else (now, money + m.spent)
-        return money + max(0, money + m.spent - had) / max(1.0, now - began) * NEARLY_S
+        return money + max(0, money + m.spent - had) / max(1.0, now - began) * seconds
+
+    def _saves_for(self, slot, now):
+        """For how many seconds it may save for a unit from there. While enemies get through, a level for one that is down helps right now, and
+        a dear unit doesn't do much more for its money. So then no longer than until both would have done as much in NEARLY_S."""
+        m = self.match
+        cheap = min((self._slot(u.slot).price or slot.price for u in self._hitters() if not u.maxed), default=0)
+        if not cheap or not m.hurt or now - m.started - m.hurt[-1][0] > THROUGH_S:
+            return NEARLY_S
+        level = LEVEL * (slot.price / cheap) ** DEARER             # compared with the unit it could save for
+        return NEARLY_S * (1 - level) / (1 - level / 2) if level < 1 else 0.0
 
     def _pick_upgrade(self, money, now, everywhere=False):
         """The unit that gets the next level: the one that was clicked everywhere in vain the least often, and of those the cheapest,

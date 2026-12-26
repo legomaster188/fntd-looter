@@ -269,7 +269,8 @@ def test_a_virus_scanner_that_holds_the_download(github, monkeypatch, mine, hold
     u.look()
     blocked = [text for text in u.said if "blocked" in text]
     assert (u.ready is not None) is goes_in and (u.cfg["update_tried"] == "") is goes_in and sum(slept) <= 30
-    assert blocked == [] if goes_in else len(blocked) == 1 and "in use (32)" in blocked[0] and str(U.FOLDER) not in blocked[0]
+    number = "(32)" if sys.platform == "win32" else "(13)"                  # only Windows has numbers of its own for that
+    assert blocked == [] if goes_in else len(blocked) == 1 and f"in use {number}" in blocked[0] and str(U.FOLDER) not in blocked[0]
 
 
 def test_a_virus_scanner_that_takes_it_away_later(github, monkeypatch):

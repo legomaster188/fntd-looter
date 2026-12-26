@@ -872,7 +872,7 @@ def test_a_slow_computer_gets_longer_breaks(desk, monkeypatch):
     desk.open(1, Idle("lobby_1")), desk.open(2, Idle("lobby_1"))
     runner = _runner(all_windows=True)
     runner.refresh(), runner.toggle()
-    desk.clock.sleep(5)                                      # not in the first moments after Start
+    desk.clock.sleep(R.BEGIN_S)                              # not in the first moments after Start
     runner.turn()
     assert runner.pause() == 0.15
     monkeypatch.setattr(B.Bot, "observe", lambda self: desk.clock.sleep(0.2))
