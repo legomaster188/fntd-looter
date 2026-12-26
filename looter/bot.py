@@ -32,7 +32,7 @@ from dataclasses import dataclass, field, replace
 import cv2
 import numpy as np
 
-from . import camera, config, endless, layout, maps, system
+from . import camera, config, enchant, endless, layout, maps, system
 from .config import night_of
 from .inputs import YOURS, HandsOff, Unseen
 from .picker import COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
@@ -240,7 +240,8 @@ RECONNECT_S = 20.0                      # between them
 FADES_S = 2.0                           # so long the message can be on its way in or, after that click, out: without its button
 CLOSES = 4                              # clicks on the X of a pop-up in a row
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
-LEFT = "votes", "match", "lobby", "end", "error"        # on these, the page for picking a night is gone
+LEFT = "votes", "match", "lobby", "enchant", "end", "error"        # on these, the page for picking a night is gone
+BEGINS = 3                              # looks after Start: the Enchant page has to be there within them. The mouse can hide a part of it at first
 FRONT_S = 60.0                          # and so is a window that can't be brought to the front for so long
 SHUT = 523, 524                         # error numbers: Roblox doesn't let the account onto that server, most often after Reconnect,
 ELSEWHERE, OUT = (264, 273), (267, 268)  # you opened it on another device, the game threw it out,
@@ -597,6 +598,9 @@ class Bot:
         self.reported = {}                         # and in which match it last told of each trouble
         self.played = None                         # the last picture that it took for a match
         self.seen = Seen()                         # for the window that shows what it sees
+        self.begins = 0                            # BEGINS when you press Start, and one less with every look
+        self.enchanter = None                      # the one that rolls for an enchant on the page for that
+        self.needs = None                          # what you have to choose before it can do that
 
     def _in_lobby(self):
         """What to do there, and after a night also why it wasn't played again."""
@@ -636,6 +640,8 @@ class Bot:
             return "Waits while you pick"
         if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
             return "Stuck? Have a look"
+        if self.screen == "enchant":
+            return self.enchanter.state() if self.enchanter else self.needs or "On the Enchant page"
         if self.screen == "error":
             return "Reconnecting" if self._stays_out() is None else "Disconnected"
         return {"hidden": "Minimized", "lobby": "In the lobby", "choose": "Picking a night", "votes": "About to start",
@@ -643,7 +649,7 @@ class Bot:
 
     def story(self):
         """What it knew about this match, or the one before, for a report. And what the sides it isn't looking at look like."""
-        m, picking = self.match or self.last, self._picking_story()
+        m, picking = self.match or self.last, self._picking_story() + (self.enchanter.story() if self.enchanter else [])
         if m is None:
             return "\n".join(picking), []
         many = Counter(u.side for u in m.units)
@@ -726,6 +732,8 @@ class Bot:
             return "Android gives no pictures of the game"
         if self.screen == "question" and now - self.since > ASKED_S:
             return "Roblox asks something in front of the game"
+        if self.enchanter and self.enchanter.wrong:
+            return f"enchanting: {self.enchanter.wrong}"
         if self.closes >= CLOSES and now >= self.next_at:
             return "one of Roblox's pop-ups doesn't close"
         if self.behind_at is not None and self.behind - self.behind_at > FRONT_S > now - self.behind:
@@ -814,6 +822,8 @@ class Bot:
         wave = self.waves.read(img) if screen == "match" else None
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"strange": True} if layout.now.touch else {"yes": yes_place(img), "strange": True}
+        if self.enchanter or self.begins or screen == "enchant":
+            screen, hits = self._see_enchants(img, screen, hits)
         self._now_on(screen, hits)
         if screen == "loading" and time.monotonic() - self.since > STUCK_S:
             self.say_once("stuck", f"there has been nothing it knows {'on the screen' if layout.now.touch else 'in this window'} for 3 minutes, "
@@ -829,7 +839,7 @@ class Bot:
         if screen == "question" and time.monotonic() - self.since > 2:         # sooner it could be an error that is just opening
             self.say_once("question", "Roblox asks something" + ("" if layout.now.touch else " in this window")
                           + ", so it waits until you have answered")
-        if screen in ("end", "choose", "votes", "lobby"):
+        if screen in ("end", "choose", "votes", "lobby", "enchant"):
             if self.unseen:
                 self._knows_nothing()
             self.last, self.match = self.match or self.last, None
@@ -858,7 +868,7 @@ class Bot:
                         self._check_map()
         if screen == "votes":
             self.christmas = self.christmas or is_christmas(img)
-        elif screen in ("choose", "lobby"):
+        elif screen in ("choose", "lobby", "enchant"):
             self.christmas, self.plays = False, None
         self._see_endless(img)
         if self.screen == "lobby":
@@ -880,6 +890,53 @@ class Bot:
                 self.vote_at = 0.0
             if failed:
                 self.before, self.picker, self.vote_at = self.picker, None, 0.0
+
+    # ---- the page where a unit gets an enchant, see enchant.py
+    def _see_enchants(self, img, screen, hits):
+        """What came of the last roll. It begins to roll only when you press Start with that page open: one that is opened later you may
+        just want to look at."""
+        page, now = hits.get("page"), time.monotonic()
+        if self.begins and page is not None:
+            self.begins, self.enchanter, self.needs = 0, None, None
+            self._begin_to_roll(page, now)
+        elif self.begins:
+            self.begins -= 1
+        elif page is None:
+            self.needs = None
+        elif not self.enchanter and not self.needs and self.cfg.get("enchants"):
+            self.say_once("enchants", "the Enchant page is open. It rolls there if you press Start while that page is open, with a unit on it")
+        rolls = self.enchanter
+        if rolls is None:
+            return screen, hits
+        if screen in ("question", "error"):            # something of Roblox's is in front of it
+            rolls.seen_at = now
+            return screen, hits
+        sure = enchant.asks(img, rolls.button) if page is None or rolls.rare() else None
+        rolls.look(page, sure, now)
+        if rolls.gone(now):
+            rolls.closed()
+            self.enchanter = None
+        elif sure or page is None and screen in ("lobby", "loading"):              # that question lies on top of the button by which it knows the page
+            return "enchant", {**hits, "enchant": sure or rolls.button}
+        return screen, hits
+
+    def _begin_to_roll(self, page, now):
+        want, most = [name for name in enchant.CHANCES if name in self.cfg.get("enchants", [])], self.cfg.get("enchant_souls", 0)
+        if not want:
+            self.needs = "Choose an enchant"
+            self.log(self.name, "to roll for an enchant, choose in the app which ones you want, then press Start again")
+        elif page.unit is None:
+            self.needs = "Choose a unit"
+            self.log(self.name, "choose a unit on the Enchant page, then press Start again")
+        else:
+            self.enchanter = enchant.Enchanter(page, want, most, lambda text: self.log(self.name, text), now)
+            self.log(self.name, f"rolls for {' or '.join(filter(None, (', '.join(want[:-1]), want[-1])))}: {enchant.how_many(want)}")
+
+    def _enchant(self, hands, now):
+        at = self.enchanter.next(now)
+        if at:
+            self._click(hands, *at)
+            self.enchanter.pressed(time.monotonic())
 
     # ---- Endless: it has a page of its own for picking the game, and everybody expects a run to be followed by the next one
     def _see_endless(self, img):
@@ -1351,6 +1408,8 @@ class Bot:
             todo = self._vote                          # a later page of the picker looks like nothing it knows
         elif s == "match" and self.match is not None:
             todo = self._next_in_match(now)
+        elif s == "enchant" and self.enchanter and self.enchanter.next(now):
+            todo = self._enchant
         if todo is None and now - self.touched >= (BY_TOUCH_S if layout.now.touch else KEEP_AWAKE_S) and (s == "match" or not layout.now.touch):
             todo = self._stay_connected                # with a finger that is only safe there: elsewhere a shop could be open
         return todo
@@ -1879,7 +1938,7 @@ class Bot:
     def act(self, hands, now):
         """Does the step wants_hands() came up with."""
         self.fresh = False
-        hands.over = over = layout.now.touch and (self.screen in ("end", "error") or "popup" in self.hits)          # nothing behind those reacts
+        hands.over = over = layout.now.touch and (self.screen in ("end", "error", "enchant") or "popup" in self.hits)          # nothing behind those reacts
         if not hands.focus(self.win.hwnd):
             if self.came_up == "due":                  # that was only to see all of a page. Once is enough: it goes on with what it sees
                 self.came_up = True
@@ -3491,6 +3550,9 @@ def classify(img, T, games=()):
     if a or b:
         hits["speed"] = ("1x", a) if a and (not b or a.score > b.score) else ("1.5x", b)
         return "match", hits
+    page = enchant.read(img)                             # beside it there is still the button of the lobby
+    if page:
+        return "enchant", {**hits, "enchant": page.button, "page": page}
     for name, screen in (("choose_game", "choose"), ("votes", "votes"), ("lobby_swords", "lobby")):
         found, pair = T.find(img, name), ()
         if found and screen == "choose" and not 0.85 < found.scale / min(img.shape[1] / 1280, img.shape[0] / 612) < 1.15:

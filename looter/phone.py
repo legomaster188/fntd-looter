@@ -11,7 +11,7 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import android, config, layout, system
+from . import android, config, enchant, layout, system
 from .inputs import YOURS
 from .picker import LEVELS, NIGHTS, name_of
 from .reports import FAR, WIDE, Reports, smear
@@ -19,7 +19,9 @@ from .runner import NEEDS_YOU, Runner, trouble
 from .vision import ASSETS
 
 CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LEVELS), "slots": list("123456"), "endless_slots": list("123456"),
-           "endless_end": [50, 75, 100, 125, 150, 0]}           # 0: never. The last present comes at wave 150
+           "endless_end": [50, 75, 100, 125, 150, 0],           # 0: never. The last present comes at wave 150
+           "enchants": sorted(list(enchant.CHANCES)[:9]) + list(enchant.CHANCES)[9:], "enchant_souls": [25, 50, 100, 250, 500, 0]}           # 0: all of them
+LISTS = "slots", "endless_slots", "enchants"
 COUNTS = "wins", "losses", "runs", "best_wave"
 SWITCHES = "upgrade", "speed", "reports"
 SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In the lobby": "Walk into an elevator",
@@ -40,7 +42,12 @@ TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP
          "Disconnected": "The game says why. Most often you can just join again.",
          "Roblox": "Answer it in the game, then it goes on.",
          "Stuck": "Have a look at the game: is something in the way? If not, press Send a report.",
-         "Lost the last": "Choose an easier night in step 2, or bring stronger units."}
+         "Lost the last": "Choose an easier night in step 2, or bring stronger units.",
+         "Choose an enchant": "Choose the ones you want under Auto enchant, below. Then open the Enchant page again, and press STOP and START on the bar.",
+         "Choose a unit": "Choose the unit on the Enchant page first, and press STOP and START on the bar while it is there.",
+         "ENCHANT does": "Is something on top of that button? If not, press Send a report.",
+         "Can't read": "Is something on top of the Enchant page, like the chat? If not, it may be new to this app: press Send a report.",
+         "Press YES": "Then press STOP and START on the bar. And please press Send a report, so that it can do that itself."}
 
 LIST = ((0, 0.65, 0.42, 1),)            # so much further down than those of the game there are names in Roblox's own menu
 NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobody's vote is on
@@ -397,8 +404,8 @@ def guide(want):
 
 def settings():
     night = config.night_of(cfg)
-    return json.dumps({**night, **{name: cfg[name] for name in ("slots", "endless_slots", "endless_end", *SWITCHES)}, "choices": CHOICES,
-                       "guide": guide(night)})
+    return json.dumps({**night, **{name: cfg[name] for name in (*LISTS, "endless_end", "enchant_souls", *SWITCHES)}, "choices": CHOICES,
+                       "guide": guide(night), "takes": enchant.advice(cfg["enchants"])})
 
 
 def change(name, value):
@@ -410,10 +417,10 @@ def change(name, value):
     one_of = any(new == one and type(new) is type(one) for one in CHOICES.get(name, ()))
     if name in ("game", "night", "level") and one_of:
         cfg["night"] = {**config.night_of(cfg), name: new}
-    elif name == "endless_end" and one_of:
+    elif name in ("endless_end", "enchant_souls") and one_of:
         cfg[name] = new
-    elif name in ("slots", "endless_slots") and isinstance(new, list) and all(one in CHOICES[name] for one in new):
-        cfg[name] = sorted(set(new))
+    elif name in LISTS and isinstance(new, list) and all(one in CHOICES[name] for one in new):
+        cfg[name] = [one for one in (enchant.CHANCES if name == "enchants" else CHOICES[name]) if one in new]
     elif name in SWITCHES and isinstance(new, bool):
         cfg[name] = new
     else:

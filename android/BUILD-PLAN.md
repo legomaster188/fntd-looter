@@ -122,6 +122,9 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 - A unit's card can still show behind the end screen, where nothing reacts to a touch. 0.3 tried to close it before each tap on YES until the ten seconds were over
   (`TouchHands.over`).
 - One lost tap says nothing about a unit's limit, an open chat or a place, and neither does the time in which it couldn't look.
+- The Enchant page (`looter/enchant.py`) is the same on a PC and on a phone. Right beside ENCHANT Souls are sold for Robux, so it taps nothing there but ENCHANT, and YES when
+  the game asks before a rare enchant goes. The Souls and the new enchant come one after the other, and the button ignores a second after each press: it never presses again
+  before it knows what the last press has brought, and what it can't read ends it. It rolls only on a page that was open when you pressed START.
 - When something else comes to the front and nobody has touched the phone, it opens the game again (`LooterService`). When Android has closed the app in the middle of a night,
   it goes on by itself, unless that took more than five minutes (`App.LATE_MS`).
 
@@ -142,6 +145,7 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 | `looter/android.py` (new) | The same functions as `windows.py`, over the `Bridge` object of the app |
 | `looter/touch.py` (new) | `TouchHands`: the methods of `inputs.Hands`, done with taps and swipes |
 | `looter/phone.py` (new) | What the app calls: begin, toggle, settings, report. Has the loop for one phone |
+| `looter/enchant.py` (new) | Reads the game's Enchant page, and rolls there |
 | `looter/vision.py`, `picker.py`, `camera.py`, `bot.py`, `config.py`, `system.py`, `reports.py` | Learn the phone, see the tasks |
 | `android/settings.gradle`, `build.gradle`, `gradle.properties`, `gradlew*`, `gradle/wrapper/` | The Gradle project |
 | `android/app/build.gradle`, `src/main/AndroidManifest.xml`, `res/` | The app |

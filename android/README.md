@@ -53,6 +53,10 @@ Tap to Move you walk to every place that it taps.
 
 Units that only make others stronger, such as Endo, go between your other units once the first of those are down.
 
+**Auto enchant**: choose the enchants you want on the app's page, below step 3, and how many Souls that may cost. It says how many to expect. Then open the Enchant page in
+the game, choose a unit there and press **START**, or **STOP** and **START** if it is started already. It presses ENCHANT until the unit has one of them, or a rarer one. When it
+can't read what the unit has, it stops, so that nothing good gets rolled away. It never buys Souls.
+
 Better don't drag on the game while it plays: that turns the camera. It turns it back to its units then, and that can take up to half a minute. If it can't find them
 any more, the log says so. It leaves the units it has placed alone then, and goes on with new ones.
 

@@ -18,7 +18,7 @@ from looter import vision
 from practice import Endless, Practice
 
 SHOTS = Path(__file__).resolve().parent / "phone"
-PARTS = ("android", "bot", "camera", "config", "endless", "inputs", "layout", "maps", "phone", "picker", "plans", "reports", "runner",
+PARTS = ("android", "bot", "camera", "config", "enchant", "endless", "inputs", "layout", "maps", "phone", "picker", "plans", "reports", "runner",
          "system", "touch", "vision")
 LEFT_OUT = "windows", "mac", "ui", "updates"            # see android/app/build.gradle
 SIZE, POINT = (1561, 720), 1.875                        # an A55's screen when it is made 720 high, and one of its points there

@@ -406,7 +406,8 @@ def test_the_page_says_more_when_the_bar_sends_you_there(app):
 
 def test_there_is_advice_for_all_that_needs_you(app):
     says = ("Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see the money",
-            "Can't reconnect", "Can't see it", "Lost the last 5 nights")
+            "Can't reconnect", "Can't see it", "Lost the last 5 nights", "Choose a unit", "Choose an enchant", "Can't read the enchant",
+            "Can't read your Souls", "ENCHANT does nothing", "Press YES yourself")
     for begins in app.runner.NEEDS_YOU:
         mine = [app.phone.SAYS.get(one, one) for one in says if one.startswith(begins)]
         assert mine and all(one.startswith(tuple(app.phone.TO_DO)) for one in mine), (begins, mine)
@@ -507,6 +508,16 @@ def test_the_first_settings(app):
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
 
 
+def test_enchants_can_be_chosen_on_the_page(app):
+    begin(app)
+    have = json.loads(app.phone.settings())
+    assert (have["enchants"], have["enchant_souls"]) == ([], 100) and have["enchant_souls"] in have["choices"]["enchant_souls"]
+    assert "Choose" in have["takes"] and set(have["choices"]["enchants"]) == set(app.enchant.CHANCES)
+    have = json.loads(app.phone.change("enchants", '["Shadow", "Range I", "Shadow"]'))
+    assert have["enchants"] == ["Range I", "Shadow"] and "About 6 Souls on average" in have["takes"]
+    assert json.loads(app.phone.change("enchant_souls", "0"))["enchant_souls"] == app.phone.cfg["enchant_souls"] == 0
+
+
 def test_the_page_says_what_a_night_pays(app):
     """A PC has the Night guide for that. There the nights of Christmas pay more, and they have the same numbers."""
     begin(app)
@@ -525,7 +536,8 @@ def test_the_page_says_what_a_night_pays(app):
 @pytest.mark.parametrize("name, value", [("game", "3"), ("game", "true"), ("night", "0"), ("night", '"1"'), ("level", '"easy"'), ("slots", '["7"]'),
                                          ("slots", '"12"'), ("slots", "null"), ("upgrade", "1"), ("speed", "null"), ("reports", "null"),
                                          ("endless_slots", '["7"]'), ("endless_end", "true"), ("endless_end", "false"), ("endless_end", '"150"'),
-                                         ("endless_end", "-1"), ("endless_end", "null"),
+                                         ("endless_end", "-1"), ("endless_end", "null"), ("enchants", '["Shadow II"]'), ("enchants", '"Shadow"'),
+                                         ("enchant_souls", "7"), ("enchant_souls", "false"),
                                          ("copy", '"1234"'), ("nonsense", "1"), ("night", "not JSON"), ("night", "")])
 def test_a_wrong_value_changes_nothing(app, name, value):
     begin(app)

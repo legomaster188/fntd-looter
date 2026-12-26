@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, picker, reports, runner as runmod, ui, updates  # noqa: E402
+from looter import bot as botmod, config, enchant, picker, reports, runner as runmod, ui, updates  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -419,8 +419,8 @@ def test_the_first_page_is_only_start_the_night_accounts_and_the_menu(desk):
                 if isinstance(child, app.ui.Control):
                     yield child.text
                 yield from shown(child)
-    assert sorted(shown(w)) == sorted(["Start", "Night to play", *(row.text for row in w.accounts.values()), "Settings", "Night guide", "Log",
-                                       "Help", "What it sees"])
+    assert sorted(shown(w)) == sorted(["Start", "Night to play", *(row.text for row in w.accounts.values()), "Settings", "Auto enchant", "Night guide",
+                                       "Log", "Help", "What it sees"])
     w.menu["Settings"].press()
     assert w.page == "Settings" and "Upgrade units" in list(shown(w)) and not {"Night guide", "Night to play"} & set(shown(w))
     w.back.press()
@@ -437,7 +437,7 @@ def test_many_accounts_scroll(desk):
     assert w.column.yview()[0] > 0
 
 
-@pytest.mark.parametrize("page", ["Settings", "Account", "Night to play"])
+@pytest.mark.parametrize("page", ["Settings", "Account", "Night to play", "Auto enchant"])
 def test_the_settings_scroll_on_a_small_screen(desk, page):
     """On 1920x1080 at 175% and on 1366x768 at 125% the last ones were below the edge, and out of reach."""
     desk.open = [7]
@@ -446,7 +446,7 @@ def test_the_settings_scroll_on_a_small_screen(desk, page):
     w.accounts[7].clicked(10)
     w.own.press(), w.own_options.controls["night to play"].press(), w.show(page)
     last = {"Settings": w.controls["updates"], "Account": w.own_options.controls["endless"],
-            "Night to play": w.night.controls["Nightmare"]}[page]
+            "Night to play": w.night.controls["Nightmare"], "Auto enchant": w.enchants.controls["souls 0"]}[page]
     column = last
     while column is not w and not isinstance(column, app.ui.Column):
         column = column.master
@@ -545,6 +545,25 @@ def test_a_night_can_be_chosen(desk):
     assert kept() == {"game": 2, "night": 4, "level": "Nightmare"}, "it is still the one from before"
     w.back.press()
     assert w.page == "Home"
+
+
+def test_enchants_can_be_chosen(desk):
+    w = desk.window
+    kept = lambda: json.loads(config.FILE.read_text())  # noqa: E731
+    w.menu["Auto enchant"].press()
+    on = w.enchants.controls
+    assert w.page == "Auto enchant" and "Auto enchant" in w.back.text and set(enchant.CHANCES) < set(on)
+    assert [name for name, control in on.items() if control.on] == ["souls 100"], "none is chosen before you do"
+    assert "press Start" in w.enchants.how["text"] and "Choose" in w.enchants.takes["text"]
+    for name in ("Shadow", "Damage III", "Range I"):
+        on[name].press()
+    assert w.cfg["enchants"] == kept()["enchants"] == ["Range I", "Damage III", "Shadow"]
+    on["Range I"].press(), on["souls 500"].press()
+    assert (kept()["enchants"], kept()["enchant_souls"]) == (["Damage III", "Shadow"], 500)
+    assert {name for name, control in on.items() if control.on} == {"Damage III", "Shadow", "souls 500"}
+    assert "17 Souls on average" in w.enchants.takes["text"], "one of the two comes in 5.9 of 100 rolls"
+    on["souls 0"].press()
+    assert kept()["enchant_souls"] == 0 and on["souls 0"].text == "All"
 
 
 def test_every_night_of_the_game_can_be_chosen(desk):
@@ -668,7 +687,8 @@ def test_says_what_to_do_about_what_is_in_amber(desk):
 
 def test_there_is_advice_for_every_line_that_needs_you():
     lines = ["Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see it",
-             "Can't see the money", "Can't reconnect", "Lost the last 5 nights", "Minimized, 3 won"]
+             "Can't see the money", "Can't reconnect", "Lost the last 5 nights", "Minimized, 3 won", "Choose a unit", "Choose an enchant",
+             "Can't read the enchant", "Can't read your Souls", "ENCHANT does nothing", "Press YES yourself"]
     assert all(any(line.startswith(begins) for line in lines) for begins in app.NEEDS_YOU)
     for line in lines:
         assert app.next_step([None], set(), True, [("Kiki_77", line)]), line
@@ -779,7 +799,7 @@ def test_how_it_went_has_room_next_to_the_switch(desk, monkeypatch, scale):
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])
 def test_six_buttons_fit_next_to_each_other(desk, monkeypatch, scale):
     monkeypatch.setattr(app.ui, "S", scale)
-    for page in (app.Options(desk.window, None, None, None), app.Night(desk.window, None, None)):
+    for page in (app.Options(desk.window, None, None, None), app.Night(desk.window, None, None), app.Enchants(desk.window, None, None)):
         page.update_idletasks()
         assert 0.97 * 200 * scale < page.winfo_reqwidth() <= round(200 * scale)
         page.destroy()
@@ -787,7 +807,7 @@ def test_six_buttons_fit_next_to_each_other(desk, monkeypatch, scale):
 
 def test_every_page_opens(desk):
     w = desk.window
-    for name in ("Settings", "Night guide", "Log", "Help", "Home"):
+    for name in ("Settings", "Auto enchant", "Night guide", "Log", "Help", "Home"):
         w.show(name)
         assert w.page == name
 
