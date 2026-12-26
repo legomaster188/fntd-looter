@@ -152,7 +152,7 @@ class Mail(Reports):
         match = bot and (bot.match or bot.last)
         parts = super()._parts(what, bot, more)
         if match and not match.units and match.tried is not None:      # that says more than the same match without one in hand
-            parts["before"] = match.tried
+            parts["before"] = match.tried,
         return {**parts, "screen": runner.shows(bot) if bot else None, "since": match.started if match else 0.0}
 
     def _deliver(self, parts):
@@ -186,27 +186,26 @@ class Mail(Reports):
 
     def _shown(self, parts):
         """With its pictures as others may see them."""
-        screen, since, img, before = parts.pop("screen"), parts.pop("since"), parts["picture"], parts["before"]
+        screen, since = parts.pop("screen"), parts.pop("since")
+        (img, *_), (played, sides, row, *_) = parts.pop("picture", (None,)), (*parts.pop("before", (None,)), [], None)
         if android.others_on(img) is None:      # the app's page is in front by now, and the last picture can show the game going away: so an older one
             at, img, screen = next((one for one in list(runner.seen)[::-1] if runner.last_at - one[0] >= 2 * android.SLIDES_S
                                     and android.others_on(one[1]) is not None), (0, None, screen))
             parts["about"] += f", the picture is {time.monotonic() - at:.0f} s old and shows: {screen}" if img is not None else ""
         areas = ((0, 0, 1, 1),) if screen == OWN else layout.now.names + (() if screen in NAMELESS else layout.now.votes)
-        parts["picture"] = _for_others(img, areas, android.others_on(img))
-        played, sides, row = before if isinstance(before, tuple) else (before, [], None)
-        others = android.others_on(played)
-        parts["before"] = before = _for_others(played, layout.now.names, others)
+        shown = _for_others(img, areas, android.others_on(img))
+        others, more = android.others_on(played), ()
+        before = _for_others(played, layout.now.names, others)
         if before is not None and android.changed_at + android.SLIDES_S < since:     # when those were taken isn't known, so they only count if
-            parts["before"] = (before, [_for_others(one, layout.now.names, others, one.shape[1] / played.shape[1]) for one in sides],
-                               None if others else row)      # nothing has come up in all of that match. And where the row was isn't known either
+            more = [_for_others(one, layout.now.names, others, one.shape[1] / played.shape[1]) for one in sides], None if others else row
+            # nothing has come up in all of that match. And where the row was isn't known either
         pages = list(runner.odd)
         odd = [_for_others(one, layout.now.names + layout.now.votes + LIST, android.others_on(one)) for one, *_ in pages]
         if odd := [one for one in odd if one is not None]:                       # below it, as large: only that shows why it didn't know them
             parts["about"] += f", {len(odd)} pages it didn't know, the last one {(time.monotonic() - pages[-1][2]) / 60:.0f} minutes ago"
             odd = odd if before is None else [before, *odd]
-            sheet, more = np.vstack([cv2.resize(one, odd[0].shape[1::-1]) for one in odd]), parts["before"]
-            parts["before"] = (sheet, *more[1:]) if isinstance(more, tuple) else sheet
-        return parts
+            before = np.vstack([cv2.resize(one, odd[0].shape[1::-1]) for one in odd])
+        return {**parts, **{name: one for name, one in (("picture", (shown,)), ("before", (before, *more))) if one[0] is not None}}
 
 
 def _for_others(img, areas, others, small=1.0):

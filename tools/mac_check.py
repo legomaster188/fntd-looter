@@ -128,7 +128,11 @@ def built(bundle):
     checks["knows whose window it is"] = ACCOUNT in saved.get("accounts", {})
     checks["still runs"] = app.poll() is None
     app.terminate()
-    subprocess.run(["open", str(bundle)])                        # and what somebody sees who opens it the first time
+    app.wait(30)
+    for _ in range(3):                                           # and what somebody sees who opens it the first time
+        if subprocess.run(["open", str(bundle)]).returncode == 0:
+            break
+        time.sleep(3)                                            # macOS can think for a moment that the one before still runs
     time.sleep(8)
     subprocess.run(["screencapture", "-x", str(out / "first_start.png")])
     checks["opens with a double click"] = subprocess.run(["pgrep", "-f", str(program)], capture_output=True).returncode == 0

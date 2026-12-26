@@ -44,6 +44,7 @@ class Win:
     def info(self):
         x, y, w, h = self.on_its_way.pop(0) if self.on_its_way else self.frame
         return {"kCGWindowName": self.title, "kCGWindowNumber": self.number, "kCGWindowOwnerPID": self.pid, "kCGWindowLayer": self.layer,
+                "kCGWindowOwnerName": f"App {self.pid}",
                 "kCGWindowBounds": {"X": float(x), "Y": float(y), "Width": float(w), "Height": float(h)}}
 
     def pixels(self, shadow):
@@ -133,7 +134,7 @@ class FakeMac:
             kCGWindowListOptionAll=0, kCGWindowListOptionOnScreenOnly=1, kCGWindowListOptionIncludingWindow=8,
             kCGWindowListExcludeDesktopElements=16, kCGWindowImageBoundsIgnoreFraming=1,
             kCGWindowImageNominalResolution=16, kCGNullWindowID=0, CGRectNull=_rect(0, 0, 0, 0),
-            kCGWindowNumber="kCGWindowNumber", kCGWindowOwnerPID="kCGWindowOwnerPID",
+            kCGWindowNumber="kCGWindowNumber", kCGWindowOwnerPID="kCGWindowOwnerPID", kCGWindowOwnerName="kCGWindowOwnerName",
             kCGWindowLayer="kCGWindowLayer", kCGWindowBounds="kCGWindowBounds", kCGWindowName="kCGWindowName",
             kCGWindowImageDefault=0,
             kCGEventSourceStateCombinedSessionState=0,

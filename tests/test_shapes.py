@@ -186,7 +186,7 @@ def test_the_popup_in_real_windows(path):
 
 
 @SHAPES
-@pytest.mark.parametrize("number", [278, 529, 267, 273, 268, 277, 279, 264, 103])
+@pytest.mark.parametrize("number", [278, 529, 267, 273, 276, 268, 277, 279, 264, 103, 1025, 1026, 1033])
 def test_robloxs_error_box(size, number):
     for scale in (1, 1.25, 1.5, 2):
         if 400 * scale < size[0] and 250 * scale < size[1]:

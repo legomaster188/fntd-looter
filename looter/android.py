@@ -184,6 +184,16 @@ def front():
     return GAME.hwnd if bridge.front() else None
 
 
+def front_program() -> str:
+    """Which app is in front stands in the log of the app itself, see LooterService."""
+    return ""
+
+
+def zoom(win) -> float:
+    """What Roblox draws by itself is in parts of the picture here, see layout.py: nothing is larger than usual."""
+    return 1.0
+
+
 def focus(hwnd) -> bool:
     """The app itself opens the game again if something has come up while nobody is there, see LooterService."""
     return front() == hwnd

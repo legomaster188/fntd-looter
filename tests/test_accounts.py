@@ -95,6 +95,12 @@ class Desk:
     def front(self):
         return self.in_front
 
+    def zoom(self, win):
+        return 1.0
+
+    def front_program(self):
+        return "other.exe"
+
     def covered(self, hwnd, x, y):
         return False
 
@@ -1914,6 +1920,75 @@ def test_plays_the_night_you_chose(desk):
     assert ("Account 1", "playing Game 2, Night 4, Nightmare") in runner.said and runner.bots[1].state() != "Pick a night"
 
 
+class UnderTheApp(Picked):
+    """The app itself lies over the right part of its window, until that one comes to the front. In a picture from the screen it is black."""
+    UNDER = slice(None), slice(880, None)
+
+    def fitted(self):
+        img = super().fitted()
+        if self.desk.in_front != self.win.hwnd:
+            img = img.copy()
+            img[self.UNDER] = 0
+        return img
+
+
+class HalfUnderTheApp(UnderTheApp):
+    """Or over the lower part: the first nights can be read, the others and the difficulties can't."""
+    UNDER = slice(310, None), slice(None)
+
+
+def _under_the_app(desk, game, night):
+    """You have picked the game yourself with the app over the page, and then you press Start."""
+    game.desk = desk
+    game, runner, wrong = _watched(desk, game, night=night, from_screen=True)
+    runner.toggle()
+    game.go("choose")
+    game.page.game = 1
+    desk.in_front = None
+    runner.toggle()
+    return game, runner, wrong
+
+
+@pytest.mark.parametrize("from_screen", [True, False])
+def test_the_app_itself_is_in_front_of_the_nights(desk, from_screen):
+    """You have picked the game yourself, and then you press Start in the app. It could never read the nights then: it only brings a window
+    to the front for a click, and it saw nothing to click on. With pictures that don't come from the screen nothing is black, so there it
+    doesn't come to the front for that."""
+    game = UnderTheApp()
+    game.desk = desk
+    game, runner, wrong = _watched(desk, game, night={**HARD, "game": 1}, from_screen=from_screen)
+    runner.toggle()
+    game.go("choose")
+    game.page.game = 1
+    desk.in_front = None
+    runner.toggle()
+    _play(desk, runner, 40)
+    if from_screen:
+        assert game.plays[:1] == [{**HARD, "game": 1}] and wrong == [], [text for _, text in runner.said]
+        assert len(desk.switches) == 1                 # once for the look, and it is in front for the clicks after that
+    else:
+        assert game.plays == [] and desk.in_front is None
+
+
+def test_the_app_itself_is_in_front_of_some_of_the_nights(desk):
+    """Then it can read the page, only the night it wants isn't on it. It said that the game has no such night and left it at that."""
+    night = {"game": 1, "night": 4, "level": "Nightmare"}
+    game, runner, wrong = _under_the_app(desk, HalfUnderTheApp(), night)
+    _play(desk, runner, 40)
+    assert game.plays[:1] == [night] and wrong == [] and len(desk.switches) == 1, [text for _, text in runner.said]
+
+
+def test_a_window_that_cannot_come_to_the_front_is_asked_once_to_show_its_page(desk):
+    """Something of the system is in front and stays there. Each try is a tap on Alt in the program you are working in, and a page that
+    can't be read would ask for it every few seconds for as long as it is there. Once is enough: after that it says what it can't read."""
+    game, runner, wrong = _under_the_app(desk, UnderTheApp(), {**HARD, "game": 1})
+    asked = []
+    desk.focus = lambda hwnd: bool(asked.append(desk.clock.now))
+    _play(desk, runner, 60)
+    assert len(asked) == 1 and game.plays == [], asked
+    assert any("can't read this page" in text for _, text in runner.said), [text for _, text in runner.said]
+
+
 def test_each_account_has_its_own_night(desk):
     games = desk.open(1, Picked()), desk.open(2, Picked())
     runner = _runner(all_windows=True, night=HARD)
@@ -2643,6 +2718,15 @@ def test_the_chosen_night_is_unlocked_meanwhile(desk):
     assert game.plays == [theirs, HARD, HARD]
 
 
+@pytest.mark.parametrize("from_screen", [False, True])
+def test_plays_the_last_night_when_the_game_of_the_chosen_one_is_locked(desk, from_screen):
+    """With pictures from the screen it has a second look with the window in front. The clicks from before that one did nothing either."""
+    game, runner, wrong = _watched(desk, Picked(closed=(2,)), night=HARD, vote_steps=OLD, from_screen=from_screen)
+    game.go("choose")
+    _until(desk, runner, lambda: len(game.plays) == 3, 500)
+    assert all(play == OLDER for play in game.plays) and not [text for _, text in runner.said if "yourself" in text]
+
+
 def test_f7_forgets_the_clicks_from_before_too(desk):
     game, runner, wrong = _watched(desk, Picked(), vote_steps=OLD)
     runner.toggle()
@@ -2975,17 +3059,60 @@ def test_the_window_can_ask_at_any_moment(desk):
 
 @pytest.mark.parametrize("number, says, reported", [
     (264, "this account was opened somewhere else", False), (273, "this account was opened somewhere else", False),
+    (276, "this account was opened somewhere else", False),
     (267, "the game has thrown this account out", True), (268, "the game has thrown this account out", True),
+    (524, "Roblox doesn't let this account back onto that server (error 524). That's no ban", True),
     (770, "couldn't move this account to its next server (error 770). That's no ban", True)])
 def test_does_not_fight_its_way_back_in(desk, number, says, reported):
     """You play this account on your phone, or the game doesn't want it any more."""
     game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
     _play(desk, runner, 2)
-    game.image = _only_ok(number) if number == 770 else shapes.error(_shot("match_night_15x"), number)
+    game.image = _only_ok(number) if number in (524, 770) else shapes.error(_shot("match_night_15x"), number)
     _play(desk, runner, 60)
     assert _clicks(game) == [] and runner.bots[1].state() == "Disconnected"
     assert [text for _, text in runner.said if says in text] == [runner.said[-1][1]]
     assert [what for what, *_ in wrong] == ([f"lost the connection, error {number}"] if reported else [])
+
+
+def test_a_message_on_its_way_out_says_nothing(desk):
+    """In the same second the log said "pressed Reconnect" and "just join again", and three seconds later it was in the lobby: after
+    the click its button goes first."""
+    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    game.image = shapes.error(_shot("match_teleport_hud"), 769)
+    note = game.on_click
+
+    def click(x, y):
+        note(x, y)
+        _, button, _ = B.roblox_box(game.image)
+        game.image = game.image.copy()
+        game.image[button.y - 2:button.y + button.h + 2, button.x - 2:button.x + button.w + 2] = (61, 59, 58)
+        assert B.roblox_box(game.image) == ("error", None, 769)
+    game.on_click = click
+    _until(desk, runner, lambda: _clicks(game))
+    _play(desk, runner, 1)
+    assert "pressed Reconnect" in runner.said[-1][1], runner.said
+    game.image = _shot("lobby_1")
+    _play(desk, runner, 3)
+    assert not [text for _, text in runner.said if "no ban" in text], runner.said
+
+
+def test_a_message_on_its_way_in_is_not_a_kick(desk):
+    """Its button is the last thing to come up. Two testers were told that the game had thrown them out, and then it pressed Reconnect."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    full = shapes.error(_shot("match_night_15x"), 1025)
+    _, button, number = B.roblox_box(full)
+    assert number == 1025
+    game.image = full.copy()
+    game.image[button.y - 2:button.y + button.h + 2, button.x - 2:button.x + button.w + 2] = (61, 59, 58)
+    assert B.roblox_box(game.image) == ("error", None, 1025)
+    _play(desk, runner, 1)
+    game.image = full
+    _until(desk, runner, lambda: _clicks(game))
+    assert "lost the connection (error 1025), pressed Reconnect" in runner.said[-1][1], runner.said
+    assert not [text for _, text in runner.said if "thrown this account out" in text], runner.said
+    assert [what for what, *_ in wrong] == ["lost the connection, error 1025"]
 
 
 def _only_ok(number, behind="match_teleport_hud"):
@@ -3180,6 +3307,24 @@ def test_a_break_in_the_middle_of_a_match_hides_nothing(desk):
     assert wrong == [("back in the lobby after a match", "Account 1", "")]
 
 
+def test_a_trouble_that_comes_back_is_told_once_for_each_match(desk):
+    """One visit to the lobby was reported again every hour, because the lobby looked like something else now and then."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    for matches in 1, 2:
+        for shot in "match_night_15x", "lobby_1", "loading_waiting", "lobby_1", "loading_waiting", "lobby_1":
+            game.image = _shot(shot)
+            _play(desk, runner, 5)
+        assert wrong == [("back in the lobby after a match", "Account 1", "")] * matches
+
+
+def test_a_trouble_before_the_first_match_is_told_once(desk):
+    game, runner, wrong = _watched(desk, Idle("loading_waiting"))
+    for shot, wait in ("loading_waiting", B.STUCK_S + 5), ("lobby_1", 5), ("loading_waiting", B.STUCK_S + 5):
+        game.image = _shot(shot)
+        _play(desk, runner, wait)
+    assert runner.bots[1].trouble and wrong == [("stuck on a screen it doesn't know", "Account 1", "")]
+
+
 @pytest.mark.parametrize("shot, what", [("loading_waiting", "stuck on a screen it doesn't know"),
                                         ("choose_1", "picking the night doesn't work")])
 def test_a_screen_that_stays_is_a_problem(desk, shot, what):
@@ -3259,6 +3404,18 @@ def test_does_not_begin_anew_all_the_time(desk, monkeypatch):
     _, runner = _rich(desk, windows=1)
     _go_on(desk, runner, 200)
     assert sum("begins anew" in text for _, text in runner.said) == 1
+
+
+def test_what_fails_in_a_window_that_does_not_play_is_reported_without_it(desk):
+    """After Stop, or with the account switched off, another game can be in that window. That is nobody's business."""
+    _, runner, told = _watched(desk, Idle("match_night_15x"))
+    b, fails = runner.bots[1], lambda: runner.failed("look", ValueError("oops"), b)
+    runner.wrong = lambda what, bot=None, more="": told.append((what, bot, "oops" in more))
+    fails()
+    runner.chosen.discard(1), fails()
+    runner.chosen.add(1), runner.toggle(), fails()
+    assert told == [("look failed: ValueError", bot, True) for bot in (b, None, None)]
+    assert ("Account 1", "look failed: ValueError: oops") in runner.said
 
 
 def test_a_report_that_cannot_be_written_does_not_stop_the_others(desk, monkeypatch):

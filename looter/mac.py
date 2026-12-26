@@ -182,6 +182,17 @@ def front():
     return next((win.hwnd for win in list(_known.values()) if win.pid == top), 0)
 
 
+@_pool
+def front_program() -> str:
+    """The name of the app whose window is in front, or ""."""
+    return next((str(w.get(Q.kCGWindowOwnerName) or "") for w in _on_screen()), "")
+
+
+def zoom(win) -> float:
+    """A Mac hands over the picture with one pixel for each point, whatever its screen has: nothing in it is larger than usual."""
+    return 1.0
+
+
 def covered(hwnd, x, y) -> bool:
     """Whether another program is on top of that window there. On a Mac the app in front is on top with all of its windows."""
     return False
