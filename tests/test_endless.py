@@ -232,7 +232,7 @@ def test_turns_round_until_it_knows_where_it_is(monkeypatch, yaw):
 def test_a_report_says_where_it_thinks_it_is(monkeypatch):
     world = play(monkeypatch, Endless(-42, money=600, income=40), 8, **SLOTS)
     line = next(line for line in world.bot.story()[0].split("\n") if line.startswith("knows the map: "))
-    assert line.startswith("knows the map: Endless, fits 0.9") and line.endswith(", you stand at 23 100, it looks -42 degrees round"), line
+    assert line.startswith("knows the map: Endless, fits 0.9") and line.endswith(", you stand at 22 99, it looks -42 degrees round"), line
 
 
 def test_plays_on_when_it_does_not_know_the_map(monkeypatch):

@@ -969,12 +969,14 @@ class Card:
     aside: bool = False        # it is at the side of the screen, not above the unit: a setting of the game
     buttons: tuple = field(default=(), compare=False)      # where the three begin on the left, and their top, width and height
     digits: int = field(default=0, compare=False)          # how many digits it read there, also when no price has so many
+    green: object = field(default=None, compare=False, repr=False)       # the picture of the button to upgrade
 
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
 FRAMED = 0.6                            # and so much of all of it has to be there
 LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is lower than that much of a button is no line of text
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
+MOVES, CHANGES = 2, 0.003               # its frame is read up to so many pixels aside. And so much of a button lights up with a new price
 
 
 def _buttons(mask):
@@ -1027,16 +1029,40 @@ def unit_card(img):
         return None
     _, upgrade, sell, y, w, h, x = max(found)
     aside, buttons = w < SQUARE * h, (upgrade, x, sell, y, w, h)
-    most, digits = (_says_aside if aside else _says)(img[y:y + h, upgrade:upgrade + w]) if upgrade >= 0 else (False, 0)
+    green = img[y:y + h, upgrade:upgrade + w].copy() if upgrade >= 0 else None
+    most, digits = (_says_aside if aside else _says)(green) if green is not None else (False, 0)
     sell = sell + w // 2, y + h // 2
     return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if 0 < digits <= LONGEST else 0, aside,
-                buttons, digits)
+                buttons, digits, green)
+
+
+def _shines(button):
+    """How bright what is green on a button is, by the brightest of that, 0 to 1. The game's round button for the speed can lie on its
+    corner, and that is a lot brighter than a card that is just coming up."""
+    b, g, r = cv2.split(button)
+    green = np.where((g > cv2.add(r, r)) & (g > cv2.add(b, b)), g, 0)
+    return green / max(1, green.max(initial=0))
 
 
 def _lit(button):
     """What is green on a button."""
-    b, g, r = cv2.split(button)
-    return (g > g.max() // 2) & (g > cv2.add(r, r)) & (g > cv2.add(b, b))
+    return _shines(button) > 0.5
+
+
+def says_else(card, img):
+    """Whether the button to upgrade of a card that was open says something else on that picture: then a level was bought, also when
+    there isn't less money. Nothing else on it ever changes, only the card can come to rest a bit further on. One other digit is a few
+    dots. Only those count that are lit now and weren't: a message that the game writes across it in red hides some."""
+    now = unit_card(img)
+    if now is None or card.green is None or max(abs(a - b) for a, b in zip(now.buttons, card.buttons)) > MOVES:
+        return False
+    (x, _, _, y, _, _), (h, w) = card.buttons, card.green.shape[:2]
+    edge, aside = max(MOVES + 1, round(h / 6)), range(-MOVES, MOVES + 1)
+    before, after = _shines(card.green)[edge:h - edge, edge:w - edge], _shines(img[y:y + h, x:x + w])
+    if after.shape != (h, w):
+        return False
+    news = min(np.count_nonzero(after[edge + dy:h - edge + dy, edge + dx:w - edge + dx] - before > 1 / 3) for dy in aside for dx in aside)
+    return news >= max(2, CHANGES * before.size)
 
 
 def _says(button):
