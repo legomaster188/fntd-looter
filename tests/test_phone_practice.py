@@ -906,7 +906,7 @@ class Night(PhoneMap):
             self.leaves = self.leaves or (self.now + 1, "votes")
         elif self.stage == "end" and hit((672, 614), 166, 36):
             self.leaves = self.leaves or (self.now + 2, "choose")
-        else:
+        elif self.now - self.since > 0.6:               # else the two touches for a unit were on their way when the screen changed
             self.wrong.append((self.stage, x, y))
 
 
