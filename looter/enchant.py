@@ -20,15 +20,16 @@ NONE, LONG = "None", "Puppet's Nightmare"       # a unit without one, and the on
 ASKS = 1                                # percent: before one that is as rare as that goes, the game asks
 
 # Where things are on the page, in pixels of a window of 1024 x 576, from the middle of the ENCHANT button. The page keeps its shape in other windows,
-# and it stood a bit higher up before Christmas. So it is found by that button and by its title, which are always there
-BUTTON, TITLE, TITLED = (149, 48), (-105, -145), (139, 40)
+# and it can stand a bit higher up. So it is found by that button and by its title, which are always there
+BUTTON, TITLE, TITLED = (151, 37), (-105, -132.4), (139, 39.5)
 PRESS = 62, 0                           # it is pressed beside its text, so that the mouse doesn't lie on top of that
-NAME, SOULS = (-228.7, 49.7), (-84, -90)                    # the middle of the enchant's name, and where the number of your Souls ends
-UNIT, CALLED = (-228.5, -16, 74, 74), (0, -41.5, 184, 22)   # the picture of the unit, and its name
-NOBODY = 0, -41.5, 184, 44              # there it says No Tower Selected, in one line or in two
-ROLLED = -102, 94, 330, 14              # "Successfuly Rolled Enchant!", in green, for a second after each roll
-NO, YES, ASKED = (-168, 66), (-39, 66), (70, 58)            # the answers to "Are you sure?", and how far from there they can be
-SIZE, NAMED, NUMBER = 14.6, 15, 15.7    # how wide the letters are in ENCHANT, in the enchant's name and in the number, at most:
+NAME, SOULS = (-228.7, 57.5), (-84.4, -79.5)                # the middle of the enchant's name, and where the number of your Souls ends
+UNIT, CALLED = (-228.7, -6.4, 74, 74), (0, -33, 184, 20)    # the picture of the unit, and its name
+NOBODY = 0, -37, 184, 36                # there it says No Tower Selected, in one line or in two
+ROLLED = -102, 104, 330, 22             # "Successfuly Rolled Enchant!", in green, for a second after each roll
+NO, YES, ASKED = (-168, 75.5), (-39, 75.5), (70, 58)        # the answers to "Are you sure?", and how far from there they can be
+SIZE = 14.8, 11.8                       # how wide the letters are in the title and in ENCHANT,
+NAMED, NUMBER = 15, 15.7                # in the enchant's name and in the number, at most:
 SIZES = np.geomspace(1.05, 0.85, 14)    # the game rounds that down, and on a phone in steps of several pixels
 
 FINE = 2                                # a dot of a letter is compared at so many points across and down
@@ -219,7 +220,7 @@ def read(img):
     where = slice(top, int(0.8 * h)), slice(left, int(0.95 * w))
     blue = cv2.inRange(b[where], 140, 255) & cv2.inRange(cv2.subtract(b[where], r[where]), 90, 255)
     for x, y, wide, high, much in cv2.connectedComponentsWithStats(blue, connectivity=8)[2][1:]:
-        if wide < 60 or not 2.3 < wide / high < 4.2 or not 0.08 < much / (wide * high) < 0.6:
+        if wide < 60 or not 3 < wide / high < 5.5 or not 0.08 < much / (wide * high) < 0.6:
             continue
         button = Hit(int(left + x), int(top + y), int(wide), int(high), 1.0)
         title = _title(b, g, r, button)
@@ -232,8 +233,8 @@ def read(img):
         x0, y0, s = max(0, int(x - 345 * sx)), max(0, int(y - 180 * sy)), min(sx, sy)
         there = img[y0:int(y + 115 * sy), x0:int(x + 100 * sx)]
         light, x, y, tx, ty = there.max(axis=2), x - x0, y - y0, tx - x0, ty - y0
-        words = [max((_likes(_even(_strip(light, *at, size, len(text) + 2)), text, size) for size in SIZE * s * SIZES), key=lambda one: one[0])
-                 for text, at in (("ENCHANTS", (tx, ty)), ("ENCHANT", (x, y)))]
+        words = [max((_likes(_even(_strip(light, *at, size, len(text) + 2)), text, size) for size in letter * s * SIZES), key=lambda one: one[0])
+                 for text, at, letter in (("ENCHANTS", (tx, ty), SIZE[0]), ("ENCHANT", (x, y), SIZE[1]))]
         if any((each < EACH).sum() > hidden or much < LIKE - 0.1 for (much, each), hidden in zip(words, (0, 3))):    # the mouse can hide some letters
             continue
         green = _part(there, x, y, sx, sy, ROLLED)

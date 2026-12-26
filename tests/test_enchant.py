@@ -22,9 +22,9 @@ of_size = pytest.mark.parametrize("size", SIZES, ids=lambda s: f"{s[0]}x{s[1]}")
 # ---------------------------------------------------------------- reading the page
 
 @of_size
-@pytest.mark.parametrize("old", [False, True], ids=["now", "before Christmas"])
-def test_tells_every_enchant_apart(size, old):
-    read = {name: enchant.read(Enchants(size, name, old=old).image()) for name in ("None", *ALL)}
+@pytest.mark.parametrize("at", [0, -0.045], ids=["as it stands", "higher up"])
+def test_tells_every_enchant_apart(size, at):
+    read = {name: enchant.read(Enchants(size, name, at=at).image()) for name in ("None", *ALL)}
     assert {name: page and page.name for name, page in read.items()} == {name: name for name in read}
 
 
@@ -91,7 +91,7 @@ def test_a_name_it_does_not_know_is_none_of_the_others(name, monkeypatch):
 def test_souls_behind_something_are_not_read():
     page = Enchants(souls=2970)
     img = page.image()
-    (x0, y0), (x1, y1) = (tuple(round(v) for v in page.to(x, y)) for x, y in ((-50, -90), (-14, -50)))
+    (x0, y0), (x1, y1) = (tuple(round(v) for v in page.to(x, y)) for x, y in ((-50, -88), (-14, -48)))
     img[y0:y1, x0:x1] = 120
     assert enchant.read(img).souls is None
 

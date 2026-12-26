@@ -41,18 +41,18 @@ class Enchants:
     """The page, and what clicks do there. comes: what the next rolls bring, and from then on it is Damage I."""
     IGNORES_S, SURE_S, GROWS_S, SAYS_S = 1.0, 0.8, 0.2, 1.0        # after a press ENCHANT is dead for so long, and YES after the question comes
 
-    def __init__(self, size=(1280, 720), has="None", souls=50, comes=(), unit="Puppet", old=False, lag=0.3, deaf=(), wide=1.0, lines=1, at=0.0,
+    def __init__(self, size=(1280, 720), has="None", souls=50, comes=(), unit="Puppet", lag=0.3, deaf=(), wide=1.0, lines=1, at=0.0,
                  point=0.0, hand=False, stays=False):
-        """old: how it looked before Christmas, a bit higher up. lag: until the server has answered, one for all or one for each roll. deaf:
-        the presses that get lost. wide: how much it is stretched. lines: Puppet's Nightmare can stand in two of them. point: letters are so many
+        """lag: until the server has answered, one for all or one for each roll. deaf: the presses that get lost. wide: how much it is stretched.
+        lines: Puppet's Nightmare can stand in two of them. at: so much of the picture's height it stands lower down. point: letters are so many
         pixels wide, or twice as many and so on. hand: the mouse is there, too, and a button is a bit larger under it. stays: the question whether
         you are sure is there until the server has answered."""
         self.stays = stays
         self.point, self.hand, self.mouse = point, hand, None
         self.size, self.has, self.souls, self.comes, self.unit = size, has, souls, list(comes), unit
-        self.old, self.lag, self.deaf, self.wide, self.lines, self.now = old, lag, set(deaf), wide, lines, 0.0
+        self.lag, self.deaf, self.wide, self.lines, self.now = lag, set(deaf), wide, lines, 0.0
         self.s = min(size[0] / 1024, size[1] / 576) * 1.0
-        self.x, self.y = 0.539 * size[0], (0.463 if old else 0.508) * size[1] + at * size[1]
+        self.x, self.y = 0.501 * size[0], (0.527 + at) * size[1]
         self.open, self.asks_at, self.rolled_at, self.dead_until = True, None, -100.0, -100.0
         self.rolls = self.presses = 0
         self.elsewhere, self.too_soon, self.coming, self.did = [], 0, [], []
@@ -84,55 +84,58 @@ class Enchants:
         img = self.behind.copy()
         if not self.open:
             return img
-        for i, (y, colour, what, much) in enumerate(((-107, (70, 60, 235), "Damage", "32.52%"), (-51, (235, 110, 70), "Range", "32.52%"),
-                                                     (5, (30, 190, 255), "Speed", "32.43%"), (61, (40, 250, 90), "Boss Killer", "0.97%"))):
-            self.box(img, -327, y, 119, 50, colour)
-            self.text(img, what, -327, y + 6, 10 if i == 3 else 17, colour)
-            self.text(img, much, -327, y - 18, 7.5, colour)
-        for y, much, robux in ((-117, 1, "40"), (-74, 10, "360"), (-31, 25, "800"), (12, 50, "1,600"), (55, 100, "3,040")):
-            self.box(img, 335, y, 121, 38, (220, 40, 190))
-            self.text(img, f"+{much} Souls", 335, y, 10, (220, 40, 190))
-            self.text(img, "R$ " + robux, 372, y + 14, 9, (60, 220, 60))
-        self.box(img, 0, 0, 482, 349, (34, 28, 26), 14, (3, 3, 3))
-        for x in (-103, 110):
+        for y, colour, what, much, brings in ((-83, (70, 60, 235), "Damage I", "16.99%", "+10% Damage"), (-30, (70, 60, 235), "Damage II", "9.71%", "+20% Damage"),
+                                              (22, (70, 60, 235), "Damage III", "5.83%", "+30% Damage"), (74, (235, 110, 70), "Range I", "16.99%", "+10% Range")):
+            self.box(img, -327, y, 119, 44, colour)
+            self.text(img, what, -327, y, 9.8, colour)
+            self.text(img, much, -327, y - 17, 6.5, colour)
+            self.text(img, brings, -327, y + 13, 5.6, WHITE)
+        for y, much, robux in ((-69, 1, "31"), (-35, 10, "289"), (-1, 25, "689"), (33, 50, "1,249"), (67, 100, "2,299"), (101, 250, "5,199")):
+            self.box(img, 334, y, 121, 27, GOLD)
+            self.text(img, f"+{much}", 334, y, 10, GOLD)
+            self.text(img, "R$ " + robux, 372, y + 10, 8, (60, 220, 60))
+        self.box(img, 0, 0, 482, 339, (34, 28, 26), 14, (3, 3, 3))
+        for x in (-104, 109):
             cv2.circle(img, tuple(round(v) for v in self.to(x, -118)), round(15 * self.s), (90, 190, 70), -1)
-        self.box(img, 4.5, -121.6, 139, 40, WHITE)
-        self.text(img, "ENCHANTS", 4.5, -120.5, 14.7, WHITE)
-        self.box(img, 198, -122, 40, 39, RED)
-        self.text(img, "x", 198, -122, 20, RED)
-        self.box(img, 6, -68, 122, 37, (44, 40, 38), 1)
-        self.text(img, str(self.souls), 24.7, -67, 15.7, WHITE, right=True)
-        self.soul(img, 46, -68, (220, 30, 120))
+        self.box(img, 3.8, -118.3, 139.2, 39.2, WHITE)
+        self.text(img, "ENCHANTS", 3.8, -117.3, 14.8, WHITE)
+        self.box(img, 197, -118.7, 41, 38.4, RED)
+        self.text(img, "x", 197, -118.7, 20, RED)
+        self.box(img, 5, -66, 124, 37, (44, 40, 38), 1)
+        self.text(img, str(self.souls), 24.4, -65.3, 15.7, WHITE, right=True)
+        self.soul(img, 45, -68, (220, 30, 120))
         if self.unit:
-            self.box(img, -119, 7.4, 88, 90, (90, 90, 240))
-            picture = cv2.resize(UNITS[self.unit], (round(82 * self.s * self.wide), round(84 * self.s)))
-            x, y = (round(v) for v in self.to(-160, -34.6))
+            self.box(img, -119.8, 7.7, 87, 87, (90, 90, 240))
+            picture = cv2.resize(UNITS[self.unit], (round(82 * self.s * self.wide), round(82 * self.s)))
+            x, y = (round(v) for v in self.to(-160.8, -33.3))
             img[y:y + picture.shape[0], x:x + picture.shape[1]] = picture
-            self.text(img, self.unit, 109, -19, 19.4, WHITE)
+            self.text(img, self.unit, 109, -19, 17, WHITE)
         else:
-            self.box(img, -119, 7.4, 88, 90, WHITE)
-            self.text(img, "+", -119, 7.4, 40, WHITE)
-            for line, y in (("No Tower Selected", -19),) if self.lines == 1 else (("No Tower", -28), ("Selected", -11)):
-                self.text(img, line, 109, y, 10.6 if self.lines == 1 else 14, WHITE)
+            self.box(img, -119.8, 7.7, 87, 87, WHITE)
+            self.text(img, "+", -119.8, 7.7, 40, WHITE)
+            for line, y in (("No Tower Selected", -19),) if self.lines == 1 else (("No Tower", -26), ("Selected", -13)):
+                self.text(img, line, 109.6, y, 11.7 if self.lines == 1 else 12, WHITE)
         grown = min(1.0, max(0.02, (self.now - self.rolled_at) / self.GROWS_S))
         colours, long = COLOURS[self.has.split()[0]], len(self.has) > 13
         if long and self.lines == 2:
             for y, line in zip((63, 79), self.has.split()):
                 self.text(img, line, -119.5, y, 13 * grown, colours)
         else:
-            self.text(img, self.has, -119.5, 72.5, (11.3 if long else 14.85) * grown, colours)
+            self.text(img, self.has, -119.5, 71.8, (11.3 if long else 15.2) * grown, colours)
         more = 1.05 if self.hand and self.did and self.did[-1][1] == "ENCHANT" else 1
-        self.box(img, 109.5, 23.5, 149 * more, 48 * more, BLUE, 4, (70, 35, 5))
-        self.text(img, "ENCHANT", 109, 24, 14.5 * more, BLUE)
-        self.text(img, "1 Enchant Reroll", 109, 70, 9.7, WHITE)
+        self.box(img, 109, 14.1, 151 * more, 37 * more, BLUE, 3, (70, 35, 5))
+        self.text(img, "ENCHANT", 109, 14.5, 11.8 * more, BLUE)
+        self.text(img, "1 Enchant Reroll", 110, 46.5, 9.6, WHITE)
+        self.box(img, 108.6, 74.5, 152, 33, GOLD, 2)                  # the game's own way to go on by itself
+        self.text(img, "AUTO ENCHANT", 108.6, 75, 11.1, GOLD)
         if self.now - self.rolled_at < self.SAYS_S:
             self.text(img, "Successfuly Rolled Enchant!", 15, 118, 12.2 * grown, GREEN)
         else:
-            self.box(img, -157, 124, 100, 34, (44, 40, 38), 1), self.text(img, "122", -141, 124, 14.5, WHITE, right=True)
-            self.soul(img, -124, 124, GOLD)
-            self.box(img, -62, 123, 59, 36, WHITE), self.text(img, "x1", -62, 123, 14, WHITE)
-            self.box(img, 44, 123, 122, 36, GOLD), self.text(img, "CONVERT", 44, 123, 12.5, GOLD)
-            self.text(img, "= 2", 159, 124, 14, WHITE), self.soul(img, 198, 121, (220, 30, 120))
+            self.box(img, -158, 122, 100, 34, (44, 40, 38), 1), self.text(img, "16", -141, 122.5, 14.5, WHITE, right=True)
+            self.soul(img, -125, 122, GOLD)
+            self.box(img, -62.6, 121.3, 59, 35, WHITE), self.text(img, "x1", -62.6, 122, 14, WHITE)
+            self.box(img, 43, 122, 122, 36, GOLD), self.text(img, "CONVERT", 43, 123, 12.8, GOLD)
+            self.text(img, "= 2", 158, 123, 14, WHITE), self.soul(img, 198, 120, (220, 30, 120))
         if self.asks_at is not None:
             self.box(img, 6, 24, 303, 211, WHITE, 2.5, (5, 5, 5))
             for y, line in zip((-50, -28, -6), ("Are you sure you", "want to reroll?", "This is a rare")):
@@ -154,7 +157,7 @@ class Enchants:
         if self.open and self.asks_at is not None:
             what = "YES" if inside(70, 89, 100, 40) else "NO" if inside(-58, 89, 100, 40) else None
         else:
-            what = "ENCHANT" if self.open and inside(109.5, 23.5, 149, 48) else None
+            what = "ENCHANT" if self.open and inside(109, 14.1, 151, 37) else None
         self.did.append((round(self.now, 2), what))
         if what is None or what == "NO":
             self.elsewhere.append((x, y))

@@ -491,7 +491,7 @@ class Match:
     missed: int = 0            # how often in a row it didn't find it,
     within: float = 999.0      # and how far away from there units can be placed
     ring: object = None        # what it has seen so far of the map of Christmas Endless, until it knows where on it you are,
-    asked: float = 0.0         # and when the game last asked what only that one asks
+    vote_at: float = 0.0       # and when the game last asked what only that one asks
     at: int = 0                # the side it looks at. They are counted from where it looked when the first unit was placed
     sides: dict = field(default_factory=lambda: {0: Side(walked=True)})
     stuck: bool = False        # the camera can't be turned here
@@ -715,7 +715,7 @@ class Bot:
         if self.screen != "match" or m is None or m.wave is None:
             return None
         if m.endless:
-            return "christmas endless" if m.asked or m.map and m.map is not endless else "endless"
+            return "christmas endless" if m.vote_at or m.map and m.map is not endless else "endless"
         return "christmas" if self.christmas else "night"
 
     def _to_elevator(self, now):
@@ -1759,7 +1759,7 @@ class Bot:
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
         if not m.wave and not m.units and self.T.find(self.frame, "naughty_or_nice"):       # any click there would be a vote
             self.say_once("naughty", "the game asks whether you are naughty or nice. That is up to you, and without an answer it goes on with nice")
-            m.asked, m.ring, m.sought = now, None, 0   # and you stand somewhere else now
+            m.vote_at, m.ring, m.sought = now, None, 0             # and you stand somewhere else now
             return None
         if not self._see_map(now):
             return self._look_around if self._is_away() and (m.fingered or m.missed >= BESIDE_IT[1]) else None
@@ -1854,7 +1854,7 @@ class Bot:
     def _moves_you(self, now):
         """Whether Christmas Endless has just put you somewhere else on its map, or still may: it does that when it asks its question."""
         m = self.match
-        return now - m.asked < LANDED_S if m.asked else not (m.wave or m.units) and now - m.started < ASKS_S
+        return now - m.vote_at < LANDED_S if m.vote_at else not (m.wave or m.units) and now - m.started < ASKS_S
 
     def _watch(self, now):
         """How many degrees to turn the camera (less than 0: to the left) so that it shows where the enemies walk. 0 when the
