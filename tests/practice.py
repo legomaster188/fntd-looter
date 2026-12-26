@@ -32,7 +32,7 @@ class Practice:
     WALL = 75.0                                         # how far away the wall is
     bar = 0.375                                         # how wide that of the base is, in widths of the window
     PRICES, UPGRADES = {"1": 200, "2": 800}, (300, 500, 700)
-    BOX = 4.0, 2.9, 7.0                                 # studs: how wide, how deep and how tall the box is that a click has to meet
+    BOX = 3.5, 2.3, 6.5                                 # studs: how wide, how deep and how tall the box is that a click has to meet
     BOOSTERS, BOOST = (), 15.0                          # slots whose unit does nothing but make those so close to it stronger
     pictures = 3.0                                      # so many seconds after their prices the pictures come up on the cards
     last_ones = None                                    # the background is the same for all of them
@@ -433,12 +433,13 @@ class Christmas(Practice):
     WALL = 140.0
     LIGHT = {"dark": 0.55, "fog": 0.65, "bright": 1.0}
     OPENS, MOVES = 1.5, 3.0                             # when it asks, and when it puts you somewhere else, if it does
-    CARDS = (0.273, 0.353, 0.481, 0.69), (0.517, 0.353, 0.728, 0.69)      # what a click on them means is a vote, as long as the game asks
+    CARDS = (0.273, 0.353, 0.481, 0.69), (0.517, 0.353, 0.728, 0.69)      # naughty and nice: a click there is a vote, as long as it asks
 
-    def __init__(self, you=(45, -27), looks=238.0, light="bright", asks=0.0, first=None, **more):
+    def __init__(self, you=(45, -27), looks=238.0, light="bright", asks=0.0, first=None, friends=False, deaf=0, **more):
+        """asks: until when the game asks. It stops once you have voted, unless you have friends there. deaf: so many of your clicks get lost."""
         self.first = Christmas(*first, light, **more) if first else None          # where the game puts you until it asks
         self.one = ring.here(Stands(*you, 0.0, 0.4, 5.0, 1.0, 0.0))[0]
-        self.light, self.asks, self.votes = light, asks, []
+        self.light, self.asks, self.votes, self.friends, self.deaf = light, asks, [], friends, deaf
         super().__init__([[(x, -z) for x, z in way] for way in self.one.ways], **{"on": (86, 100, 146), "drawn": (66, 95, 58), **more})
         self.yaw, self.waves = looks, None
         for grow, colour in (0.55, (55, 45, 150)), (0.0, (66, 95, 58)):         # a thin red border runs along the carpet
@@ -508,8 +509,12 @@ class Christmas(Practice):
 
     def on_click(self):
         x, y = self.cursor[0] / self.w, self.cursor[1] / self.h
-        if self.asking():
+        if self.asking() and self.deaf:
+            self.deaf -= 1
+        elif self.asking():
             self.votes += [i for i, (x0, y0, x1, y1) in enumerate(self.CARDS) if x0 < x < x1 and y0 < y < y1]
+            if self.votes and not self.friends:
+                self.asks, self.begins = self.now, min(self.begins, self.now + 7)
         else:
             super().on_click()
 

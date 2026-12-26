@@ -128,6 +128,22 @@ def test_remembers_which_of_them_it_was(evening):
     assert kept == "endless" and game.took == ["endless"]
 
 
+def test_goes_to_the_one_you_chose_and_not_where_it_was_last(evening):
+    game = Back(begins="lobby")
+    runner = evening(game, 200, lambda game: game.took, played="endless", lift="night")
+    assert game.took == ["night"] and told(runner, "goes to the elevator for nights by itself"), (runner.said, game.hall.way)
+
+
+def test_you_can_choose_another_one_while_it_walks(evening):
+    """You press Start, see it walk to the wrong one, and choose."""
+    game = Back(begins="lobby")
+    runner = evening(game, 200, lambda game: game.hall.x > 30, lift="night")
+    assert not game.took
+    runner.cfg["lift"] = "endless"
+    evening(game, 200, lambda game: game.took, runner)
+    assert game.took == ["endless"] and told(runner, "goes to the elevator for Endless instead"), (runner.said, game.hall.way)
+
+
 @pytest.mark.parametrize("side", ["north", "south"])
 def test_goes_through_the_door_to_those_for_christmas(evening, side):
     game = Back(begins="lobby", side=side, slow=1.2)

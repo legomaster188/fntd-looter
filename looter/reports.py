@@ -32,8 +32,8 @@ PART = 400_000                          # so many bytes one of them may have, if
 FAR = 3                                 # so many times smaller is one of a page it doesn't know: that can be Roblox's own, with your friends
 CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size. More where
 #                                         Windows shows everything larger
-SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "faster", "elevator", "played", "endless_end", "several", "all_windows", "from_screen", "night", "vote_steps",
-            "steps_before", "endless_steps")
+SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "faster", "elevator", "lift", "played", "reconnect", "endless_end", "naughty", "several", "all_windows",
+            "from_screen", "night", "vote_steps", "steps_before", "endless_steps")
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
 
 
@@ -159,7 +159,9 @@ class Reports:
         about = f"{__version__}, copy {self.cfg['copy']}, {self._computer()}"
         if frame is not None:
             about += f", window {frame.shape[1]} x {frame.shape[0]}, {bot.state()}"
-        log = json.dumps({name: cfg[name] for name in SETTINGS}) + "\n" + "\n".join([*self._heard(), story, more])[-CHARS:]
+        own = bool(getattr(bot, "own", {}).get("own"))                # then it doesn't go by the night on the first page
+        kept = {**{name: cfg[name] for name in SETTINGS}, "own": own, **({"night of all": self.cfg["night"]} if own else {})}
+        log = json.dumps(kept) + "\n" + "\n".join([*self._heard(), story, more])[-CHARS:]
         parts, zoom = {"what": what, "about": about, "log": log}, system.zoom(bot.win) if bot else 1.0
         if frame is not None:                            # after a mistake it may not have got as far as telling what that page is
             unknown = bot.screen == "loading" or more and frame is not played

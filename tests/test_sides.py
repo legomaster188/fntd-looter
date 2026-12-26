@@ -981,7 +981,7 @@ def test_asks_for_the_pictures_only_when_there_are_cards():
 
 class Reaching(Practice):
     """The units are as wide as most in the real game, and their cards are right above them."""
-    BOX = 4.7, 2.9, 7.0
+    BOX = 3.6, 2.2, 6.5
 
     def _body(self, x, z, slot):
         return self._box(x, z, 6, 2.2)
@@ -1043,24 +1043,31 @@ STOOD = [("3", .21, .49), ("1", .35, .45), ("1", .84, .53), ("1", .27, .54), ("1
          ("2", .09, .62), ("5", .76, .61), ("2", .39, .51), ("5", .62, .44), ("5", .51, .42), ("4", .58, .39), ("4", .17, .47)]
 
 
+@pytest.mark.parametrize("high", [0.95, 1, 1.05], ids=["lower", "exact", "higher"])
 @pytest.mark.parametrize("down, back", [(18, 19), (24, 16), (30, 13)], ids=["flat", "medium", "steep"])
-def test_the_first_click_on_a_unit_goes_past_those_in_front_of_it(down, back):
+def test_the_first_click_on_a_unit_goes_past_those_in_front_of_it(down, back, high):
     """In that night the clicks for some of the units opened others that had all their levels already: for 36 seconds in a row nothing was
-    bought, and $100,000 were left in the end."""
-    bot, right = _in_a_match({key: (600, False) for key in "12345"}, 10 ** 6, [(slot, x, y, 0, 1) for slot, x, y in STOOD]), []
-    world, bot.match.eye = Reaching([FRONT], size=(1366, 705), down=down, back=back), B.camera.Eye(down, back)
+    bought, and $100,000 were left in the end. high: so many times as high as it is it believes the camera to be. On real pictures of a map that
+    was 2% too little to 5% too much. Some stick out so little above others that no click is sure then, but one of the first three has to be right."""
+    bot, needs = _in_a_match({key: (600, False) for key in "12345"}, 10 ** 6, [(slot, x, y, 0, 1) for slot, x, y in STOOD]), []
+    world, eye = Reaching([FRONT], size=(1366, 705), down=down, back=back), B.camera.Eye(down, back)
+    bot.match.eye = B.camera.Eye(down, (eye.high * high - B.camera.HEAD) / eye.sin)
     bot.frame = np.zeros((705, 1366, 3), np.uint8)
     for _, x, y in STOOD:
-        a, b = world._camera()[1:3], bot.match.eye.ground(x, y, bot.frame.shape)
+        a, b = world._camera()[1:3], eye.ground(x, y, bot.frame.shape)
         spot = world._camera()[0] + a[0] * [1, 0, 1] / np.hypot(*a[0][[0, 2]]) * float(b[1]) + a[1] * float(b[0])
         world.units.append({"x": float(spot[0]), "z": float(spot[2]), "slot": "1", "level": 1})
+
+    def opens(u, there, misses):
+        u.misses = misses
+        beside, above = bot._own_place(u, 0)
+        world.cursor = (u.fx + beside) * world.w, (u.fy + above) * world.h
+        world.on_click()
+        return world.selected is there
     for world.now in range(0, 40, 4):                    # they turn meanwhile
-        for u, there in zip(bot.match.units, world.units):
-            beside, above = bot._own_place(u, 0)
-            world.cursor = (u.fx + beside) * world.w, (u.fy + above) * world.h
-            world.on_click()
-            right.append(world.selected is there)
-    assert np.mean(right) > 0.93, np.reshape(right, (10, -1)).mean(axis=0)
+        needs += [next((k + 1 for k in range(3) if opens(u, there, k)), 9) for u, there in zip(bot.match.units, world.units)]
+    needs = np.reshape(needs, (10, -1))
+    assert np.mean(needs == 1) > (0.98 if high == 1 else 0.84) and np.mean(needs == 9) < 0.03, needs
 
 
 @pytest.mark.parametrize("down, back", [(18, 19), (24, 16), (30, 13)], ids=["flat", "medium", "steep"])
@@ -1167,3 +1174,20 @@ def test_a_card_tells_nothing_after_a_turn_until_one_was_seen_in_its_place_again
     bot._moved(SimpleNamespace(place=lambda x, y: (x - 35 / 1280, y)), 0)
     assert not bot._is_in_front(_card_above(640, 360), one)                # its own card, and by now the other one seems to be nearer
     assert not bot._is_in_front(_card_above(605, 360), one) and bot._is_in_front(_card_above(657, 360), one)
+
+
+# (behind, one in front of it, another one) in the picture, as they stood in pretend matches
+HIDDEN = [((0.268, 0.404), (0.282, 0.416), (0.252, 0.416)), ((0.302, 0.388), (0.316, 0.399), (0.282, 0.416))]
+
+
+@pytest.mark.parametrize("behind, one, other", [*HIDDEN, *((behind, b, a) for behind, a, b in HIDDEN)])
+def test_two_that_hide_a_unit_together(behind, one, other):
+    """Each of those in front leaves enough of the one behind them in sight, but both together hide it. On Christmas Endless one in seven units never
+    got a level then, from some of the places where you start."""
+    def closes(there, new, level=1):
+        bot = _in_a_match({"1": (600, False)}, 5000, [("1", *at, 0, level) for at in there], eye=B.camera.Eye(21, 14))
+        return bot._close([new])[0]
+    assert closes([behind], other) < B.BURIES and closes([one], other) < B.BURIES
+    assert closes([behind, one], other) == B.BURIES
+    assert closes([behind, one], other, level=4) < B.BURIES       # they need no more clicks
+    assert closes([one, other], behind) >= B.BURIES               # and nothing goes there where nobody could click it

@@ -83,6 +83,14 @@ class Eye:
         at = np.clip((right * across + deep * ahead) / far, max(0.0, self.high - tall) / sinks, self.high / sinks)     # from there on it is low enough
         return np.hypot(right - across * at, deep - ahead * at), np.sqrt(far) * at
 
+    def stops(self, dot, thing, tall):
+        """How close the line of sight to a dot (so many studs to the right of the camera, ahead of it and above the floor) passes the middle of
+        something as tall as that, which stands upright at `thing`, and how many studs before it gets to the dot. All of them can be many at once."""
+        (right, ahead, up), (x, z) = dot, thing
+        far, sinks = right * right + ahead * ahead, np.maximum(1e-9, self.high - up)
+        at = np.clip((x * right + z * ahead) / far, max(0.0, self.high - tall) / sinks, self.high / sinks)
+        return np.hypot(x - right * at, z - ahead * at), (1 - at) * np.sqrt(far)
+
     def direction(self, right, ahead):
         """How far the camera has to turn to the right to have that place on the floor in the middle."""
         return float(np.degrees(np.arctan2(right, ahead - self.behind)))

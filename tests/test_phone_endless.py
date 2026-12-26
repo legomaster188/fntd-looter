@@ -61,10 +61,10 @@ def test_a_run_on_other_phones(app, monkeypatch, screen):
 
 @pytest.mark.parametrize("n", range(len(ring.STARTS)))
 def test_christmas_endless_by_touch(app, monkeypatch, n):
-    """It waits until the game has put it down for the second time, finds out where that is, and lets you vote."""
+    """It waits until the game has put it down for the second time, votes, and finds out where that is."""
     world = PhoneChristmas(ring.STARTS[n], looks=LOOKS[n], light="fog", first=(ring.STARTS[n - 4], LOOKS[n - 2]), asks=12, begins=19, money=1500, income=120, caps=TWO)
     play(app, monkeypatch, world, 80)
-    assert fine(world) and not world.votes and any("knows this map: Christmas Endless" in text for _, text in world.said), (world.wrong, world.said)
+    assert fine(world) and world.votes == [1] and any("knows this map: Christmas Endless" in text for _, text in world.said), (world.wrong, world.said)
     come_by = [ways_by(world, u) for u in world.units]
     assert min(come_by[:2]) >= 5 and sum(n >= 4 for n in come_by) >= 5, (come_by, world.said)
 

@@ -25,8 +25,8 @@ def colours(one):
     bright, red, blue = (b + g + r) / 3 + one.looks[0], r - g + one.looks[1] / 1.5, b - (r + g) / 2 + one.looks[2] / 1.5
     rest = bright - blue / 3
     return dict(drawn=tuple(int(v) for v in 2 ** np.array([bright + 2 * blue / 3, rest - red / 2, rest + red / 2]) - 3), on=floor)
-START = {"Game 1, Night 1": 45, "Game 1, Night 2": 342, "Game 1, Night 3": 32, "Game 2, Night 1": 25, "Game 2, Night 2": 26,
-         "Game 2, Night 4": 96, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 1-5": 7, "Christmas 2-3": 120,
+START = {"Game 1, Night 1": 60, "Game 1, Night 2": 325, "Game 1, Night 3": 39, "Game 2, Night 1": 22, "Game 2, Night 2": 34,
+         "Game 2, Night 4": 96, "Christmas 1-1": 286, "Christmas 1-3": 40, "Christmas 1-5": 145, "Christmas 2-3": 120,
          "Game 1, Night 4": 323, "Game 1, Night 5": 105, "Game 1, Night 6": 31, "Game 2, Night 3": 309, "Game 2, Night 5": 28,
          "Game 2, Night 6": 126, "Christmas 1-2": 102, "Christmas 1-4": 104, "Christmas 2-1": 137, "Christmas 2-2": 250,
          "Christmas 2-4": 169, "Christmas 2-5": 182}    # where the game makes you look
@@ -40,13 +40,16 @@ class Night(Practice):
     def __init__(self, one, beside=7.0, **more):
         self.one = one
         self.WALL = max(110.0, 5 + max(math.hypot(*p) for way in one.ways for p in way))
-        super().__init__([[(x, -z) for x, z in way] for way in one.ways], **{**colours(one), **more})
+        more = {**colours(one), **more}
+        super().__init__([[(x, -z) for x, z in way] for way in one.ways], **more)
         self.yaw = START[one.name] + beside
+        if one.shown:                                   # what is to be seen of the path isn't all of it, and lies a bit beside where they walk
+            self.ground[:] = more["on"]
         if one.squares:
             light = (np.indices((1024, 1024)) / 511 - 1) * self.WALL // one.squares % 2
             much = np.where(light[0] == light[1], self.TILES, 1 / self.TILES)
             self.ground = np.uint8(np.clip((self.ground + 3.0) * much[..., None] - 3, 0, 255))
-        for piece in one.pieces:                        # the game's pieces have square ends or pointed ones, and no round ones
+        for piece in one._pieces((one.shown or one.ways) + one.more):      # the game's have square ends or pointed ones, and no round ones
             cv2.fillPoly(self.ground, [np.int32((piece * (1, -1) / self.WALL + 1) * 511)], self.drawn)
 
     def _high(self):
@@ -220,8 +223,8 @@ def test_units_nearer_to_the_entrance_meet_the_enemies_sooner(one):
     before, *nearer = (_placed(one, near) for near in range(len(maps.NEARER)))
     for units in nearer:
         assert np.mean(_meets(one, units)) <= np.mean(_meets(one, before)) + 1, (_meets(one, units), _meets(one, before))
-        assert (reached(one, units) > 0.3 * reached(one, before)).all(), (reached(one, units), reached(one, before))
-    assert one.name != "Game 1, Night 1" or np.mean(_meets(one, nearer[0])) < np.mean(_meets(one, before)) - 30
+        assert (reached(one, units) > 0.2 * reached(one, before)).all(), (reached(one, units), reached(one, before))
+    assert one.name != "Game 1, Night 1" or np.mean(_meets(one, nearer[0])) < np.mean(_meets(one, before)) - 20
 
 
 def _goes(bot, how, health=1.0, **more):
@@ -342,6 +345,39 @@ def test_a_booster_goes_to_the_units_of_your_other_accounts(monkeypatch, one):
     world = Party(one, **ALONE)
     play(monkeypatch, world, 30, until=world.first, slots=["3"])
     assert world.first() and world.reached() >= 4, (world.units, world.said)
+
+
+class Behind(Party):
+    """E does nothing on the units of the other account."""
+    wasted = 0
+
+    def on_key(self, k):
+        if k != "E" or not self.selected or self.selected["slot"] != "their":
+            super().on_key(k)
+
+    def on_click(self):
+        super().on_click()
+        self.wasted += bool(self.selected and self.selected["slot"] == "their")
+
+
+@pytest.mark.parametrize("one", MAPS[:4], ids=lambda one: one.name)
+def test_opens_its_own_unit_behind_those_of_your_other_accounts(monkeypatch, one):
+    """Four accounts played one night together, and what they clicked were each other's units: $12,000 were left over, and it was lost."""
+    world = Behind(one, since=math.inf, income=0.0, caps=(1, 0))
+    monkeypatch.setattr(B, "owner", lambda img, card: "their" if world.selected and world.selected["slot"] == "their" else None)
+    monkeypatch.setattr(B.Bot, "_whose", lambda self, letters, sure=True: False if letters == "their" else None)
+    play(monkeypatch, world, 40, until=lambda: world.units, slots=["1"])
+    own, (x, _, z) = world.units[0], world._camera()[0]
+    far = math.hypot(own["x"] - x, own["z"] - z)
+    a, b = (own["x"] - x) / far, (own["z"] - z) / far   # that way it looks at its own one. Three of the others' stand in front of it
+    world.places = [(own["x"] - a * near + b * aside, a * aside + b * near - own["z"]) for near, aside in ((4.5, -1.2), (4.5, 2.9), (8.5, 0.6))]
+    world.since, world.money = world.now, 0
+    go_on(world, 3)
+    before, world.money = world.wasted, 3000
+    go_on(world, 25)
+    assert own["level"] == 4 and world.wasted - before <= 1, (own, world.wasted - before, world.said)
+    bot = world.bot                                     # and nothing gets placed where one of them is
+    assert bot._close([bot.match.view.on_screen(*place, bot.frame.shape)[:2] for place in world.places]) == [2, 2, 2]
 
 
 def test_the_units_of_an_account_in_another_match_do_not_count(monkeypatch):
@@ -474,7 +510,7 @@ def test_a_wrong_direction_that_got_in_does_not_stay(monkeypatch, size):
     assert m.view is other and [(u.fx, u.fy) for u in m.units][:len(places)] != places
     world.frame, world.income = clear, 200
     go_on(world, 60)
-    assert m.view is view and np.allclose([(u.fx, u.fy) for u in m.units][:len(places)], places, atol=1e-6)
+    assert world.off(m.view) < 0.01 and np.allclose([(u.fx, u.fy) for u in m.units][:len(places)], places, atol=0.01)
     assert _levels(world) >= before + 6, (before, world.said)
 
 

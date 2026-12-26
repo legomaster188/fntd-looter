@@ -13,7 +13,7 @@ import webbrowser
 
 import cv2
 
-from looter import __version__, config, enchant, reports, system, ui, updates, watch
+from looter import __version__, config, enchant, lobby, reports, system, ui, updates, watch
 from looter.bot import Bot, classify
 from looter.picker import LEVELS, NIGHTS, name_of
 from looter.runner import LOCKED, NEEDS_YOU, Runner, trouble
@@ -34,6 +34,7 @@ FIRST_WALK = "Choose the night above and press Start. Then walk into an elevator
 STOPPED = "It is stopped, so it picks no night here. Press Start to go on."
 SWITCH_ON = "Switch on the accounts that should play, then press Start."
 OWN_NIGHT = "To give an account its own night, click its name."
+HAS_OWN = "It has settings of its own, so its night is chosen there and not here."
 OWN = "Switch this on to give this account its own night, slots and Endless wave. Until then it plays like the others."
 YOU_PICK = "Pick a night in the game once. After every match it picks the same one again."
 SEND_IT = f"If that doesn't help, open Log and press {SEND}." if reports.ADDRESS else ""
@@ -64,8 +65,8 @@ ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the E
           "ENCHANT does": f"Is something on top of that button? {SEND_IT}",
           "Press YES": f"Then press Stop and Start again. {SEND_IT}"}
 NIGHT = "Night to play"
-CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, then walk into the event's elevator the first time."
-ENDLESS = "For Endless choose the game, then walk into the Endless elevator. The night and the difficulty don't matter there."
+CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, and under Settings the elevator for Christmas."
+ENDLESS = "For Endless choose the game here, and under Settings the elevator for Endless. The night and the difficulty don't matter there."
 GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
 SQUARE, GAP = 29, 4.6                                    # buttons with a digit: six of them fit into WIDE at any scaling
@@ -75,8 +76,8 @@ HELP = (
     ("Getting started",
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
      f"2. Choose the night under Night to play, and press Start or {F1}.",
-     "3. From where you come into the lobby it goes to an elevator by itself: the one you played in last, or else the one for nights. "
-     "For another one, or from anywhere else, walk there yourself. In the elevator it takes over, again and again.",
+     "3. From where you come into the lobby it goes to an elevator by itself: the one you chose under Settings, or else the one you played "
+     "in last. From anywhere else, walk there yourself. In the elevator it takes over, again and again.",
      "You don't need certain units: it plays with the ones in the bar at the bottom of the game.",
      CHRISTMAS,
      "To pick the night in the game instead, switch off Pick it for me. It remembers what you click there and picks the "
@@ -198,6 +199,11 @@ def guide(data):
 
 # ---------------------------------------------------------------- the window
 
+LIFTS = ((("Last played", "", "The elevator you played in last, or else the one for nights."), ("Nights", "night", "The elevator for nights.")),
+         (("Endless", "endless", "The elevator for Endless."), ("Christmas", "christmas", "The one for Christmas nights, in the snow.")),
+         (("Christmas Endless", "christmas endless", "The one in the room behind the snow."),))
+
+
 class Options(tk.Frame):
     """The settings that an account can have for itself."""
 
@@ -215,9 +221,18 @@ class Options(tk.Frame):
                                  ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts."),
                                  ("faster", "Faster nights", "After a night without lost health it places units closer to where the "
                                                              "enemies come in. If the base gets hurt, it goes back again."),
-                                 ("elevator", "Back to the elevator", "When you are back in the lobby, it goes to the elevator you played in "
-                                                                      "last: for nights, Endless or Christmas nights.")):
+                                 ("reconnect", "Reconnect", "When the connection is lost, it presses Reconnect in Roblox and plays on. "
+                                                            "Switched off, the account stays out."),
+                                 ("elevator", "Walk to the elevator", "From the lobby it goes by itself to the elevator you choose below. "
+                                                                      "Switched off, you walk into one yourself.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
+        for row in LIFTS:
+            line = tk.Frame(self, bg=ui.BG)
+            line.pack(anchor="w", pady=(0, px(6)))
+            for text, lift, note in row:
+                button = ui.Button(line, text, lambda lift=lift: self._set("lift", lift), None, 30, tell=tell, note=note)
+                button.pack(side="left", padx=(0, px(GAP) if lift != row[-1][1] else 0))
+                self.controls[f"lift {lift}"] = button
         self.wave = tk.StringVar()
         self._switch("endless", "Endless until", lambda: self._set("endless_end", 0 if self.cfg["endless_end"] else
                                                                   int(self.wave.get() or config.DEFAULTS["endless_end"])),
@@ -230,6 +245,9 @@ class Options(tk.Frame):
         self.field.entry.bind("<FocusOut>", lambda e: self._take_wave(), add="+")
         self.typing = None                               # what comes once you have stopped typing there
         self.wave.trace_add("write", lambda *_: self._wave_typed())
+        self._switch("naughty", "Vote Naughty", lambda: self._set("naughty", not self.cfg["naughty"]),
+                     "On Christmas Endless it votes Nice, for 25% more Cookies from every boss. Switch this on for Naughty: "
+                     "the waves are harder, but every boss can drop a present.")
 
     def _slots(self, title, name, key, where):
         ui.label(self, title).pack(anchor="w", pady=(px(4), px(6)))
@@ -277,8 +295,10 @@ class Options(tk.Frame):
         for name, key in (("slot", "slots"), ("endless slot", "endless_slots")):
             for k in "123456":
                 self.controls[f"{name} {k}"].set(look="picked" if k in cfg[key] else "plain")
-        for name, key in (("upgrade", "upgrade"), ("speed", "speed"), ("faster", "faster"), ("elevator", "elevator"), ("endless", "endless_end")):
-            self.controls[name].set(on=bool(cfg[key]))
+        for name in "upgrade", "speed", "faster", "reconnect", "elevator", "endless", "naughty":
+            self.controls[name].set(on=bool(cfg["endless_end" if name == "endless" else name]))
+        for lift in "", *lobby.WAYS:                     # none is blue while it doesn't walk
+            self.controls[f"lift {lift}"].set(look="picked" if cfg["elevator"] and cfg["lift"] == lift else "plain")
         if self.night:
             self.night.set(below=night_in_words(cfg))
 
@@ -296,9 +316,11 @@ def night_in_words(cfg):
 class Night(tk.Frame):
     """The page where the night to play is chosen."""
 
-    def __init__(self, parent, tell, changed):
+    def __init__(self, parent, tell, changed, theirs):
+        """theirs(window): opens the page with the night of an account that has settings of its own."""
         super().__init__(parent, bg=ui.BG)
         self.cfg, self.changed, self.controls = None, changed, {}
+        self.tell, self.opens, self.top, self.theirs = tell, theirs, tk.Frame(self, bg=ui.BG), {}
         self.last = dict(config.FIRST)
         pick = ui.Switch(self, "Pick it for me", lambda: self._set(False if config.night_of(self.cfg) else self.last), WIDE, h=36,
                          tell=tell, note="Off: it repeats what you clicked the last time you picked a night.")
@@ -337,6 +359,18 @@ class Night(tk.Frame):
             self.choice.pack(anchor="w") if night else self.choice.pack_forget()
         if bool(night) == bool(self.yours.winfo_manager()):
             self.yours.pack_forget() if night else self.yours.pack(anchor="w", pady=px(6))
+
+    def but(self, own):
+        """Says for whom the night of all does nothing. own: the accounts with settings of their own, by their windows."""
+        if list(own) != list(self.theirs):
+            for line in self.theirs.values():
+                line.destroy()
+            self.theirs = {hwnd: ui.Link(self.top, "", lambda hwnd=hwnd: self.opens(hwnd), WIDE, tell=self.tell, note=HAS_OWN) for hwnd in own}
+            for line in self.theirs.values():
+                line.pack(anchor="w")
+            self.top.pack(anchor="w", before=self.controls["pick"], pady=(0, px(8))) if own else self.top.pack_forget()
+        for hwnd, b in own.items():
+            self.theirs[hwnd].set(text=b.name, below=f"Its own: {night_in_words(b.own)}")
 
 
 class Enchants(tk.Frame):
@@ -583,7 +617,7 @@ class App(tk.Tk):
     # ---- the accounts
     def _home(self):
         page = tk.Frame(self.body, bg=ui.BG)
-        self.controls["night to play"] = night_line(page, lambda: self._choose(self.cfg), self.tell)
+        self.controls["night to play"] = night_line(page, lambda: self._its_night(self.only) if self.only else self._choose(self.cfg), self.tell)
         self.controls["night to play"].pack(anchor="w", padx=px(EDGE), pady=(0, px(6)))
         self.column = self.columns["Home"] = ui.Column(page)
         self.column.pack(fill="both", expand=True, padx=(px(EDGE - 8), px(EDGE)))
@@ -686,7 +720,7 @@ class App(tk.Tk):
 
     def _night(self):
         page, side = self._column(NIGHT)
-        self.night = Night(side, self.tell, self._changed)
+        self.night = Night(side, self.tell, self._changed, self._its_night)
         self.night.pack(anchor="w")
         return page
 
@@ -697,9 +731,18 @@ class App(tk.Tk):
         return page
 
     def _choose(self, cfg):
-        """The night that these settings are about."""
+        """Opens the page with the night that is in these settings."""
         self.night.show(cfg)
         self.show(NIGHT, before=self.page)
+
+    only = None                                          # the window of the only account, if it has settings of its own
+
+    def _its_night(self, hwnd):
+        """Opens the page with the night of an account that has settings of its own. From there the way back leads to those."""
+        self.account = hwnd
+        self.night.show(self.runner.bots[hwnd].own)
+        self.show(NIGHT, before="Account")
+        self.refresh()
 
     def _changed(self):
         config.save(self.cfg)
@@ -810,7 +853,6 @@ class App(tk.Tk):
         self._say()
         on["start"].set(text="Stop" if r.running else "Start", look="red" if r.running else "blue")
         self.options.show(self.cfg), self.enchants.show(self.cfg)
-        on["night to play"].set(below=night_in_words(self.cfg))
         for name in ("several", "all_windows", "from_screen", "updates", "reports"):
             if name in on:
                 on[name].set(on=bool(self.cfg[name]))
@@ -819,6 +861,9 @@ class App(tk.Tk):
         on["several"].set(alarm=r.several is False)
         with r.lock:
             bots = dict(r.bots)
+        own = {hwnd: b for hwnd, b in bots.items() if b.own.get("own")}
+        self.only = next(iter(own), None) if len(bots) == 1 else None
+        on["night to play"].set(below=night_in_words(own[self.only].own if self.only else self.cfg))
         self._show_accounts(bots)
         if "Account" in (self.page, self.before):
             b = bots.get(self.account)
@@ -828,6 +873,7 @@ class App(tk.Tk):
                 self.show("Account")
         if self.page == NIGHT:
             self.night.show(bots[self.account].own if self.before == "Account" else self.cfg)
+            self.night.but({} if self.before == "Account" else own)
         elif self.page == "Account":
             self._show_account(bots[self.account])
         self._ask_about_it()

@@ -263,18 +263,23 @@ public class MainActivity extends Activity {
         choose(play, "Night", "night", all.getJSONArray("night"), 6);
         choose(play, "Difficulty", "level", all.getJSONArray("level"), 3);
         guide = add(play, text("", 13, DIM, false), 8);
-        add(play, text("For the Christmas nights choose the same: for 1-1 Game 1 and Night 1. Then walk into the event's elevator the first time.", 13, DIM, false), 8);
+        add(play, text("For the Christmas nights choose the same: for 1-1 Game 1 and Night 1. Then choose the elevator for Christmas below.", 13, DIM, false), 8);
         choose(play, "Units it may place, by their slot", "slots", all.getJSONArray("slots"), 6);
         choose(play, "Upgrade units", "upgrade", new JSONArray().put(true).put(false), 6);
         choose(play, "1.5x speed", "speed", new JSONArray().put(true).put(false), 6);
         choose(play, "Faster nights", "faster", new JSONArray().put(true).put(false), 6);
         add(play, text("After a night without lost health it places units closer to where the enemies come in. If the base gets hurt, it goes back again.", 13, DIM, false), 8);
-        choose(play, "Go to the elevator by itself", "elevator", new JSONArray().put(true).put(false), 6);
-        add(play, text("When you are back in the lobby, it goes to the elevator that you played in last: one for nights, for Endless or for Christmas nights.", 13, DIM, false), 8);
-        add(play, text("For Endless walk into its own elevator the first time. There only the game counts of what you chose above, and not the night.", 13, DIM, false), 14);
+        choose(play, "Walk to the elevator", "elevator", new JSONArray().put(true).put(false), 6);
+        add(play, text("From the lobby it goes by itself to the elevator you choose here. Off: you walk into one yourself.", 13, DIM, false), 8);
+        choose(play, "Which elevator", "lift", all.getJSONArray("lift"), 2);
+        add(play, text("Last played: the one you played in last, or else the one for nights. On Endless only the game counts of what you chose above, and not the night.", 13, DIM, false), 8);
+        choose(play, "Reconnect", "reconnect", new JSONArray().put(true).put(false), 6);
+        add(play, text("When the connection is lost, it presses Reconnect in Roblox and plays on. Off: it stays out.", 13, DIM, false), 14);
         choose(play, "Units on Endless, by their slot", "endless_slots", all.getJSONArray("endless_slots"), 6);
         choose(play, "On Endless sell everything at wave", "endless_end", all.getJSONArray("endless_end"), 6);
         add(play, text("Then the run ends, and the next one begins. The last present comes at wave 150.", 13, DIM, false), 8);
+        choose(play, "Vote Naughty on Christmas Endless", "naughty", new JSONArray().put(true).put(false), 6);
+        add(play, text("Off: it votes Nice, for 25% more Cookies from every boss. On: the waves are harder, but every boss can drop a present.", 13, DIM, false), 8);
         choose(enchants, "The enchants you want", "enchants", all.getJSONArray("enchants"), 3);
         takes = add(enchants, text("", 13, DIM, false), 8);
         choose(enchants, "Souls it may spend each time", "enchant_souls", all.getJSONArray("enchant_souls"), 6);
@@ -286,8 +291,22 @@ public class MainActivity extends Activity {
         for (int i = 0; i < values.length(); i++) {
             Object value = values.get(i);
             if (i % inRow == 0) row = row(to);
-            String says = value instanceof Boolean ? (Boolean) value ? "On" : "Off" : !value.equals(0) ? value.toString() : name.equals("enchant_souls") ? "All" : "Never";
-            choices.add(new Choice(name, value, cell(row, says, () -> pick(name, value))));
+            choices.add(new Choice(name, value, cell(row, called(name, value), () -> pick(name, value))));
+        }
+    }
+
+    /** What a choice is called on its button. */
+    private static String called(String name, Object value) {
+        if (value instanceof Boolean) return (Boolean) value ? "On" : "Off";
+        if (value.equals(0)) return name.equals("enchant_souls") ? "All" : "Never";
+        if (!name.equals("lift")) return value.toString();
+        switch (value.toString()) {
+            case "": return "Last played";
+            case "night": return "Nights";
+            case "endless": return "Endless";
+            case "christmas": return "Christmas";
+            case "christmas endless": return "Christmas Endless";
+            default: return value.toString();
         }
     }
 

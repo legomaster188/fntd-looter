@@ -501,12 +501,14 @@ def test_settings_stay_after_a_restart(tmp_path):
             begin(app, thread=False)
             if not _:
                 for name, value in {"game": 2, "night": 4, "level": "Hard", "slots": ["3", "1"], "upgrade": False, "speed": False,
-                                    "faster": False, "elevator": False, "endless_slots": ["6", "2"], "endless_end": 0}.items():
+                                    "faster": False, "elevator": False, "lift": "endless", "reconnect": False, "endless_slots": ["6", "2"], "endless_end": 0,
+                                    "naughty": True}.items():
                     app.phone.change(name, json.dumps(value))
             have = json.loads(app.phone.settings())
-            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "faster", "elevator", "endless_slots", "endless_end")} == {
+            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "faster", "elevator", "lift", "reconnect", "endless_slots", "endless_end",
+                                                 "naughty")} == {
                 "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False, "faster": False, "elevator": False,
-                "endless_slots": ["2", "6"], "endless_end": 0}
+                "lift": "endless", "reconnect": False, "endless_slots": ["2", "6"], "endless_end": 0, "naughty": True}
 
 
 def test_what_a_card_said_about_a_unit_stays_after_a_restart(tmp_path):
@@ -525,13 +527,14 @@ def test_every_setting_can_be_changed_on_the_page(app):
     there = set(re.findall(r'choose\(\w+, "[^"]+", "(\w+)"', page)) | set(re.findall(r'change\("(\w+)"', page))
     begin(app)
     assert there == set(json.loads(app.phone.settings())) - {"choices", "guide", "takes"}
+    assert set(re.findall(r'case "([^"]*)":\s+return', page)) == set(app.phone.CHOICES["lift"]), "each elevator needs a name there"
 
 
 def test_the_first_settings(app):
     begin(app)
     have = json.loads(app.phone.settings())
-    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "faster", "elevator", "endless_slots", "endless_end", "reports")] == [
-        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, True, True, ["1", "2", "3", "4", "5"], 150, None]
+    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "faster", "elevator", "lift", "reconnect", "endless_slots", "endless_end", "naughty", "reports")] == [
+        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, True, True, "", True, ["1", "2", "3", "4", "5"], 150, False, None]
     assert have["endless_end"] in have["choices"]["endless_end"] and 0 in have["choices"]["endless_end"]            # 0: never
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
 

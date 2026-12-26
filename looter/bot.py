@@ -61,7 +61,10 @@ CLEAR = 400                             # so much has moved around the best spot
 # On the Christmas maps the path is often out of sight, but it is drawn on the floor.
 LANDED_S = 1.0                          # after a match has begun it takes at least so long until the camera stands still: you fall from
 #                                         above, and see no path until then
-ASKS_S = 5.0                            # and so long until Christmas Endless has asked whether you are naughty or nice
+ASKS_S = 5.0                            # and so long until Christmas Endless has asked whether you are naughty or nice. When that has been
+VOTE_S, VOTES, AGAIN_VOTES_S = 2.5, 3, 3.0        # there for so long it votes. Until then the game may still put you somewhere else. A click
+#                                         can get lost, so it does that as often, and so long after each other, as long as the question is there.
+CARDS = (0.15, 1.32), (2.51, 1.32)      # The middles of the cards for naughty and nice, from the corner of the word NAUGHTY above them, in its widths
 SEEKS = "looks round to find out where on the map it is"
 NOTHING_S, TURNS = 4.0, camera.SIDES    # how long without anybody before it turns the camera, and how often: once round
 VIEW = 51.0                             # degrees from the middle of the picture to its edge
@@ -89,8 +92,8 @@ NEW, LONGEST = (0, 0, 1), 10 ** 4       # what it knows about a night it hasn't 
 BEST, POOR = 0.9, 2                     # some places that are worth so much have to be in sight, and those worth less than so many
 #                                         fifths of the best one are poor,
 HIDES = 1.5                             # on Endless one where a unit hides another is as good as a clear one that is worth so many fifths less,
-STICKS_OUT, BURIES = (0.5, 1.0), 1.9    # with less than so many studs of it beside or above the one in front of it nearly no click opens a unit any
-#                                         more. That counts for so much as if one only hides some of another one,
+LEAVES, BURIES = 0.5, 1.9               # when no click opens a unit with more than that chance, for all that stand in front of it, it can't get its levels.
+#                                         That counts for so much as if one only hides some of another one,
 COSTS = 5                               # and for one that makes others stronger so many tenths of the most that it could reach
 SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
 #                                         them may be next to it as well
@@ -246,10 +249,16 @@ BUTTON_WIDE, UNDER = 2.85, (-0.7, 5.4)  # studs: a button on a card above a unit
 CARD_STUD = 0.89                        # the size of a stud that a card tells this way, compared with one on the floor under it
 FAR_BACK = 12.0, 20.0                   # studs: so far behind you the camera is at least and at most
 OPENS = 4.0, (-2.0, 7.5)                # studs: a click opens a unit up to so far beside it, and so far above its feet
-AROUND, FADES, TALL_ONE = 2.4, 0.3, 7.0  # because the game takes the first one whose box the line of sight goes through. Those are so many studs
-#                                         high, oblong, and turn with the units. So half of the lines that pass one's middle this close meet it,
-CLOSER, WIDER = 0.5, 0.8                # and more than 9 of 10 that are 0.7 closer. After a click that opened nobody it takes them for so much
-#                                         smaller, and for larger after one that has opened another one
+AROUND, FADES, TALL_ONE = 1.85, 0.25, 6.5                  # because the game takes the first one whose box the line of sight goes through.
+#                                         Those are so many studs high, oblong, and turn with the units. So half of the lines that pass one's
+#                                         middle this close meet it, and more than 9 of 10 that are 0.6 closer
+FRONT = 2.1                             # but one that is in front of another counts as a little wider, to be on the safe side
+SPARE, AS_TALL = 0.35, (1, 1.07, 0.93)  # how high the camera is it knows to 5%, and by so much they seem to be taller or lower than that. So a click
+#                                         keeps so far below the head of one, and above those in front of it. After one that was no good it
+#                                         takes all of them for so many times as tall
+DOTS = [part.ravel() for part in np.meshgrid(np.arange(-1.8, 1.9, 0.45), np.linspace(0.5, TALL_ONE - SPARE, 6))]       # beside its middle, above its feet
+CLOSER, WIDER = 0.4, 0.8                # after a click that opened nobody it takes them for so much smaller, and for larger after one that has
+#                                         opened another one
 BEHIND, MOVED = 0.08, 0.02              # so near in the picture one can stand whose click opened another one before the camera turned. And it
 #                                         has turned when one stands so far away from where it was
 GONE = 0.8                              # when so much of its price has gone away, a unit is paid. More money may have come in meanwhile
@@ -491,7 +500,9 @@ class Match:
     missed: int = 0            # how often in a row it didn't find it,
     within: float = 999.0      # and how far away from there units can be placed
     ring: object = None        # what it has seen so far of the map of Christmas Endless, until it knows where on it you are,
-    vote_at: float = 0.0       # and when the game last asked what only that one asks
+    vote_at: float = 0.0       # and when the game last asked what only that one asks,
+    vote_from: float = 0.0     # from when on it answers that,
+    votes: int = 0             # and how often it has done so
     at: int = 0                # the side it looks at. They are counted from where it looked when the first unit was placed
     sides: dict = field(default_factory=lambda: {0: Side(walked=True)})
     stuck: bool = False        # the camera can't be turned here
@@ -700,7 +711,8 @@ class Bot:
     # ---- from the lobby into an elevator, see lobby.py
     def elevator(self):
         """Which one it goes to by itself, or None. There is one for nights, one for Endless and, as long as the event is on, one for Christmas nights."""
-        kind = self.own.get("played") or self.cfg.get("played") or "night"
+        lift = self.cfg.get("lift")
+        kind = lift if lift in lobby.WAYS else self.own.get("played") or self.cfg.get("played") or "night"
         return kind if self.cfg.get("elevator", True) and kind in lobby.WAYS else None
 
     def on_its_way(self):
@@ -723,6 +735,8 @@ class Bot:
         if not kind or self.begins:                    # right after Start it first has to see whether the Enchant page is open
             self.way = self.way if kind else None
             return None
+        if self.way is not None and self.way.kind != kind and (self.way.spot is None or not self.way.turns_to(kind) and self.way.failed):
+            self.way = None                            # you have chosen another one, and it hasn't begun or can't go on
         if self.way is None:
             if self.goes <= 0:
                 self.say_once("goes", f"it was sent back to the lobby {GOES} times without a match, so walk into an elevator yourself")
@@ -1757,10 +1771,10 @@ class Bot:
             self.say_once("speed", NO_SPEED)
         if m.side.astray:                              # you took the mouse meanwhile
             return lambda hands, now: self._find_back(hands, m.side, self.frame)
-        if not m.wave and not m.units and self.T.find(self.frame, "naughty_or_nice"):       # any click there would be a vote
-            self.say_once("naughty", "the game asks whether you are naughty or nice. That is up to you, and without an answer it goes on with nice")
+        if not m.wave and not m.units and self.T.find(self.frame, "naughty_or_nice"):       # any other click there can be a vote, too
+            m.vote_from = m.vote_from or now + VOTE_S
             m.vote_at, m.ring, m.sought = now, None, 0             # and you stand somewhere else now
-            return None
+            return self._naughty_or_nice if m.votes < VOTES and now >= m.vote_from else None
         if not self._see_map(now):
             return self._look_around if self._is_away() and (m.fingered or m.missed >= BESIDE_IT[1]) else None
         if m.home and m.view:
@@ -1842,6 +1856,16 @@ class Bot:
         """Whether the base's bar may still be in front of the first enemies, on a phone. On a map that it knows that is all the same."""
         m = self.match
         return layout.now.touch and not m.view and m.came is not None and now - m.came < OUT_S
+
+    def _naughty_or_nice(self, hands, now):
+        """Says which of the two you are. Without that the game waits for 20 seconds, and then you are nice."""
+        m, img, naughty = self.match, self._now(self.frame), bool(self.cfg.get("naughty"))
+        word = img is not None and self.T.find(img, "naughty_or_nice")
+        if word:
+            x, y = CARDS[not naughty]
+            self._click(hands, round(word.x + x * word.w), round(word.y + y * word.w))
+            self.say_once("naughty", f"votes for {'naughty' if naughty else 'nice'}")
+        m.votes, m.vote_from = m.votes + 1, time.monotonic() + AGAIN_VOTES_S
 
     def _seek(self, now):
         """The same as long as it doesn't know where on the map of Endless it is. That one is always the same, so it looks into every
@@ -2419,6 +2443,8 @@ class Bot:
         if number in OUT or self.hits.get("button") is None:
             return (f"the game has thrown this account out (error {number}). {'It' if layout.now.touch else 'Its window'} says why, and most "
                     "often you can just join again")
+        if not self.cfg.get("reconnect", True) and not (layout.now.touch and number == LOW_MEMORY):
+            return f"lost the connection (error {number}). Reconnect is switched off in Settings, so it stays out"
 
     def _reconnect(self, hands, now):
         self._click(hands, *self.hits["button"].center)
@@ -3001,6 +3027,14 @@ class Bot:
         """The units of those: (unit, where on the map it stands, its slot)."""
         return [(u, u.stands, o.slots[u.slot]) for o in self._allies() for u in list(o.units) if u.stands and u.slot in o.slots]
 
+    def _theirs_here(self):
+        """The same units where this window shows them, like its own ones."""
+        m, theirs = self.match, self._theirs() if self.match.view else []
+        if not theirs:
+            return []
+        x, y, away = m.view.on_screen(*np.array([there for _, there, _ in theirs]).T, self.frame.shape)
+        return [replace(u, fx=float(a), fy=float(b), side=m.at) for (u, *_), a, b, far in zip(theirs, x, y, away) if far > 1]
+
     def _friends(self):
         """How many units that hit somebody are down, those of your other accounts too."""
         return len(self._hitters()) + sum(not slot.booster for *_, slot in self._theirs())
@@ -3332,24 +3366,49 @@ class Bot:
         return any(np.hypot(*at(*p) - at(u.fx, u.fy)) < APART_LEAST for u in self.match.units if u.side == self.match.at)
 
     def _close(self, places):
-        """For each of these places: 2 if a unit is in the way there, 1 if one of the two would hide the other from a click, or BURIES if
-        nearly all of one that still needs levels, 0 if it is clear. All of them at once, because it is asked for hundreds at every look."""
+        """For each of these places: 2 if a unit is in the way there, 1 if one of the two would hide the other from a click, or BURIES if nearly
+        no click would open one that still needs levels, 0 if it is clear. All of them at once, because it is asked for hundreds at every look."""
         (h, w), (x, y), eye = self.frame.shape[:2], np.array(places, float).reshape(-1, 2).T, self.match.eye
         found, here, floor = np.zeros(len(x)), eye.stud(y), np.stack(eye.ground(x, y, self.frame.shape))
-        for u in self.match.units:
-            if u.side != self.match.at:
-                continue
+        units = [u for u in self.match.units if u.side == self.match.at] + self._theirs_here()
+        for u in units:
             there, at = eye.stud(u.fy), eye.ground(u.fx, u.fy, self.frame.shape)
             off, behind = abs(x - u.fx), u.fy - y
             beside, (across, down) = off * w / h, (gap * min(1, far / at[1]) for gap, far in zip(GAP, SMALLER))
             hides = (off <= across) & (abs(behind) <= down) | (beside < WIDE * here) & (behind <= 0) & (-behind < TALL * here)
             stands = np.hypot(floor[0] - at[0], floor[1] - at[1]) < APART_LEAST
             stands |= (beside < WIDE * there) & (behind >= 0) & (behind < TALL * there)
-            near, far = np.maximum(here, there), np.minimum(here, there)
-            out = off - AROUND * (near - far), abs(behind) * h / w / eye.cos - TALL_ONE * (near - far)            # so much of the one behind
-            buried = (out[0] < STICKS_OUT[0] * far) & (out[1] < STICKS_OUT[1] * far) & ((behind > 0) | (not u.maxed))
-            found = np.maximum(found, np.where(stands, 2, np.where(buried, BURIES, hides)))
-        return found.tolist()
+            found = np.maximum(found, np.where(stands, 2, hides))
+        return np.maximum(found, BURIES * self._buried(floor.T, units)).tolist()
+
+    def _buried(self, places, units):
+        """Which of these places on the floor would leave nearly no click that opens one of its units: the new one, or one that still needs levels.
+        Two in front of it can hide all of it together, though each leaves enough."""
+        eye, (beside, up), opens = self.match.eye, DOTS, _fades(abs(DOTS[0]) - AROUND)
+        there = np.array([eye.ground(u.fx, u.fy, self.frame.shape) for u in units]).reshape(-1, 2)
+
+        def hidden(those, others):
+            """(which of those another one may hide some of, by which one, and how likely each dot of it stays in sight for all that)."""
+            far, away = np.hypot(*those.T)[:, None], np.hypot(*others.T)
+            right, ahead = (those / far).T[..., None]
+            i, j = np.nonzero((abs(right * others[:, 1] - ahead * others[:, 0]) < FRONT * (1 + away / far) + 1) & (away < far + 1)
+                              & (np.hypot(*(those[:, None] - others).T).T > 0.1))
+            dots = those[i, :1] + beside * ahead[i], those[i, 1:] - beside * right[i], up
+            close, before = eye.stops(dots, others[j].T[..., None], TALL_ONE + SPARE)
+            return i, j, 1 - _fades(close - FRONT) * _fades(-before)
+
+        def in_sight(those):
+            left = np.tile(opens, (len(those), 1))
+            i, _, stays = hidden(those, there)
+            np.multiply.at(left, i, stays)
+            return left
+
+        buried = in_sight(places).max(axis=1) < LEAVES
+        needs = there[[not u.maxed for u in units]]
+        left = in_sight(needs)
+        i, j, stays = hidden(needs, places)
+        buried[j[((left[i] * stays).max(axis=1) < LEAVES) & (left[i].max(axis=1) >= LEAVES)]] = True
+        return buried
 
     def _in_sight(self, view=None):
         """The places on the map where a unit can stand, those in the picture: x and y there, how far away each is, and which of all
@@ -3759,18 +3818,19 @@ class Bot:
         places = [one.aimed(0, how, stud) for one, how in tries]
         if layout.now.touch:
             places = [self._beside_buttons(u, *place) for place in places]
-        # Where those of others stand it doesn't know, so then it tries everything. In every second round it does so anyway: it may stand
-        # somewhere else than it thinks. And where something covers one of these places the next one has to be further away from it
-        alone = None if u.theirs or u.covered or (u.most + u.misses) // len(AIMS) % 2 else self._past_others(u, *places[0])
+        # Where those of other players stand it doesn't know, so then it tries everything. In every second round it does so anyway: it may
+        # stand somewhere else than it thinks. And where something covers one of these places the next one has to be further away from it
+        strange = u.theirs and not self._theirs_here()
+        alone = None if strange or u.covered or (u.most + u.misses) // len(AIMS) % 2 else self._past_others(u, *places[0])
         return alone or next((place for place in places if not self._is_nearer(u, place)), places[-1])
 
-    def _meets(self, x, y, fx, fy, around=AROUND):
+    def _meets(self, x, y, fx, fy, around=AROUND, tall=TALL_ONE):
         """How likely a click at (x, y) in the picture would open a unit that stands at (fx, fy) and has nobody in front of it, and how far away
         from the camera that would be."""
         m = self.match
         eye = camera.Eye(m.eye.down, float(np.median(m.backs))) if m.backs and not m.view else m.eye
-        close, far = eye.passes(x, y, fx, fy, self.frame.shape, TALL_ONE)
-        return 1 / (1 + np.exp(np.clip((close - around) / FADES, -50, 50))), far
+        close, far = eye.passes(x, y, fx, fy, self.frame.shape, tall)
+        return _fades(close - around), far
 
     def _past_others(self, u, right, down):
         """Where to click a unit: so far from its spot as is given, or close to there where it is more likely that the game opens this one and none
@@ -3778,20 +3838,23 @@ class Bot:
         (h, w), eye, (x0, y0, x1, y1) = self.frame.shape[:2], self.match.eye, layout.now.play
         stud, tried = float(eye.stud(u.fy)), (u.most + u.misses) % len(AIMS)
         own = AROUND - CLOSER * tried if u.blind else AROUND                     # the ones in front aren't wider than this one either
-        others = own if u.blind else AROUND + WIDER * tried
+        others = own if u.blind else FRONT + WIDER * tried
         across, up = np.meshgrid(np.arange(-4.4, 4.5, 0.2), np.arange(-0.6, 7.1, 0.2))
         x, y = np.append(u.fx + right, u.fx + across * stud * h / w), np.append(u.fy + down, u.fy - up * stud)
-        chance, far = self._meets(x, y, u.fx, u.fy, own)
-        chance = np.where((x >= min(u.fx, x0)) & (x <= max(u.fx, x1)) & (y >= min(u.fy, y0)) & (y <= max(u.fy, y1)), chance, 0)
+        free = (x >= min(u.fx, x0)) & (x <= max(u.fx, x1)) & (y >= min(u.fy, y0)) & (y <= max(u.fy, y1))
         for a, b, c, d in layout.now.hud:
-            chance[(x >= a) & (x <= c) & (y >= b) & (y <= d)] = 0
-        for o in self.match.units:                       # a wide picture shows those of the next side as well
-            place = (o.fx, o.fy) if o.side == u.side else eye.from_side(o.fx, o.fy, self.frame.shape, u.side - o.side)
-            if o is not u and place:
-                meets, there = self._meets(x, y, *place, others)
-                chance = chance * (1 - meets / (1 + np.exp(np.clip((there - far) / FADES, -50, 50))))              # and is it met first?
-        i = int((chance - 0.01 * np.hypot((x - x[0]) * w / h, y - y[0]) / stud).argmax())
-        return (float(x[i]) - u.fx, float(y[i]) - u.fy) if chance[i] > 0.1 else None
+            free &= (x < a) | (x > c) | (y < b) | (y > d)
+        places = [(o.fx, o.fy) if o.side == u.side else eye.from_side(o.fx, o.fy, self.frame.shape, u.side - o.side)
+                  for o in [*self.match.units, *self._theirs_here()] if o is not u]          # a wide picture shows those of the next side as well
+        for spare in SPARE, 0:
+            chance, far = self._meets(x, y, u.fx, u.fy, own, TALL_ONE * AS_TALL[tried] - spare)
+            chance = chance * free
+            for place in filter(None, places):
+                meets, there = self._meets(x, y, *place, others, TALL_ONE * AS_TALL[tried] + spare)
+                chance = chance * (1 - meets * _fades(there - far))              # and is it met first?
+            i = int((chance - 0.01 * np.hypot((x - x[0]) * w / h, y - y[0]) / stud).argmax())
+            if chance[i] > LEAVES or not spare:
+                return (float(x[i]) - u.fx, float(y[i]) - u.fy) if chance[i] > 0.1 else None
 
     def _is_nearer(self, u, place):
         """Whether a click there is at the height of another one of its units, and in the picture closer to that one's middle than to its
@@ -4040,6 +4103,11 @@ def _on_body(body, x, y, w, h, stud):
     stud = max(stud, 0)
     right = min(max(float(np.median(body[:, 1])) - x, -LEANS * stud), LEANS * stud) / w
     return tuple((right, (max(row, y - UPMOST * stud) - y) / h) for row in np.quantile(body[:, 0], BODY).tolist())
+
+
+def _fades(studs):
+    """1 far below none, 0 far above it, and a half at none: how large a unit is there turns with it."""
+    return 1 / (1 + np.exp(np.clip(studs / FADES, -50, 50)))
 
 
 def _in_reach(u):

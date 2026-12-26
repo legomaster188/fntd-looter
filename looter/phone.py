@@ -20,10 +20,11 @@ from .vision import ASSETS
 
 CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LEVELS), "slots": list("123456"), "endless_slots": list("123456"),
            "endless_end": [50, 75, 100, 125, 150, 0],           # 0: never. The last present comes at wave 150
-           "enchants": sorted(list(enchant.CHANCES)[:9]) + list(enchant.CHANCES)[9:], "enchant_souls": [25, 50, 100, 250, 500, 0]}           # 0: all of them
+           "enchants": sorted(list(enchant.CHANCES)[:9]) + list(enchant.CHANCES)[9:], "enchant_souls": [25, 50, 100, 250, 500, 0],           # 0: all of them
+           "lift": ["", *lobby.WAYS]}                           # empty: the one it played in last
 LISTS = "slots", "endless_slots", "enchants"
 COUNTS = "wins", "losses", "runs", "best_wave"
-SWITCHES = "upgrade", "speed", "faster", "elevator", "reports"
+SWITCHES = "upgrade", "speed", "faster", "elevator", "reconnect", "naughty", "reports"
 SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In the lobby": "Walk into an elevator",
         "Pick a night": "Can't pick that night"}
 WAITS, COVERED = "Waits for you", "Waits: something is in front"
@@ -409,7 +410,7 @@ def guide(want):
 
 def settings():
     night = config.night_of(cfg)
-    return json.dumps({**night, **{name: cfg[name] for name in (*LISTS, "endless_end", "enchant_souls", *SWITCHES)}, "choices": CHOICES,
+    return json.dumps({**night, **{name: cfg[name] for name in (*LISTS, "endless_end", "enchant_souls", "lift", *SWITCHES)}, "choices": CHOICES,
                        "guide": guide(night), "takes": enchant.advice(cfg["enchants"])})
 
 
@@ -422,7 +423,7 @@ def change(name, value):
     one_of = any(new == one and type(new) is type(one) for one in CHOICES.get(name, ()))
     if name in ("game", "night", "level") and one_of:
         cfg["night"] = {**config.night_of(cfg), name: new}
-    elif name in ("endless_end", "enchant_souls") and one_of:
+    elif name in ("endless_end", "enchant_souls", "lift") and one_of:
         cfg[name] = new
     elif name in LISTS and isinstance(new, list) and all(one in CHOICES[name] for one in new):
         cfg[name] = [one for one in (enchant.CHANCES if name == "enchants" else CHOICES[name]) if one in new]

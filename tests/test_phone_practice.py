@@ -490,7 +490,7 @@ def openable(app, world):
     return out
 
 
-@pytest.mark.parametrize("box", [(4.7, 2.9, 7.0), (4.9, 5.2, 7.0), (4.0, 3.0, 6.5)], ids=["most of them", "a large one", "a small one"])
+@pytest.mark.parametrize("box", [(3.6, 2.2, 6.5), (3.7, 4.0, 6.9), (3.1, 2.3, 6.0)], ids=["most of them", "a large one", "a small one"])
 @pytest.mark.parametrize("phones", HIDDEN)
 def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones, box):
     """Every tap for that one opened the one in front, and that got its levels. So it stayed at level 1 for the whole match, or couldn't be opened,

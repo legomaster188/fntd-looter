@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, enchant, picker, reports, runner as runmod, ui, updates  # noqa: E402
+from looter import bot as botmod, config, enchant, lobby, picker, reports, runner as runmod, ui, updates  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -173,11 +173,16 @@ def desk(monkeypatch, tmp_path):
 
 def test_every_setting_has_a_control_and_is_kept(desk):
     w = desk.window
-    before = {k: w.cfg[k] for k in ("upgrade", "speed", "faster", "elevator", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
+    before = {k: w.cfg[k] for k in ("upgrade", "speed", "faster", "elevator", "reconnect", "naughty", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
     for name in before:
         w.controls[name].press()
     assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}
     assert {k: json.loads(config.FILE.read_text())[k] for k in before} == {k: not v for k, v in before.items()}
+    assert not any(w.controls[f"lift {lift}"].on for lift in ("", *lobby.WAYS))              # it doesn't walk to any of them now
+    w.controls["elevator"].press()
+    for lift in *lobby.WAYS, "":
+        w.controls[f"lift {lift}"].press()
+        assert w.cfg["lift"] == lift and [other for other in ("", *lobby.WAYS) if w.controls[f"lift {other}"].on] == [lift]
     w.controls["slot 6"].press()
     w.controls["slot 1"].press()
     assert w.cfg["slots"] == ["2", "3", "4", "5", "6"] and w.cfg["endless_slots"] == ["1", "2", "3", "4", "5"]
@@ -597,6 +602,48 @@ def test_an_account_can_have_its_own_night(desk):
     desk.open = []                                                  # its window closes meanwhile
     desk.look()
     assert w.page == "Home"
+
+
+def test_the_first_page_shows_the_night_that_gets_played(desk):
+    """The only account has settings of its own, so the night of all does nothing for it."""
+    desk.open = [7]
+    desk.sign_in(7, "Kiki_77")
+    desk.look()
+    w, line = desk.window, desk.window.controls["night to play"]
+    w.accounts[7].clicked(10)
+    w.own.press(), w.back.press()
+    w.cfg["night"] = {"game": 2, "night": 3, "level": "Easy"}               # chosen on this page while that was off
+    w.refresh()
+    assert w.page == "Home" and line.below == "Game 1, Night 1, Easy"
+    line.press()
+    w.night.controls["night 5"].press()
+    desk.look()
+    assert w.page == "Night to play" and w.runner.bots[7].cfg["night"] == {"game": 1, "night": 5, "level": "Easy"}
+    assert w.cfg["night"] == {"game": 2, "night": 3, "level": "Easy"}
+    w.back.press()
+    assert w.page == "Account" and w.own.on, "here one sees that it has its own"
+    w.own.press(), w.back.press()
+    assert line.below == "Game 2, Night 3, Easy"
+
+
+def test_the_night_of_all_says_for_whom_it_does_not_count(desk):
+    desk.open = [7, 8]
+    desk.sign_in(7, "Kiki_77"), desk.sign_in(8, "Momo88")
+    desk.look()
+    w, line = desk.window, desk.window.controls["night to play"]
+    line.press()
+    assert not w.night.theirs
+    w.back.press(), w.accounts[7].clicked(10), w.own.press(), w.back.press()
+    line.press()
+    w.night.controls["night 3"].press()
+    assert line.below == "Game 1, Night 3, Easy" and [(one.text, one.below) for one in w.night.theirs.values()] == [("Kiki_77", "Its own: Game 1, Night 1, Easy")]
+    w.night.theirs[7].press()
+    assert w.page == "Night to play" and not w.night.theirs and w.night.controls["night 1"].look == "picked"
+    w.night.controls["night 2"].press()
+    assert [w.runner.bots[hwnd].cfg["night"]["night"] for hwnd in (7, 8)] == [2, 3]
+    w.back.press(), w.own.press(), w.back.press()
+    line.press()
+    assert not w.night.theirs, "it plays like the others again"
 
 
 @pytest.mark.parametrize("own", [True, False], ids=["with settings", "without"])
