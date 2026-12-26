@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
  */
 public class LooterService extends AccessibilityService {
     static volatile LooterService on;                           // while it is switched on
+    static volatile boolean away;                               // the player has turned it off, see turn()
 
     private static final long LOOK_MS = 1000;                   // so often it looks what is in front, if Android doesn't tell it anyway
     private static final long SOON_MS = 100;
@@ -85,11 +86,11 @@ public class LooterService extends AccessibilityService {
         bar = new Bar(this);
         tick = SystemClock.uptimeMillis();
         on = this;
-        Notes.add("switched on");
-        App.kept().edit().putLong("off", 0).apply();
-        stayInFront();
-        main.post(look);
-        main.postDelayed(clock, TICK_MS);
+        away = App.kept().getBoolean("away", false) && App.kept().getLong("off", 0) == 0;          // whoever switches it off and on there wants it back
+        Notes.add("switched on" + (away ? ", but turned off" : ""));
+        App.kept().edit().putLong("off", 0).putBoolean("away", away).apply();
+        if (away) return;
+        begin();
         if (App.goesOn()) {                                     // nobody is there to press START. Python does it once it is loaded,
             Notes.add("it was playing, so it goes on");
             Notes.add(App.now());
@@ -100,13 +101,38 @@ public class LooterService extends AccessibilityService {
         }
     }
 
+    private void begin() {
+        tick = SystemClock.uptimeMillis();
+        stayInFront();
+        main.post(look);
+        main.postDelayed(clock, TICK_MS);
+    }
+
+    /** Turn off and Turn on, on the bar and on the app's page. While it is off there is no bar, and it neither looks nor taps. Under Accessibility it stays
+     *  switched on, because that is hard to find on many phones. On the main thread. */
+    void turn(boolean on) {
+        if (on != away) return;
+        away = !on;
+        App.kept().edit().putBoolean("away", away).apply();
+        Notes.add(on ? "turned on" : "turned off");
+        if (on) begin();
+        else {
+            Brain.play(false);
+            there = false;
+            main.removeCallbacks(look);
+            main.removeCallbacks(clock);
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        }
+        bar.turned(on);
+    }
+
     /** Android leaves an app alone that has a notification like this one. If it doesn't allow that, the rest works all the same. */
     private void stayInFront() {
         try {
             getSystemService(NotificationManager.class).createNotificationChannel(
                     new NotificationChannel("on", "While it is switched on", NotificationManager.IMPORTANCE_LOW));
             Notification n = new Notification.Builder(this, "on").setSmallIcon(R.drawable.small).setContentTitle("FNTD Looter 2")
-                    .setContentText("It is switched on. Its bar is in the game.").setOngoing(true)
+                    .setContentText("Its bar is in the game. Tap here to turn it off.").setOngoing(true)
                     .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
             if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(1, n);
@@ -119,7 +145,7 @@ public class LooterService extends AccessibilityService {
     /** What is there at this moment. Android keeps the list of the windows ready, so this is quick. Nothing while the screen is off: without a
      *  lock screen the game stays in front then. */
     Screen look() {
-        if (!getSystemService(PowerManager.class).isInteractive()) return Screen.OTHER;
+        if (away || !getSystemService(PowerManager.class).isInteractive()) return Screen.OTHER;
         int then = changes;
         List<AccessibilityWindowInfo> all = getWindows();
         if (then != changes && Build.VERSION.SDK_INT < 33) {    // Android 12 can keep a list that was old by the time it came, until the next event
@@ -235,7 +261,7 @@ public class LooterService extends AccessibilityService {
     };
 
     private void found(Screen s, String instead, long at) {
-        if (on != this) return;
+        if (on != this || away) return;
         boolean now = s.there();
         if (now != there) {
             cameAt = now ? SystemClock.uptimeMillis() : at;
@@ -285,7 +311,7 @@ public class LooterService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent e) {
         changes++;
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && isRoblox(e.getPackageName()) && e.getWindowId() >= 0) known = e.getWindowId();
-        if (soon || on != this) return;                         // while windows keep changing it would be put off again and again
+        if (soon || on != this || away) return;                 // while windows keep changing it would be put off again and again
         soon = true;
         main.removeCallbacks(look);
         main.postDelayed(look, SOON_MS);

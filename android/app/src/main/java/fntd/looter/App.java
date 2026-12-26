@@ -116,7 +116,7 @@ public class App extends Application {
         ActivityManager apps = app.getSystemService(ActivityManager.class);
         apps.getMemoryInfo(memory);
         LooterService s = LooterService.on;
-        return "now: " + (s == null ? "switched off" : "switched on") + (Brain.ready ? "" : ", Python isn't there") + (power.isIgnoringBatteryOptimizations(app.getPackageName())
+        return "now: " + (s == null ? "switched off" : LooterService.away ? "turned off" : "switched on") + (Brain.ready ? "" : ", Python isn't there") + (power.isIgnoringBatteryOptimizations(app.getPackageName())
                 ? "" : ", with battery limits") + (apps.isBackgroundRestricted() ? ", not allowed in the background" : "") + (power.isPowerSaveMode() ? ", power saving" : "")
                 + ", heat " + power.getCurrentThermalStatus() + ", " + (memory.availMem >> 20) + " MB free" + (memory.lowMemory ? ", too few" : "");
     }

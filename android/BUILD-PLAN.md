@@ -151,7 +151,12 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
   taps there: a finger on the left walks, a swipe turns, and the floor tells how far that swipe has turned the camera. What isn't where it should be ends it, and then the bar
   says "Walk into an elevator". Which elevator it is, it knows from the last match (`Bot.plays_in`, `played` in the settings). The places were measured on pictures of the
   lobby of December 2026: when the game changes that, `WAYS` has to change, too. The tests walk through a drawn lobby (`tests/hall.py`). **Nobody has seen it walk in the real
-  game yet**: the first time it gets into an elevator on a phone is reported once for each version, and each time it doesn't as well.
+  game yet**: the first time it gets into an elevator of each kind on a phone is reported once for each version, and each time it doesn't as well.
+- To the elevators for Christmas nights a door in the lobby leads into another place, with snow on the ground. There it goes by the planks that lie on the snow: they are all
+  different, so they also tell at which of the two spots you came out (`on_snow`). The elevator for one player is 36 studs to the side, and leaves 5 seconds after somebody is
+  in it. When the event is over, the door stays shut: after three tries it leaves it to you.
+- **Turn off** (`LooterService.turn`) leaves the app switched on under Accessibility, because many players don't find that again. It only takes the bar away, stops looking and
+  tapping, and stays like that until somebody presses Turn on, also after the phone was started anew. Off and on under Accessibility counts as Turn on.
 - When something else comes to the front and nobody has touched the phone, it opens the game again (`LooterService`). When Android has closed the app in the middle of a night,
   it goes on by itself, unless that took more than five minutes (`App.LATE_MS`).
 
@@ -229,7 +234,7 @@ path come from `android/local.properties`, which isn't in the repo.
   `picture() -> object with pixels (byte[], RGBA), wide, high, row, left, top, taken` or `None`, `front() -> bool`, `touched() -> int` (ms since the player's last touch),
   `tap(x, y, ms) -> bool`, `swipe(x0, y0, x1, y1, ms) -> bool` (both wait for the end, `False` if it was cancelled), `density() -> float`, `show(text, playing)`, `awake(on)`, `note(text)`
 - `system.TOUCH` (False on a PC), `system.LOOK_S` (0.1 / 0.35) and `system.LOOKS` (1 / 3): how far apart pictures are, and the least of them to wait for something
-- `TouchHands(go)` with `begin, waits, yours, user_active, focus, covered, move, click, key, has_clicked, pause_s, PAUSE_S, SHORT_S, why, window, clicking`. `key("1".."6")` taps the slot and
+- `TouchHands(go)` with `begin, waits, yours, user_active, focus, covered, move, click, key, has_clicked, PAUSE_S, why, window, clicking`. `key("1".."6")` taps the slot and
   remembers that a unit is in hand; `move` taps the floor only then; `click()` taps Confirm; `key("Q")` taps the slot again only while Confirm is there, and X only while a card is open;
   `key("E")` taps the price; `key("LEFT"/"RIGHT", hold)` swipes `(hold - camera.LATE_S) * camera.DEGREES_S` degrees
 - `android.fresh(seconds)`: the last picture if it was taken after the last touch and isn't older than that

@@ -40,8 +40,8 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Choice> choices = new ArrayList<>();
     private LinearLayout page, play, enchants;
-    private TextView allowText, restrictedText, batteryText, guide, takes, how, log, sent, news;
-    private TextView allow, restricted, battery, yes, no, get;
+    private TextView allowText, restrictedText, batteryText, guide, takes, how, log, sent, news, turned;
+    private TextView allow, restricted, battery, yes, no, get, turn;
     private JSONObject now;                                     // the settings, once Python has told them
     private boolean asked;
     private int missing;                                       // so many looks in a row it was switched on in the phone's settings, but not running
@@ -75,6 +75,8 @@ public class MainActivity extends Activity {
         add(page, text("Plays nights and Endless of Five Nights TD Legacy by itself.", 15, DIM, false), 4);
         news = add(page, text("", 15, TEXT, false), 16);
         get = add(page, button("Update", true, () -> Updater.get(this)), 8);
+        turned = add(page, text("", 15, TEXT, false), 16);
+        turn = add(page, button("Turn off", false, this::turn), 8);
 
         head(page, "1. Set it up");
         allowText = add(page, text("", 15, DIM, false), 8);
@@ -89,8 +91,8 @@ public class MainActivity extends Activity {
         batteryText = add(page, text("", 15, DIM, false), 16);
         battery = add(page, button("Let it run", true, this::askForBattery), 8);
         itsOwnRules();
-        add(page, text("Report problems by itself? When something goes wrong, and once after your first night and your first run on Endless with each version, the log, your "
-                + "settings, the kind of phone and pictures of the game go to the maker of this. The chat, the list of players and the names over units can't be read on them, and other apps on top of "
+        add(page, text("Report problems by itself? When something goes wrong, and with each version once after your first night, your first run on Endless and your first "
+                + "way to each kind of elevator, the log, your settings, the kind of phone and pictures of the game go to the maker of this. The chat, the list of players and the names over units can't be read on them, and other apps on top of "
                 + "the game are black. A name above a player can be read. With each report goes a random number of this copy of the app, so that several from one "
                 + "phone can be told apart.", 15, DIM, false), 16);
         LinearLayout both = row(page);
@@ -108,7 +110,8 @@ public class MainActivity extends Activity {
                 + "itself, and from anywhere else you walk into one. Then it does everything: it picks the night, places and upgrades units, and presses Play Again. In the "
                 + "elevator to Endless it plays that instead. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
                 + "want to go on yourself. Leave the phone on the charger, with the game in front, and for a whole night set its screen timeout to 10 minutes. "
-                + "In Roblox's own settings Movement Mode has to be Default, not Tap to Move.",
+                + "In Roblox's own settings Movement Mode has to be Default, not Tap to Move.\n\nWhen you play without it, press Turn off, on the bar or at the "
+                + "top of this page. The bar is gone then until you turn it on here again.",
                 15, DIM, false), 8);
         add(page, button("Open Roblox", true, this::openRoblox), 8);
 
@@ -166,6 +169,10 @@ public class MainActivity extends Activity {
                 + "it by itself. " + (MAKER.matches(OPPO) ? "Open Phone Manager, then Viruses & risks, then Block suspicious app activities, and put it on the allowlist there. " : "")
                 + "Please press Send a report, below.\n\n") + "Switch it on under Accessibility, so that it can see the game and tap for you. It only does that while Roblox is in front. "
                 + "\"FNTD Looter 2\" is often one page further there, in Installed apps or Downloaded apps.");
+        for (View v : new View[] {turned, turn}) v.setVisibility(on ? View.VISIBLE : View.GONE);
+        turned.setText(LooterService.away ? "It is turned off: no bar comes up in Roblox, and it does nothing." : "It is turned on: its bar comes up when you open Roblox.");
+        turn.setText(LooterService.away ? "Turn on" : "Turn off");
+        turn.setBackground(plate(LooterService.away ? BLUE : RAISED));
         allow.setVisibility(on ? View.GONE : View.VISIBLE);
         for (View v : new View[] {restrictedText, restricted}) v.setVisibility(on || missing >= STOPPED ? View.GONE : View.VISIBLE);
         batteryText.setText(runs ? "\u2713 It may run without battery limits." : "Let it run without battery limits. Otherwise the phone can stop it in the middle of a night.");
@@ -255,13 +262,12 @@ public class MainActivity extends Activity {
         choose(play, "Night", "night", all.getJSONArray("night"), 6);
         choose(play, "Difficulty", "level", all.getJSONArray("level"), 3);
         guide = add(play, text("", 13, DIM, false), 8);
-        add(play, text("For the Christmas nights choose the same: for 1-1 Game 1 and Night 1. Then walk into the event's elevator.", 13, DIM, false), 8);
+        add(play, text("For the Christmas nights choose the same: for 1-1 Game 1 and Night 1. Then walk into the event's elevator the first time.", 13, DIM, false), 8);
         choose(play, "Units it may place, by their slot", "slots", all.getJSONArray("slots"), 6);
         choose(play, "Upgrade units", "upgrade", new JSONArray().put(true).put(false), 6);
         choose(play, "1.5x speed", "speed", new JSONArray().put(true).put(false), 6);
         choose(play, "Go to the elevator by itself", "elevator", new JSONArray().put(true).put(false), 6);
-        add(play, text("When you are back in the lobby, it goes to the elevator that you played in last: the one for nights or the one for Endless. The one of an event it "
-                + "doesn't find.", 13, DIM, false), 8);
+        add(play, text("When you are back in the lobby, it goes to the elevator that you played in last: one for nights, for Endless or for Christmas nights.", 13, DIM, false), 8);
         add(play, text("For Endless walk into its own elevator the first time. There only the game counts of what you chose above, and not the night.", 13, DIM, false), 14);
         choose(play, "Units on Endless, by their slot", "endless_slots", all.getJSONArray("endless_slots"), 6);
         choose(play, "On Endless sell everything at wave", "endless_end", all.getJSONArray("endless_end"), 6);
@@ -335,8 +341,15 @@ public class MainActivity extends Activity {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
+    private void turn() {
+        LooterService s = LooterService.on;
+        if (s != null) s.turn(LooterService.away);
+        show();
+    }
+
     private void openRoblox() {
         if (LooterService.on == null) say("It isn't running, so there is no bar in the game. See the top of this page.");
+        else if (LooterService.away) say("It is turned off, so there is no bar in the game. Turn on is at the top of this page.");
         Intent i = App.roblox();
         if (i != null) open(i);
         else say("Roblox isn't installed on this phone.");

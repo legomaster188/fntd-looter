@@ -40,8 +40,8 @@ STOP. All of its code is here.
    If something else comes up while nobody touches the phone, it opens the game again soon, but never over a call or an alarm. For a whole night set the phone's
    **screen timeout** to 10 minutes: if Android closes this app, it is back within a minute and plays on, but only if the screen hasn't gone dark meanwhile.
 
-When a night ends in the lobby, it goes back to that elevator by itself. The bar says **Going to an elevator** then. The elevators of an event, such as Christmas, it
-doesn't find. When it can't tell where you stand, or something is in the way, the bar says **Walk into an elevator**. A switch in step 2 of the app's page turns this off.
+When a night ends in the lobby, it goes back to that elevator by itself. The bar says **Going to an elevator** then. After a Christmas night it goes through the door to
+the snow and into an elevator for one player there. When it can't tell where you stand, or something is in the way, the bar says **Walk into an elevator**. A switch in step 2 of the app's page turns this off.
 
 It plays the nights, the Christmas nights and Endless. For Endless walk into its own elevator the first time: there it votes for the game you chose, places units near the exit, and at
 wave 150 it sells everything, so that the run ends and the next one begins. Which units it places there and the wave are on the app's page, too. It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as
@@ -65,6 +65,14 @@ can't read what the unit has, it stops, so that nothing good gets rolled away. I
 Better don't drag on the game while it plays: that turns the camera. It turns it back to its units then, and that can take up to half a minute. If it can't find them
 any more, the log says so. It leaves the units it has placed alone then, and goes on with new ones.
 
+### Turn it off
+
+Closing the app doesn't take the bar away. **Turn off** does, on the bar while it doesn't play, or at the top of the app's page. Then no bar comes up in Roblox, and the app neither
+looks nor taps. **Turn on** on the app's page brings it back, and nothing has to be set up again.
+
+Version 0.4 and older don't have that button. There, switch **FNTD Looter 2** off in the phone's settings, under **Accessibility**, in **Installed apps** or **Downloaded
+apps**. The same switch brings it back.
+
 ## Updates and reports
 
 The app looks for a newer version every hour and says so on its page and on the bar. One tap downloads it, and your phone asks once more. The app
@@ -73,9 +81,8 @@ closes then: open it again afterwards. Use that button, also if you have a link:
 **Version 0.3 doesn't look while it plays**, and it still plays when you have only closed the game. If its page says nothing about a newer version, open the game, press
 **STOP** on the bar, and open the page again. Restarting the phone does it, too.
 
-If you said yes to reports, it sends one when something goes wrong, and with each version one after your first night, your first run on Endless and the first time it has
-gone to an elevator: the log, your settings, the kind of phone and
-pictures of the game. The chat, the list of players and the names over units can't be read on them, and other apps on top of the game are black. A name above a
+If you said yes to reports, it sends one when something goes wrong, and with each version one after your first night, your first run on Endless and your first way to
+each kind of elevator: the log, your settings, the kind of phone and pictures of the game. The chat, the list of players and the names over units can't be read on them, and other apps on top of the game are black. A name above a
 player can be read. With each report goes a random number of this copy of the app, so that several from one phone can be told apart. Nobody but the maker of this app
 sees them, and after 30 days they are deleted. **Send a report** on the page sends one right away.
 

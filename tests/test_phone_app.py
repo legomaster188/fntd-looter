@@ -637,6 +637,7 @@ def test_all_say_the_same_about_reports():
                  re.sub(r'"\s*\+\s*"', "", java("MainActivity"))):
         assert "the log, your settings, the kind of phone and pictures of the game" in " ".join(text.split())
         assert "a random number of this copy of the app" in " ".join(text.split())
+        assert "your first night, your first run on Endless and your first way to each kind of elevator" in " ".join(text.split()), "what _firsts() has"
 
 
 def test_both_send_the_same_way():
