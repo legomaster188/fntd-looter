@@ -519,7 +519,7 @@ def test_looks_round_for_a_map_that_must_be_there(app, monkeypatch, name, looks)
 
 
 @pytest.mark.parametrize("looks", range(0, 360, 45))
-@pytest.mark.parametrize("name", ["Christmas 1-2", "Christmas 2-1"])
+@pytest.mark.parametrize("name", ["Christmas 1-2", "Christmas 2-1", "Christmas 2-5"])
 def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     """Whichever way the camera looks at first. Players lost these nights: it had to wait there until it saw where the enemies walk, and where the
     camera looks when they begin there is often nothing of the path in sight."""
@@ -532,6 +532,24 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     assert max(off) < 1.5, (off, world.units)           # they stand on the floor, however high the path is
     x, _, z = world._camera()[0]                        # so far behind you the camera is: that tells how far the next swipe turns it
     assert m.eye.behind == pytest.approx(math.hypot(x, z), abs=2), m.eye
+
+
+def test_keeps_the_map_where_the_enemies_come_in_high_above_the_floor(app, monkeypatch):
+    """For somebody on the floor they would walk far beside the path there."""
+    world = begins(app, monkeypatch, "Christmas 2-5", 185, money=300, income=10, begins=3, strong=False)
+    play(app, monkeypatch, world, 40, lambda: world.bot.match and world.bot.match.proven, christmas=True)
+    assert world.bot.match.map is known(app, "Christmas 2-5") and world.bot.match.proven, world.said
+
+
+@pytest.mark.parametrize("looks, far", [(240, 0.6), (285, 1.0), (300, 0.8), (315, 1.0)])
+def test_measures_a_turn_from_high_above_the_floor(app, monkeypatch, looks, far):
+    """You begin on a heap of presents there. So the camera is higher up as well, and what it sees moves less when it turns. As long as it hasn't
+    found the map only that tells how far the first swipe has turned it."""
+    world = begins(app, monkeypatch, "Christmas 2-5", looks, far=far)
+    monkeypatch.setattr(app.maps, "find", lambda *a: None)
+    play(app, monkeypatch, world, 30, lambda: world.swiped)
+    play(app, monkeypatch, world, 1)
+    assert world.runner.cfg["turn"] == pytest.approx(far, rel=0.06), (world.swiped, world.bot.match.eye, world.said)
 
 
 def test_does_not_know_them_if_nobody_has_said_which_night_it_is(app, monkeypatch):
@@ -799,6 +817,33 @@ def test_sees_the_path_however_the_camera_stands(app, monkeypatch, floor, down, 
     assert np.median(off) < 2, off
     play(app, monkeypatch, world, 12, lambda: world.units)
     assert world.units and world.away(world.units[0]) < 9 and world.now - world.begins < 4, (world.now - world.begins, world.units, world.said)
+
+
+@pytest.mark.parametrize("floor, down", [("carpet", 24), ("snow", 28)])
+def test_sees_the_path_from_high_above_the_floor(app, monkeypatch, floor, down):
+    """The votes have named a night in which you begin on a heap of presents, but nothing here fits its map. So it goes by what it sees, and that
+    is further away from up there. That is still so after your finger has tilted the camera."""
+    path, look = PATHS[floor]
+    night = floor == "snow", 2, 5
+    one = dataclasses.replace(known(app, "Christmas 2-5"), nights=(night,))
+    monkeypatch.setattr(app.bot, "ON_PHONES", (one,))
+    monkeypatch.setattr(app.maps, "find", lambda *a: None)
+    world = PhoneMap([path], money=600, reach=12, begins=14, down=down, caps=ONE, **look)
+    world._high = lambda: one.begin
+    play(app, monkeypatch, world, 0.05, christmas=night[0])
+    bot, cell = world.bot, app.bot.CELL
+    bot.plays, bot.nowhere = night[1:], night                                    # it has looked all round already
+    play(app, monkeypatch, world, 10)
+    side, eye = bot.match.side, bot.match.eye
+    off = [min(math.dist((x * cell, z * cell - eye.behind), world.along(world.paths[0], s)) for s in np.arange(0, world.length(world.paths[0]), 0.5))
+           for x, z in side.drawn]
+    assert side.middle and abs(eye.down - down) <= 1 and np.median(off) < 2, (side.middle, eye, off, world.said)
+    play(app, monkeypatch, world, 20, lambda: world.units)
+    assert world.units and world.away(world.units[0]) < 9, (world.units, world.said)
+    world.bridge.yours, world.down = world.now, world.down + math.radians(5)
+    play(app, monkeypatch, world, 12)
+    eye = bot.match.eye
+    assert abs(eye.down - down - 5) <= 1 and eye.head == app.camera.HEAD + one.begin, (eye, world.said)
 
 
 def test_what_it_saw_from_another_height_was_somewhere_else(app):

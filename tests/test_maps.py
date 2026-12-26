@@ -27,7 +27,7 @@ def colours(one):
     return dict(drawn=tuple(int(v) for v in 2 ** np.array([bright + 2 * blue / 3, rest - red / 2, rest + red / 2]) - 3), on=floor)
 START = {"Game 1, Night 1": 45, "Game 1, Night 2": 342, "Game 1, Night 3": 32, "Game 2, Night 1": 25, "Game 2, Night 2": 26,
          "Game 2, Night 4": 8, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 1-5": 7,
-         "Christmas 2-3": 120, "Christmas 1-2": 330, "Christmas 2-1": 110}    # where the game makes you look
+         "Christmas 2-3": 120, "Christmas 1-2": 330, "Christmas 2-1": 110, "Christmas 2-5": 185}    # where the game makes you look
 EACH = pytest.mark.parametrize("one", MAPS, ids=lambda one: one.name)
 
 
@@ -202,6 +202,14 @@ def test_a_path_can_lie_higher_than_the_floor():
     assert np.allclose(within[2], RAISED.up(*within[:2]), atol=0.01) and {0, 5} < set(within[2].tolist())
     x, z, worth = RAISED.places()
     assert len(x) > 100 and not RAISED.is_path(x, z).any()                      # units stand on the floor, as on every other map
+
+
+def test_nothing_stands_on_what_a_raised_path_lies_on():
+    """That is wider than the path, and the game lets nobody stand there."""
+    one = next(one for one in ON_PHONES if one.ups)
+    x, z, _ = one.places()
+    deck = Night(one)._deck
+    assert len(x) > 100 and deck(-38.0, 0.0) == deck(-42.1, 0.0) > 4 and not deck(x, -z).any()
 
 
 @pytest.mark.parametrize("turn, down, back", [(200, 19, 18), (270, 24, 13), (330, 28, 16)])
