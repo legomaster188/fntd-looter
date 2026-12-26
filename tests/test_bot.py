@@ -867,10 +867,10 @@ def test_goes_on_when_the_money_can_not_be_read_right_after_an_upgrade(monkeypat
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=0, world=world)
     real, blind = bot._went_up, []
 
-    def went_up(u, cost):
+    def went_up(*what):
         blind.append(True)
         try:
-            return real(u, cost)
+            return real(*what)
         finally:
             blind.clear()
     bot._went_up, bot.money.read = went_up, lambda img: None if blind else world.money
