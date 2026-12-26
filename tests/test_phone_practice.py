@@ -480,8 +480,8 @@ def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones, beside, hi
     world.bot.match.eye = app.camera.Eye(down)
     stand(app, world, *places)
     up, known = [], world.bot.match.units
-    monkeypatch.setattr(world.bot, "_went_up", lambda u, cost, real=world.bot._went_up: (up.append([*(one["level"] for one in world.units)]),
-                                                                                       real(u, cost), up.append([one.level for one in known]))[1])
+    monkeypatch.setattr(world.bot, "_went_up", lambda *what, real=world.bot._went_up: (up.append([*(one["level"] for one in world.units)]),
+                                                                                     real(*what), up.append([one.level for one in known]))[1])
     world.money = 30000
     play(app, monkeypatch, world, 60, lambda: levels(world) == [4] * 3)
     assert fine(world) and levels(world) == [4] * 3 and world.now < 45, (world.now, world.units, known, world.wrong, world.said)
