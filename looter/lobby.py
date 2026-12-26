@@ -198,20 +198,25 @@ def _on_carpet(img, high, you, light):
 
 
 def leave_button(img):
-    """The button EXIT that is there as long as an elevator counts you: red letters in a red frame, black inside, above the units' bar."""
+    """The button EXIT that is there as long as an elevator counts you: red letters in a red frame, black inside, above the units' bar. What is
+    behind it can be red as well, so it goes by the black."""
     h, w = img.shape[:2]
     left, top = round(0.4 * w), round(0.58 * h)
     part = img[top:round(0.88 * h), left:round(0.6 * w)].astype(np.int16)
     red = (part[..., 2] > 150) & (part[..., 2] - part[..., :2].max(axis=2) > 110)
-    many, _, stats, _ = cv2.connectedComponentsWithStats(red.astype(np.uint8), connectivity=8)
+    black = part.max(axis=2) < 90
+    many, _, stats, _ = cv2.connectedComponentsWithStats(black.astype(np.uint8), connectivity=4)
     for x, y, wide, high, _ in stats[1:]:
-        if not (0.035 < high / h < 0.12 and 2.2 < wide / high < 3.7 and abs(left + x + wide / 2 - w / 2) < 0.04 * w):
+        if not (0.028 < high / h < 0.11 and 2.4 < wide / high < 4.2 and abs(left + x + wide / 2 - w / 2) < 0.04 * w):
             continue
-        box, edge = red[y:y + high, x:x + wide], max(2, round(0.06 * high))
-        inside, black = box[2 * edge:-2 * edge, 2 * edge:-2 * edge], part[y:y + high, x:x + wide].max(axis=2)[2 * edge:-2 * edge, 2 * edge:-2 * edge] < 90
-        frame = min(side.any(axis=across).mean() for side, across in ((box[:edge], 0), (box[-edge:], 0), (box[:, :edge], 1), (box[:, -edge:], 1)))
-        if frame > 0.9 and 0.03 < inside.mean() < 0.4 and black.mean() > 0.5:
-            return Hit(left + int(x), top + int(y), int(wide), int(high), 1.0, 1.0)
+        edge = max(2, round(0.12 * high))
+        (x0, y0), (x1, y1) = (x - edge, y - edge), (x + wide + edge, y + high + edge)
+        if x0 < 0 or y0 < 0 or x1 > part.shape[1] or y1 > part.shape[0]:
+            continue
+        sides = (red[y0:y, x:x + wide], 0), (red[y1 - edge:y1, x:x + wide], 0), (red[y:y + high, x0:x], 1), (red[y:y + high, x1 - edge:x1], 1)
+        inside = slice(y, y + high), slice(x, x + wide)
+        if min(side.any(axis=across).mean() for side, across in sides) > 0.9 and 0.03 < red[inside].mean() < 0.4 and black[inside].mean() > 0.5:
+            return Hit(left + int(x0), top + int(y0), int(x1 - x0), int(y1 - y0), 1.0, 1.0)
     return None
 
 

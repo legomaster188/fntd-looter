@@ -1,4 +1,5 @@
 """The way from the lobby back into an elevator, in a lobby that is drawn from what was measured on pictures of the real one."""
+import math
 import sys
 from pathlib import Path
 
@@ -351,6 +352,19 @@ def test_sees_the_button_to_leave_an_elevator(size, big, down):
     x, y = hall.leave(img, y=down, size=big * size[1] / 720)
     found = lobby.leave_button(img)
     assert found and abs(found.center[0] - x) < 4 and abs(found.center[1] - y) < 4, found
+
+
+@pytest.mark.parametrize("places", [[(690, 400, 760, 560)], [(520, 560, 700, 640)], [(560, 480, 720, 640)], [(400, 470, 581, 700), (640, 570, 900, 700)]])
+@pytest.mark.parametrize("colour", [(0, 0, 255), (8, 30, 220), (20, 20, 160)])
+def test_sees_that_button_in_front_of_something_red(places, colour):
+    """The elevators for Christmas have red and white candy canes, and those are right behind the button."""
+    img = np.full((720, 1280, 3), (210, 225, 240), np.uint8)
+    for x0, y0, x1, y1 in places:
+        cv2.rectangle(img, (x0, y0), (x1, y1), colour, -1)
+    assert lobby.leave_button(img) is None
+    x, y = hall.leave(img)
+    found = lobby.leave_button(img)
+    assert found and math.dist((found.x + found.w / 2, found.y + found.h / 2), (x, y)) < 3 and abs(found.w - 122) < 6
 
 
 @pytest.mark.parametrize("x, text, colour", [(0.2, "EXIT", (0, 0, 255)), (0.8, "EXIT", (0, 0, 255)), (0.5, "EXIT", (0, 255, 0)), (0.5, "", (0, 0, 255))])
