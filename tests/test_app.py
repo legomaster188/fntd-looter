@@ -1050,6 +1050,18 @@ def test_what_goes_wrong_is_reported_with_the_log(receiver, desk):
     assert all("Somebody: won, playing again" in r["log"] for r in receiver.got)
 
 
+def test_the_log_of_the_last_time_is_still_there(receiver, desk):
+    """An update closes the app, and right after that many want to show what has happened before."""
+    w = desk.window
+    w.log("Somebody", "lost, playing again"), w._close()
+    desk.window = w = app.App()
+    w.log("", "started"), w.refresh()
+    shown = w.log_box.get("1.0", "end")
+    assert shown.index("Somebody: lost, playing again") < shown.index("started")
+    w._sending()
+    assert "Somebody: lost, playing again" in receiver.got[0]["log"] and "Somebody" in w.reports.names
+
+
 def test_a_button_stays_where_it_is_when_its_note_shows_up(receiver, newer):
     """The note is below it and took the room for that from the page, so the button jumped away from under the cursor."""
     w = newer.window

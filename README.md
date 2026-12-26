@@ -118,8 +118,8 @@ On a Mac and on some laptops, hold fn with these.
 
 Under the name of an account the sidebar says in amber what is wrong with it, for example that it can't see the money, and
 below the accounts what you can do about it. **Log** says what the app did and why, and how each match went. **Send this log**
-at the bottom sends it to the maker of this, with your settings and pictures of the game. Do that before you close the app,
-because the log starts anew each time.
+at the bottom sends it to the maker of this, with your settings and pictures of the game. The end of the log from the last
+time is still there when you open the app again.
 
 **What it sees** opens a window with the game as the app reads it: the path, the places it weighs for a unit and the one it
 chose, its units, its last click, and one line that says what it is about to do. With several accounts it follows the one
@@ -137,7 +137,7 @@ went wrong.
   window tells you when there is one: **Update now** puts it in, with **Later** that happens the next time you open the app.
   The switch is in Settings. On a Mac you have to download it yourself, from the table above, and the app also tells you
   about versions that are only for Windows.
-- It asks once whether it may report problems by itself. A report has the log since you opened the app, your settings, one or
+- It asks once whether it may report problems by itself. A report has the end of the log, your settings, one or
   two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, and a
   random number that tells your copy from others. A lost night counts as a problem, too.
   When a window can't come to the front, the log names the program that is in front of it.

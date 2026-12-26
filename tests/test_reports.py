@@ -294,6 +294,39 @@ def test_no_internet_is_no_problem(monkeypatch):
     assert _reports().send("sent by hand") is False
 
 
+def test_the_log_is_still_there_after_an_update(receiver, monkeypatch, tmp_path):
+    """An update closes the app. Two testers sent the log right after it, and there was nothing in it."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    before = _reports()
+    for n in range(R.LINES):
+        before.heard("Somebody 日本", f"lost {n}, playing again")
+    before.keep()
+    r = _reports()
+    old = r.remember()
+    assert len(old) == R.LINES and "Somebody 日本: lost 399, playing again" in old[-2]
+    r.heard("", "this is version 9.9.9 now")
+    assert r.send("sent by hand")
+    log = receiver.got[0]["log"].decode()
+    assert re.search(r"Account A: lost 399, playing again\n\d\d:\d\d:\d\d  closed on \d{4}-\d\d-\d\d\n\d\d:\d\d:\d\d  this is version 9.9.9 now",
+                     log) and "Somebody" not in log
+
+
+@pytest.mark.parametrize("kept", [None, "", "{", "[]", '{"names": [], "lines": 4}', '{"names": 3, "lines": []}', '{"names": [1], "lines": [null]}'])
+def test_a_damaged_log_keeps_nothing_from_opening(monkeypatch, tmp_path, kept):
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    if kept is not None:
+        (tmp_path / R.KEPT).write_text(kept)
+    r = _reports()
+    assert r.remember() == [] and not r.lines and r.names == []
+
+
+def test_a_log_that_cannot_be_kept_is_no_problem(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "FILE", tmp_path / "not there" / "settings.json")
+    r = _reports()
+    r.heard("", "started")
+    r.keep()
+
+
 def test_a_very_long_log_is_cut(receiver):
     r = _reports()
     for n in range(5000):

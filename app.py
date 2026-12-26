@@ -97,8 +97,8 @@ HELP = (
      "called Account 1, 2 and so on."),
     ("If something goes wrong",
      "What is in amber below the name of an account needs you, and the line below the accounts says what to do.",
-     *([f"Log says what it did and why. {SEND} at the bottom of that page sends it to the maker of this. Do that before you "
-        "close the app, because the log starts anew each time."] if reports.ADDRESS else [])),
+     *([f"Log says what it did and why. {SEND} at the bottom of that page sends it to the maker of this. The end of it is "
+        "still there after an update."] if reports.ADDRESS else [])),
 )
 
 
@@ -503,6 +503,8 @@ class App(tk.Tk):
         for page in self.pages.values():
             page.pack_forget()
         self.pages[name].pack(fill="both", expand=True)
+        if name == "Log":
+            self.log_box.yview_moveto(1)                 # what has happened last is at its end
         if name == "Home":
             self.back.pack_forget()
             self.nav.pack(side="bottom", before=self.foot, pady=(0, px(8)))
@@ -692,6 +694,9 @@ class App(tk.Tk):
     def _log(self):
         page, self.log_box = self._text(state="disabled")
         self.log_box.tag_configure("who", foreground=ui.DIM, font=ui.font(12), spacing1=px(10))
+        self.log_box.configure(state="normal")
+        self.log_box.insert("end", "".join(line + "\n" for line in self.reports.remember()), "dim")           # from the last time
+        self.log_box.configure(state="disabled")
         if reports.ADDRESS:
             send = ui.Button(page, SEND, self._send, WIDE, 34, tell=self.tell,
                              note="Sends the log, without your account names, and pictures of the game to the maker of this.")
@@ -862,6 +867,7 @@ class App(tk.Tk):
             for options in (self.options, self.own_options):       # a wave you have just typed
                 options._take_wave()
             config.save(self.cfg)
+            self.reports.keep()
         finally:                                         # also with a full disk
             self.destroy()
 
