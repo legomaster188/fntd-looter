@@ -27,7 +27,7 @@ def colours(one):
     return dict(drawn=tuple(int(v) for v in 2 ** np.array([bright + 2 * blue / 3, rest - red / 2, rest + red / 2]) - 3), on=floor)
 START = {"Game 1, Night 1": 45, "Game 1, Night 2": 342, "Game 1, Night 3": 32, "Game 2, Night 1": 25, "Game 2, Night 2": 26,
          "Game 2, Night 4": 8, "Christmas 1-1": 278, "Christmas 1-3": 28, "Christmas 1-5": 7,
-         "Christmas 2-3": 120, "Christmas 1-2": 330, "Christmas 2-1": 110, "Christmas 2-5": 185}    # where the game makes you look
+         "Christmas 2-3": 120, "Christmas 1-2": 330, "Christmas 2-1": 110, "Christmas 2-2": 197, "Christmas 2-5": 185}    # where the game makes you look
 EACH = pytest.mark.parametrize("one", MAPS, ids=lambda one: one.name)
 
 

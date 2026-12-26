@@ -519,7 +519,7 @@ def test_looks_round_for_a_map_that_must_be_there(app, monkeypatch, name, looks)
 
 
 @pytest.mark.parametrize("looks", range(0, 360, 45))
-@pytest.mark.parametrize("name", ["Christmas 1-2", "Christmas 2-1", "Christmas 2-5"])
+@pytest.mark.parametrize("name", ["Christmas 1-2", "Christmas 2-1", "Christmas 2-2", "Christmas 2-5"])
 def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     """Whichever way the camera looks at first. Players lost these nights: it had to wait there until it saw where the enemies walk, and where the
     camera looks when they begin there is often nothing of the path in sight."""
