@@ -119,6 +119,21 @@ def test_a_page_it_does_not_know_is_not_sent_twice(receiver):
     assert "picture" not in got[b"step failed"]
 
 
+@pytest.mark.parametrize("agreed", [True, False])
+@pytest.mark.parametrize("played", [None, np.full_like(FRAME, 30)], ids=["no match seen", "a match seen"])
+def test_a_log_that_you_send_later_shows_the_page_it_did_not_know(receiver, agreed, played):
+    """A tester's app saw nothing of a whole match. They started Roblox again, played on, and sent the log: with a picture of a match
+    that was fine. The page goes with it small, below how the last match looked. It can be from a window of another size."""
+    odd = np.full((599, 958, 3), (200, 40, 120), np.uint8)
+    r = _reports(yes=agreed)
+    r.wrong("stuck on a screen it doesn't know", _window(screen="loading", frame=odd))
+    assert len(_wait(receiver, 1) if agreed else receiver.got) == agreed
+    assert r.send("sent by hand", _window(played=played))
+    before = cv2.imdecode(np.frombuffer(receiver.got[-1]["before"], np.uint8), 1)
+    there = (np.abs(before.astype(int) - (200, 40, 120)).max(axis=2) < 25).sum()
+    assert there == pytest.approx((958 // 3) * (599 // 3), rel=0.05) and before.shape[1] == (R.WIDE if played is not None else 958 // 3)
+
+
 @pytest.mark.parametrize("last, size", [(np.full_like(FRAME, 30), SMALL), (FRAME, (720, 1280))], ids=["another one", "of a match"])
 def test_after_a_mistake_only_a_picture_of_a_match_is_large(receiver, last, size):
     """It may have been in the middle of telling what that page is, and what it says about it is from the one before."""

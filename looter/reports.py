@@ -50,9 +50,9 @@ def picture(frame, sides=(), row=None, wide=WIDE, zoom=1.0):
     wide = img.shape[1] // 3
     for i in range(0, len(sides), 3):
         some = [_private(side, wide, zoom * side.shape[1] / frame.shape[1]) for side in sides[i:i + 3]]
-        strip = np.zeros((some[0].shape[0], img.shape[1], 3), np.uint8)
+        strip = np.zeros((max(one.shape[0] for one in some), img.shape[1], 3), np.uint8)
         for j, one in enumerate(some):
-            strip[:, j * wide:(j + 1) * wide] = one
+            strip[:one.shape[0], j * wide:j * wide + one.shape[1]] = one
         img = np.vstack([img, strip])
     if row is not None:
         large = cv2.resize(row, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)[:, :img.shape[1]]
@@ -73,6 +73,7 @@ class Reports:
     def __init__(self, cfg, log):
         self.cfg, self.log, self.lines, self.names = cfg, log, deque(maxlen=LINES), []
         self.sent, self.count, self.lock = {}, 0, threading.Lock()
+        self.missed = None                               # the last page that it didn't know, small
 
     def heard(self, who, text):
         """Every line of the log comes by here."""
@@ -111,6 +112,9 @@ class Reports:
     def wrong(self, what, bot=None, more=""):
         """Something went wrong. That is reported if you agreed to it, but not again and again."""
         now = time.monotonic()
+        if bot is not None and bot.screen == "loading" and bot.frame is not None:
+            zoom = system.zoom(bot.win)
+            self.missed = _private(bot.frame, round(bot.frame.shape[1] / FAR / zoom), zoom)
         with self.lock:
             if (not (ADDRESS and self.cfg["reports"]) or self.count >= MOST
                     or now - self.sent.get(what, -AGAIN_S) < AGAIN_S):
@@ -120,8 +124,12 @@ class Reports:
         threading.Thread(target=lambda: self._send(parts) and self.log("", f"reported a problem: {what}"), daemon=True).start()
 
     def send(self, what, bot=None, more=""):
-        """Sends a report now. True once it has arrived."""
-        return self._send(self._parts(what, bot, more))
+        """Sends a report now. True once it has arrived. The last page that it didn't know goes with it: that is gone by now."""
+        parts = self._parts(what, bot, more)
+        if self.missed is not None:
+            last, sides, *rest = parts.get("before", (None, ()))
+            parts["before"] = (self.missed,) if last is None else (last, [*sides, self.missed], *rest)
+        return self._send(parts)
 
     def _parts(self, what, bot, more):
         frame, played, cfg = (bot.frame, bot.played, bot.cfg) if bot else (None, None, self.cfg)

@@ -50,6 +50,7 @@ class Desk:
         self.clock, self.games, self.in_front, self.at = clock, {}, None, (5, 5)
         self.switches, self.lock, self.logs, self.pressed, self.awake, self.flashing = [], [], {}, False, [], False
         self.late = False           # whether your clicks are noticed late
+        self.fonts = set()          # the windows of a Roblox that has another font
 
     def open(self, hwnd, game):
         game.win, game.clock = Win(hwnd, game.SIZE), self.clock
@@ -81,6 +82,9 @@ class Desk:
         self.logs[hwnd] = self.folder / f"{hwnd}.log"
         where = f'%2c"GameId"%3a"{server}"' if server else ""
         self.logs[hwnd].write_text(f'joinScriptUrl x?ticket={{"UserId"%3a1%2c"UserName"%3a"{name}"%2c"DisplayName"%3a"D"{where}}}')
+
+    def other_font(self, win):
+        return win.hwnd in self.fonts
 
     def grab(self, win):
         return None if win.hidden else self.games[win.hwnd].fitted()
@@ -3298,6 +3302,28 @@ def test_what_was_in_the_way_in_a_match_does_not_hold_up_play_again(desk):
     _go_on(desk, runner, 60, until=lambda: over)
     _go_on(desk, runner, 2.5, until=lambda: game.yes)
     assert game.yes
+
+
+def test_says_at_once_that_roblox_has_another_font(desk):
+    """It reads the game's words and numbers. A tester had put another font into Roblox with Bloxstrap, and the app said only after three
+    minutes that something was wrong. If it sees a match all the same, it can read that font."""
+    black = np.zeros((720, 1280, 3), np.uint8)
+    desk.fonts = {1, 3}
+    game, _, _ = desk.open(1, Idle("lobby_1")), desk.open(2, Idle("lobby_1")), desk.open(3, Idle("match_night_15x"))
+    runner = _runner()
+    runner.refresh()
+    _play(desk, runner, 3)
+    told = [who for who, text in runner.said if "Bloxstrap" in text]
+    assert told == ["Account 1"]
+    assert [runner.bots[n].state() for n in (1, 2, 3)] == ["Can't read its font", "In the lobby", "Wave 4 of 15"]
+    runner.chosen = {1, 2}
+    runner.toggle()
+    game.image = black
+    _play(desk, runner, B.STUCK_S + 20)
+    assert [who for who, text in runner.said if "Bloxstrap" in text] == told and not runner.bots[1].trouble      # once is enough
+    game.image = _shot("match_night_15x")
+    _play(desk, runner, 5)
+    assert runner.bots[1].state() == "Wave 4 of 15"
 
 
 def test_leaves_your_window_in_front_also_before_its_first_click(desk):

@@ -506,6 +506,7 @@ class Bot:
         self.plan = None                           # the step that it leads to
         self.uncounted = True                      # this match isn't in the stats yet
         self.left = False                          # you have left the game yourself while it was stopped here
+        self.odd_font = False                      # this Roblox has another font, and it hasn't read anything there yet
         self.christmas = False                     # the night that was voted for is one of the event
         self.endless, self.endless_game = False, None        # the last match was Endless, unless it was in the lobby since; and
         self.waits = None                          # which game that was. When it pressed Play Again after it, until the next match
@@ -578,6 +579,8 @@ class Bot:
             return "Can't see it"
         if self.screen == "question" or self.closes >= CLOSES:
             return "Roblox asks something"
+        if self.odd_font:
+            return "Can't read its font"
         if self.screen == "match" and m is not None:
             if m.to_sell is not None:
                 return "Selling units"
@@ -715,7 +718,7 @@ class Bot:
                 self.endless or self._on_endless()):
             return "stuck after Play Again on Endless"
         if now - self.since > STUCK_S:
-            return {"loading": "stuck on a screen it doesn't know",
+            return {"loading": None if self.odd_font else "stuck on a screen it doesn't know",
                     "choose": "picking the night doesn't work" if self._both() else None}.get(self.screen)
 
     # ------------------------------------------------------------ looking (no input)
@@ -789,7 +792,11 @@ class Bot:
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
             screen, hits = "end", {"yes": yes_place(img), "strange": True}
         self._now_on(screen, hits)
-        if screen == "loading" and time.monotonic() - self.since > STUCK_S:
+        self.odd_font = self.odd_font and screen != "match"          # else it has read the speed, so it can read that one
+        if self.odd_font:
+            self.say_once("font", "Bloxstrap has put another font into this Roblox, and the app can't read the game with that. Take it out "
+                                  "there under Mods > Use custom font, then start Roblox again")
+        elif screen == "loading" and time.monotonic() - self.since > STUCK_S:
             self.say_once("stuck", "there has been nothing it knows in this window for 3 minutes, so it can't go on by itself. Have a look "
                                    "at it. It reads the game's words and numbers, so Roblox has to be in English and have its own font "
                                    "(Bloxstrap can change that one)")

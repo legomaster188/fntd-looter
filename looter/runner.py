@@ -70,6 +70,7 @@ class Runner(threading.Thread):
                     b = self.bots[hwnd] = Bot(w, self.cfg, self.log, number)
                     b.hurry = lambda b=b: self._others_need(b)
                     b.others = lambda b=b: [o for o in list(self.bots.values()) if o is not b]
+                    b.odd_font = system.other_font(w)
                     b.copied = {}                      # what its own settings began with
                     b.mistakes, b.mistake_at, b.anew_at = 0, 0.0, -ANEW_S        # in a row, when the last one was, and when it last
                     #                                    forgot a match because of them
