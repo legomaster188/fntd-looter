@@ -1160,6 +1160,14 @@ public final class Check {
         must(see(page.root, "Don't show again") != null, "and the page says how that goes");
     }
 
+    /** ChromeOS puts a window of its own there: one with a picture of each screen, and Share. */
+    static void android9OnAChromebook() {
+        Phone.chromebook = true;
+        ready();
+        page();
+        must(see(page.root, "press Share") != null && see(page.root, "Start now") == null, "the page says how that goes there");
+    }
+
     /** It is switched off in the middle of that. */
     static void android9SwitchedOff() {
         recorded();

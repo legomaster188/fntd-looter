@@ -52,7 +52,10 @@ Leave developer mode off: turning it on erases everything on the Chromebook. Thi
        adb connect arc
        adb install FNTD-Looter-2-Chromebook.apk
 
+   If the last one says `INSTALL_FAILED_NO_MATCHING_ABIS`, that Chromebook has a 32-bit Android, and the app doesn't run there.
 5. Go on with step 3 of **Set it up**. For an update do the same with `adb install -r`: a Chromebook doesn't let the app do that itself.
+6. Open the game and make it full screen: that is the key with the frame, in the top row of the keyboard. Up to Android 11 the Chromebook asks at **START** which screen the
+   app may see. Choose the one with the game there and press **Share**. Leave the mouse pointer beside the game's words and numbers then, because it is on the pictures.
 
 ## Play
 
