@@ -145,6 +145,21 @@ def test_yes_gets_its_tap_in_time_and_a_second_one_if_that_got_lost(app, monkeyp
     assert all(len(taps) == 2 and taps[0] < 5.5 and taps[1] < 7.5 for taps in all_taps), (all_taps, world.said)
 
 
+@pytest.mark.parametrize("apart, latest", [(99, 2.5), (0.4, 5.0)], ids=["once", "all the time"])
+def test_yes_gets_its_tap_although_you_touch_the_game(app, monkeypatch, apart, latest):
+    """After ten seconds it is gone. So it waits until you have left the game alone for a second, but not for longer than three."""
+    world = phone.play(app, monkeypatch, Over(), 3, speed=False, slots=[])
+    world.ends(0)
+    world.bridge.yours = world.now
+
+    def touching():
+        if world.now - world.bridge.yours >= apart:
+            world.bridge.yours = world.now
+        return world.now > world.gone
+    phone.play(app, monkeypatch, world, 12, touching)
+    assert len(world.taps) == 1 and 0.9 < world.taps[0] < latest and not world.others, (world.taps, world.others, world.said)
+
+
 def test_a_slot_that_the_end_screen_hides_is_no_trouble(app, monkeypatch):
     """The night ended right before the tap on it. The log said that it can't see that unit, and that it goes on without it until it can."""
     world = phone.play(app, monkeypatch, Over(), 3, speed=False, slots=[])

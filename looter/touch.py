@@ -54,7 +54,7 @@ class TouchHands(Hands):
         touched = now - android.touched()
         if touched > max(self.begun, self.user_at) + 0.01:
             self.user_at, self.why, self.unsure = touched, YOURS, True
-        return now - self.user_at < self.pause_s
+        return now - self.user_at < self.PAUSE_S
 
     def has_clicked(self):
         return True

@@ -2,6 +2,7 @@
 computer takes the mouse, so the macro can back off, and that nothing goes into a window of another program."""
 import threading
 import time
+from contextlib import contextmanager
 
 from . import layout, system
 
@@ -24,17 +25,18 @@ class Hands:
     """Input for one window at a time. `user_active()` is True for a few seconds after the
     cursor moved somewhere the macro didn't put it. From then on, and once `go()` says no, every
     move, click and key is refused with HandsOff. So is what would go into another window than the
-    one that focus() brought to the front."""
+    one that focus() brought to the front. Only what is done in anyway() doesn't wait for the person."""
 
-    PAUSE_S, SHORT_S = 5.0, 1.0      # the short one is for Play Again, which is there for ten seconds only
+    PAUSE_S = 5.0
 
     def __init__(self, go=lambda: True):
         self.go = go
         self.window = None           # the one that all of it is for
         self.left_at = ()            # where the macro last sent the cursor, and where it was right after. Or where you left it
         self.user_at = -self.PAUSE_S
-        self.why = YOURS             # it waits after that,
-        self.pause_s = self.PAUSE_S  # and that long
+        self.why = YOURS             # why it waits
+        self.firm = False            # whether it goes on although you use the mouse
+        self.tells = lambda what, *at: None      # gets to know what it did, and where
         self.covered_at = -self.PAUSE_S          # when something was in the way in one window. Only that one waits then
         self.clicking = threading.RLock()        # held while it clicks, so that nobody takes that for a click of yours
         self.last_click = -1.0, (0, 0)           # when that was, and where
@@ -45,7 +47,7 @@ class Hands:
 
     def waits(self):
         """Why it does nothing for these few seconds, or None."""
-        return self.why if time.monotonic() - max(self.user_at, self.covered_at) < self.pause_s else None
+        return self.why if time.monotonic() - max(self.user_at, self.covered_at) < self.PAUSE_S else None
 
     def yours(self):
         """You do something at the computer yourself, so it begins to wait."""
@@ -55,13 +57,29 @@ class Hands:
         now, (x, y) = time.monotonic(), system.cursor()
         if self.left_at and all(abs(x - a) > 3 or abs(y - b) > 3 for a, b in self.left_at):
             self.yours()
-        waits = now - self.user_at < self.pause_s
-        if waits and not self.left_at and self.pause_s == self.PAUSE_S:
-            self.left_at = ((x, y),)            # when you move it again, that begins anew. Play Again can't wait for so long
+        waits = now - self.user_at < self.PAUSE_S
+        if waits and not self.left_at:
+            self.left_at = ((x, y),)            # when you move it again, that begins anew
         return waits
 
+    def rests(self):
+        """How long ago you moved the mouse, as user_active() has noticed it."""
+        return time.monotonic() - self.user_at
+
+    @contextmanager
+    def anyway(self):
+        """For the few things that can't wait, like Play Again: in here it takes the mouse for a moment also while you use it. After that
+        the cursor and the window that was in front are back where you had them."""
+        back, self.firm = system.comes_back(), True
+        try:
+            yield
+        finally:
+            self.firm = False
+            back()
+            self.left_at = (system.cursor(),)
+
     def _may(self):
-        if not self.go() or self.user_active():
+        if not self.go() or not self.firm and self.user_active():
             raise HandsOff
 
     def _reaches(self, *at):
@@ -92,13 +110,18 @@ class Hands:
         if x is not None:
             self.move(x, y)
             time.sleep(0.06)
-        self._reaches(*system.cursor())
+        at = (x, y) if self.firm and x is not None else system.cursor()
+        self._reaches(*at)
         with self.clicking:
-            system.button(True)
-            time.sleep(hold)
-            system.button(False)
+            if self.firm:
+                system.press(*at, hold)
+            else:
+                system.button(True)
+                time.sleep(hold)
+                system.button(False)
             system.clicked()                     # that one is known now
             self.last_click = time.monotonic(), system.cursor()
+        self.tells("click", *at)
 
     def has_clicked(self):
         """Whether a click that is noticed now may still be its own. A busy computer can be late to tell about it."""
@@ -112,6 +135,7 @@ class Hands:
         system.key(name, True)
         time.sleep(hold)
         system.key(name, False)
+        self.tells(name)
 
     def sell(self, is_open, hold=0.05):
         """X, which sells the unit whose card is open. It can't be taken back, so is_open() has a look right before whether there still is
@@ -123,4 +147,5 @@ class Hands:
         system.sell(True)
         time.sleep(hold)
         system.sell(False)
+        self.tells("X")
         return True

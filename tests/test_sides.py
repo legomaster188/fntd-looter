@@ -473,6 +473,32 @@ def test_an_open_chat_does_not_look_like_a_still_camera(angle):
     assert change.angle == (pytest.approx(angle, abs=1.0) if angle < 45 else None)
 
 
+CORNER = (0, 0, 250, 175),                              # where the chat is, on a picture that is 640 wide
+
+
+@pytest.mark.parametrize("angle", [0, 2, -4, 15, 72])
+@pytest.mark.parametrize("chat", [False, True], ids=["no chat", "chat"])
+def test_knows_whether_the_camera_stands_as_it_did(angle, chat):
+    world, draw = Practice([FRONT]), _chat if chat else lambda img: img
+    world.advance(12)
+    before = camera.Sight(camera.small(draw(world.frame())), CORNER)
+    world.yaw += angle
+    world.advance(2)
+    assert before.stays(camera.Sight(camera.small(draw(world.frame())), CORNER)) == (angle == 0)
+
+
+def test_the_camera_stands_as_it_did_whatever_has_come_in_front_of_it():
+    """Of all there was to compare on the last wave of a real night a quarter was left."""
+    world = Practice([FRONT])
+    before = camera.small(world.frame())
+    after, chance = before.copy(), np.random.default_rng(5)
+    for x, y in chance.integers((0, 0), (640, 360), (40, 2)):                  # units and enemies
+        cv2.rectangle(after, (int(x) - 28, int(y) - 40), (int(x) + 28, int(y) + 40), [int(v) for v in chance.integers(0, 255, 3)], -1)
+    first = camera.Sight(before)
+    assert camera.Change(before, after).angle != 0 and first.stays(camera.Sight(after))
+    assert not any(first.stays(camera.Sight(img)) for img in (np.full_like(before, 90), before[:300]))
+
+
 def test_does_not_make_up_an_angle():
     world = Practice([FRONT])
     before = camera.small(world.frame())
