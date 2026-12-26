@@ -15,10 +15,10 @@ import numpy as np
 
 import shapes
 from looter import vision
-from practice import Endless, Practice
+from practice import Christmas, Endless, Practice
 
 SHOTS = Path(__file__).resolve().parent / "phone"
-PARTS = ("android", "bot", "camera", "config", "enchant", "endless", "inputs", "layout", "lobby", "maps", "phone", "picker", "plans", "reports", "runner",
+PARTS = ("android", "bot", "camera", "config", "enchant", "endless", "inputs", "layout", "lobby", "maps", "phone", "picker", "plans", "reports", "ring", "runner",
          "system", "touch", "vision")
 LEFT_OUT = "windows", "mac", "ui", "updates"            # see android/app/build.gradle
 SIZE, POINT = (1561, 720), 1.875                        # an A55's screen when it is made 720 high, and one of its points there
@@ -421,6 +421,10 @@ class PhoneMap(Practice):
 
 class PhoneEndless(PhoneMap, Endless):
     """The map of Endless on a phone. The first number is how the camera stands, as for Endless."""
+
+
+class PhoneChristmas(PhoneMap, Christmas):
+    """Christmas Endless on a phone. The first two numbers are where you stand, as for Christmas."""
 
 
 def _letters_on(lines, across, down):

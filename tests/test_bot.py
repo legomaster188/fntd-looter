@@ -2423,10 +2423,11 @@ def test_nothing_else_can_press_x():
 
 
 def _noted_twice(source):
-    """The names that a class in this code gives to two of the things it notes."""
+    """The names that a class in this code gives to two of the things it notes, or to one of them and to something it does."""
     for part in ast.walk(ast.parse(source)):
         if isinstance(part, ast.ClassDef):
             names = [line.target.id for line in part.body if isinstance(line, ast.AnnAssign) and isinstance(line.target, ast.Name)]
+            names += {line.name for line in part.body if isinstance(line, ast.FunctionDef)}
             yield from ((part.name, name) for name in sorted(set(names)) if names.count(name) > 1)
 
 
@@ -2434,6 +2435,7 @@ def test_no_note_has_two_meanings():
     """With the same name twice Python keeps one of them, without a word. The picture of a card's button once landed where selling
     notes whether a click on Sell comes first, and nothing got sold in that match after it."""
     assert list(_noted_twice("class Match:\n    button: object = None\n    sold: int = 0\n    button: bool = False\n")) == [("Match", "button")]
+    assert list(_noted_twice("class Map:\n    hidden: tuple = ()\n\n    def hidden(self):\n        return 1\n")) == [("Map", "hidden")]
     for path in sorted((ROOT / "looter").glob("*.py")):
         assert not list(_noted_twice(path.read_text(encoding="utf-8"))), path.name
 

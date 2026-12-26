@@ -44,7 +44,7 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "enchant_souls": 100,            # and how many Souls that may cost at most each time, 0 for all of them
             "elevator": True,                # go back into an elevator when a night ends in the lobby
             "faster": True,                  # once a night went well, place units nearer to where the enemies come in
-            "played": "",                    # what was played last, because each has its own: "night", "endless" or "christmas"
+            "played": "",                    # what was played last, because each has its own: "night", "endless", "christmas" or "christmas endless"
             "maps": [],
             "turn": None,                    # on a phone: how many times as far as it should a swipe turns the camera
             "voted": None,                   # and what the votes said last: whether it is a night of Christmas, game, night, how hard, and when

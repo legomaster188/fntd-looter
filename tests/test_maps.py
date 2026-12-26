@@ -242,7 +242,7 @@ def test_follows_the_camera_where_the_path_is_raised(name, turned, dark):
 
 def test_what_a_house_hides_tells_nothing():
     """The path goes on there, and no unit can stand on it. But looking for its edges there made the camera seem to stand somewhere else."""
-    one = replace(RAISED, hidden=((5, -30, 15, -5),))
+    one = replace(RAISED, unseen=((5, -30, 15, -5),))
     x, z, _ = one.edges(0.5)[0]
     assert ((RAISED.edges(0.5)[0][0] > 5) & (RAISED.edges(0.5)[0][1] < -5)).any() and not ((x > 5) & (z < -5)).any() and len(x) > 50
     assert one.is_path(10.0, -15.0).any() and np.array_equal(one.pieces, RAISED.pieces)

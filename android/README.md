@@ -63,15 +63,20 @@ Leave developer mode off: turning it on erases everything on the Chromebook. Thi
 When a night ends in the lobby, it goes back to that elevator by itself. The bar says **Going to an elevator** then. After a Christmas night it goes through the door to
 the snow and into an elevator for one player there. When it can't tell where you stand, or something is in the way, the bar says **Walk into an elevator**. A switch in step 2 of the app's page turns this off.
 
-It plays the nights, the Christmas nights and Endless. For Endless walk into its own elevator the first time: there it votes for the game you chose, places units near the exit, and at
-wave 150 it sells everything, so that the run ends and the next one begins. Which units it places there and the wave are on the app's page, too. It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as
-on a PC. It closes the game's chat if you have left it open, because that lies on top of the units' cards. When Roblox asks anything else, it waits for you.
+It plays the nights, the Christmas nights, Endless and Christmas Endless. For Endless walk into its own elevator the first time: there it votes for the game you chose, places
+units near the exit, and at wave 150 it sells everything, so that the run ends and the next one begins. Which units it places there and the wave are on the app's page, too.
+
+Into the elevator for **Christmas Endless** you always walk yourself. When the game asks whether you are naughty or nice, that is up to you, and without an answer the game takes
+Nice. Then it looks round until it knows where on the ring it stands, and places units where all ways come by. Every tenth wave pays there, so it plays until the run is lost.
+
+It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as on a PC. It closes the game's chat if you have left it open, because that lies on
+top of the units' cards. When Roblox asks anything else, it waits for you.
 
 On a Samsung, **Touch protection** in Game Booster can lock the game while nobody touches it. Set that to Never.
 
 The bar says what it is doing, or what it needs from you. If that is **Can't see the game**, Android gives it no pictures: restart the phone if it stays like that.
 
-It knows the maps of all 22 nights, those of the Christmas event too. There its first units are down next to the path before the first enemy comes. For Game 1, Nights 4 to 6,
+It knows the maps of all 22 nights, those of the Christmas event too, and of both kinds of Endless. There its first units are down next to the path before the first enemy comes. For Game 1, Nights 4 to 6,
 Game 2, Nights 3, 5 and 6, and Christmas 1-2, 1-4, 2-1, 2-2, 2-4 and 2-5 it has to have seen the page with the votes, so press **START** before that. On many phones
 a night begins with the camera looking away from the path: then it turns it until it knows the map, up to five times. You have to
 stay where the night begins, so don't walk around on the map. In Roblox's own settings **Movement Mode** has to be Default: with
@@ -84,7 +89,8 @@ is down. When the base gets hurt, it goes back again. The app's page has a switc
 
 **Auto enchant**: choose the enchants you want on the app's page, below step 3, and how many Souls that may cost. It says how many to expect. Then open the Enchant page in
 the game, choose a unit there and press **START**, or **STOP** and **START** if it is started already. It presses ENCHANT until the unit has one of them, or a rarer one. When it
-can't read what the unit has, it stops, so that nothing good gets rolled away. It never buys Souls. For this the game has to be in English.
+can't read what the unit has, it stops, so that nothing good gets rolled away. It never buys Souls. For this the game has to be in English. The game has an **AUTO ENCHANT** of
+its own now, which rolls until something comes that you haven't crossed out there. Use only one of them at a time.
 
 Better don't drag on the game while it plays: that turns the camera. It turns it back to its units then, and that can take up to half a minute. If it can't find them
 any more, the log says so. It leaves the units it has placed alone then, and goes on with new ones.

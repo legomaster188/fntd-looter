@@ -1,0 +1,88 @@
+"""Christmas Endless on a phone, by touch: whole runs, its question as it looks there, and your finger on it. That it finds out where it
+stands from each place where a match begins is in test_phone_endless.py."""
+import math
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import phone  # noqa: E402
+from looter.vision import ASSETS, load  # noqa: E402
+from phone import PhoneChristmas, play  # noqa: E402
+from test_phone_endless import SCREENS, TWO, fine, levels  # noqa: E402
+from test_phone_finger import finger  # noqa: E402
+
+BESIDE_THE_TREE, AT_THE_WAY_OUT, BETWEEN_TWO_HOUSES = ((15.5, 10.3), 356), ((-46, 25), 60), ((45, -27), 238)
+
+
+class Asks(PhoneChristmas):
+    """The question is in front of everything else there, and nothing gets darker."""
+    spoiled = 0                                         # how many swipes began while the game asked: on a card they don't turn the camera
+
+    def _step(self, dt):
+        """Until the first wave there is only the money you begin with."""
+        income, self.income = self.income, self.income * (self.now >= self.begins)
+        super()._step(dt)
+        self.income = income
+
+    def frame(self):
+        asks, self.asks = self.asks, 0.0
+        img, self.asks = super().frame(), asks
+        if self.asking():
+            for x0, y0, x1, y1 in self.CARDS:
+                cv2.rectangle(img, (round(x0 * self.w), round(y0 * self.h)), (round(x1 * self.w), round(y1 * self.h)), (8, 8, 8), -1)
+            title = cv2.resize(load(ASSETS / "templates" / "naughty_or_nice.png"), None, fx=self.tall, fy=self.tall)
+            x, y = round((self.w - title.shape[1]) / 2), round(0.278 * self.h)
+            img[y:y + title.shape[0], x:x + title.shape[1]] = title
+        return img
+
+    def on_swipe(self, x0, y0, x1, y1):
+        self.spoiled += self.asking()
+        super().on_swipe(x0, y0, x1, y1)
+
+
+@pytest.fixture(scope="module")
+def app(tmp_path_factory):
+    with phone.on_android(tmp_path_factory.mktemp("app")) as it:
+        yield it
+
+
+def start(you, looks, **more):
+    return Asks(you, looks=looks, **{"money": 2000, "income": 120, "caps": TWO, "begins": 27, "asks": 20, **more})
+
+
+def beside(world):
+    """How far each unit is from the last side of the ring, where all enemies come by. From far away there isn't room for all of them there."""
+    x, z = world.one.tree[:2]
+    last = [np.multiply(29.3, (math.cos(a), math.sin(a))) * (1 - k) + np.array((-29.3, 0)) * k for a in [math.radians(120)] for k in np.linspace(0, 1, 20)]
+    return [round(min(math.dist((u["x"] - x, -u["z"] - z), at) for at in last), 1) for u in world.units]
+
+
+@pytest.mark.parametrize("you, looks", [BESIDE_THE_TREE, AT_THE_WAY_OUT], ids=["beside the tree", "at the way out"])
+def test_a_run_by_touch(app, monkeypatch, you, looks):
+    world = play(app, monkeypatch, start(you, looks), 110)
+    assert fine(world) and not world.votes and not world.spoiled, (world.wrong, world.votes, world.said)
+    assert any("knows this map: Christmas Endless" in text for _, text in world.said), world.said
+    assert len(world.units) >= 6 and sorted(beside(world))[2] < 12 and all(map(world.covered, range(5))), (beside(world), world.said)
+    assert world.lives > 95 and sum(level > 1 for level in levels(world)) >= 3, (world.lives, world.units, world.said)
+
+
+@pytest.mark.parametrize("screen", SCREENS)
+def test_a_run_on_other_phones(app, monkeypatch, screen):
+    world = play(app, monkeypatch, start(*BETWEEN_TWO_HOUSES, **SCREENS[screen]), 80)
+    assert fine(world) and not world.votes and not world.spoiled, (world.wrong, world.votes, world.said)
+    assert world.bot.match.view and len(world.units) >= 4 and sorted(beside(world))[2] < 12, (beside(world), world.said)
+
+
+@pytest.mark.parametrize("turn, tilt", [(-30, 6), (170, 0)])
+def test_goes_on_with_its_units_after_a_drag(app, monkeypatch, turn, tilt):
+    world = play(app, monkeypatch, start(*BETWEEN_TWO_HOUSES, income=0, asks=0, begins=10), 45)
+    there, world.income, before = list(world.units), 120, sum(levels(world))
+    finger(world, turn, tilt)
+    play(app, monkeypatch, world, 60)
+    assert fine(world) and there and all(u in world.units for u in there), (world.wrong, world.said)
+    assert sum(levels(world)) > before + 2, (levels(world), world.said)

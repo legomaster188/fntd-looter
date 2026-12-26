@@ -55,7 +55,7 @@ PC = Layout(waves=(0.04, 0.2), slash=(0.06, 0.16), health=(0.08, 0.27), base=(0.
 
 # from the pictures of a Galaxy A55, where the bar at the top is 0.15 of the height. On other phones that is 0.07 to 0.18
 PHONE = Layout(waves=(0.06, 0.28), slash=(0.08, 0.26), health=(0.10, 0.33), base=(0.29, 0.395),
-               regions={"votes": (0.12, 0.09, 0.88, 0.32), "lobby_swords": (0, 0.1, 1, 1)},
+               regions={"votes": (0.12, 0.09, 0.88, 0.32), "lobby_swords": (0, 0.1, 1, 1), "naughty_or_nice": (0.1, 0.08, 0.9, 0.5)},
                first={"lobby_swords": (0.8, 0.45, 1, 0.85)},             # there it is on a PC and on every phone so far, and that is a tenth of the work
                play=(0.05, 0.16, 0.93, 0.805),
                #    Roblox's buttons, waves and money, FEEDBACK, this app's own bar, Sprint and jump, the speed button

@@ -43,6 +43,8 @@ The elevator decides what it plays:
 - **Nights**: the night you chose. Until you choose one, that is Game 1, Night 1 on Easy
 - **Endless**: the game you chose. The night and the difficulty don't matter there
 - **Christmas** event: the night you chose, too. For Christmas 1-1 choose Game 1, Night 1
+- **Christmas Endless**: there is nothing to choose. Walk into its elevator yourself, that is the only one it doesn't find. When the game asks
+  whether you are naughty or nice, it leaves that to you, and without an answer the game takes Nice
 
 There is nothing to record or to set up. If you would rather pick the night in the game, switch off **Pick it for me**: then
 it remembers what you click there and picks the same after Play Again.
@@ -60,12 +62,12 @@ or it can't see or click anything. On Windows it keeps them awake while it plays
 In every match it then:
 - closes Roblox's pop-ups and turns on 1.5x speed, if your account has unlocked that
 - reads from the picture how far down the camera looks, because that is different in every match
-- knows the maps of Game 1, Nights 1 to 3, Game 2, Nights 1, 2 and 4, and Christmas 1-1, 1-2, 1-3, 1-5, 2-1 and 2-3: there it sees how
-  the camera stands, and so where the whole path is, before anybody walks on it. If there are several paths, it covers all
-- on other maps it finds the path by its floor and watches where the enemies walk on it
+- knows the maps of all nights of both games and of the Christmas event, and of both kinds of Endless: there it sees how the camera
+  stands, and so where the whole path is, before anybody walks on it. If there are several paths, it covers all
+- on a map that is new it finds the path by its floor and watches where the enemies walk on it
 - places units on the free spots next to the path from which they reach most of it. It only clicks where the unit's range
   preview turns green. The end of the path counts more than the entrance, which the first enemies have already passed by
-  then. On Endless it knows the map and places them near the exit, because every enemy comes by there
+  then. On Endless it places them near the exit, because every enemy comes by there
 - makes the nights shorter once your units are strong enough: after a night without lost health on a map that it knows, it
   places units closer to where the enemies come in, because a wave is over when its last enemy is down. When the base gets
   hurt, it goes back again. **Faster nights** in Settings switches this off
@@ -96,7 +98,7 @@ the event is over, and it leaves the rest to you. **Back to the elevator** in Se
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,
 also with **Pick it for me** switched off. Each account sells its own units and leaves those of others alone. If others play
 with you, the run goes on until their units are gone, too. It never sells at any other time, and never presses Back To Lobby
-or Notify Me.
+or Notify Me. On **Christmas Endless** every tenth wave pays, the later ones more, so there it doesn't sell but plays until the run is lost.
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it, and the macro waits until you have
 left it alone for 5 seconds. Only **Play Again?** can't wait, because that is gone after 10. So it presses YES as soon as you rest
