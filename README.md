@@ -7,13 +7,15 @@ and using the mouse and keyboard like a player: no memory reading, no injected s
 
 ## Download
 
-Click on the one for your computer, and open the file once it is there.
+Click on the one for your computer or phone, and open the file once it is there.
 
 | | |
 |---|---|
 | **Windows** (10 or 11) | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe) |
 | **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/download/v2.1.2/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/download/v2.1.2/FNTD-Looter-2-Mac-Intel.zip) |
 | **Older Mac** (macOS 10.15 or 11) | [Intel](https://github.com/legomaster188/fntd-looter/releases/download/older-macs-2.0.7/FNTD-Looter-2-Older-Mac-Intel.zip). A test version: nobody could try it on a Mac that old yet |
+| **Android** (12 or newer) | [App](https://github.com/legomaster188/fntd-looter/releases/download/android/FNTD-Looter-2.apk). A test version. [How to set it up](android/README.md#set-it-up) |
+| **Chromebook** (with Android 12 or newer) | [App](https://github.com/legomaster188/fntd-looter/releases/download/android/FNTD-Looter-2-Chromebook.apk). A test version: nobody could try it on a Chromebook yet. [How to install it](android/README.md#on-a-chromebook) |
 
 **About This Mac** in the Apple menu tells you the chip and the macOS you have. Every Mac with an Apple chip can get macOS 12.
 
