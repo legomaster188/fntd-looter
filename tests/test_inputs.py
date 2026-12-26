@@ -348,6 +348,33 @@ def test_stands_still_at_once_when_it_may_not_go_on(slowly, happens):
     assert hands.walked == pytest.approx(slowly.clock[0] - 100)      # so it still knows where it is
 
 
+def test_a_walk_that_did_not_begin_went_nowhere(slowly):
+    """Else the way through the lobby counts the steps before once more, maybe those of another account."""
+    hands = inputs.Hands()
+    hands.begin(), hands.focus(7), hands.walk(0, 1.5)
+    slowly.at = 70, 70
+    with pytest.raises(inputs.HandsOff):
+        hands.walk(0, 1.5)
+    assert hands.walked == 0
+
+
+@pytest.mark.parametrize("happens", ["your mouse", "stopped", "another window"])
+def test_a_turn_ends_at_once_as_well(slowly, happens):
+    """Half a turn takes one and a half seconds. And it knows how far it has got, so that it finds its way after that."""
+    going = [True]
+    hands = inputs.Hands(lambda: going[0])
+    hands.begin(), hands.focus(7)
+    slowly.then[100.5] = {"your mouse": lambda: setattr(slowly, "at", (70, 70)), "stopped": lambda: going.clear() or going.append(False),
+                          "another window": lambda: setattr(slowly, "in_front", 8)}[happens]
+    with pytest.raises(inputs.HandsOff):
+        hands.turn(-170)
+    assert slowly.done == [("LEFT", "down"), ("LEFT", "up")] and slowly.clock[0] < 100.7
+    assert hands.turned == pytest.approx(-120 * (slowly.clock[0] - 100 - 0.026), abs=1)
+    with pytest.raises(inputs.HandsOff):
+        hands.turn(90)
+    assert hands.turned == 0
+
+
 def test_notices_your_mouse_also_while_it_only_uses_keys(slowly):
     """On its way through the lobby it moves no mouse, so there was nothing to tell yours by."""
     hands = inputs.Hands()
