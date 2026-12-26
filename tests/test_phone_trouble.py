@@ -341,7 +341,7 @@ def card_above(size, most=False):
 
 class CardAbove(PhoneMap):
     """The game shows the card of a unit right above it, as large as on a PC: its middle button is 2.85 studs wide there."""
-    UPGRADES = 1200, 1200, 1200
+    UPGRADES = {"2": (1200, 1200, 1200)}                # its picture of a card only has that price
 
     def _place(self):
         """(x, y) where the picture of the open card begins, and how large it is."""
