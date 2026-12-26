@@ -78,6 +78,9 @@ Tap to Move you walk to every place that it taps.
 
 Units that only make others stronger, such as Endo, go between your other units once the first of those are down.
 
+**Faster nights**: after a night without lost health on a map that it knows, it places units closer to where the enemies come in, because a wave is over when its last enemy
+is down. When the base gets hurt, it goes back again. The app's page has a switch for that, too.
+
 **Auto enchant**: choose the enchants you want on the app's page, below step 3, and how many Souls that may cost. It says how many to expect. Then open the Enchant page in
 the game, choose a unit there and press **START**, or **STOP** and **START** if it is started already. It presses ENCHANT until the unit has one of them, or a rarer one. When it
 can't read what the unit has, it stops, so that nothing good gets rolled away. It never buys Souls. For this the game has to be in English.
@@ -108,8 +111,8 @@ sees them, and after 30 days they are deleted. **Send a report** on the page sen
 
 ## For whoever builds it
 
-`python android/release.py "what is new in it"` runs the tests, builds the APK, signs and checks it. The top of that file says what it needs. The version stands in
-`app/build.gradle`: both numbers have to go up each time.
+`python android/release.py "what is new in it"` runs the tests, builds the APK, signs and checks it. The top of that file says what it needs. The version is that of
+the PC app, from `looter/__init__.py`, so that all systems have the same one. It has to go up each time.
 
 Phones only take an update that is signed with the same key as the version they have. **Without that key and its password nobody can update any more**, so keep a copy of
 both somewhere safe, and never put them into the repo.
