@@ -31,6 +31,7 @@ PART, HERE = "FNTD-Looter-2.part.exe", "here"           # and with HERE the new 
 OLD, NEW = ".before-update.exe", ".new-version"         # what is next to the exe while that is replaced
 MOST = 300_000_000                      # bytes. No file of ours is near that
 EVERY_S = 3600
+SCANS, SCAN_S = 10, 3.0                 # so often it tries to open what it has downloaded, and so far apart: a virus scanner may hold that first
 RUNS_S = 300                            # how long a new version may take to show that it runs here. A slow computer whose
                                         # virus scanner looks at it for the first time can need more than a minute
 
@@ -258,7 +259,7 @@ class Updates(threading.Thread):
 
     def get(self, version, name, address, checksum):
         """The newer version, ready to go in, or None. Mostly it is there since the last time."""
-        file, new, self.checksum = FOLDER / f"{version} {name}", FOLDER / PART, checksum
+        file, new, self.checksum, why = FOLDER / f"{version} {name}", FOLDER / PART, checksum, None
         self.waited = file.exists() and same(file, checksum)
         if self.waited:
             return version, file
@@ -266,16 +267,23 @@ class Updates(threading.Thread):
             self.log("", f"getting version {version}")
             self.coming = version
             fetch(address, new)
-            try:
-                if not same(new, checksum):             # it broke off. The next time it may work
-                    return new.unlink()
-                if name == SETUP or runs(new):
-                    new.replace(file)
-                    self.cfg["update_got"] = version
-                    return version, file
-                new.unlink()
-            except OSError:                             # a virus scanner took it away
-                pass
+            for _ in range(SCANS):
+                try:
+                    if not same(new, checksum):         # it broke off. The next time it may work
+                        return new.unlink()
+                    if name == SETUP or runs(new):
+                        new.replace(file)
+                        self.cfg["update_got"] = version
+                        return version, file
+                    new.unlink()
+                    break
+                except OSError as ex:                   # a virus scanner has a look at it, or took it away
+                    why = f"{ex.strerror or type(ex).__name__} ({getattr(ex, 'winerror', None) or ex.errno})"
+                    if not new.exists():
+                        break
+                    time.sleep(SCAN_S)
+            if why:
+                self.log("", f"version {version} is blocked on this computer: {why}")
         self.cfg["update_tried"] = version              # it doesn't work on this computer, or it was here and is gone. Once is
         self.wrong(f"version {version} doesn't run")    # enough, or there might be a virus warning every time
         return None
