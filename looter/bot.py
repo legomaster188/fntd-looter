@@ -1086,7 +1086,7 @@ class Bot:
         Without that it is the chosen one most of the time, else maybe any other."""
         m = self.match
         this = self.christmas, *(self.plays or [(m.night or {}).get(part) for part in ("game", "night")])
-        moved = layout.now.touch and (m.units or m.fingered)                       # a finger can have tilted it since it has read that
+        moved = layout.now.touch and (m.units or m.fingered or m.view)             # a finger can have tilted it since it has read that
         tilt = camera.tilt(camera.upright(self.frame) if moved else sum(m.upright.values())) if m.upright else None
         first = [m.map] if m.map else [one for one in MAPS if this in one.nights]
         # on a phone a player's finger may have been on the map already, and what is in front of it hides more there
@@ -1143,6 +1143,8 @@ class Bot:
                 view = there
         else:
             view = m.map.find(self.frame, before, m.still) if before or m.endless else self._which_map()
+            if view is None and before and layout.now.touch:                       # the one before was a little off, and after a turn that is more
+                view = self._which_map()
         if view is None:
             m.still, m.missed = False, m.missed + 1
             m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else MAP_SOON_S * m.missed)
@@ -1533,6 +1535,7 @@ class Bot:
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
         m, after, done = self.match, self._turn_by(hands, angle), now + camera.hold(angle)
+        m.still = m.still and not layout.now.touch     # else it takes the old view for the right one if it doesn't find the new one, and turns on
         if m.came is None:
             m.looked += 1
         else:

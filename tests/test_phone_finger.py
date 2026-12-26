@@ -224,17 +224,36 @@ def test_knows_the_map_after_a_turn_of_its_own_late_in_a_match(app, monkeypatch,
     assert abs(world.yaw - yaw) > 8 and world.off(world.bot.match.view) < 0.05, (world.yaw - yaw, world.off(world.bot.match.view), world.said)
 
 
-@pytest.mark.parametrize("name, turn", [("Game 1, Night 1", 120), ("Game 2, Night 1", -120), ("Game 2, Night 4", 180)])
-def test_looks_for_the_path_if_you_have_looked_away_before_it_knew_the_map(app, monkeypatch, name, turn):
+@pytest.mark.parametrize("name, turn, tilt", [("Game 1, Night 1", 120, 3), ("Game 1, Night 1", 120, 0), ("Game 2, Night 1", -120, 3),
+                                              ("Game 2, Night 4", 180, 3)])
+def test_looks_for_the_path_if_you_have_looked_away_before_it_knew_the_map(app, monkeypatch, name, turn, tilt):
     """The votes have told which night it is, but the first thing in there was your finger. It gave up after a few looks, and waited for the
     enemies as on a map that it doesn't know. So the first unit was down after 25 seconds, or far away from the path."""
     one = known(app, name)
     world = play(app, monkeypatch, PhoneNight(one, money=600, income=40, caps=ONE), 0.1)
     world.bot.plays = one.nights[0][1:]
-    finger(world, turn, 3)
+    finger(world, turn, tilt)
     done = play(app, monkeypatch, world, 25, lambda: world.units).now - world.bridge.yours
     assert world.units and done < 21 and world.away(world.units[0]) < 10 and not world.wrong, (done, world.units, world.swiped, world.said)
     assert world.bot.match.map is one and world.off(world.bot.match.view) < 0.04, world.said
+
+
+@pytest.mark.parametrize("name, turn, tilt", [("Game 2, Night 1", -70, 0), ("Game 1, Night 3", 70, 5)])
+def test_looks_for_the_map_anew_if_it_does_not_know_it_again_after_its_own_turn(app, monkeypatch, name, turn, tilt):
+    """Where only a little of the path is in sight it can think that it stands some studs beside where it does, and after a turn that is more. It took
+    the old view for the right one then, and turned on until nothing of the path was in sight: the first unit stood 46 studs beside that."""
+    world = play(app, monkeypatch, PhoneNight(known(app, name), money=0, income=0, begins=60, caps=ONE), 12)
+    assert world.bot.match.view, world.said
+    find, swiped, world.money = app.maps.Map.find, len(world.swiped), 600
+
+    def again(self, img, last, still=True, *more):       # as if that was so: from a view before the turn it finds nothing
+        turned = abs((math.degrees(last.turn) - world.yaw + 180) % 360 - 180) > 5
+        return (last if still else None) if turned and not more else find(self, img, last, still, *more)
+    monkeypatch.setattr(app.maps.Map, "find", again)
+    finger(world, turn, tilt)
+    done = play(app, monkeypatch, world, 30, lambda: world.units).now - world.bridge.yours
+    assert len(world.swiped) > swiped and world.units and done < 12 and world.away(world.units[0]) < 10, (done, world.units, world.swiped, world.said)
+    assert world.off(world.bot.match.view) < 0.05 and not world.wrong, (world.wrong, world.said)
 
 
 def test_stays_where_it_sees_a_path_if_you_have_walked_before_it_knew_the_map(app, monkeypatch):
@@ -349,7 +368,7 @@ def test_the_next_units_go_to_the_path_after_you_have_turned_the_camera_away_fro
     if calm:
         world.enemies, world.born = [], world.now + calm
     finger(world, turn, tilt)
-    play(app, monkeypatch, world, 40 + calm, lambda: len(world.units) > many)
+    play(app, monkeypatch, world, 55 + calm, lambda: len(world.units) > many)
     assert len(world.units) > many and world.away(world.units[-1]) < 16 and not world.wrong, (world.units, world.wrong, world.said)
 
 

@@ -216,10 +216,24 @@ def test_keeps_only_what_it_is_sure_of(app, holds, monkeypatch):
 
 
 def test_a_turn_that_cannot_be_measured(app, holds):
-    """It is dark, or something is in front of the map. Then it goes as far as on any other phone, and measures the next one."""
+    """It is dark, or something is in front of the map. Then it goes as far as on any other phone, and measures a later one."""
     hands, bridge = holds(phone.Shown(np.zeros((720, 1561, 3), np.uint8)), turn=None)
     hands.key("RIGHT", app.camera.hold(72))
     assert not hands.cfg["turn"] and sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) == pytest.approx(72 * phone.POINT, abs=2)
+
+
+def test_does_not_try_to_measure_each_of_many_turns_in_a_row(app, holds):
+    """That takes more than a second each time. After your finger it turns up to nine times in a row to see where it looks now, and where nothing
+    could be measured that took 22 seconds instead of 11."""
+    world = phone.Shown(np.zeros((720, 1561, 3), np.uint8))
+    (hands, bridge), begins = holds(world, turn=None), world.now
+    for angle in range(40, 281, 40):
+        hands.key("RIGHT", app.camera.hold(angle))
+    assert world.now - begins < 7 and len(bridge.done) > 7, (world.now - begins, bridge.done)
+    world.advance(6)
+    many = len(bridge.done)
+    hands.key("RIGHT", app.camera.hold(72))
+    assert len(bridge.done) == many + 2, bridge.done
 
 
 @pytest.mark.parametrize("asked, went, kept", [(60, 60.5, 1.008), (60, 40, 0.667), (-90, -140, 1.556), (150, -150, 1.4), (-150, -120, 0.8), (180, 90, 0.5),
@@ -677,18 +691,6 @@ def test_no_wait_goes_on_into_the_end_screen(app, monkeypatch):
     step_in(world, monkeypatch, places)
     phone.play(app, monkeypatch, world, 2.5)
     assert near(taps_of(world.bridge)[:1], (672, 614)), (world.bridge.done, world.said)
-
-
-def test_does_not_measure_every_turn_in_vain(app, holds):
-    """On a floor where that can't be measured each try takes more than a second, and looking all the way round takes nine turns."""
-    hands, bridge = holds(phone.Shown(np.zeros((720, 1561, 3), np.uint8)), turn=None)
-    for _ in range(9):
-        hands.key("RIGHT", app.camera.hold(40))
-    assert len(bridge.done) == 3 * 2 + 6, bridge.done
-    bridge.world.advance(700)
-    app.android.grab()
-    hands.key("RIGHT", app.camera.hold(40))
-    assert len(bridge.done) == 14, bridge.done
 
 
 class Behind(phone.PhoneMap):
