@@ -14,7 +14,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-import night_page  # noqa: E402
 import phone  # noqa: E402
 import shapes  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
@@ -1127,26 +1126,3 @@ def test_picks_the_night_in_a_game_in_another_language(app, monkeypatch):
     world, night = InAnotherLanguage([NIGHT_1]), {"game": 1, "night": 1, "level": "Nightmare"}
     play(app, monkeypatch, world, 12, lambda: "votes" in world.stages, night=night)
     assert world.stages == ["choose", "votes"] and fine(world), (world.wrong, world.said)
-
-
-class EndlessPage:
-    """The page of Endless, where a phone must not vote."""
-    def __init__(self):
-        self.now, self.page, self.size = 0.0, night_page.Endless((1561, 720), "the real one"), (1561, 720)
-
-    def advance(self, seconds):
-        self.now += seconds
-        self.page.now = self.now
-
-    def frame(self):
-        return self.page.image()
-
-    def on_tap(self, x, y):
-        self.page.click(x, y)
-
-
-@pytest.mark.parametrize("night", [None, {"game": 2, "night": 1, "level": "Nightmare"}])
-def test_never_votes_for_endless(app, monkeypatch, night):
-    world = EndlessPage()
-    play(app, monkeypatch, world, 9, night=night)
-    assert world.page.voted is None and [text for _, text in world.said].count(app.bot.NO_ENDLESS) == 1, world.said

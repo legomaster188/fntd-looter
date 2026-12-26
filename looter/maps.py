@@ -287,28 +287,8 @@ class Stands(View):
     """Where the camera stands on the map of a night, and how far that is behind you."""
     behind: float = 0.0
 
-    def turned(self, turns=None, downs=None):
-        """The numbers of the views after it has turned around you, one row for each. downs: and looks that far down then."""
-        turns, downs = np.broadcast_arrays(*(np.atleast_1d(old if new is None else new) for new, old in ((turns, self.turn), (downs, self.down))))
-        x, z = self.x + np.sin(self.turn) * self.behind, self.z - np.cos(self.turn) * self.behind
-        back = self.behind / np.cos(self.down)
-        behind = back * np.cos(downs)
-        return np.stack([x - np.sin(turns) * behind, z + np.cos(turns) * behind, turns, downs,
-                         self.high + back * (np.sin(downs) - np.sin(self.down))], axis=-1)
-
-    def turn_to(self, other):
-        """So many degrees it has to turn to the right to look where the other view does."""
-        return float(np.degrees(other.turn - self.turn) + 180) % 360 - 180
-
     def looking(self, turn, down):
-        """The view after the camera was turned and tilted that way, by a finger."""
-        return replace(self, **dict(zip(("x", "z", "turn", "down", "high"), map(float, self.turned(turn, down)[0]))),
-                       behind=float(self.behind / np.cos(self.down) * np.cos(down)))
-
-    def after(self, angle):
-        """The view after the camera has turned so many degrees to the right."""
-        x, z, turn, _, _ = self.turned([self.turn + np.radians(angle)])[0]
-        return replace(self, x=float(x), z=float(z), turn=float(turn))
+        return replace(super().looking(turn, down), behind=float(self.behind / np.cos(self.down) * np.cos(down)))
 
 
 def _around(turns, downs, wide, high, step):

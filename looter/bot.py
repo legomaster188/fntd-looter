@@ -76,6 +76,7 @@ BESIDE_IT = 3, 2                        # on a phone it turns the camera after s
 #                                         and on after so many more
 BEST, POOR = 0.9, 2                     # some places that are worth so much have to be in sight, and those worth less than so many
 #                                         fifths of the best one are poor,
+HIDES = 1.5                             # on Endless one where a unit hides another is as good as a clear one that is worth so many fifths less,
 SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
 #                                         them may be next to it as well
 OFF_MAP, SEEN_ON_MAP = 7.0, 8           # it was the wrong map if most enemies walk so many studs beside the path, at so many pieces
@@ -180,7 +181,6 @@ YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks
 SPEED_COOL_S = 5.0                      # after a click on the speed button that did nothing, then twice as long each time
 SPEED_TRIES, SPEED_AGAIN = 6, 2         # so many of them, before it leaves it alone for this match, and in the next one
 NO_SPEED = "1.5x speed isn't unlocked on this account: that takes a won night and joining the game's group on Roblox"
-NO_ENDLESS = "it can't play Endless on a phone yet, only nights"
 TWICE_S, TWICE_PAUSE_S = 0.6, 2.5       # a click of yours so soon after the one before it, at the same place, was a double click. Before
 #                                         it does the second one, it waits so long for the first to show, and then that is left out
 ENGLISH = ("it doesn't know the words on this page. If Roblox isn't in English, set its language to English (Roblox settings, "
@@ -1154,15 +1154,16 @@ class Bot:
             return True
         m.map_in = self.looks
         before, turned = m.view, True
-        if before and (m.fingered or m.home) and m.map is not endless:
+        if before and (m.fingered or m.home):
             there, beside = self._has_to_look(before)
             view = before if there is before else m.map.find(self.frame, before, m.still, True, there, beside,
                                                              camera.tilt(camera.upright(self.frame)))
             if view is None and m.fingered:            # nothing of the path is in sight there, but it can turn back
                 view = there
         else:
-            view = m.map.find(self.frame, before, m.still) if before or m.endless else self._which_map()
-            if before and layout.now.touch and (view is None or view is not before and not m.units):
+            finger = (True,) if layout.now.touch and m.endless else ()        # maybe before it has seen the map for the first time
+            view = m.map.find(self.frame, before, m.still, *finger) if before or m.endless else self._which_map()
+            if before and layout.now.touch and not m.endless and (view is None or view is not before and not m.units):
                 anew = self._which_map()               # the one before was a little off, and after a turn that is more
                 view = max((one for one in (view, anew) if one), key=lambda one: one.fits, default=None)
             if before and view and view is not before and m.map is not endless:
@@ -1302,7 +1303,7 @@ class Bot:
                 self.match.rounds, self.match.look_at = last.rounds, time.monotonic() + AGAIN_S * 2 ** (last.rounds - 1)
         self.said.discard("lobby")
         if layout.now.touch:                           # there the app stays open for weeks, and each night that goes badly has to say why
-            self.said &= {"speed", "endless", "english", "name", "button"}
+            self.said &= {"speed", "english", "name", "button"}
         self.left = self.chat_open = False
         self.misread = False                           # that may have been money that went away for another reason
         self.speed_left = max(self.speed_left, SPEED_AGAIN)
@@ -1358,9 +1359,6 @@ class Bot:
         m, speed = self.match, self.bare_at is None and self.hits.get("speed")
         if self.unseen and self.counter:
             return None                                # in a moment it knows whether that is another match
-        if m.endless and layout.now.touch:
-            self.say_once("endless", NO_ENDLESS)
-            return None
         if self.cfg.get("speed", True) and speed and speed[0] == "1x" and now >= self.speed_at and lit(self.frame, speed[1]):
             if self.speed_left:
                 return self._speed_up
@@ -2021,9 +2019,6 @@ class Bot:
         self.games = self.picker.games or self.games
         if self.picker.page.nights and self._on_endless():         # it is the page for nights with a title in another language, so the
             self.nights_here = True                                # clicks you made for that one count here
-        if self.no_nights():
-            self.say_once("endless", NO_ENDLESS)
-            return None
         if self.picker.failed == NIGHTS_HERE:          # that page is yours, or goes by how you did it last
             self.nights_here, self.picker = True, None
             return None
@@ -2048,11 +2043,6 @@ class Bot:
                     " Pick a night yourself: it remembers that one, difficulty too" if not layout.now.touch else
                     " Choose another night in the app" if other else " Pick it in the game yourself, then it goes on. It tries again in 5 minutes, too"))
         return self._click_on_page if at else None
-
-    def no_nights(self):
-        """On a phone: a game is picked, and there is a VOTE, but no nights have come up. Only then is it the page of Endless for sure, which
-        it can't play there: a title that can't be read may just be in another language."""
-        return layout.now.touch and self._on_endless() and self.picker is not None and self.picker.step[-1] == "endless"
 
     def _come_up(self, hands, now):
         """act() has just brought the window to the front, and that is all: now it has another look at the page."""
@@ -2258,7 +2248,7 @@ class Bot:
                 return
         m.theirs, m.deaf = m.theirs + (bool(closed) and not mine), m.deaf + (not closed or bool(mine))
         if not closed or mine:
-            how = " and after ".join(dict.fromkeys("a click on Sell" if way == "Sell" else way for way in by))
+            how = " and after ".join(dict.fromkeys(f"a {'tap' if layout.now.touch else 'click'} on Sell" if way == "Sell" else way for way in by))
             why = f"its card closed {len(by)} times, after {how}, and each time a click there opened the same one again" if closed else self.stays
             self._keep(card, img)
             self.say_once(f"unsold {bool(closed)} {m.started}", f"can't sell one of the {f'slot {u.slot} ' if u.slot else ''}units: {why}")
@@ -2273,6 +2263,8 @@ class Bot:
         on its Sell button. What closed it, "X" or "Sell", or None. button: the click comes first, because X has closed a card
         before and the unit was still there. Not on a button that something of another program lies on: that click would be
         refused every time."""
+        if layout.now.touch:
+            return self._taps_sell(hands, card)
         did, but = [], ""
         for way in ("Sell", "X") if button else ("X", "Sell"):
             if way == "X":
@@ -2297,6 +2289,18 @@ class Bot:
             if closed:
                 return way
         self.stays = "its card stayed open after " + " and after ".join(did) + but if did else "its card wasn't at the same place any more"
+        return None
+
+    def _taps_sell(self, hands, card):
+        """The same by touch: there is no key for it, only the button."""
+        if not card.sell:
+            self.stays = "its Sell button is out of the picture"
+        elif not hands.sell(lambda: self._is_open(card)):
+            self.stays = "its card wasn't at the same place any more, or something was on top of its Sell button"
+        elif self._card(False, SOLD_S)[0] is not None:
+            self.stays = "its card stayed open after a tap on Sell"
+        else:
+            return "Sell"
         return None
 
     def _is_open(self, card):
@@ -2378,7 +2382,7 @@ class Bot:
             self.paid.clear()
             self.say_once("name", "one of its units seemed to belong to another player, so it learns again what stands on its cards")
         name = self.mine or self.name
-        known, new = is_name(letters, name), name_in(letters, not layout.now.touch)      # there no log tells it, and nothing is sold
+        known, new = is_name(letters, name), name_in(letters, not layout.now.touch)      # there no log tells it
         if known:
             self.mine = name
         elif new and (known is False or " " in name):  # it is still called Account 1, say
@@ -2737,10 +2741,11 @@ class Bot:
         worth.update({p: (math.inf, -i, 0) for i, p in enumerate(marked)})     # in the order you marked them, and only gone when
         close.update({p: 2 * self._taken(p) for p in marked})                  # a unit stands right there
         seen = lambda p: tried[p] + (p in side.bad)
-        least = 5 if between else POOR if m.view and m.map is not endless else 1
+        least = 5 if between else POOR if m.view else 1
         poor = lambda p: worth[p][0] < least and len(path) >= TRAIL        # it hardly reaches the path, or the others
         places = [p for p in worth if worth[p][2] <= FURTHEST and close[p] < 2 and not self._covered(p)]
-        places.sort(key=lambda p: (seen(p), poor(p), close[p], -worth[p][0], poor(p) and worth[p][2], -worth[p][1],
+        cost = HIDES if m.map is endless else 11       # more than any place is worth, so the clear ones come first
+        places.sort(key=lambda p: (seen(p), poor(p), cost * close[p] - worth[p][0], close[p], poor(p) and worth[p][2], -worth[p][1],
                                    abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
         good = sum(not seen(p) and not poor(p) for p in places)
         if not good and not between and self._hides_some(time.monotonic()) and side.middle and not side.drawn <= path:

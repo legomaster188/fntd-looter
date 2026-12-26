@@ -173,12 +173,15 @@ def test_the_bar_says_what_is_wrong(app):
     assert says(5) == "Walk into an elevator"
 
 
-def test_the_bar_says_that_it_does_not_play_endless(app, monkeypatch):
+def test_the_bar_says_how_far_endless_is(app):
     begin(app, thread=False)
     app.phone.play(True)
-    monkeypatch.setattr(app.phone.bot, "no_nights", lambda: True)
-    app.phone.bot.screen = "choose"
-    assert app.phone.doing() == "No Endless on phones yet"
+    b = app.phone.bot
+    b.screen, b.match = "match", app.bot.Match(time.monotonic(), wave=48)
+    b.match.units = [app.bot.Unit(0.5, 0.5, "2")]
+    assert app.phone.doing() == "Endless, wave 48"
+    b.match.to_sell = []
+    assert app.phone.doing() == "Selling units"
 
 
 def test_robloxs_own_pages_are_not_the_game(app, monkeypatch):
@@ -308,8 +311,8 @@ def test_every_text_fits_in_the_bar(app):
     states = re.findall(r'"([A-Z][^"]+)"', "".join(inspect.getsource(it).split('"""')[2] for it in (app.bot.Bot.state, app.phone.trouble)))
     assert {"Can't see it", "Roblox asks something", "Wave {m.wave} of {m.total}", "Loading", "Can't reconnect"} <= set(states), states
     assert set(app.phone.SAYS) <= set(states)
-    says = [app.phone.SAYS.get(it, it) for it in states if not it.startswith("Endless")]                     # there it says something else
-    for text in [*(re.sub("{.*?}", "15", it) for it in says), app.phone.ENDLESS, app.phone.WAITS, app.phone.COVERED, app.phone.ASKS, app.phone.MISTAKE,
+    says = [app.phone.SAYS.get(it, it) for it in states]
+    for text in [*(re.sub("{.*?}", "150", it) for it in says), app.phone.WAITS, app.phone.COVERED, app.phone.ASKS, app.phone.MISTAKE,
                  app.phone.NO_UNIT, app.phone.DEAR]:
         lines, line = 1, 0
         for word in text.split():
@@ -375,7 +378,8 @@ def test_the_bar_does_not_say_that_it_waits_while_it_plays(app, monkeypatch):
 def test_state(app):
     begin(app)
     app.phone.change("night", "3")
-    assert json.loads(app.phone.state()) == {"running": False, "text": "", "todo": "", "wins": 0, "losses": 0, "night": "Game 1, Night 3, Easy"}
+    assert json.loads(app.phone.state()) == {"running": False, "text": "", "todo": "", "wins": 0, "losses": 0, "runs": 0, "best_wave": 0,
+                                             "night": "Game 1, Night 3, Easy"}
 
 
 def test_the_page_says_what_to_do_about_what_is_wrong(app, monkeypatch):
@@ -418,9 +422,12 @@ def test_counts_on_when_android_has_closed_it_in_the_middle_of_a_night(tmp_path)
                 app.phone.again()
             app.phone.play(True)
             app.phone.bot.stats["wins"] += 3
+            app.phone.bot.stats["runs"] += 1
+            app.phone.bot.stats["best_wave"] = max(app.phone.bot.stats["best_wave"], 150 - len(seen))
             app.phone.runner.turn()
-            seen.append(json.loads(app.phone.state())["wins"])
-    assert seen == [3, 6, 9, 3]
+            have = json.loads(app.phone.state())
+            seen.append((have["wins"], have["runs"], have["best_wave"]))
+    assert seen == [(3, 1, 150), (6, 2, 150), (9, 3, 150), (3, 1, 147)]
 
 
 @pytest.mark.parametrize("stage, there", [("match", 20), ("end", 1)])
@@ -459,17 +466,25 @@ def test_the_bar_reminds_you_of_the_question_after_a_night(app):
     assert shown(bridge)[-1] == ("", False)
 
 
+def test_the_bar_reminds_you_of_it_after_a_run_on_endless_as_well(app):
+    begin(app, thread=False)
+    app.phone.bot.stats["runs"] = 1
+    assert app.phone.doing() == "A question: see the app"
+
+
 # ---- settings
 def test_settings_stay_after_a_restart(tmp_path):
     for _ in range(2):
         with phone.on_android(tmp_path) as app:
             begin(app, thread=False)
             if not _:
-                for name, value in {"game": 2, "night": 4, "level": "Hard", "slots": ["3", "1"], "upgrade": False, "speed": False}.items():
+                for name, value in {"game": 2, "night": 4, "level": "Hard", "slots": ["3", "1"], "upgrade": False, "speed": False,
+                                    "endless_slots": ["6", "2"], "endless_end": 0}.items():
                     app.phone.change(name, json.dumps(value))
             have = json.loads(app.phone.settings())
-            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed")} == {
-                "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False}
+            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "endless_slots", "endless_end")} == {
+                "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False,
+                "endless_slots": ["2", "6"], "endless_end": 0}
 
 
 def test_what_a_card_said_about_a_unit_stays_after_a_restart(tmp_path):
@@ -486,8 +501,9 @@ def test_what_a_card_said_about_a_unit_stays_after_a_restart(tmp_path):
 def test_the_first_settings(app):
     begin(app)
     have = json.loads(app.phone.settings())
-    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "reports")] == [
-        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, None]
+    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "endless_slots", "endless_end", "reports")] == [
+        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, ["1", "2", "3", "4", "5"], 150, None]
+    assert have["endless_end"] in have["choices"]["endless_end"] and 0 in have["choices"]["endless_end"]            # 0: never
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
 
 
@@ -508,6 +524,8 @@ def test_the_page_says_what_a_night_pays(app):
 
 @pytest.mark.parametrize("name, value", [("game", "3"), ("game", "true"), ("night", "0"), ("night", '"1"'), ("level", '"easy"'), ("slots", '["7"]'),
                                          ("slots", '"12"'), ("slots", "null"), ("upgrade", "1"), ("speed", "null"), ("reports", "null"),
+                                         ("endless_slots", '["7"]'), ("endless_end", "true"), ("endless_end", "false"), ("endless_end", '"150"'),
+                                         ("endless_end", "-1"), ("endless_end", "null"),
                                          ("copy", '"1234"'), ("nonsense", "1"), ("night", "not JSON"), ("night", "")])
 def test_a_wrong_value_changes_nothing(app, name, value):
     begin(app)

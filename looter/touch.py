@@ -149,8 +149,12 @@ class TouchHands(Hands):
             self._take(name)
 
     def sell(self, is_open, hold=0.05):
-        """That is only for Endless, which isn't played here yet. So nothing is ever sold."""
-        return False
+        """A tap on Sell, on the card of a unit. Not through click(): that closes the card first."""
+        card = unit_card(android.last) if is_open() else None
+        if card is None or not card.sell or super().covered(*card.sell):
+            return False
+        self._tap(*card.sell, "Sell")
+        return True
 
     @staticmethod
     def _sees(what):

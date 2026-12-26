@@ -2172,8 +2172,8 @@ def test_nothing_else_can_press_x():
             for part in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(part, ast.FunctionDef):
                     yield from ((path.stem, part.name) for it in ast.walk(part) if ast.unparse(it) in names)
-    assert list(uses("hands.sell", "self.hands.sell", "system.sell")) == [("bot", "_closes")] + 2 * [("inputs", "sell")]
-    for name, by in ("_closes", "_sell_it"), ("_sell_it", "_sell"), ("_sell", "_next_in_match"):
+    assert list(uses("hands.sell", "self.hands.sell", "system.sell")) == [("bot", "_closes"), ("bot", "_taps_sell")] + 2 * [("inputs", "sell")]
+    for name, by in ("_taps_sell", "_closes"), ("_closes", "_sell_it"), ("_sell_it", "_sell"), ("_sell", "_next_in_match"):
         assert list(uses("self." + name)) == [("bot", by)]
 
 

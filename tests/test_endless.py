@@ -94,6 +94,14 @@ def test_units_stand_where_all_enemies_come_by(monkeypatch, size, yaw):
     assert world.lives > 95, (world.lives, world.said)
 
 
+def test_later_units_do_not_stand_where_the_enemies_of_one_door_come_by(monkeypatch):
+    """In a narrow window the first units soon hide half of the good places. Even those are much better than one at the way of a single door."""
+    world = play(monkeypatch, Endless(13, money=4000, income=150, size=(858, 1000), caps=(6, 6, 6)), 60, endless_slots=["1", "2", "3"])
+    x, z, worth = endless.places()
+    stand = [float(worth[np.hypot(x - a, z - b).argmin()]) for a, b in (world.on_map(u["x"], u["z"]) for u in world.units)]
+    assert len(stand) >= 8 and min(stand) > 0.25, stand
+
+
 @pytest.mark.parametrize("down, back", [(18.5, 18), (29, 14)], ids=["flat", "steep"])
 def test_the_map_tells_how_the_camera_stands(monkeypatch, down, back):
     """There is hardly anything on it that stands upright. And how large a unit is in the picture, and so where it is clicked, goes by

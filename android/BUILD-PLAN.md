@@ -18,7 +18,7 @@ numpy 1.26.2, opencv-python-headless 4.5.1.48, pytest.
   every part writes what goes wrong into the log, and the log can be sent and shared even if Python never started.
 - The tests of the PC version pass without being changed. On a PC nothing behaves differently.
 - Android 12 (API 31) and newer, target 36, `arm64-v8a` only, landscape, one Roblox window. Packages `com.roblox.client` and `com.roblox.client.vnggames`.
-- Never buys, never taps blind, never taps in another app, never sends a picture of anything but the game. No Endless, no several accounts, no marked spots.
+- Never buys, never taps blind, never taps in another app, never sends a picture of anything but the game. No several accounts, no marked spots.
 - With one of Roblox's boxes in front it taps nothing, says so in the bar and reports it.
 - Pictures are read 720 high. At most 3 a second.
 - The player touches the game: waits 5 s, on an end screen 1 s. STOP always works.
@@ -65,7 +65,9 @@ Version 0.2 has the macro of 2.0.9. This is different there on a phone:
 - It doesn't turn to enemies that come nearer to the middle by themselves: a phone is so wide that it sees them while they are still beside the player.
 - There is no log of Roblox's to take the player's name from. It learns that from the cards of its own units, also where a letter isn't quite clear.
 - As long as it can read the money, a unit only counts as down when that went down (`_placed`). A phone takes so long for it that an enemy may have stood there before.
-- It sells nothing, because it doesn't play Endless. `TouchHands.sell` only says no.
+- On Endless a unit is sold with a tap on Sell on its card, and only there: `TouchHands.sell` looks first whether that card is still open. There is no X key by touch.
+- After a finger the map of Endless is looked for in every direction and tilt around the place where you begin (`endless._round`). That is always the same one: on nine
+  real pictures it was 2.4 studs off at most. Of six pictures of real matches the right view fitted 0.73 to 0.91, and no wrong one came near that. So from there 0.6 is enough.
 
 Version 0.3 is about what a phone has and a PC doesn't: a finger on the game, and the bar at the top. All of it is behind `layout.now.touch`, so a PC plays as before.
 

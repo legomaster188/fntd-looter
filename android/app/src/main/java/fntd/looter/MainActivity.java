@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
         setContentView(all);
 
         add(page, text("FNTD Looter 2", 24, TEXT, true), 0);
-        add(page, text("Plays nights of Five Nights TD Legacy by itself.", 15, DIM, false), 4);
+        add(page, text("Plays nights and Endless of Five Nights TD Legacy by itself.", 15, DIM, false), 4);
         news = add(page, text("", 15, TEXT, false), 16);
         get = add(page, button("Update", true, () -> Updater.get(this)), 8);
 
@@ -89,8 +89,8 @@ public class MainActivity extends Activity {
         batteryText = add(page, text("", 15, DIM, false), 16);
         battery = add(page, button("Let it run", true, this::askForBattery), 8);
         itsOwnRules();
-        add(page, text("Report problems by itself? When something goes wrong, and once after your first night with each version, the log, your settings, the kind of phone "
-                + "and pictures of the game go to the maker of this. The chat, the list of players and the names over units can't be read on them, and other apps on top of "
+        add(page, text("Report problems by itself? When something goes wrong, and once after your first night and your first run on Endless with each version, the log, your "
+                + "settings, the kind of phone and pictures of the game go to the maker of this. The chat, the list of players and the names over units can't be read on them, and other apps on top of "
                 + "the game are black. A name above a player can be read. With each report goes a random number of this copy of the app, so that several from one "
                 + "phone can be told apart.", 15, DIM, false), 16);
         LinearLayout both = row(page);
@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
 
         head(page, "3. Play");
         add(page, text("Join Five Nights TD Legacy. A small bar is at the right edge there: press START on it and walk into an elevator. From there it does everything: "
-                + "it picks the night, places and upgrades units, and presses Play Again. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
+                + "it picks the night, places and upgrades units, and presses Play Again. In the elevator to Endless it plays that instead. When you touch the game yourself, it waits for 5 seconds. Press STOP if you "
                 + "want to go on yourself. Leave the phone on the charger, with the game in front, and for a whole night set its screen timeout to 10 minutes. "
                 + "In Roblox's own settings Movement Mode has to be Default, not Tap to Move.",
                 15, DIM, false), 8);
@@ -212,7 +212,7 @@ public class MainActivity extends Activity {
             boolean runs = s.getBoolean("running");             // but not now: this page is in front, and not the game
             how.setText((runs ? "It is started, for " : "It will play ") + s.getString("night") + "."
                     + (runs ? " It only plays while the game is in front. STOP is on its bar there." : "") + "\nNights won: " + s.getInt("wins") + ", lost: " + s.getInt("losses")
-                    + " since the app was opened." + (s.optString("todo").isEmpty() ? "" : "\n\n" + s.optString("todo")) + (now != null && now.isNull("reports") ? "\n\nPlease say yes or no to problem reports, see step 1." : ""));
+                    + " since the app was opened." + (s.optInt("runs") == 0 ? "" : "\nEndless runs: " + s.optInt("runs") + ", the best until wave " + s.optInt("best_wave") + ".") + (s.optString("todo").isEmpty() ? "" : "\n\n" + s.optString("todo")) + (now != null && now.isNull("reports") ? "\n\nPlease say yes or no to problem reports, see step 1." : ""));
         } catch (JSONException e) {
             Notes.add("state: " + e);
         }
@@ -248,6 +248,10 @@ public class MainActivity extends Activity {
         choose("Units it may place, by their slot", "slots", all.getJSONArray("slots"), 6);
         choose("Upgrade units", "upgrade", new JSONArray().put(true).put(false), 6);
         choose("1.5x speed", "speed", new JSONArray().put(true).put(false), 6);
+        add(play, text("For Endless walk into its own elevator. There only the game counts of what you chose above, and not the night.", 13, DIM, false), 14);
+        choose("Units on Endless, by their slot", "endless_slots", all.getJSONArray("endless_slots"), 6);
+        choose("On Endless sell everything at wave", "endless_end", all.getJSONArray("endless_end"), 6);
+        add(play, text("Then the run ends, and the next one begins. The last present comes at wave 150.", 13, DIM, false), 8);
     }
 
     private void choose(String title, String name, JSONArray values, int inRow) throws JSONException {
@@ -256,7 +260,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < values.length(); i++) {
             Object value = values.get(i);
             if (i % inRow == 0) row = row(play);
-            choices.add(new Choice(name, value, cell(row, value instanceof Boolean ? (Boolean) value ? "On" : "Off" : value.toString(), () -> pick(name, value))));
+            choices.add(new Choice(name, value, cell(row, value instanceof Boolean ? (Boolean) value ? "On" : "Off" : value.equals(0) ? "Never" : value.toString(), () -> pick(name, value))));
         }
     }
 

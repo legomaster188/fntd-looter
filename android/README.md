@@ -39,7 +39,8 @@ STOP. All of its code is here.
    If something else comes up while nobody touches the phone, it opens the game again soon, but never over a call or an alarm. For a whole night set the phone's
    **screen timeout** to 10 minutes: if Android closes this app, it is back within a minute and plays on, but only if the screen hasn't gone dark meanwhile.
 
-It plays the nights and the Christmas nights. It can't play Endless yet. It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as
+It plays the nights, the Christmas nights and Endless. For Endless walk into its own elevator: there it votes for the game you chose, places units near the exit, and at
+wave 150 it sells everything, so that the run ends and the next one begins. Which units it places there and the wave are on the app's page, too. It closes Roblox's pop-ups about events and presses Reconnect when the connection was lost, as
 on a PC. It closes the game's chat if you have left it open, because that lies on top of the units' cards. When Roblox asks anything else, it waits for you.
 
 On a Samsung, **Touch protection** in Game Booster can lock the game while nobody touches it. Set that to Never.

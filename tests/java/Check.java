@@ -43,6 +43,7 @@ public final class Check {
     static final CountDownLatch loaded = new CountDownLatch(1);
     static volatile CountDownLatch sending;                                     // with a bad connection: until it gives up a report
     static JSONObject settings;
+    static int endless;
     static boolean runs;                                        // what Python says about that
     static Bridge bridge;
     static MainActivity page;
@@ -76,7 +77,7 @@ public final class Check {
         switch (what) {
             case "play" -> bridge.show((Boolean) with[0] ? "Wave 1 of 15" : "", (Boolean) with[0]);
             case "state" -> {
-                return "{\"running\": " + runs + ", \"text\": \"\", \"todo\": \"Can't see the money. Move it away.\", \"wins\": 3, \"losses\": 1, \"night\": \"Game 1, Night 1 on Easy\"}";
+                return "{\"running\": " + runs + ", \"text\": \"\", \"todo\": \"Can't see the money. Move it away.\", \"wins\": 3, \"losses\": 1, \"runs\": " + endless + ", \"best_wave\": 151, \"night\": \"Game 1, Night 1 on Easy\"}";
             }
             case "change" -> settings.put((String) with[0], new JSONTokener((String) with[1]).nextValue());
             case "report" -> {
@@ -1438,6 +1439,11 @@ public final class Check {
         choose("Units it may place", "6", "change [slots, [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]]");
         choose("Units it may place", "2", "change [slots, [\"1\",\"3\",\"4\",\"5\",\"6\"]]");
         choose("Upgrade units", "Off", "change [upgrade, false]");
+        choose("Units on Endless", "2", "change [endless_slots, [\"1\",\"3\",\"4\",\"5\"]]");
+        choose("On Endless sell everything at wave", "Never", "change [endless_end, 0]");
+        must(see(page.root, "Endless runs") == null, "there was none yet");
+        endless = 2;
+        until("how far they went", () -> see(page.root, "Endless runs: 2, the best until wave 151") != null);
         press("Send a report");
         until("it is sent", () -> asked.contains("report [sent by hand]") && see(page.root, "Sent. Thank you!") != null);
         press("Share the log");
@@ -1778,7 +1784,7 @@ public final class Check {
 
     /** The line under the title. The log further down has much of it, too, but in small letters. */
     static String news() {
-        View line = ((ViewGroup) see(page.root, "Plays nights of Five Nights TD Legacy by itself.").parent).kids.get(2);
+        View line = ((ViewGroup) see(page.root, "Plays nights and Endless of Five Nights TD Legacy by itself.").parent).kids.get(2);
         return line.getVisibility() == View.VISIBLE ? ((TextView) line).text.toString() : "";
     }
 

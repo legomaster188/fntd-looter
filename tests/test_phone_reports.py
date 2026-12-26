@@ -369,6 +369,20 @@ def test_the_first_night_of_each_version(app, begin, receiver, monkeypatch):
     assert got(receiver, 2)["what"] == b"the first night of Android app 0.2: won"
 
 
+def test_the_first_run_on_endless_of_each_version(app, begin, receiver, monkeypatch):
+    """A night says nothing about it: that has other pages, and there everything gets sold."""
+    begin()
+    monkeypatch.setattr(app.runner.Runner, "turn", lambda self: None)
+    app.phone.play(True)
+    app.phone.bot.stats.update(runs=1, best_wave=152)
+    for _ in range(3):
+        app.phone.runner.turn()
+    assert got(receiver)["what"] == b"the first run on Endless of Android app 0.1: wave 152"
+    app.phone.bot.stats["wins"] = 1
+    app.phone.runner.turn()
+    assert got(receiver, 2)["what"] == b"the first night of Android app 0.1: won"
+
+
 def test_the_first_night_waits_for_a_yes(app, begin, receiver, monkeypatch):
     begin(yes=None)
     monkeypatch.setattr(app.runner.Runner, "turn", lambda self: None)
