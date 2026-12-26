@@ -1,9 +1,12 @@
 """The end of a night on a phone: whether it was won, and what it looks like while it goes away."""
+import math
+
 import cv2
 import numpy as np
 import pytest
 
 import phone
+from test_phone_touch import step_in
 
 LINE = (786, 21), (1169, 66)                            # the game's red line UPDATING IN 21:26:20 there, since 25 December 2026
 
@@ -65,3 +68,78 @@ def test_a_yes_that_stays_away_is_told_all_the_same(app, monkeypatch):
     phone.play(app, monkeypatch, world, 30)
     assert [text for _, text in world.said if "can't see Play Again" in text], world.said
     assert world.bot.problem() == "an end screen it doesn't know"
+
+
+# ---- ten seconds for YES
+class Over(phone.Shown):
+    """A match, and its end screen: that comes up over it, and after ten seconds it goes down into the dark. A tap on YES that counts lights that up instead
+    of Back To Lobby, and two seconds later the game leaves. lost: so many taps on YES do nothing. opens: what a tap in the match brings, and that still
+    shows behind the end screen."""
+    YES, NO = (672, 614), (888, 614)
+
+    def __init__(self, lost=0, opens=None):
+        super().__init__("calm")
+        self.lost, self.opens, self.there = lost, opens, False
+        self.fell, self.left, self.gone = 1e9, None, 1e9                             # when it came up, after how many pictures it will, when it is dark
+        self.taps, self.others = [], []
+
+    def ends(self, after):
+        """The night ends right now, or right after so many more pictures."""
+        self.left = after - 1
+        if not after:
+            self.fell, self.gone = self.now, self.now + 11
+
+    def frame(self):
+        match, since = self.all[0].copy(), self.now - self.fell
+        if self.there:
+            x0, y0, x1, y1 = phone.PIECES[self.opens][1]
+            match[y0:y1, x0:x1] = phone._piece(self.opens, 1)
+        if since < 0:
+            if self.left is not None:
+                self.ends(self.left)
+            return match
+        img = cv2.resize(phone.shot("end_lost"), match.shape[1::-1])                 # it is a pixel narrower
+        for (x, y), much in ((self.YES, 1.9), (self.NO, 0.5)) if len(self.taps) > self.lost else ():
+            box = img[y - 24:y + 24, x - 89:x + 89]
+            box[:] = np.clip(box * much, 0, 255)
+        if self.there:
+            img[y0:y1, x0:x1] = match[y0:y1, x0:x1] // 2
+        came = min(1.0, since / 0.4)
+        return ((img * came + match * 0.5 * (1 - came)) * min(1.0, max(0.0, self.gone - self.now))).astype(np.uint8)
+
+    def on_tap(self, x, y):
+        since = round(self.now - self.fell, 1)
+        if since < 0:
+            self.there = bool(self.opens)
+        elif abs(x - self.YES[0]) < 83 and abs(y - self.YES[1]) < 18:
+            self.taps.append(since)
+            self.gone = self.now + 3 if len(self.taps) == self.lost + 1 else self.gone
+        else:
+            self.others.append((since, x, y))
+
+
+@pytest.mark.parametrize("does, opens", [("a turn", None), ("a unit", "confirm"), ("an upgrade", "card_800")])
+def test_yes_gets_its_tap_in_time_and_a_second_one_if_that_got_lost(app, monkeypatch, does, opens):
+    """Whatever it was doing when the night ended, on a phone that gives one picture a second and needs nearly as long to read it. Who hasn't pressed YES
+    after ten seconds is back in the lobby, and nothing is played until the morning. With 0.3 that happened after 11 of 51 nights."""
+    all_taps = []
+    for after in range(3):
+        world = phone.play(app, monkeypatch, Over(1, opens), 3, speed=False, slots=[])
+        bot, world.bridge.APART, world.bridge.slow = world.bot, 1.0, 0.8
+        assert bot.match is not None
+
+        def step(hands, now):
+            world.ends(after)
+            if does == "a turn":                                                      # it doesn't know yet how far a swipe goes, and that takes longest
+                bot._face(hands, 1)
+            elif does == "an upgrade":
+                bot._upgrade(hands, app.bot.Unit(0.6, 0.55, "2", last_cost=50), 9000, now)
+            elif does == "a unit":                                                    # what _place does once its preview is green
+                hands.key("2")
+                hands.click()
+                bot._placed(9000, world.all[0], world.all[0], (), 200)
+        step_in(world, monkeypatch, step)
+        phone.play(app, monkeypatch, world, 25, lambda: world.now > world.gone)
+        all_taps.append(world.taps)
+        assert not [at for at in world.others if math.dist(at[1:], world.NO) < 110], world.others
+    assert all(len(taps) == 2 and taps[0] < 5.5 and taps[1] < 7.5 for taps in all_taps), (all_taps, world.said)

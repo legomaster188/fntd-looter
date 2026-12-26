@@ -50,7 +50,6 @@ public class App extends Application {
             Updater.done();
         }
         boolean played = kept().getBoolean("playing", false);
-        kept().edit().putBoolean("playing", false).apply();
         ApplicationExitInfo end = lastEnd();
         String why = end == null ? null : why(end);
         if (end != null) Notes.add((System.currentTimeMillis() - end.getTimestamp()) / 1000 + " s ago Android closed this app" + (played ? " while it played" : "") + ": " + why
@@ -59,8 +58,11 @@ public class App extends Application {
         if (end != null && end.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE && kept().getBoolean("loading", false)) Brain.leave("it crashed while it was loading");
         else {
             Brain.start(this);
-            closed = played && !updated && end != null && !yours(end.getReason()) ? end.getTimestamp() : 0;
+            // short of memory, Android can close it once more before it is switched on again. Then it still goes on, and the first time counts
+            long first = played && end != null ? end.getTimestamp() : kept().getLong("closed", 0);
+            closed = updated || end != null && yours(end.getReason()) ? 0 : first;
         }
+        kept().edit().putBoolean("playing", false).putLong("closed", closed).apply();
         if (end != null && played && !updated) Brain.ask(null, "wrong", "the app was closed while it played: " + why);
     }
 

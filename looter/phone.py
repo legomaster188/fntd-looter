@@ -30,6 +30,7 @@ MISTAKE, BAD_S = "A mistake: see the app", 30           # every turn has ended i
 TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP and then START on its bar. If that doesn't help, press Send a report.",
          "Can't see the money": "Is something on top of the money in the game? Move it away.",
          "Can't see the game": "Leave the game open. If that goes on, restart the phone.",
+         "Walk into an elevator": "The game is in the lobby, and no night begins until you do.",
          "Can't pick": "Pick it in the game yourself, then it goes on. If that doesn't work there either, choose another night in step 2.",
          "Can't place": "Is something on top of the units' cards in the game, or did you walk away from where the night begins? If not, press Send a report.",
          "Waits for money": "A cheaper unit in one of the slots would help.",
@@ -44,7 +45,8 @@ NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobo
 DAY_S = 24 * 3600
 UNSAID = "can't read the money", "the wave hasn't changed for 5 minutes", "the game doesn't react to clicks"          # the log has no line of its own for these
 SURE_S = 0.5                            # so long after a picture it is known whether something else was about to come up on it
-TIMED = 40                              # after so many looks at a match the log says how long they take here
+TIMED = 40                              # after so many looks at a match, and at the lobby, the log says how long they take here
+LOBBY_S = 2.5                           # so far apart are its looks at the lobby. Then it knows within three seconds that you are in an elevator
 ODD, OTHER = ("loading", "question"), 8  # what it takes a page for that it doesn't know, and how much the colours of two of them differ at least
 TABLET, OWN = 600, "maybe Roblox's own page"     # from so many points on (its shorter side) Roblox shows its own pages sideways as well, with your friends on them
 LONG_S = 60                             # none of the game's own pages that it doesn't know is there for so long
@@ -62,7 +64,7 @@ class Player(Runner):
 
     def __init__(self, *args):
         super().__init__(*args)
-        self.times = []                 # how long the first looks at a match took
+        self.times = {"match": [], "lobby": []}          # how long the first looks at these took
         self.on = None                  # the screen that the log says it is on
         self.seen, self.last_at = deque(maxlen=3), 0.0          # its last pictures for a report that is sent from the app's page: (when, it, which screen)
         self.odd, self.few = deque(maxlen=4), None              # the last pages it didn't know: (the picture, that very small, when). few: that of its last look
@@ -90,10 +92,16 @@ class Player(Runner):
         if on != self.on and b.dark is None and time.monotonic() - b.since > 1:     # not one that is only there for a moment
             self.on = on
             log("", f"the screen is: {on}")
-        if b.screen == "match" and len(self.times) < TIMED:
-            self.times.append(b.took[-1])
-            if len(self.times) == TIMED:
-                log("", f"a look at a match takes {sorted(self.times)[TIMED // 2]:.2f} s on this phone")
+        times = self.times.get(b.screen)
+        if times is not None and len(times) < TIMED:
+            times.append(b.took[-1])
+            if len(times) == TIMED:
+                log("", f"a look at {'a match' if b.screen == 'match' else 'the lobby'} takes {sorted(times)[TIMED // 2]:.2f} s on this phone")
+
+    def pause(self):
+        """In the lobby nothing goes on until you walk into an elevator, and that can take until the morning."""
+        pause = super().pause()
+        return max(pause, LOBBY_S - self.looking) if self.running and bot.screen == "lobby" else pause
 
     def _step(self, b):
         tell()                          # it goes on now, and that can take some seconds. Until then the bar would say that it waits

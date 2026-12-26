@@ -2,7 +2,7 @@
 a PC: Roblox keeps a bar free at the top that is a lot higher there, on both sides it stays clear of the camera's hole, and the buttons to
 walk and jump are there as well. How high and how wide all that is depends on the phone, so the areas are as large as it takes for any."""
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 if hasattr(sys, "getandroidapilevel"):
     from .android import others_on
@@ -32,6 +32,7 @@ class Layout:
     look_s: float = 0.1     # so far apart are the pictures it takes while it waits for something to show up,
     looks: int = 1          # and so many it takes at least
     rest: float = 3.0       # after a look it rests so many times as long as that took. With 3 it uses a quarter of a processor core
+    first: dict = field(default_factory=dict)            # where it looks for some of those pictures before it looks in all of `regions`
 
     def chat_of(self, w, h):
         """That in pixels, for a picture of this size."""
@@ -55,6 +56,7 @@ PC = Layout(waves=(0.04, 0.2), slash=(0.06, 0.16), health=(0.08, 0.27), base=(0.
 # from the pictures of a Galaxy A55, where the bar at the top is 0.15 of the height. On other phones that is 0.07 to 0.18
 PHONE = Layout(waves=(0.06, 0.28), slash=(0.08, 0.26), health=(0.10, 0.33), base=(0.29, 0.395),
                regions={"votes": (0.12, 0.09, 0.88, 0.32), "lobby_swords": (0, 0.1, 1, 1)},
+               first={"lobby_swords": (0.8, 0.45, 1, 0.85)},             # there it is on a PC and on every phone so far, and that is a tenth of the work
                play=(0.05, 0.16, 0.93, 0.805),
                #    Roblox's buttons, waves and money, FEEDBACK, this app's own bar, Sprint and jump, the speed button
                hud=((0, 0, 0.29, 0.2), (0.29, 0, 0.71, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.70, 1, 1), (0, 0.72, 0.13, 1)),
@@ -67,7 +69,18 @@ PHONE = Layout(waves=(0.06, 0.28), slash=(0.08, 0.26), health=(0.10, 0.33), base
                hides=((0.29, 0, 0.71, 0.29), (0.4, 0, 0.6, 0.33)),
                chat=(0.42, 0.65), players=0.25, names=((0, 0, 0.42, 0.65), (0.75, 0, 1, 0.55)), votes=((0, 0.29, 1, 0.44),), touch=True, look_s=0.35, looks=3, rest=1.0)
 
+# on a tablet of 3 to 2 and on a folding phone that is open. In the game's bar everything goes by the width there, so that is small and begins higher up
+NARROW = 1.55           # so many times as wide as high those are at most
+OPEN = replace(PHONE, hud=PHONE.hud + ((0.28, 0.755, 0.72, 1),))
+
 now = PHONE if hasattr(sys, "getandroidapilevel") else PC               # the one in use
+
+
+def fit(img):
+    """On a phone: which one it is for a picture of this shape."""
+    global now
+    if now is PHONE or now is OPEN:
+        now = OPEN if img.shape[1] < NARROW * img.shape[0] else PHONE
 
 
 def front_of(img):

@@ -19,7 +19,7 @@ import shapes  # noqa: E402
 from practice import at  # noqa: E402
 
 SLOTS = {"1": (611, 655), "2": (695, 655), "3": (780, 655), "4": (865, 655), "5": (949, 655)}
-CONFIRM, CROSS, PRICE = (299, 645), (389, 270), (139, 535)
+CONFIRM, CROSS, PRICE, FLOOR = (299, 645), (389, 270), (139, 535), (515, 518)
 WAY = [at(-45, 45), at(-15, 20), at(40, 24)]
 
 
@@ -144,15 +144,63 @@ def test_a_swipe_begins_beside_what_is_in_the_way(app, holds):
 
 
 def test_never_taps_a_card_that_does_not_close(app, holds):
-    """The unit it wants may be right behind the Sell button."""
+    """The unit it wants may be right behind the Sell button. All that is beside the card goes on."""
     hands, bridge = holds(phone.Shown("calm"))
     bridge.world.all = [phone.shot("card_1200")]
     app.android.grab()
-    for what in lambda: hands.click(361, 535), lambda: hands.key("2"):
-        with pytest.raises(app.inputs.HandsOff, match="doesn't close"):
-            what()
-        assert "card" in hands.waits()                   # so the bar says that it waits
-    assert near(taps(bridge), CROSS, CROSS), bridge.done
+    with pytest.raises(app.inputs.HandsOff, match="doesn't close"):
+        hands.click(361, 535)
+    assert "card" in hands.waits()                       # so the bar says that it waits
+    assert near(taps(bridge), CROSS, FLOOR), bridge.done
+    assert hands.covered(361, 535) and hands.covered(80, 240) and not hands.covered(460, 400) and not hands.covered(250, 640)
+    hands.click(700, 400)
+    hands.key("2")
+    hands.move(361, 535)                                 # there it would sell a unit instead of putting this one down
+    hands.move(700, 400)
+    assert near(taps(bridge)[2:], (700, 400), SLOTS["2"], (700, 400)), bridge.done
+    bridge.world.all = [phone.shot("calm")]              # it is gone, so nothing is in the way there any more
+    app.android.grab()
+    hands.focus(app.android.GAME.hwnd)
+    assert not hands.covered(361, 535)
+
+
+def test_tries_again_to_close_a_card_that_does_not_close(app, holds):
+    """Whatever was in the way there can be gone by now. But not before every single tap: that would take a second each time."""
+    hands, bridge = holds(phone.Shown("calm"))
+    bridge.world.all = [phone.shot("card_1200")]
+    app.android.grab()
+    for _ in range(3):
+        hands.click(700, 400)
+    assert near(taps(bridge), CROSS, FLOOR, (700, 400), (700, 400), (700, 400)), bridge.done
+    bridge.world.advance(6)
+    hands.click(700, 400)
+    assert near(taps(bridge)[5:], CROSS, FLOOR, (700, 400)), bridge.done
+
+
+def test_closes_a_card_beside_it_when_its_x_does_nothing(holds):
+    """Something can lie on it that swallows the tap, like Roblox's chat."""
+    hands, bridge = holds(phone.Shown("calm", "card_1200", "card_1200", "calm"))
+    hands.click(530, 330)
+    hands.click(700, 400)
+    assert near(taps(bridge), (530, 330), CROSS, FLOOR, (700, 400)) and not hands.covered(361, 535), bridge.done
+
+
+def test_never_takes_a_card_for_the_floor(holds):
+    """On the nearly square screen of an unfolded phone it can reach so far to the right that its Sell button is where there is floor on others."""
+    hands, bridge = holds(phone.Shown(phone.shot("calm")[:, :861], phone.shot("card_1200")[:, :861]))
+    hands.click(530, 330)
+    hands.click(700, 400)
+    _, cross, floor, last = taps(bridge)
+    assert near([cross, last], CROSS, (700, 400)) and floor[0] > 440 and not hands.covered(*floor), bridge.done
+
+
+def test_closes_a_card_when_something_of_another_app_lies_on_its_x(holds):
+    """The bubble of a chat can stay there for hours, and every step ended there."""
+    hands, bridge = holds(phone.Shown("calm", "card_1200", "calm"))
+    hands.click(530, 330)
+    bridge.above = [(340, 220, 440, 320)]
+    hands.click(700, 400)
+    assert near(taps(bridge), (530, 330), FLOOR, (700, 400)), bridge.done
 
 
 def test_closes_the_card_you_have_left_open(holds):

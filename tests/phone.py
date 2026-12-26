@@ -205,15 +205,18 @@ PIECES = {"roblox": ("full", (85, 20, 372, 110)), "feedback": ("full", (1262, 16
           "jump": ("full", (1198, 548, 1458, 686)), "corner": ("full", (0, 612, 146, 720)), "1x": ("full", (72, 556, 146, 626)),
           "1.5x": ("enemies", (72, 556, 146, 626)), "confirm": ("green", (164, 592, 435, 698)), "card_800": ("card_800", CARD),
           "card_1200": ("card_1200", CARD)}
+HANGS = {"bar": 535.5, "1x": 554.4, "1.5x": 554.4, "corner": 646}               # as far down on an A55 these begin, or what they hang on
 _cut = {}
 
 
 def _piece(name, size):
+    """size: how many times as large as on an A55. If those are two, as wide and as high."""
     if (name, size) not in _cut:
         source, (x0, y0, x1, y1) = PIECES[name]
         img = shot(source)
         img = cv2.resize(img, SIZE, interpolation=cv2.INTER_AREA)[y0:y1, x0:x1].copy()
-        _cut[name, size] = img if size == 1 else cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_CUBIC)
+        across, down = size if isinstance(size, tuple) else (size, size)
+        _cut[name, size] = img if across == down == 1 else cv2.resize(img, None, fx=across, fy=down, interpolation=cv2.INTER_AREA if min(across, down) < 1 else cv2.INTER_CUBIC)
     return _cut[name, size]
 
 
@@ -229,7 +232,7 @@ class PhoneMap(Practice):
         self.resting, self.left_at = resting, -9.0      # and when that went away
         self.point, self.side, self.top, self.far = point, side, 58 * point, far
         self.cap = caps or dict.fromkeys(self.PRICES, 9)
-        self.much = min((size[0] - 2 * side) / (SIZE[0] - 2 * SIDE), (size[1] - self.top) / (SIZE[1] - TOP))
+        self.broad, self.tall = (size[0] - 2 * side) / (SIZE[0] - 2 * SIDE), (size[1] - self.top) / (SIZE[1] - TOP)     # its room, in those of an A55
         self.speed, self.wrong = "1x", []               # what was tapped that shouldn't have been
         self.swiped, self.last = [], None               # every turn: how far, and where it began
 
@@ -246,10 +249,19 @@ class PhoneMap(Practice):
         x0, y0, x1, y1 = PIECES[name][1]
         x, y = self.spot((x0 + x1) / 2, (y0 + y1) / 2)
         img = _piece(name, self._size(name))
+        if name in HANGS:                               # it hangs on a part of the height, and how far down it goes from there is up to its size
+            y = self.spot(0, HANGS[name])[1] + ((y0 + y1) / 2 - HANGS[name]) * self._size(name)[1]
         return round(x - img.shape[1] / 2), round(y - img.shape[0] / 2), img.shape[1], img.shape[0]
 
     def _size(self, name):
-        return round(self.point / POINT if name in ("roblox", "feedback", "jump") else self.much, 3)
+        """How many times as wide and as high as on an A55. In the windows of PCs, that come in every shape between 0.83 and 2.5 to 1, the units'
+        bar and the two buttons on the left have a part of the height, until that is too wide. A card has a part of the width and one of the height,
+        so in a narrow window it is narrow and high. Nobody has seen Confirm there: here it does the same. The others are Roblox's: they go by points."""
+        if name in HANGS:
+            size = [min((1.22 if name == "bar" else 1.14) * self.broad, self.tall)] * 2
+        else:
+            size = (self.broad, self.tall) if name in ("card_800", "card_1200", "confirm") else [self.point / POINT] * 2
+        return tuple(round(at, 3) for at in size)
 
     def hits(self, name, x, y, part=None):
         """Whether a tap there is on that piece, or on a part of it: x0, y0, x1, y1 on an A55."""
@@ -267,7 +279,7 @@ class PhoneMap(Practice):
 
     # ---- what it looks like
     def frame(self):
-        img, much = super().frame(), self.much
+        img = super().frame()
         for name in ("roblox", "feedback", "jump", *([self._card()] if self.selected else []), *(["confirm"] if self.holding else []),
                      "bar", self.speed, "corner"):
             if name == "bar":
@@ -276,11 +288,14 @@ class PhoneMap(Practice):
             x0, y0 = max(0, x), max(0, y)
             part = img[y0:y + h, x0:x + w]
             part[:] = _piece(name, self._size(name))[y0 - y:y0 - y + part.shape[0], x0 - x:x0 - x + part.shape[1]]
-        if self.selected and self.selected["level"] == 4:
-            priced(img, ["MAX"], *self.box("card_1200")[:2], self._size("card_1200"))
-        self._write(img, _waves(f"Wave {self.wave}/{self.waves}", 16.9 * much), 135, (255, 255, 255))
+        if self.selected:
+            card = self._card()
+            lines = ["MAX"] if self.selected["level"] == 4 else _in_lines(card.replace("card_", "$ "), *self._size(card))
+            if lines != [card.replace("card_", "$ ")]:
+                priced(img, lines, *self.box(card)[:2], self._size(card))
+        self._write(img, _waves(f"Wave {self.wave}/{self.waves}", min(16.9 * self.tall, 33.5 * self.broad)), 135, (255, 255, 255))
         if self.purse() is not None:
-            self._write(img, _line(f"${self.purse():,}", 11.3 * much), 207, (60, 235, 40))
+            self._write(img, _line(f"${self.purse():,}", 11.3 * self.tall), 207, (60, 235, 40))
         if self.chatting:                               # it lies on top of all that, and its button is filled
             x0, y0, x1, y1 = (round(part * s) for part, s in zip(CHAT, (self.w, self.h) * 2))
             img[y0:y1, x0:x1] = (img[y0:y1, x0:x1] * 0.35).astype(img.dtype)
@@ -377,13 +392,24 @@ class PhoneMap(Practice):
             self.yaw += angle * (1 + next(self.slip))
 
 
+def _letters_on(lines, across, down):
+    """How large the letters on a card's button are there."""
+    return min(18 * min(across, down), 81 * across / max(map(len, lines)), 23.5 * down / len(lines))
+
+
+def _in_lines(text, across, down):
+    """That text as the game writes it on a card's button of this size: $ gets a line of its own where the letters are larger then."""
+    return max([text], text.split(), key=lambda lines: _letters_on(lines, across, down))
+
+
 def priced(img, lines, x=CARD[0], y=CARD[1], size=1.0, wide=0.78):
     """Writes something else over the price on a card that begins at (x, y). There is no picture of one at its highest level on a phone, for
     example. wide: how wide its letters are, compared with those on a PC. There they nearly touch each other."""
-    a, b, c, d = (round(at * size) for at in (94 - CARD[0], 510 - CARD[1], 184 - CARD[0], 556 - CARD[1]))
+    across, down = size if isinstance(size, tuple) else (size, size)
+    a, b, c, d = (round(at * by) for at, by in zip((94 - CARD[0], 510 - CARD[1], 184 - CARD[0], 556 - CARD[1]), (across, down) * 2))
     part = img[y + b:y + d, x + a:x + c]
     part[:] = 14
-    large = size * min(18, 81 / max(map(len, lines)), 23.5 / len(lines))
+    large = _letters_on(lines, across, down)
     for i, line in enumerate(lines):
         for j, letter in enumerate(line):
             one = shapes._written(letter, large)

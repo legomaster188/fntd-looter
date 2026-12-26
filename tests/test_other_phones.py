@@ -13,6 +13,7 @@ import night_page  # noqa: E402
 import phone  # noqa: E402
 import shapes  # noqa: E402
 from looter import bot as B, layout, vision as V  # noqa: E402
+from practice import at  # noqa: E402
 
 T = V.Templates()
 
@@ -175,3 +176,84 @@ def test_sees_the_open_chat_on_a_tablet_with_few_pixels():
         img = np.zeros((720, 1152, 3), np.uint8)
         img[:small.shape[0], :small.shape[1]] = small
         assert V.open_chat(img, 0.9), (dx, dy)
+
+
+# ---- tablets and folding phones: 16 to 10 and narrower
+SHAPES = {"16 to 9": ((1280, 720), 2.0, 0), "small tablet": ((1206, 720), 1.2, 0), "tablet": ((1152, 720), 0.96, 0), "tablet, 3 to 2": ((1080, 720), 0.76, 0),
+          "tablet, 4 to 3": ((960, 720), 0.94, 0), "opened": ((799, 720), 0.96, 0), "opened, with a hole": ((746, 720), 0.85, 38)}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_reads_a_match_on_a_tablet_and_inside_a_folding_phone(shape):
+    """The game is laid out there as in the windows of PCs that are as narrow: the wave and the money are as large as anywhere, the units' bar is
+    smaller and stands higher, and a card is narrow and high, with $ on a line of its own."""
+    size, point, side = SHAPES[shape]
+    world, money = phone.PhoneMap([[at(-45, 45), at(-15, 20), at(40, 24)]], size=size, point=point, side=side), V.MoneyReader()
+    world.wave, world.lives = 7, 80.0
+    img = world.frame()
+    screen, hits = B.classify(img, T)
+    assert screen == "match" and hits["speed"][0] == "1x" and V.WaveReader().read(img) == (7, 15) and abs(V.health(img) - 0.8) < 0.03
+    prices = V.PriceReader().read(img)
+    assert len(prices) == 5 and all(prices[slot] in (price, None) for slot, price in world.PRICES.items()) and list(prices.values()).count(None) < 2, prices
+    for world.money in 48, 600, 1234, 14735, 250990:
+        assert money.read(world.frame()) == world.money
+    assert V.confirm_button(img) is None
+    world.holding = "2"
+    assert world.hits("confirm", *V.confirm_button(world.frame()).center)
+    world.holding = None
+    world.units.append(dict(slot="2", x=10, z=20, level=1, paid=600))
+    world.selected = world.units[0]
+    for level in 1, 2, 4:
+        world.selected["level"] = level
+        img = world.frame()
+        card = V.unit_card(img)
+        assert card and card.aside and card.most == (level == 4) and card.price <= 1000 and V.confirm_button(img) is None, (level, card)
+        assert world.hits(world._card(), *V.card_close(img, card).center, (378, 246, 414, 292)), (level, V.card_close(img, card))
+
+
+@pytest.mark.parametrize("wide, pitch", [(960, 68.5), (865, 61.8), (799, 57.0), (775, 50.3), (746, 47.8)],
+                         ids=["tablet, 4 to 3", "1.2 to 1", "1.1 to 1", "1.1 to 1, with a hole", "1.04 to 1, with a hole"])
+def test_finds_the_units_in_a_small_bar(wide, pitch):
+    """The narrower the screen, the smaller is the units' bar. Inside a folding phone with a hole for the camera the frames of its prices are only a
+    pixel wide, and it looked for them in vain, or took the numbers in them for the frames and gave up with an error at every look."""
+    bar, prices, all_of_them = full()[0][897:1076, 825:1516], V.PriceReader(), [5000, 600, 500, 7500, 1000]
+    much, read = 2.8 * pitch / 126.75, []               # as large as it is on a screen with 2016 lines, which gets 2.8 times smaller then
+    big = cv2.resize(bar, None, fx=much, fy=much, interpolation=cv2.INTER_CUBIC)
+    for dx, dy in itertools.product((0, 0.7, 1.4, 2.1), repeat=2):
+        img = np.full((2016, round(2.8 * wide), 3), 90, np.uint8)
+        way = np.float32([[1, 0, 1.4 * wide - 345 * much + dx], [0, 1, 1750 - 145 * much + dy]])
+        cv2.warpAffine(big, way, img.shape[1::-1], img, cv2.INTER_LINEAR, cv2.BORDER_TRANSPARENT)
+        img = cv2.resize(img, (wide, 720), interpolation=cv2.INTER_AREA)
+        places = prices.places(img)
+        assert len(places) == 5 and all(abs(x - wide / 2 - k * pitch) < 3 for k, (x, _) in zip(range(-2, 3), places.values())), (dx, dy, places)
+        read += zip(prices.read(img).values(), all_of_them)
+    assert len(read) == 80 and all(it in (None, price) for it, price in read) and sum(it == price for it, price in read) >= 60, read
+
+
+def test_a_price_whose_dollar_can_not_be_seen_is_not_the_highest_level():
+    """On a tablet $ stands above the number, in thin lines. A picture from such a window had only bits of it left. The number alone counted as MAX."""
+    card = cv2.imread(str(ROOT / "tests" / "unit_cards" / "2200_side.png"))
+    for size in 1.0, 1.1, 1.2:                          # of a window 599 high: that is 1.2 on a tablet
+        for gone in False, True:
+            img = np.full((720, 1152, 3), 60, np.uint8)
+            piece = card.copy()
+            if gone:
+                piece[40:44, 38:50] = piece[50, 30]
+            piece = cv2.resize(piece, None, fx=size, fy=size, interpolation=cv2.INTER_LINEAR)
+            img[500:500 + piece.shape[0], 850:850 + piece.shape[1]] = piece
+            found = V.unit_card(img)
+            assert found and not found.most and found.price == 1000, (size, gone, found)
+
+
+@pytest.mark.parametrize("size", [(126, 116), (136, 115), (128, 123)])
+def test_confirm_inside_a_folding_phone_with_a_hole(size):
+    """There the game is nearly as high as wide, and the frame of a button can be as thick on every side."""
+    img = np.full((720, 746, 3), 60, np.uint8)
+    x, y = 150 - size[0] // 2, 638 - size[1] // 2
+    img[y:y + size[1], x:x + size[0]] = 20, 250, 16
+    img[y + 6:y + size[1] - 6, x + 6:x + size[0] - 6] = 8
+    word = cv2.imread(str(ROOT / "tests" / "phone" / "green.jpg"))[620:670, 190:412]
+    word = cv2.resize(word, (size[0] - 20, round((size[0] - 20) * 50 / 222)), interpolation=cv2.INTER_AREA)
+    img[638 - word.shape[0] // 2:638 - word.shape[0] // 2 + word.shape[0], x + 10:x + 10 + word.shape[1]] = word
+    found = V.confirm_button(img)
+    assert found and abs(found.center[0] - 150) < 6 and abs(found.center[1] - 638) < 6, found

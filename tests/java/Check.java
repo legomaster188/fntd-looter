@@ -1085,6 +1085,27 @@ public final class Check {
         must(goes(() -> bridge.tap(500, 600, 60)), "then it goes on");
     }
 
+    /** You do something else, and it waits until you are back. Nothing gets lost then, so nobody has to hear of it. */
+    static void heldUpWhileYouAreAway() {
+        ready();
+        Brain.play(true);
+        until("it plays", () -> asked.contains("play [true]") && Brain.playing);
+        Phone.finger(500, 600);
+        Phone.front(OTHER);
+        until("the game is away", () -> log().contains("something else is in front: another app"));
+        busy(4200);
+        until("the log says it", () -> log().contains("the phone held this app up for "));
+        quiet(300);
+        must(!asked.contains("wrong [the phone held the app up]"), "that is no problem: " + asked);
+        Phone.front(GAME);
+        until("it has seen that the game is back", () -> LooterService.on.settled());
+        LooterService.opens = 1000;
+        Phone.front(OTHER);
+        until("now it has gone away by itself", () -> log().contains("something else has come to the front by itself: another app"));
+        busy(4200);                                                             // and it can't open the game again
+        until("that is one", () -> asked.contains("wrong [the phone held the app up]"));
+    }
+
     static void closedWhilePlaying() {
         Phone.prefs.put("playing", true);
         Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, 77, null));
@@ -1117,6 +1138,64 @@ public final class Check {
         on();
         quiet(600);
         must(!asked.contains("play [true]") && (window().now.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) == 0, "only once: " + asked);
+    }
+
+    /** Android can have closed Roblox as well by then, or something has come up, or the screen went dark. Only the log can tell that in the morning. */
+    static void theGameIsAwayWhenItIsBack() {
+        LooterService.opens = LooterService.first = 1000;
+        Phone.front("com.sec.android.app.launcher");
+        Phone.prefs.put("playing", true);
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, System.currentTimeMillis() - 3000, null));
+        open();
+        on();
+        until("the log says what is there instead", () -> log().contains("but the game isn't in front: the home screen, kind 1, "));
+        must(log().matches("(?s).*it was playing, so it goes on\\R\\S+ \\S+  now: switched on.* MB free.*"), "and how the phone is: " + log());
+        until("it waits for the game", () -> asked.contains("play [true]") && Brain.playing);
+        Phone.sleep(3000);
+        must(log().split("but the game isn't in front", -1).length == 2, "only once: " + log());
+        must(Phone.opened.isEmpty(), "you may have opened that yourself before: " + Phone.opened.size());
+        Phone.front(GAME);
+        until("it goes on", bridge::front);
+    }
+
+    /** Short of memory, Android can close it once more before it is switched on again. */
+    static void closedTwiceInARow() {
+        long now = System.currentTimeMillis();
+        Phone.prefs.put("playing", true);
+        Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, now - 9000, null));
+        open();
+        must(!App.kept().getBoolean("playing", true), "it doesn't play yet");
+        Phone.ends.add(0, new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, now - 2000, null));
+        open();
+        on();
+        until("it plays again", () -> asked.contains("play [true]") && Brain.playing);
+    }
+
+    /** But not if the second time was you, nor after five minutes, and never after STOP. */
+    static void theSecondTimeWasYou() {
+        long now = System.currentTimeMillis();
+        for (ApplicationExitInfo one : new ApplicationExitInfo[] {new ApplicationExitInfo(ApplicationExitInfo.REASON_USER_REQUESTED, now - 2000, null),
+                new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, now + 1, null)}) {
+            boolean you = one.getReason() == ApplicationExitInfo.REASON_USER_REQUESTED;
+            Phone.prefs.put("playing", true);
+            Phone.prefs.put("ended", 0L);
+            Phone.ends.clear();
+            Phone.ends.add(new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, now - (you ? 9000 : 6 * 60_000), null));
+            open();
+            Phone.ends.add(0, one);
+            open();
+            must(!App.goesOn(), you ? "you have closed it" : "nobody was there for five minutes");
+        }
+        Phone.prefs.put("playing", true);
+        Phone.ends.add(0, new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, now + 2, null));
+        open();
+        on();
+        until("it plays again", () -> asked.contains("play [true]") && Brain.playing);
+        main(() -> Brain.play(false));
+        until("you have pressed STOP", () -> !Brain.playing);
+        Phone.ends.add(0, new ApplicationExitInfo(ApplicationExitInfo.REASON_LOW_MEMORY, now + 3, null));
+        open();
+        must(!App.goesOn(), "it was you who stopped it");
     }
 
     /** What the player has done himself, or what was long ago, starts nothing. */

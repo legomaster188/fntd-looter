@@ -68,6 +68,7 @@ public class LooterService extends AccessibilityService {
     private volatile int known = -1;                            // a window that is the game's
     private volatile boolean there;                             // the game is in front, and since when
     private volatile long cameAt, tick, woke;                   // woke: when it noticed that the phone had held it up
+    private volatile long wentOn;                               // when it was back in the middle of a night. 0 as soon as the log says what is in front then
     private volatile boolean forYou;                            // what is in front instead is one of those
     private volatile int changes;                               // how many events about windows have come
     private boolean soon;
@@ -91,6 +92,8 @@ public class LooterService extends AccessibilityService {
         main.postDelayed(clock, TICK_MS);
         if (App.goesOn()) {                                     // nobody is there to press START. Python does it once it is loaded,
             Notes.add("it was playing, so it goes on");
+            Notes.add(App.now());
+            wentOn = tick;
             Brain.ask(null, "again");
             Brain.play(true);
             bar.awake(true);                                    // and until then the screen must not go off
@@ -224,7 +227,7 @@ public class LooterService extends AccessibilityService {
                 long at = SystemClock.uptimeMillis();           // what has just opened can need seconds until it says whose window it is
                 Screen now = look();
                 if (now.there()) forYou = false;
-                String instead = !now.there() && (there || Brain.playing && byItself()) ? instead() : "";       // again and again: a call can come later
+                String instead = !now.there() && (there || wentOn > 0 || Brain.playing && byItself()) ? instead() : ""; // again and again: a call can come later
                 main.post(() -> found(now, instead, at));
             });
             main.postDelayed(this, LOOK_MS);
@@ -241,6 +244,10 @@ public class LooterService extends AccessibilityService {
             if (now && (told.add(place.hashCode()) || Brain.playing)) Notes.add("Roblox is in front, " + place);
             if (!now && Brain.playing) Notes.add((byItself() ? "something else has come to the front by itself: " : "something else is in front: ") + instead
                     + (getSystemService(PowerManager.class).isInteractive() ? "" : ", the screen is off"));
+        }
+        if (wentOn > 0 && (now || at - wentOn > SETTLE_MS)) {   // while it was away nobody saw whether Roblox was closed as well, or the screen went dark
+            if (!now) Notes.add("but the game isn't in front: " + instead + (getSystemService(PowerManager.class).isInteractive() ? "" : ", the screen is off"));
+            wentOn = 0;
         }
         long time = SystemClock.uptimeMillis();
         if (s.typing && Brain.playing && time - Math.max(fingers.yours, shut) > back) {
@@ -293,7 +300,7 @@ public class LooterService extends AccessibilityService {
             if (gone > STILL_MS) woke = now;
             if (gone > STILL_MS && (Brain.playing || there)) {
                 Notes.add("the phone held this app up for " + gone / 1000 + " seconds");
-                if (Brain.playing) Brain.ask(null, "wrong", "the phone held the app up");
+                if (Brain.playing && (there || byItself())) Brain.ask(null, "wrong", "the phone held the app up");     // else you do something else
             }
             if (Brain.playing && byItself() && !forYou && backs < BACKS && now - cameAt > first + back * backs && !rings()) openAgain();
             if (there && now - cameAt > back) backs = 0;

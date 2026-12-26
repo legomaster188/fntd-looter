@@ -290,6 +290,7 @@ class Unit:
     vain: int = 0              # so much money there was when E did nothing on a card with the name of another player
     most: int = 0              # tries since a card there said MAX, without finding one that doesn't
     ahead: frozenset = frozenset()                      # and which ones had more levels than this one when it first did (their id)
+    theirs: bool = False                                # a tap for it has opened one of another player. That stands somewhere in front of it
     sure: bool = False         # nothing else can be opened there
     again_at: float = 0.0
 
@@ -534,6 +535,7 @@ class Bot:
         #                                            can be. By touch nothing is placed without one
         self.aside = False                         # and the cards are at the side of the screen, where they may slide in
         self.rests = None                          # where such a one has come to a stop. On a phone that is always the same place
+        self.shown = None                          # the slot and the level of the unit whose card was open last
         self.at_once = False                       # all of a unit's price was gone on the first picture that showed less money
         self.misread = False                       # one of them said MAX, and there was another level all the same
         self.told = {}                             # what the open cards said that a slot's units do: (its picture, that, how often read)
@@ -801,6 +803,7 @@ class Bot:
         self.said.discard("unseen")
         self.looks += 1
         if layout.now.touch:
+            layout.fit(img)
             now = time.monotonic()
             if now - self.looked_at > AWAY_S:
                 self._looks_again(now - self.looked_at)
@@ -1897,6 +1900,8 @@ class Bot:
         self.cut_short, left = True, over and self.cut_short       # behind a box of Roblox's that is still there when the box is gone
         self.todo(hands, now)
         self.cut_short = left
+        if layout.now.touch and hands.stays:
+            self.say_once("stays", "the card of a unit doesn't close, so it goes on beside that")
 
     def _click(self, hands, x, y):
         cx, cy, _, _ = self.win.client_rect()
@@ -3047,18 +3052,22 @@ class Bot:
         first = u.ways.index(2) if u.most >= len(AIMS) and 2 in u.ways else 0
         aimed = self._own_place(u, u.ways[(first + u.misses // len(AIMS)) % len(u.ways)])
         at = [int((at + more) * size) for at, more, size in zip((u.fx, u.fy), aimed, (w, h))]
+        if layout.now.touch and self._waits(u, aimed, money):
+            u.again_at = now + MISSED_COOL_S
+            return
         if self._in_the_way(hands, *at) or self.chat_open and self._by_the_chat((at[0] / w, at[1] / h)):
             u.again_at = now + MISSED_COOL_S             # the others don't wait for that, and it may lie there for the whole match
             u.aim, u.misses = (u.aim + 1) % len(AIMS), u.misses + 1
             return
         self._click(hands, *at)
-        card, img = self._card(True)
+        card, img = self._opened(hands, u)
         fresh = self.money.read(img) if img is not None else None
         money, cost, ups = money if fresh is None else fresh, 0, 0
         letters = owner(img, card) if card is not None else None
         opened = card, img, letters
         opens = card is not None
         theirs = self._whose(letters) is False           # E does nothing on those. But a name that was read wrong must not stop this unit
+        u.theirs |= theirs
         front = self._is_in_front(card, u)               # then the levels aren't for that one, and it clicks somewhere else
         if layout.now.touch and card is not None and not self._slot(u.slot).booster:       # there its place doesn't tell. But what it says
             front = not self._is_surely_of(card, u, at, True) and bool(only_boosts(img, card))       # does, if it only makes others stronger
@@ -3108,6 +3117,7 @@ class Bot:
         hands.key("Q")
         if card is not None:
             self._card(False)                            # the next step may come right away, and has to see the map without it
+            self.shown = u.slot, u.level
         if not front:
             self._learn(u, *opened, at)
         self.next_at = now + 0.4
@@ -3141,6 +3151,15 @@ class Bot:
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
 
+    def _opened(self, hands, u):
+        """The card that a click on that unit has opened, or None, and the last picture. By touch one can be there that doesn't close: if that still
+        looks as before, the tap on this unit got lost. But the cards of two units from the same slot with the same level look the same."""
+        for _ in range(layout.now.looks_in(CARD_S)):
+            card, img = self._card(True)
+            if card is None or not (layout.now.touch and hands.stays) or (u.slot, u.level) == self.shown or not same_card(self.frame, img, card):
+                return card, img
+        return None, img
+
     def _beside_buttons(self, u, right, down):
         """By touch: where to tap a unit, so far from its spot, or as close to there as it goes further down or nearer to its middle, where no
         button is. Its feet come last, because a tap there opens whoever stands in front of it."""
@@ -3157,7 +3176,29 @@ class Bot:
         places = [one.aimed(0, how, stud) for one, how in tries]
         if layout.now.touch:
             places = [self._beside_buttons(u, *place) for place in places]
+            alone = None if u.theirs else self._past_others(u, *places[0])              # where those of others stand it doesn't know, so it tries everything
+            if alone:
+                return alone
         return next((place for place in places if not self._is_nearer(u, place)), places[-1])
+
+    def _past_others(self, u, right, down):
+        """By touch: where to tap a unit, so far from its spot, or as close to there as it goes where the game opens this one and none of its units
+        in front of it, best half a stud past those. A card at the side doesn't tell whose it is. None if they hide all of it."""
+        (h, w), (beside, (least, most)), eye = self.frame.shape[:2], OPENS, self.match.eye
+        stud, (x0, y0, x1, y1) = float(eye.stud(u.fy)), layout.now.play
+        across, up = np.meshgrid(np.arange(-3.4, 3.5, 0.2), np.arange(0.4, 7.1, 0.2))
+        x, y = np.append(u.fx + right, u.fx + across * stud * h / w), np.append(u.fy + down, u.fy - up * stud)
+        room = np.where((x >= min(u.fx, x0)) & (x <= max(u.fx, x1)) & (y >= min(u.fy, y0)) & (y <= max(u.fy, y1)), 0.5, 0)
+        for a, b, c, d in layout.now.hud:
+            room[(x >= a) & (x <= c) & (y >= b) & (y <= d)] = 0
+        for o in self.match.units:                       # a phone is so wide that it sees those of the next side as well
+            fx, fy = (o.fx, o.fy) if o.side == u.side else eye.from_side(o.fx, o.fy, self.frame.shape, u.side - o.side) or (0, 0)
+            if o is not u and fy > u.fy - 0.005:
+                size = float(eye.stud(fy))
+                aside, high = abs(x - fx) * w / h / size - beside, (fy - y) / size
+                room = np.minimum(room, np.maximum(aside, np.maximum(high - most, least - high)))
+        i = int(np.where(room < room.max(), np.inf, np.hypot((x - x[0]) * w / h, y - y[0])).argmin())
+        return (float(x[i]) - u.fx, float(y[i]) - u.fy) if room[i] > 0 else None
 
     def _is_nearer(self, u, place):
         """Whether a click there is at the height of another one of its units, and in the picture closer to that one's middle than to its
@@ -3166,6 +3207,18 @@ class Bot:
         x, y, beside = u.fx + place[0], u.fy + place[1], abs(place[0]) - 1 / w
         return any(o is not u and o.side == u.side and abs(x - o.fx) < beside and below <= (o.fy - y) * h / w / stud <= above
                    for o in self.match.units for stud in [max(1e-6, self._stud(o))])
+
+    def _waits(self, u, place, money):
+        """By touch: whether a tap there would buy a level for one that stands in front of this one, and this one would get the credit: the card doesn't
+        tell whose it is. That one gets its levels by itself, so this one waits. But not while there is less money than its last one cost: maybe the
+        tap opens this one after all. And the card of a booster tells."""
+        (h, w), (beside, (least, most)), x, y = self.frame.shape[:2], OPENS, u.fx + place[0], u.fy + place[1]
+
+        def takes(o):
+            stud = float(self.match.eye.stud(o.fy))
+            return o.fy > u.fy and abs(x - o.fx) * w / h < beside * stud and least < (o.fy - y) / stud < most
+        return any(o.side == u.side and not o.maxed and o.last_cost <= money and o.misses < len(AIMS) and o.again_at < math.inf
+                   and _in_reach(o) and not self._slot(o.slot).booster and takes(o) for o in self.match.units)
 
     def _note_odd(self, card, img):
         """A price that it can't read, or that this unit can't have. It holds nothing up, but a report has to tell why."""
@@ -3231,10 +3284,12 @@ class Bot:
 
     def _levels_went_there(self, u, high):
         """A unit is at its highest level, and not by what was bought for it: somebody behind it was clicked, and this one opened.
-        So the nearest one that seemed to have more by then is back at what this one seemed to have, and gets clicked somewhere else."""
+        So the nearest one that seemed to have more by then is back at what this one seemed to have, and gets clicked somewhere else. By touch
+        it can as well be hidden itself, and then those in front of it keep what they have."""
         had, u.level, u.sure = u.level, MAX_LEVEL, True
         far = lambda o: math.hypot(o.fx - u.fx, (o.fy - u.fy) * high)
-        o = min((o for o in self.match.units if o.side == u.side and o.level > had and id(o) in u.ahead and not o.sure), key=far, default=None)
+        o = min((o for o in self.match.units if o.side == u.side and o.level > had and id(o) in u.ahead and not o.sure
+                 and not (layout.now.touch and o.fy > u.fy)), key=far, default=None)
         if o and far(o) < BEHIND:
             o.level, o.last_cost, o.needs, o.most, o.aim = had, u.last_cost, 0, 0, (o.aim + 1) % len(AIMS)
 

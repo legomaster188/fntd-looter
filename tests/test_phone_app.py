@@ -12,6 +12,7 @@ import pytest
 
 import phone
 from practice import at
+from test_phone_practice import NIGHT_1, Night
 
 ROOT = Path(__file__).resolve().parent.parent
 JAVA = ROOT / "android" / "app" / "src" / "main" / "java" / "fntd" / "looter"
@@ -400,12 +401,11 @@ def test_the_page_says_more_when_the_bar_sends_you_there(app):
 
 
 def test_there_is_advice_for_all_that_needs_you(app):
-    """An elevator is in step 3 of the page."""
-    says = ("Stuck? Have a look", "Pick a night", "Disconnected", "Roblox asks something", "Can't see the money", "Can't reconnect", "Can't see it",
-            "Lost the last 5 nights")
+    says = ("Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see the money",
+            "Can't reconnect", "Can't see it", "Lost the last 5 nights")
     for begins in app.runner.NEEDS_YOU:
         mine = [app.phone.SAYS.get(one, one) for one in says if one.startswith(begins)]
-        assert begins == "Walk" or mine and all(one.startswith(tuple(app.phone.TO_DO)) for one in mine), (begins, mine)
+        assert mine and all(one.startswith(tuple(app.phone.TO_DO)) for one in mine), (begins, mine)
 
 
 def test_counts_on_when_android_has_closed_it_in_the_middle_of_a_night(tmp_path):
@@ -421,6 +421,30 @@ def test_counts_on_when_android_has_closed_it_in_the_middle_of_a_night(tmp_path)
             app.phone.runner.turn()
             seen.append(json.loads(app.phone.state())["wins"])
     assert seen == [3, 6, 9, 3]
+
+
+@pytest.mark.parametrize("stage, there", [("match", 20), ("end", 1)])
+def test_goes_on_from_where_android_has_closed_it(tmp_path, monkeypatch, stage, there):
+    """The new one knows nothing of what was before, and nobody is there to help it."""
+    world = Night([NIGHT_1], income=60)
+    monkeypatch.setattr(time, "sleep", world.advance)
+    monkeypatch.setattr(time, "monotonic", lambda: world.now)
+    for closed in lambda: world.stage == stage and world.now - world.since > there, lambda: world.stages.count("match") == 2 and world.units:
+        with phone.on_android(tmp_path) as app:
+            bridge, end = begin(app, False, world), world.now + 150
+            if len(world.stages) > 1:
+                app.phone.again()
+            else:
+                for name, value in {"game": 1, "night": 1, "level": "Nightmare"}.items():
+                    app.phone.change(name, json.dumps(value))
+            app.phone.play(True)
+            while world.now < end and not closed():
+                app.phone.runner.turn()
+                app.phone.runner._rest()
+            have = json.loads(app.phone.state())
+        world.advance(6)
+    assert world.stages == ["choose", "votes", "match", "end", "choose", "votes", "match"] and world.units, (world.stages, notes(bridge))
+    assert (have["wins"], have["losses"]) == (0, 1) and not world.wrong, (have, world.wrong, notes(bridge))
 
 
 def test_the_bar_reminds_you_of_the_question_after_a_night(app):

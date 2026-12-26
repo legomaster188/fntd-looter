@@ -21,6 +21,8 @@ SIGN = 6.0                              # so many points a swipe goes to and fro
 FREE = 0.42, 0.96, 0.36, 0.68           # where a swipe may be: left, right, top, bottom. On the left it would make you walk
 STICK = 0.33, 0.72                      # free floor on the left, as parts of the picture: beside an open card, and above Confirm
 CHATS = 4                               # so many taps in a row may find the chat open. When closing it doesn't help, that button is something else
+CARD = 0.25, 4.6, 1.25, 1.45            # how far a card goes to the left of its first button and up, and from the last one's left to the right and
+#                                         down, in widths and heights of a button
 BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from every unit if it can, as a part of the height
 
 
@@ -41,6 +43,7 @@ class TouchHands(Hands):
         self.begun = -self.PAUSE_S
         self.diary = deque(maxlen=30)            # its last touches for a report: when, what for and where, and whether Android let it through
         self.chats = CHATS
+        self.stays, self.stays_at = (), -AGAIN_S         # the outline of an open card that doesn't close, and when it last tried to close that
 
     def begin(self):
         super().begin()
@@ -63,7 +66,16 @@ class TouchHands(Hands):
             self._put_away()
             self.unsure = False
             time.sleep(SHOWN_S)                          # what comes next looks once more, and has to see what came of that
+        if self.stays and not self._sees(unit_card):
+            self.stays = ()
         return True
+
+    def covered(self, x, y):
+        """A card that doesn't close lies on the game like something of another app: what is behind it waits, and the rest goes on."""
+        return self._on_card(x, y) or super().covered(x, y)
+
+    def _on_card(self, x, y):
+        return bool(self.stays) and not self.over and self.stays[0] < x < self.stays[2] and self.stays[1] < y < self.stays[3]
 
     # ---- taps
     def _reaches(self, *at):
@@ -89,13 +101,16 @@ class TouchHands(Hands):
     def move(self, x, y):
         """With a unit in hand it goes there."""
         self._reaches()
-        if self.holds:
+        if self.holds and not self._on_card(x, y):
             self._tap(x, y)
 
     def click(self, x=None, y=None, hold=0.06):
         if x is not None:
             if not self.over:
                 self._no_card()
+                if self._on_card(x, y):
+                    self.covered_at, self.why = time.monotonic(), "the card of a unit doesn't close, so what is behind it waits until that is gone"
+                    raise HandsOff(self.why)             # and the bar says that it waits
             return self._tap(x, y)
         there, self.holds = self._sees(confirm_button), False
         if there:                                # without it there is nothing in hand
@@ -156,19 +171,27 @@ class TouchHands(Hands):
 
     def _no_card(self):
         """Closes the card of a unit before it taps anything behind that: there is a button to sell it. And before that Roblox's chat, if you have
-        left it open: it lies on top of the card's X, and a tap on its line for typing brings the keyboard."""
+        left it open: it lies on top of the card's X, and a tap on its line for typing brings the keyboard. When the X does nothing, a tap on the
+        floor beside the card closes it as well. And when not even that helps, it goes on beside the card, and tries it again a little later."""
         self._reaches()
         chat = self._sees(lambda img: open_chat(img, android.point()))
         self.chats = max(0, self.chats - 1) if chat else CHATS
         if chat and self.chats:
             self._tap(*chat.center)
             time.sleep(SETTLES_S)
-        if self._sees(unit_card):
+        card = self._sees(unit_card)
+        if card and not (self.stays and time.monotonic() - self.stays_at < AGAIN_S):
+            self.stays, self.stays_at = (), time.monotonic()
             self._put_away()
             time.sleep(SETTLES_S)
-            if self._sees(unit_card):
-                self.covered_at, self.why = time.monotonic(), "the card of a unit doesn't close, so it waits until that is gone"
-                raise HandsOff(self.why)                 # and the bar says that it waits
+            card = self._sees(unit_card)
+            if card:
+                self.stays = _outline(card)              # so no place on it counts as floor: on a folding phone it can reach that far
+                floor = [part * size for part, size in zip(STICK, android.GAME.size)]
+                self._tap(*map(round, self._begins(0) if self.covered(*floor) else floor), "the floor beside a card")
+                time.sleep(SHOWN_S)
+                card = self._sees(unit_card)
+        self.stays = _outline(card) if card else ()
 
     def _put_away(self):
         """A unit in hand goes back when it is tapped in the bar once more. Which one you have in hand can't be seen, and something can
@@ -191,8 +214,8 @@ class TouchHands(Hands):
         self.holds = False
         card = self._sees(unit_card)
         cross = card and card_close(android.last, card)
-        if cross:
-            self._tap(*cross.center, "the X of a card")
+        if cross and not super().covered(*cross.center):         # else the floor beside the card closes it
+            self._tap(*cross.center, "the X of a card" if cross.score else "where the X of a card has to be")
 
     # ---- swipes
     def _turn(self, angle):
@@ -249,6 +272,13 @@ class TouchHands(Hands):
         room = lambda p: min([ROOM * h, *(math.dist(p, one) for one in self.units)])
         places.sort(key=lambda p: (-round(room(p) / h, 2), math.dist(p, (BEST[0] * w - dx / 2, BEST[1] * h))))
         return next((p for p in places if not self.covered(*p)), places[0])
+
+
+def _outline(card):
+    """(x0, y0, x1, y1) of all of an open card, by its three buttons. The first of them may not be to be seen."""
+    _, middle, last, y, w, h = card.buttons
+    left, up, right, down = CARD
+    return 2 * middle - last - left * w, y - up * h, last + right * w, y + down * h
 
 
 def _spread(a, b, many):

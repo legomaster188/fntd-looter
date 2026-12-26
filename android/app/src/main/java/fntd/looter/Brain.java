@@ -79,7 +79,7 @@ final class Brain {
     /** START and STOP. */
     static void play(boolean on) {
         Fingers.stopped = !on;                                  // STOP counts at once, also in the middle of a step
-        App.kept().edit().putBoolean("playing", on).apply();
+        App.kept().edit().putBoolean("playing", on).putLong("closed", 0).apply();
         ask(null, "play", on);
     }
 }

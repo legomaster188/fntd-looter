@@ -40,13 +40,13 @@ def stretch(img) -> float:
 
 # ---------------------------------------------------------------- money ($239,223 under the base bar)
 
-def green_text(img, exact=False):
+def green_text(img, exact=False, least=150):
     """Mask of the HUD's bright green pixel font (money, unit prices). exact: only the very green of the money, which has
-    hardly any red in it. The fir tree on the Christmas maps is bright green, too, and stands right behind the money."""
+    hardly any red in it. The fir tree on the Christmas maps is bright green, too, and stands right behind the money. least: how bright it is."""
     b, g, r = (img[:, :, i].astype(np.int16) for i in range(3))
     if exact:
         return ((g > 150) & (5 * r < g) & (5 * b < 2 * g)).astype(np.uint8)
-    return ((g > 150) & (g - r > 70) & (g - b > 40)).astype(np.uint8)
+    return ((g > least) & (g - r > 7 * least // 15) & (g - b > 4 * least // 15)).astype(np.uint8)
 
 
 def _glyph_boxes(mask, s):
@@ -288,8 +288,12 @@ class PriceReader:
 
     def cards(self, img):
         """The part of the picture with the hotbar, and where the price box of every unit is in it."""
-        low = img[int(0.65 * img.shape[0]):]
-        return low, self._row(self._boxes(green_text(low)), low, ui_scale(img))
+        low, s = img[int(0.65 * img.shape[0]):], ui_scale(img)
+        if not layout.now.touch or img.shape[1] >= layout.NARROW * img.shape[0]:
+            return low, self._row(self._boxes(green_text(low)), low, s)
+        # there the bar is so small that a frame can be thinner than a pixel, and darker. And the number in it is no frame
+        rows = [self._row([box for box in self._boxes(green_text(low, least=least)) if box[3] >= 8], low, s) for least in (150, 100)]
+        return low, max(rows, key=lambda row: sum(map(bool, row.values())))
 
     def places(self, img):
         """{"1": (x, y), ...}: where to tap for the unit in a slot, on its picture above the price. Only for those whose price can be
@@ -818,6 +822,10 @@ class Templates:
         """Best match of template `name` in its region, or None below the threshold."""
         tpl = self._tpl(name)
         m = self.meta.get(name, {})
+        if region is None and name in layout.now.first:
+            found = self.find(img, name, threshold, layout.now.first[name])
+            if found:
+                return found
         region = region or layout.now.regions.get(name) or m.get("region", (0, 0, 1, 1))
         threshold = threshold or m.get("threshold", 0.8)
         h, w = img.shape[:2]
@@ -1268,13 +1276,15 @@ def _says_on_phone(button):
         return False, len(letters)
     if len(letters) > 1 and letters[1][0] - letters[0][1] > SPACE * (low - top):
         return False, len(letters) - 1
+    if (top + low - len(lit)) / 2 > SPECK * len(button):                    # it is the number below a $ that is too thin to be seen
+        return False, len(letters)
     middle = (letters[0][0] + letters[-1][1]) / 2
     return len(letters) < 5 and abs(middle - lit.shape[1] / 2) < 0.08 * lit.shape[1], 0
 
 
 # ---------------------------------------------------------------- what is only there on a phone
 
-CONFIRM = (0.0, 0.79, 0.45, 1.0), (1.2, 4.6), (0.05, 0.2)          # where the button is, how many times as wide as high its inside is, and how high.
+CONFIRM = (0.0, 0.79, 0.45, 1.0), (1.0, 4.6), (0.05, 0.2)          # where the button is, how many times as wide as high its inside is, and how high.
 #                                         The button to upgrade a unit ends above that, and on a folding phone Confirm is nearly square or small
 CROSS_AT = 0.27, -4.26                  # where the X of a card is, from the middle of its Sell button, in widths and heights of that
 
@@ -1300,8 +1310,9 @@ def card_close(img, card):
         return None
     _, _, w, h = card.upgrade
     cx, cy, near = card.sell[0] + CROSS_AT[0] * w, card.sell[1] + CROSS_AT[1] * h, 0.6 * h
-    x0, y0 = max(0, int(cx - near)), max(0, int(cy - near))
-    light = (img[y0:max(0, int(cy + near)), x0:max(0, int(cx + near))].min(axis=2) > 100).astype(np.uint8)
+    beside = min(near, 0.4 * w)                        # a narrow card has the unit's name right beside it
+    x0, y0 = max(0, int(cx - beside)), max(0, int(cy - near))
+    light = (img[y0:max(0, int(cy + near)), x0:max(0, int(cx + beside))].min(axis=2) > 100).astype(np.uint8)
     if not light.size:
         return None
     light = cv2.morphologyEx(light, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))             # it is made of single dots

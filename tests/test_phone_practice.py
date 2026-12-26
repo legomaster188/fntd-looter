@@ -89,8 +89,9 @@ def test_christmas_stays_where_the_path_is(app, monkeypatch, colour):
     assert fine(world) and len(world.units) >= 5 and not world.swiped and world.lives >= 97, (world.units, world.swiped, world.said)
 
 
-@pytest.mark.parametrize("size, point, side", [((1280, 720), 2.0, 0), ((1600, 720), 2.33, 50), ((1680, 720), 1.6, 60), ((1561, 720), 1.33, 30)],
-                         ids=["16 to 9", "20 to 9", "21 to 9", "many small points"])
+@pytest.mark.parametrize("size, point, side", [((1280, 720), 2.0, 0), ((1600, 720), 2.33, 50), ((1680, 720), 1.6, 60), ((1561, 720), 1.33, 30),
+                                               ((1152, 720), 0.96, 0), ((960, 720), 0.94, 0), ((746, 720), 0.85, 38)],
+                         ids=["16 to 9", "20 to 9", "21 to 9", "many small points", "tablet", "tablet, 4 to 3", "opened"])
 def test_other_phones(app, monkeypatch, size, point, side):
     world = play(app, monkeypatch, PhoneMap([FRONT, RIGHT], money=1500, income=70, size=size, point=point, side=side), 80)
     assert fine(world) and world.covered(0) and world.covered(1) and len(world.units) >= 8, (world.wrong, world.units, world.said)
@@ -111,6 +112,47 @@ def test_a_bubble_of_a_chat_over_the_map(app, monkeypatch):
         world.bridge.above = [(900, 300, 1500, 900)] if world.now > 101 else []
     play(app, monkeypatch, world, 90, until)
     assert fine(world) and len(world.units) >= 5 and world.covered(0) and world.covered(1), (world.units, world.wrong, world.said)
+
+
+class Stays(PhoneMap):
+    """From some moment on nothing closes an open card any more. Only another unit's comes instead of it."""
+    stays = 25.0
+
+    def frame(self):
+        img = super().frame()
+        if self.selected:                               # the cards of two kinds of units never look the same
+            x, y, _, _ = self.box(self._card())
+            img[y + 130:y + 170, x + 40:x + 60 + 40 * int(self.selected["slot"])] = 200
+        return img
+
+    def on_tap(self, x, y):
+        before = self.selected if self.now >= self.stays else None
+        if not (before and self.hits(self._card(), x, y, (378, 246, 414, 292))):
+            super().on_tap(x, y)
+        self.selected = self.selected or before
+
+
+def test_a_card_that_does_not_close_holds_nothing_up(app, monkeypatch):
+    """On a phone one stayed open for nearly three minutes, and until it was gone no unit was placed and none got a level, with all the money
+    for that there. Nothing on the card may be tapped but what it wants there: beside Upgrade there is Sell."""
+    world = play(app, monkeypatch, Stays([NIGHT_1], money=1500, income=180, caps=TWO), 200)
+    assert fine(world), (world.wrong, world.said)
+    assert levels(world) == [4] * 6 and world.selected, (world.units, world.said)
+    known = world.bot.match.units
+    assert sorted((u.slot, u.level) for u in known) == sorted((u["slot"], u["level"]) for u in world.units), world.said
+    assert sum("doesn't close" in text for _, text in world.said) == 1 and sum(world.bot.match.waited.values()) < 20, (world.bot.match.waited, world.said)
+
+
+def test_no_level_goes_to_the_unit_whose_card_does_not_close(app, monkeypatch):
+    """A tap on another one can get lost under what keeps the card open. Then that card is still there, and it isn't that one's."""
+    world = Stays([NIGHT_1], money=1500, income=180, caps=TWO)
+    under = lambda x, y: world.now > world.stays and 80 < x < 700 and 120 < y < 470 and not world.hits(world._card(), x, y)
+    tap = world.on_tap
+    world.on_tap = lambda x, y: None if world.selected and under(x, y) else tap(x, y)
+    play(app, monkeypatch, world, 120)
+    known = world.bot.match.units
+    assert fine(world) and max(levels(world)) == 4, (world.wrong, world.units, world.said)
+    assert sorted((u.slot, u.level) for u in known) == sorted((u["slot"], u["level"]) for u in world.units), world.said
 
 
 class Sticker(PhoneMap):
@@ -348,11 +390,12 @@ def test_goes_on_when_a_card_says_max_by_mistake(app, monkeypatch):
     assert fine(world) and levels(world) == [4] * 6, (world.wrong, world.units, world.said)
 
 
-@pytest.mark.parametrize("size, point, side", [((1280, 720), 2.0, 0), ((1561, 720), 2.0, 31), ((1600, 720), 2.33, 50), ((1680, 720), 1.6, 60)],
-                         ids=["16 to 9", "19.5 to 9", "20 to 9", "21 to 9"])
+@pytest.mark.parametrize("size, point, side", [((1280, 720), 2.0, 0), ((1561, 720), 2.0, 31), ((1600, 720), 2.33, 50), ((1680, 720), 1.6, 60),
+                                               ((1080, 720), 0.95, 0), ((960, 720), 0.94, 0), ((746, 720), 0.85, 38)],
+                         ids=["16 to 9", "19.5 to 9", "20 to 9", "21 to 9", "tablet, 3 to 2", "tablet, 4 to 3", "opened"])
 def test_no_tap_on_a_unit_hits_a_button(app, monkeypatch, size, point, side):
     """Neither the one for the speed, near which the first units can stand, nor any other one, wherever it looks for the unit. And every unit
-    gets its tap, also one that stands right beside a button."""
+    gets its tap, also one that stands right beside a button. On a tablet the units' bar begins higher up, and a tap there takes one of them."""
     B, taps, tapped, beside = app.bot, [], 0, [(0.15, 0.2003), (0.5, 0.3303), (0.8897, 0.4), (0.8, 0.6997), (0.7197, 0.75), (0.1303, 0.76)]
     world = play(app, monkeypatch, PhoneMap([FRONT], size=size, point=point, side=side), 3)
     monkeypatch.setattr(world.bot, "_click", lambda hands, x, y: taps.append((x, y)))
@@ -377,13 +420,14 @@ class Crowd(Reaching, PhoneMap):
 
 
 def stand(app, world, *places):
-    """It has placed units there, on the floor, one after the other."""
+    """It has placed units there, on the floor, one after the other: x, z and maybe the slot."""
     B, m = app.bot, world.bot.match
-    for x, z in places:
-        world.units.append({"x": x, "z": z, "slot": "2", "level": 1})
-        (at_x, at_y, _), (box, stud, _) = world.to_screen(x, 0, z), world._body(x, z, "2")
+    for x, z, slot in ((*place, "2")[:3] for place in places):
+        world.units.append({"x": x, "z": z, "slot": slot, "level": 1})
+        (at_x, at_y, _), (box, stud, _) = world.to_screen(x, 0, z), world._body(x, z, slot)
         body = np.argwhere(np.ones((box[3] - box[1], box[2] - box[0]))) + (box[1], box[0])
-        m.units.append(B.Unit(at_x / world.w, at_y / world.h, "2", last_cost=600, side=m.at, aims=B._aims(body, at_x, at_y, world.w, world.h, stud)))
+        m.units.append(B.Unit(at_x / world.w, at_y / world.h, slot, last_cost=world.PRICES[slot], side=m.at,
+                              aims=B._aims(body, at_x, at_y, world.w, world.h, stud)))
 
 
 def test_units_far_away_get_their_levels_with_another_one_in_front_of_them(app, monkeypatch):
@@ -393,6 +437,30 @@ def test_units_far_away_get_their_levels_with_another_one_in_front_of_them(app, 
     world.money = 30000
     play(app, monkeypatch, world, 60, lambda: levels(world) == [4] * 3)
     assert fine(world) and levels(world) == [4] * 3, (world.units, world.bot.match.units, world.wrong, world.said)
+
+
+# Units of real matches: how wide the picture was and how far the camera looked down, and where they stood in studs, to the right and ahead.
+# On each of these phones the last one hid the first one from every tap
+HIDDEN = {"TECNO": (1624, 27.2, (-32.5, 6.6, "5"), (-24.6, 4.7, "3"), (-22.6, 0.3, "2")),
+          "S24": (1560, 27.8, (25.4, 19.0, "5"), (15.2, 11.0, "5"), (18.4, 9.3, "3")),
+          "A55": (1560, 28.3, (-21.2, 29.0, "3"), (-26.8, 24.9, "2"), (-9.6, 6.9, "3"))}
+
+
+@pytest.mark.parametrize("phones", HIDDEN)
+def test_a_level_goes_to_the_unit_it_is_for(app, monkeypatch, phones):
+    """Every tap for that one opened the one in front, and that got its levels. So it stayed at level 1 for the whole match, or couldn't be opened,
+    with money for all of them there, because it seemed to be at the top."""
+    wide, down, *places = HIDDEN[phones]
+    world = play(app, monkeypatch, Crowd([FRONT], size=(wide, 720), down=down), 3, slots=[])
+    world.bot.match.eye = app.camera.Eye(down)
+    stand(app, world, *places)
+    up, known = [], world.bot.match.units
+    monkeypatch.setattr(world.bot, "_went_up", lambda u, cost, real=world.bot._went_up: (up.append([*(one["level"] for one in world.units)]),
+                                                                                       real(u, cost), up.append([one.level for one in known]))[1])
+    world.money = 30000
+    play(app, monkeypatch, world, 60, lambda: levels(world) == [4] * 3)
+    assert fine(world) and levels(world) == [4] * 3 and world.now < 45, (world.now, world.units, known, world.wrong, world.said)
+    assert up[::2] == up[1::2], (up, world.said)         # after each level what it knows is what is there
 
 
 def test_a_unit_far_away_gets_its_levels_after_a_turn(app, monkeypatch):
@@ -424,6 +492,34 @@ def test_a_unit_that_no_tap_opens_is_left_alone_after_a_while(app, monkeypatch):
     taps = len(world.bridge.done)
     play(app, monkeypatch, world, 30)
     assert len(world.bridge.done) == taps < 60, (taps, world.bridge.done[taps:], units)
+
+
+def test_a_unit_behind_one_of_the_next_side_gets_its_own_levels(app, monkeypatch):
+    """The picture of a phone is so wide that it shows those as well. That one has all its levels already, and this one was believed to have them, too."""
+    world = play(app, monkeypatch, Crowd([FRONT], income=0), 3, slots=[])
+    world.yaw += app.camera.SIDE
+    stand(app, world, (18, 6))
+    world.yaw -= app.camera.SIDE
+    stand(app, world, (23, 16))
+    m, units = world.bot.match, world.units
+    m.sides[m.at + 1], units[0]["level"], world.money = app.bot.Side(False, world.now), 4, 30000
+    m.units[0].side, m.units[0].level, m.units[0].sure = m.at + 1, 4, True
+    play(app, monkeypatch, world, 30, lambda: units[1]["level"] == 4)
+    assert fine(world) and [u["level"] for u in units] == [4, 4] and not world.swiped, (units, m.units, world.swiped, world.wrong, world.said)
+
+
+def test_a_hidden_unit_does_not_hold_up_the_others(app, monkeypatch):
+    """Every tap on it opens the one in front, which got the levels while this one was believed to have them. Then that one said MAX six times and was
+    believed to have less, and so on with those beside them: nothing was bought for many seconds, with $30,000 there."""
+    world = play(app, monkeypatch, Crowd([FRONT], income=0), 3, slots=[])
+    stand(app, world, (0, 26), (0, 20), (-5, 24), (5, 24))
+    world.money, units = 1700, world.bot.match.units
+    play(app, monkeypatch, world, 10)
+    assert [u["level"] for u in world.units] == [u.level for u in units], (world.units, units, world.said)
+    world.money, before = 30000, len(world.bridge.done)
+    play(app, monkeypatch, world, 60, lambda: all(u.maxed for u in units))
+    taps = len(world.bridge.done) - before
+    assert fine(world) and [u["level"] for u in world.units] == [1, 4, 4, 4] and taps <= 30, (taps, world.units, units, world.wrong, world.said)
 
 
 def test_learns_nothing_from_the_card_of_a_unit_from_before(app, monkeypatch, tmp_path):
