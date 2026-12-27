@@ -61,9 +61,9 @@ def test_finds_you_anywhere_and_which_way_round_it_is(you, looks, light):
 def test_sees_no_wrong_dots_when_they_glow(you, looks):
     """On all but the lowest graphics they shine onto their doors and onto all that is beside them."""
     world = Christmas(you, looks, "glow")
+    view = looks_round(world)[0]
     glows, world.glows = world.frame(), False
     plain = world.frame()
-    view = ring._views(plain, ring.Seen(plain), None, ring._spots())[0]
     without, with_it = (ring._sees(img, ring._shining(img), view)[:2] for img in (plain, glows))
     assert without.sum() >= 2 and with_it.sum() >= 1 and not with_it[without == 0].any(), (without, with_it)
 

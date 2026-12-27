@@ -936,7 +936,7 @@ def test_a_price_that_the_unit_cannot_have_is_not_waited_for(monkeypatch):
 def test_buys_an_upgrade_as_soon_as_it_can_be_paid_when_its_price_is_read_far_too_high(monkeypatch):
     """Read off the button it may be a number that no upgrade costs, and 1400 are enough for this one."""
     real = B.unit_card
-    monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), price=0 if real(img).most else 10 ** 100))
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): real(img) and replace(real(img), price=0 if real(img).most else 10 ** 100))
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=10, world=SaysTooMuch, costs=(1400, 2000, 3000), money=1400)
     assert world.levels == [2] and bot.match.units[0].needs < 10 ** 5
 
@@ -1030,7 +1030,7 @@ def test_clicks_the_button_on_the_card_when_e_buys_nothing(monkeypatch, world):
 def test_clicks_the_button_also_when_the_price_on_the_card_is_not_read(monkeypatch, price):
     """The money is enough for any next level of that unit, so there is no need to know what it says."""
     real = B.unit_card
-    monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), price=0 if real(img).most else price))
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): real(img) and replace(real(img), price=0 if real(img).most else price))
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=DeafAtTheSide)
     assert world.levels == [4] and world.clicked == 3
 
@@ -1362,7 +1362,7 @@ def test_presses_nothing_more_when_the_card_of_another_unit_is_open_after_a_leve
     monkeypatch.setattr(Swapping, "price", price)
     places = [(0.6, 0.4), (0.64, 0.45)]
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (819, 324)], plays=0, world=Swapping, places=places)
-    monkeypatch.setattr(B, "unit_card", lambda img: world.card())
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): world.card())
     bot.match.fits.add("1")
     bot._upgrade(hands, bot.match.units[0], world.money, 0.0)
     assert world.levels == [2, 1] and _e(hands) == 1 and bot.match.units[0].level == 2
@@ -1383,7 +1383,7 @@ def test_a_unit_behind_one_of_its_own_is_soon_clicked_at_its_left_and_right(monk
     """The pause grew after every few clicks, or it always clicked where units usually are."""
     aims = tuple((0, -up / 720) for up in (10, 30, 50))
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (768, 330)], plays=0, world=InFront, places=[(0.6, 0.4), (0.6, 330 / 720)], aims=[aims])
-    monkeypatch.setattr(B, "unit_card", lambda img: world.card())
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): world.card())
     unit = bot.match.units[0]
     unit.most, bot.match.units[1].level = most, 4
     bot.match.fits.add("1")
@@ -1396,7 +1396,7 @@ def test_a_unit_that_seems_to_be_at_its_highest_level_is_clicked_where_units_usu
     """Before it believes that, also when clicks have missed it before."""
     aims = tuple((0.03, -up / 720) for up in (10, 30, 50))
     world, bot, hands = _upgrade_run(monkeypatch, [(100, 100)], plays=0, places=[(0.6, 0.4)], aims=[aims])
-    monkeypatch.setattr(B, "unit_card", lambda img: _above(768, 288, most=True))
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): _above(768, 288, most=True))
     unit = bot.match.units[0]
     unit.most, unit.misses = len(B.AIMS) - 1, 10
     for i in range(4):
@@ -1439,7 +1439,7 @@ def test_does_not_look_for_lost_levels_for_ever(monkeypatch):
 
 def test_a_card_whose_price_cannot_be_read_changes_nothing(monkeypatch):
     real = B.unit_card
-    monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), most=False, price=0))
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): real(img) and replace(real(img), most=False, price=0))
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=60, world=Carded)
     assert world.levels == [4] and _e(hands) == 3 and hands.focused == 3 and bot.match.units[0].maxed
 
@@ -1447,7 +1447,7 @@ def test_a_card_whose_price_cannot_be_read_changes_nothing(monkeypatch):
 def test_a_card_that_says_max_by_mistake_does_not_stop_the_upgrades(monkeypatch):
     """It was read wrong in one kind of window, so there was a night with six units at level 1 and $42,000 left."""
     real = B.unit_card
-    monkeypatch.setattr(B, "unit_card", lambda img: real(img) and replace(real(img), most=True, price=0))
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): real(img) and replace(real(img), most=True, price=0))
     world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=60, world=AtTheSide)
     assert world.levels == [4, 4] and _e(hands) == 6 and all(u.maxed for u in bot.match.units)
 
@@ -2176,6 +2176,25 @@ def _endless(monkeypatch, once, world, known, wave=150, total=None, end=150):
     return bot, FakeHands(world), said
 
 
+def test_a_page_with_the_votes_that_only_comes_up_does_not_say_nightmare(monkeypatch):
+    """That difficulty has no colour, and neither has a page that is still dark. It counted as another night than the chosen one, and after two of
+    those in a row it went back to your own clicks."""
+    said, page = [], cv2.imread(str(ROOT / "tests" / "screens" / "votes_1.jpg"))
+    bot = B.Bot(FakeWin(), {"slots": ["1"], "upgrade": True, "speed": True, "maps": []}, lambda who, text: said.append(text))
+
+    def see(*light, level="Easy"):
+        said.clear()
+        bot.screen, bot.asked = "votes", {"game": 1, "night": 1, "level": level}
+        for much in light:
+            bot._see_night((page * much).astype(np.uint8))
+        bot.screen = "match"
+        bot._see_night(page)
+        return [*said]
+    assert see(0.75, 1, 1) == see(1, 1) == ["playing Game 1, Night 1, Easy"] and bot.other_nights == 0
+    assert see(0.75, 0.75, 0.75) == ["Game 1, Night 1, Nightmare gets played, not Game 1, Night 1, Easy"] and bot.other_nights == 1
+    assert see(0.75, level="Nightmare") == ["playing Game 1, Night 1, Nightmare"] and bot.other_nights == 0
+
+
 UNITS = [(400, 300), (560, 260), (560, 246), (900, 380)]        # one of them stands right behind another one
 
 
@@ -2195,6 +2214,81 @@ def test_sells_every_unit_at_wave_150(monkeypatch, once, world):
     assert world.units == [] and bot.stats["sold"] == 4 and bot.match.units == []
     assert not [e for e in hands.events if e[0] == "key" and e[1] not in "QX"]     # nothing placed or upgraded
     assert any("150" in line for line in said) and any("sold 4 units in this run, 0 of" in line for line in said)
+
+
+@pytest.mark.parametrize("blue", [(1270, 31, 1280, 45), (1270, 35, 1280, 44), (1264, 40, 1280, 45)], ids=str)
+@pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
+def test_sells_them_also_when_something_looks_like_a_card_all_the_time(monkeypatch, once, world, blue):
+    """The game's FEEDBACK button has a green frame, and between that and the edge of the window there was a bit of a blue wall. So a card seemed to
+    be open, whatever it did, with its Sell button out of the picture. In whole runs of two testers not one of up to 15 units was sold."""
+    world = world(UNITS)
+    plain, (x0, y0, x1, y1) = world.frame, blue
+
+    def frame():
+        img = plain().copy()
+        img[y0:y1, x0:x1] = 110, 90, 0
+        cv2.rectangle(img, (1125, 14), (1268, 43), (60, 250, 90), 3)
+        return img
+
+    world.frame = frame
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    for t in range(40):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and any("sold 4 units in this run, 0 of" in line for line in said), said
+
+
+@pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
+def test_what_looked_like_a_card_before_is_none(monkeypatch, once, world):
+    """Whatever that is: with it in the picture no card ever seemed to close, so it took every unit that it had sold for one that didn't react."""
+    world = world(UNITS)
+    plain = world.frame
+
+    def frame():
+        img = plain().copy()
+        for x, colour in (1000, (40, 230, 40)), (1034, (230, 160, 20)), (1068, (40, 40, 230)):
+            cv2.rectangle(img, (x, 120), (x + 30, 130), colour, 2)
+        return img
+
+    world.frame = frame
+    assert B.unit_card(frame()).sell and not B.unit_card(frame()).aside
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    for t in range(40):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and any("sold 4 units in this run, 0 of" in line and " 0 didn't react" in line for line in said), said
+
+
+class Late(EndlessWorld):
+    """The game takes so many pictures to answer, as on a computer with four of them open."""
+    late, due = 0, None
+
+    def sell(self, how):
+        if how in self.reacts and self.due is None:
+            self.due = self.late, how
+
+    def frame(self):
+        if self.due:
+            left, how = self.due
+            self.due = (left - 1, how) if left else None
+            if not left:
+                super().sell(how)
+        return super().frame()
+
+
+@pytest.mark.parametrize("late", range(14))
+def test_a_card_that_closes_late_is_sold_too(monkeypatch, once, late):
+    """It had closed when it wanted to click on Sell, and counted as one that was somewhere else then."""
+    world = Late(UNITS)
+    world.late = late
+    bot, hands, said = _endless(monkeypatch, once, world, UNITS)
+    for t in range(60):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and any("sold 4 units in this run, 0 of" in line for line in said), said
 
 
 @pytest.mark.parametrize("world", [EndlessWorld, Sideways], ids=["above the unit", "at the side"])
@@ -2819,7 +2913,7 @@ def test_sells_the_others_when_something_small_covers_one_unit(sim, monkeypatch)
     bot, world, hands = sim
     m = bot.match
     m.units, m.stuck = [B.Unit(.4, .5, "1"), B.Unit(.7, .5, "1")], True
-    monkeypatch.setattr(B, "unit_card", lambda img: None)
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): None)
     covers(hands, lambda x, y: abs(x - 512) < 60 and abs(y - 340) < 80)
     m.to_sell = bot._sell_points()
     for _ in range(200):

@@ -180,7 +180,7 @@ def test_a_click_that_places_a_unit_counts_too(sim):
 def test_shows_the_open_card_of_a_unit(sim, monkeypatch):
     bot, world, _ = sim
     card = Card((700, 310), False, 100, False, (560, 610, 660, 300, 48, 20))
-    monkeypatch.setattr(B, "unit_card", lambda img: card)
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): card)
     bot.seen.ask()
     bot._card(True)
     snap = bot.seen.latest()

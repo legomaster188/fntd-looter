@@ -27,7 +27,7 @@ def play(monkeypatch, world, seconds, until=lambda: False, **settings):
     monkeypatch.setattr(B.time, "sleep", world.advance)
     monkeypatch.setattr(B.time, "monotonic", lambda: world.now)
     monkeypatch.setattr(B, "classify", lambda img, T, games=(): ("match", {"speed": ("1.5x", None)}))
-    monkeypatch.setattr(B, "unit_card", lambda img: world.card())
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): world.card())
     said = world.said = getattr(world, "said", [])
     bot = B.Bot(FakeWin(), {"slots": ["1", "2"], "maps": [], **settings}, lambda who, text: said.append((round(world.now, 1), text)))
     bot.money.read, bot.waves.read = lambda img: world.purse(), lambda img: (world.wave, world.waves)

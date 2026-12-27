@@ -24,6 +24,7 @@ WAITS = {"game": 2.5, "level": 2.0, "night": 3.0, "vote": 5.0, "look": 8.0}     
 LOADS_S = 12.0                          # on a small phone the games can come up so long after the title of the page
 NIGHTS_HERE = "This is not the page of Endless."          # why it stops when it only knows the game, and there are nights after all
 UNREAD = "can't read this page."
+WHITE = 200                                              # so bright the numbers are at least. Behind something dark the frames are lost before them
 BARE = "Roblox doesn't draw the frames of the buttons."   # a phone with little memory left did that until Roblox was opened again
 BARE_AT = (-0.29, -0.016), 0.11, 0.255                    # where the numbers of the games are then: how far the left edges of their boxes are from the
 #                                         middle of the title, how far those are below it, and how wide they are, in widths of the title
@@ -398,7 +399,8 @@ def read(img, title=None, known=()):
     if not square:
         lefts, below, wide = BARE_AT
         places = [Box(*(round(at) for at in (title.center[0] + left * title.w, top + below * title.w, wide * title.w, wide * title.w)), "") for left in lefts]
-        page.bare = [_stands_on(img, place) for place in places] in ([1, 2], [1, "locked"])
+        page.bare = [_stands_on(img, place) for place in places] in ([1, 2], [1, "locked"]) and all(
+            _inside(img, place).min(axis=2).max() > WHITE for place in places)
         return page
     page.games = sorted((box for box in square if box.like(square[0]) and abs(box.y - square[0].y) < 0.3 * box.h), key=lambda box: box.x)
     page.nights = _rows(img, title)

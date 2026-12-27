@@ -1080,6 +1080,9 @@ FRAMED = 0.6                            # and so much of all of it has to be the
 WIDEST = 0.25                           # of the picture. They are up to 0.13 wide, but a whole floor in blue light has a frame, too
 LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is lower than that much of a button is no line of text
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
+FAR_OUT, WIDE = 0.02, 4                 # one that the edge cuts through is only read when so much of the picture's height is left of it: next to the
+#                                         game's own FEEDBACK button that's 0.014. And they are up to 3.6 times as wide as high
+SAME_CARD = 4                           # pixels: a card above a unit that opens so close to where one was belongs to the same one
 LONG, HIGH_ASIDE = 2.6, 0.07            # But on the long screen of a folding phone they are up to 2.4 times as wide, and 0.077 of the picture high at
 #                                         least. Small ones above a unit can look as wide as that, but they are only up to 0.05 high
 MOVES, CHANGES = 2, 0.003               # its frame is read up to so many pixels aside. And so much of a button lights up with a new price
@@ -1116,13 +1119,33 @@ def _beside(mask, x, y, w, h, way):
     return max(like), max((at for at, much in zip(places, like) if much == max(like)), key=lambda at: _framed(mask, at, y, w, h, 0))
 
 
-def unit_card(img):
+def _goes_on(mask, x, y, w, h):
+    """Whether its colour goes on above or below that button. Then it is none, but a wall or a curtain."""
+    column, far = mask[:, max(0, x):max(0, x + w)], max(2, round(h / 8))
+    return any(rows.size and rows.mean() > 255 / 2 for rows in (column[max(0, top):max(0, top + far)] for top in (y - 2 * far, y + h + far)))
+
+
+def _ends(mask, x, y, w, h, way):
+    """How wide that button really is, when only its end on the right (way 1) or on the left (-1) is sure, or 0. Next to the FEEDBACK button
+    the two lines go on and on."""
+    like = [(_framed(mask, at, y, wide, h), _framed(mask, at, y, wide, h, 0), wide)
+            for wide in range(max(w, SQUARE * h), 5 * h + 1) for at in (x + w - wide if way > 0 else x,)]
+    much, _, wide = max(like, default=(0, 0, 0))
+    return wide if much >= FRAMED and wide <= WIDE * h else 0
+
+
+def unit_card(img, but=()):
     """The open unit card, or None. It has three framed buttons side by side, all the same size: green to upgrade, blue for the
     target, red to sell. Behind the card there can be something green or red that touches those two in the picture. So it looks
-    for the blue one, and whether the others are where they have to be."""
+    for the blue one, and whether the others are where they have to be. The one to upgrade or to sell can be out of the picture, and the edge
+    can cut through the blue one: how wide they are says the third one then. A bit of a blue wall between the game's FEEDBACK button and the
+    edge was taken for a card there, or one beside a red curtain. That never closed, so nothing got sold.
+    but: where the blue buttons (x, y) of what only looks like a card are."""
+    high, wide = img.shape[:2]
     b, g, r = cv2.split(img)
     blue = _mostly(b, (r,), 34, 255) & cv2.compare(cv2.add(g, g), b, cv2.CMP_GT) & cv2.compare(b, g, cv2.CMP_GT)
-    middle, found = [button for button in _buttons(blue) if button[2] <= WIDEST * img.shape[1] and _framed(blue, *button) >= FRAMED], []
+    middle, found = [button for button in _buttons(blue) if button[2] <= WIDEST * wide and _framed(blue, *button) >= FRAMED
+                     and all(np.hypot(button[0] - x, button[1] - y) >= SAME_CARD for x, y in but)], []
     if not middle:
         return None
     green, red = _mostly(g, (r, b), 34, 255), _mostly(r, (g, b), 34, 255)
@@ -1130,16 +1153,24 @@ def unit_card(img):
         like, sell = _beside(red, x, y, w, h, 1)
         if like >= FRAMED:
             also, upgrade = _beside(green, x, y, w, h, -1)
+            if min(upgrade + w, wide - sell) < w / 4:
+                right = upgrade > 0
+                there, end = (green, upgrade) if right else (red, sell)
+                all_of_it = w if 0 < x and x + w < wide else _ends(there, end, y, w, h, 1 if right else -1)
+                if w < FAR_OUT * high or all_of_it < SQUARE * h or _goes_on(there, end, y, w, h):
+                    continue
+                gap, w, x = x - upgrade - w if right else sell - x - w, all_of_it, x if right else x + w - all_of_it
+                upgrade, sell = x - gap - w, x + w + gap
             found.append((min(like, also), upgrade, sell, y, w, h, x))
     if max(found, default=(0,))[0] < FRAMED:
         return None
     _, upgrade, sell, y, w, h, x = max(found)
-    aside = w < SQUARE * h or layout.now.touch and w < LONG * h and h > HIGH_ASIDE * len(img)
+    aside = min(upgrade + w, wide - sell) >= w / 4 and (w < SQUARE * h or layout.now.touch and w < LONG * h and h > HIGH_ASIDE * high)
     buttons, green = (upgrade, x, sell, y, w, h), img[y:y + h, upgrade:upgrade + w].copy() if upgrade >= 0 else None
     says = _says if not aside else _says_on_phone if layout.now.touch else _says_aside           # above a unit the letters are too small to be told apart
     most, digits = says(green) if green is not None else (False, 0)
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < img.shape[1] else None, most, 10 ** (digits - 1) if 0 < digits <= LONGEST else 0, aside,
+    return Card(sell if sell[0] + w // 4 < wide else None, most, 10 ** (digits - 1) if 0 < digits <= LONGEST else 0, aside,
                 buttons, digits, green)
 
 

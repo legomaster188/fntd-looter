@@ -553,7 +553,7 @@ def test_remembers_which_accounts_play(desk):
 def test_an_account_that_plays_by_itself_is_remembered_too(desk, monkeypatch):
     """Nobody has switched it on, because it was the only one. Opened again beside another one it has to go on playing."""
     kept = []
-    monkeypatch.setattr(config, "save", lambda cfg: kept.append(json.dumps(cfg["accounts"])))
+    monkeypatch.setattr(config, "save", lambda cfg: cfg["accounts"] and kept.append(json.dumps(cfg["accounts"])))   # it also keeps its name
     desk.open(11, Idle("lobby_1"))
     runner = _runner()
     runner.refresh(), runner.toggle(), runner.refresh()

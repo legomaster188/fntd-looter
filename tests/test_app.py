@@ -948,13 +948,14 @@ def test_says_when_no_unit_slot_is_on(desk):
     w, b, now = desk.window, desk.window.runner.bots[7], app.time.monotonic()
     w.runner.running, b.cfg["elevator"] = True, False
 
-    def line(slots, endless_slots, endless=False, screen="match"):
+    def line(slots, endless_slots, endless=False, screen="match", wave=7):
         b.cfg.update(slots=slots, endless_slots=endless_slots)
-        b.screen, b.endless, b.match = screen, endless, botmod.Match(now, wave=7, total=0 if endless else 15)
+        b.screen, b.endless, b.match = screen, endless, botmod.Match(now, wave=wave, total=0 if endless else wave and 15)
         w.refresh()
         return w.accounts[7].below, w.accounts[7].alarm
     assert line([], ["1"]) == line(["1"], [], True) == ("No unit slot is on", True)
     assert line([], ["1"], True)[1] is line(["1"], [])[1] is False
+    assert line([], ["1"], wave=None)[1] is False                  # started in the middle, so it may be Endless
     assert line([], [], screen="lobby") == ("Walk into an elevator", True)
     b.last, b.hits, b.screen = b.match, {"you_lost": True}, "end"
     assert b.problem() is None, "nobody has to look for a bug then"

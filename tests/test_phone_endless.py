@@ -64,6 +64,32 @@ def test_takes_nearer_places_when_nothing_can_be_placed_that_far_away(app, monke
     assert len(world.units) >= 2 and fine(world), (world.units, world.wrong, world.said)
 
 
+class SomebodyThere(PhoneEndless):
+    """The first tap on a slot gets lost. And where it taps the floor then, a unit of another player stands: that one's card opens."""
+    lost, theirs = 1, None
+
+    def _take(self, slot, x, y):
+        if self.lost:
+            self.lost, self.theirs = 0, ()
+        else:
+            super()._take(slot, x, y)
+
+    def on_tap(self, x, y):
+        if self.theirs == () and not any(self.hits(name, x, y) for name in ("bar", self.speed, "corner", "roblox")):
+            (a, b), self.theirs = self.to_floor(x, y + 12), {"x": 0, "z": 0, "slot": "2", "level": 1}
+            self.theirs.update(x=a, z=b)
+            self.units.append(self.theirs)
+            self.selected = self.theirs
+        else:
+            super().on_tap(x, y)
+
+
+def test_a_lost_tap_that_opens_the_card_of_another_player(app, monkeypatch):
+    """Nothing had been tried there then, and it looked for the nearest place of those that had been."""
+    world = play(app, monkeypatch, SomebodyThere(-42, money=900, income=40, caps=TWO), 40)
+    assert world.theirs and len(world.units) >= 3 and fine(world), (world.units, world.wrong, world.said)
+
+
 @pytest.mark.parametrize("n", range(len(ring.STARTS)))
 def test_christmas_endless_by_touch(app, monkeypatch, n):
     """It waits until the game has put it down for the second time, votes, and finds out where that is."""

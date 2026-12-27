@@ -489,6 +489,17 @@ def test_half_a_number_is_none(game, edge):
     assert (picker.chosen(page), picker.endless_game(page)) == (None, None)
 
 
+@pytest.mark.parametrize("name", ["choose_1", "choose_2"])
+def test_a_dark_page_is_not_one_without_frames(name):
+    """Behind something dark the lines round the games are lost before their numbers are. That is no reason to open Roblox again."""
+    whole = cv2.imread(str(ROOT / "tests" / "screens" / f"{name}.jpg"))
+    for wide in 1000, 1280, 1920:
+        img = cv2.resize(whole, None, fx=wide / whole.shape[1], fy=wide / whole.shape[1])
+        title = T.find(img, "choose_game")
+        for light in range(30, 101, 2):
+            assert not picker.read((img * (light / 100)).astype(np.uint8), title).bare, (wide, light)
+
+
 @pytest.mark.parametrize("path", sorted((ROOT / "tests" / "screens").glob("*.jpg")), ids=lambda p: p.stem)
 def test_reads_nothing_elsewhere(path):
     if path.stem != "votes_1":

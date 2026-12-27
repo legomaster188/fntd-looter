@@ -661,6 +661,50 @@ def test_a_floor_that_shines_blue_is_no_card(size, name):
     assert unit_card(img).most == (name == "max"), "and it sees the one that is open there"
 
 
+@pytest.mark.parametrize("high", [6, 9, 13, 20])
+@pytest.mark.parametrize("size", [(800, 599), (958, 599), (1280, 720), (1536, 953), (1920, 1080)], ids=str)
+def test_the_games_feedback_button_beside_something_blue_is_no_card(size, high):
+    """It has a green frame, too, and is so near to the right edge that the red button could only be outside of the picture. Any blue wall behind
+    it made a card out of that, which didn't close: whole runs on Endless ended with nothing sold."""
+    (w, h), k = size, size[1] / 720
+    img = np.full((h, w, 3), 30, np.uint8)
+    at = lambda x, y: (w - round((1280 - x) * k), round(y * k))
+    for wide in 9, 10, 11:
+        cv2.rectangle(img, at(1124, 13), at(1279 - wide, 44), (60, 250, 90), max(2, round(3 * k)))
+        cv2.rectangle(img, at(1280 - wide, 45 - high), (w - 1, at(0, 44)[1]), (110, 90, 0), -1)
+        assert unit_card(img) is None
+
+
+@pytest.mark.parametrize("wide, high", [(10, 6), (14, 10), (25, 15), (26, 14), (33, 16), (48, 15)])
+@pytest.mark.parametrize("size", [(800, 599), (1280, 720), (1920, 1080)], ids=str)
+def test_something_blue_at_the_left_edge_beside_a_red_curtain_is_no_card(size, wide, high):
+    """There it is the green button that could only be outside."""
+    (w, h), k = size, size[1] / 720
+    img = np.full((h, w, 3), 90, np.uint8)
+    top, wide, high = h // 2, max(10, round(wide * k)), max(4, round(high * k))
+    img[top - 60:top + 60, wide + round(4 * k):wide + round(120 * k)] = 30, 25, 130
+    img[top:top + high, :wide] = 250, 160, 20
+    assert unit_card(img) is None
+
+
+@pytest.mark.parametrize("seen", [0.4, 0.55, 0.7, 0.9])
+@pytest.mark.parametrize("name", ["1200", "1800", "10000", "max"])
+def test_reads_a_card_that_the_edge_cuts_through(name, seen):
+    """seen: so much of its blue button is left. It took what was left for all of it, and that mostly read as MAX: such a unit got no more levels."""
+    row = cv2.imread(str(ROOT / "tests" / "unit_cards" / f"{name}.png"))
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    img[300:300 + row.shape[0], 500:500 + row.shape[1]] = row
+    whole = unit_card(img)
+    _, x, _, _, w, _ = whole.buttons
+    card = unit_card(img[:, :x + round(seen * w)])
+    assert (card.most, card.price, card.aside, card.sell) == (whole.most, whole.price, False, None)
+    assert max(abs(a - b) for a, b in zip(card.buttons, whole.buttons)) <= 3
+    off = x + w - round(seen * w)
+    card = unit_card(img[:, off:])
+    assert (card.most, card.price, card.aside, card.upgrade) == (False, 0, False, None) and abs(card.sell[0] + off - whole.sell[0]) <= 3
+    assert max(abs(a + b - c) for a, b, c in zip(card.buttons, (off, off, off, 0, 0, 0), whole.buttons)) <= 3
+
+
 @pytest.mark.parametrize("left", [False, True], ids=["right", "left"])
 @pytest.mark.parametrize("many", [1, 2], ids=["one line", "two lines"])
 @pytest.mark.parametrize("price", ["MAX", "$ 800", "$ 2200", "$ 10000"])

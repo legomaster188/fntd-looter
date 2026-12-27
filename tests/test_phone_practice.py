@@ -409,7 +409,7 @@ def test_learns_what_a_unit_does_from_the_card_of_its_own_one(app, monkeypatch, 
 def test_goes_on_when_a_card_says_max_by_mistake(app, monkeypatch):
     """On a PC a price was read as that once, and a match was lost with all units at level 1. These cards look different again."""
     real = app.bot.unit_card
-    monkeypatch.setattr(app.bot, "unit_card", lambda img: real(img) and dataclasses.replace(real(img), most=True, price=0))
+    monkeypatch.setattr(app.bot, "unit_card", lambda img, but=(): real(img) and dataclasses.replace(real(img), most=True, price=0))
     world = play(app, monkeypatch, PhoneMap([NIGHT_1], money=1500, income=180, caps=TWO), 200)
     assert fine(world) and levels(world) == [4] * 6, (world.wrong, world.units, world.said)
 
@@ -1209,7 +1209,7 @@ def test_from_the_night_page_to_play_again(app, monkeypatch):
     assert world.units and world.bot.stats["placed"] > 3
 
 
-class Slow(Night):
+class SlowPage(Night):
     """For so many seconds that page has nothing but its title, and maybe the numbers of the games, but not the lines round them. Until then
     nothing there does anything."""
     LATE, NUMBERS = 0, False
@@ -1238,7 +1238,7 @@ class Slow(Night):
 def test_picks_the_night_as_soon_as_a_slow_phone_shows_the_whole_page(app, monkeypatch, late, numbers, says):
     """It said after eight seconds that it can't read that page, and looked at it again five minutes later. A Galaxy A15 with little memory
     left drew no lines round anything, and no unit in hand. After Roblox had been closed and opened again all of that was there."""
-    world = Slow([NIGHT_1], money=600)
+    world = SlowPage([NIGHT_1], money=600)
     world.LATE, world.NUMBERS = late, numbers
     play(app, monkeypatch, world, late + 20, lambda: world.stage != "choose", night={"game": 1, "night": 1, "level": "Nightmare"})
     said = [text for _, text in world.said if "can't read this page" in text or "Close Roblox" in text]

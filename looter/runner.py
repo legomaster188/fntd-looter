@@ -44,7 +44,8 @@ def trouble(bot):
     if bot.screen in ("enchant", "lobby"):
         return None                                    # there it says itself what is wrong
     what, lost = bot.trouble or "", bot.stats.get("lost_in_a_row", 0)
-    if bot.screen == "match" and not bot.cfg.get("endless_slots" if bot.endless else "slots"):
+    known = bot.match is not None and bot.match.wave is not None             # before that it can't tell whether it's Endless
+    if bot.screen == "match" and known and not bot.cfg.get("endless_slots" if bot.endless else "slots"):
         return "No unit slot is on"
     if "money" in what:
         return "Can't see the money"
