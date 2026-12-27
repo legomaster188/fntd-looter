@@ -116,11 +116,17 @@ final class Bar {
     /** Puts it where it belongs, with what it can do now. No window of the service may ever be as large as the screen, not even an invisible one: OnePlus,
      *  OPPO and realme phones take one that covers 95 % of it for a fraud, and switch the service off 2 seconds later. */
     void place() {
+        place(false);
+    }
+
+    /** anew: it is taken off and comes up there. A window that only gets another place glides to it, right across the game. */
+    private void place(boolean anew) {
         if (gone) return;
         box.setVisibility(there ? View.VISIBLE : View.GONE);
-        held &= there;                                          // nobody may say when the finger leaves the screen then
+        held &= there && !anew;                                 // nobody may say when the finger leaves the screen then
         at.width = there ? (int) Math.min(dp(84), WIDE * Math.max(game.width(), game.height())) : 1;
         at.height = there ? WindowManager.LayoutParams.WRAP_CONTENT : 1;
+        root.measure(View.MeasureSpec.makeMeasureSpec(at.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);        // for room()
         at.x = there ? game.right - at.width : 0;
         at.y = there ? game.top + (int) (game.height() * TOP + height * room()) : 0;
         at.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -129,13 +135,18 @@ final class Bar {
                 | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH            // else it gets no finger while another one is on the game, up to Android 15
                 | (there ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         if (through) at.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        windows.updateViewLayout(root, at);
+        if (anew) {
+            windows.removeViewImmediate(root);
+            windows.addView(root, at);
+        } else {
+            windows.updateViewLayout(root, at);
+        }
         moved();
     }
 
     /** How far down it can go. */
     private float room() {
-        return Math.max(0, (float) (game.height() * (LOW - TOP)) - Math.max(root.getHeight(), dp(70)));
+        return Math.max(0, (float) (game.height() * (LOW - TOP)) - Math.max(root.getMeasuredHeight(), dp(70)));
     }
 
     private void moved() {
@@ -203,10 +214,11 @@ final class Bar {
      *  before the phone was turned. stays: whether the screen stays on all the same, because it is about to open the game again. */
     void there(boolean now, Rect at, boolean stays) {
         if (now == there && stays == this.stays && (!now || at.equals(game))) return;
+        boolean anew = now || there;                            // else only the screen may go off now, or no longer
         there = now;
         this.stays = stays;
         if (now) game = at;
-        place();
+        place(anew);
     }
 
     /** From any thread, like the next one. */

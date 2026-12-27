@@ -39,7 +39,9 @@ public final class Phone {
         public volatile WindowManager.LayoutParams now;                         // what Android knows of them by now
         public Window(int type, int layer, String app, String title, Rect at) { this.type = type; this.layer = layer; this.app = app; this.title = title; this.at = at; }
         boolean touchable() { return now == null || (now.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0; }
-        public Rect place() { return root == null ? at : new Rect(now.x, now.y, now.x + (now.width > 0 ? now.width : root.getWidth()), now.y + (now.height > 0 ? now.height : root.getHeight())); }
+        private volatile boolean drawn;                                         // a new one isn't there before that
+        public Rect place() { if (root != null && !drawn && !(drawn = root.getWidth() == now.width)) return new Rect();
+            return root == null ? at : new Rect(now.x, now.y, now.x + (now.width > 0 ? now.width : root.getWidth()), now.y + (now.height > 0 ? now.height : root.getHeight())); }
         public boolean focused = true, secret;                                  // secret: it doesn't say whose it is
         public Rect touches;                                                    // the part of it that takes touches, if that isn't all
     }
@@ -56,6 +58,8 @@ public final class Phone {
         synchronized (changes) { while (!changes.isEmpty() && changes.peek().from <= now()) { Change c = changes.poll(); c.w.now = c.now; } }
     }
     public static volatile int slow;                                            // so many ms the main thread needs to put something off: others are quicker
+    /** From where to where a window of the app has glided. Android does that with each one that gets another place, for all to see. */
+    public static final List<String> glided = new CopyOnWriteArrayList<>();
 
     /** What a newer Android has brought isn't there on an older one. */
     public static void since(int first, String what) { if (sdk < first) throw new NoSuchMethodError(what + " came with " + first + ", this is " + sdk); }
@@ -162,7 +166,7 @@ public final class Phone {
     private static Window at(float x, float y) { Window hit = null;
         for (Window w : windows) if (w.touchable() && w.place().contains((int) x, (int) y) && (hit == null || w.layer > hit.layer)) hit = w; return hit; }
     private static void send(int action) { Window w = held; float x = heldAt[0], y = heldAt[1]; Rect p = w.place();
-        if (w.root != null) Looper.getMainLooper().run(() -> w.root.dispatch(new MotionEvent(action, x, y, x - p.left, y - p.top, now(), 4))); }
+        if (w.root != null && windows.contains(w)) Looper.getMainLooper().run(() -> w.root.dispatch(new MotionEvent(action, x, y, x - p.left, y - p.top, now(), 4))); }
     public static void press(float x, float y) { held = at(x, y); heldAt = new float[] {x, y}; send(MotionEvent.ACTION_DOWN); }
     public static void slide(float x, float y) { if (held == null) return; heldAt = new float[] {x, y}; send(MotionEvent.ACTION_MOVE); }
     public static void lift() { if (held != null) send(MotionEvent.ACTION_UP); held = null; }
@@ -511,7 +515,7 @@ public class View {
     public interface OnClickListener { void onClick(View v); }
     public interface OnTouchListener { boolean onTouch(View v, MotionEvent e); }
     public interface OnLayoutChangeListener { void onLayoutChange(View v, int l, int t, int r, int b, int l0, int t0, int r0, int b0); }
-    public int left, top, wide, high, padLeft, padTop, padRight, padBottom, visible = VISIBLE, back; public float alpha = 1; public boolean selected, fits;
+    public int left, top, wide, high, measured, padLeft, padTop, padRight, padBottom, visible = VISIBLE, back; public float alpha = 1; public boolean selected, fits;
     public ViewGroup.LayoutParams params; public View parent; public boolean isRoot; public android.graphics.drawable.Drawable plate;
     OnClickListener click; OnTouchListener touch; final List<OnLayoutChangeListener> laid = new ArrayList<>();
     public View(android.content.Context c) { }
@@ -525,7 +529,10 @@ public class View {
     public void layoutAll() { ViewGroup.LayoutParams p = params; int w = p == null || p.width <= 0 ? sim.Phone.wide : p.width; int h = p == null || p.height <= 0 ? needs(w) : p.height; lay(0, 0, w, h); }
     /** How high it has to be when it is that wide. */
     public int needs(int w) { return padTop + padBottom; }
-    public void lay(int l, int t, int w, int h) { int l0 = left, t0 = top, w0 = wide, h0 = high; left = l; top = t; wide = w; high = h; inside();
+    public static class MeasureSpec { public static final int UNSPECIFIED = 0, EXACTLY = 1 << 30; public static int makeMeasureSpec(int size, int mode) { return size | mode; } }
+    public final void measure(int w, int h) { if ((w & EXACTLY) == 0 || h != MeasureSpec.UNSPECIFIED) throw new IllegalArgumentException("nobody needs that here"); measured = needs(w & ~EXACTLY); }
+    private static final int EXACTLY = MeasureSpec.EXACTLY; public final int getMeasuredHeight() { return measured; }
+    public void lay(int l, int t, int w, int h) { int l0 = left, t0 = top, w0 = wide, h0 = high; left = l; top = t; wide = w; high = measured = h; inside();
         for (OnLayoutChangeListener o : laid) o.onLayoutChange(this, l, t, l + w, t + h, l0, t0, l0 + w0, t0 + h0); }
     protected void inside() { }
     public void setVisibility(int v) { if (v != visible) { visible = v; changed("setVisibility"); } } public int getVisibility() { return visible; }
@@ -650,9 +657,10 @@ public final class WindowManager {
     public void addView(View v, ViewGroup.LayoutParams p) { android.os.Looper.mustBeMain("addView"); LayoutParams l = ((LayoutParams) p).copy(); v.params = l; v.isRoot = true;
         sim.Phone.Window w = new sim.Phone.Window(4, 100, "fntd.looter", l.title, new android.graphics.Rect()); w.root = v; w.now = l; w.focused = false; sim.Phone.windows.add(w); v.changed("addView"); }
     /** What touches a window takes is only known to the rest of the phone a moment later. */
-    public void updateViewLayout(View v, ViewGroup.LayoutParams p) { android.os.Looper.mustBeMain("updateViewLayout"); sim.Phone.Window w = of(v); LayoutParams l = ((LayoutParams) p).copy(); v.params = l; v.changed("updateViewLayout");
+    public void updateViewLayout(View v, ViewGroup.LayoutParams p) { android.os.Looper.mustBeMain("updateViewLayout"); sim.Phone.Window w = of(v); LayoutParams l = ((LayoutParams) p).copy(), before = (LayoutParams) v.params; v.params = l; v.changed("updateViewLayout");
+        if (l.x != before.x || l.y != before.y) sim.Phone.glided.add(before.x + " " + before.y + " to " + l.x + " " + l.y);
         sim.Phone.change(w, l); }
-    public void removeView(View v) { android.os.Looper.mustBeMain("removeView"); sim.Phone.windows.remove(of(v)); v.isRoot = false; }
+    public void removeView(View v) { android.os.Looper.mustBeMain("removeView"); sim.Phone.windows.remove(of(v)); v.isRoot = false; } public void removeViewImmediate(View v) { removeView(v); }
 }
 
 //// android/view/accessibility/AccessibilityEvent.java

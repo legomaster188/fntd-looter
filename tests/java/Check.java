@@ -190,8 +190,12 @@ public final class Check {
         return Notes.end(100_000);
     }
 
+    /** The bar's. There is none for a moment while it is taken to another place. */
     static Phone.Window window() {
-        for (Phone.Window w : Phone.windows) if (Bar.NAME.equals(w.title)) return w;
+        for (int i = 0; i < 20; i++) {
+            for (Phone.Window w : Phone.windows) if (Bar.NAME.equals(w.title)) return w;
+            Phone.sleep(1);
+        }
         return null;
     }
 
@@ -436,6 +440,17 @@ public final class Check {
         until("and it taps", () -> shot() != null && bridge.tap(500, 600, 60));
     }
 
+    /** Then it comes up at another place, and nobody says when the finger leaves the old one. */
+    static void turnedWithAFingerOnIt() {
+        plays();
+        Phone.press(on("STOP")[0], on("STOP")[1]);
+        Phone.turn();
+        until("it is at the edge there", () -> bar().right == 1080);
+        Phone.lift();
+        until("and it taps", () -> shot() != null && bridge.tap(500, 600, 60));
+        must(!Fingers.stopped, "that was no press");
+    }
+
     /** One thumb walks, the other one presses START. */
     static void startWhileYouWalk() {
         ready();
@@ -469,6 +484,30 @@ public final class Check {
         Phone.drag(at.left + 20, at.top + 20, at.left + 20, 1070);
         until("it is at the bottom", () -> bar().bottom > 0.7 * 1080);
         must(bar().bottom <= 0.74 * 1080, "and no further: " + bar().bottom);
+    }
+
+    /** Whenever a player closed the notifications, START came out of the corner and flew right across the game. */
+    static void neverFlies() {
+        ready();
+        Phone.drag(bar().left + 20, bar().top + 20, bar().left + 20, 1070);
+        until("it is at the bottom", () -> bar().bottom > 0.7 * Phone.high);
+        drawn();
+        Rect at = bar();
+        Phone.glided.clear();
+        for (int i = 0; i < 3; i++) {
+            Phone.front("com.android.systemui");
+            until("only a dot", () -> bar().width() <= 1);
+            Phone.front(GAME);
+            until("it is back", () -> bar().width() > 10);
+            drawn();
+            must(bar().equals(at), "it is somewhere else now: " + bar().toShortString() + ", not " + at.toShortString());
+        }
+        Phone.turn();
+        until("the phone is upright, and it is at the edge there", () -> bar().right == 1080);
+        drawn();
+        must(Phone.glided.isEmpty(), "it flies: " + Phone.glided);
+        bar("START");
+        until("it plays", () -> asked.contains("play [true]"));
     }
 
     /** Roblox opens upright, and only the game turns the phone sideways. */
@@ -1065,6 +1104,9 @@ public final class Check {
         Shot[] it = new Shot[1];
         until("beside another app", () -> (it[0] = bridge.picture()) != null && it[0].left == 1120);
         must(it[0].wide == 1100 && it[0].high == 1020 && it[0].top == 60 && bridge.covered(500, 500), "its place: " + it[0].wide + " x " + it[0].high);
+        Phone.front(GAME);
+        Phone.turn();
+        until("upright, as Roblox opens", () -> bar().right == 1080 && bar().width() > 10 && bar().top >= 0.12 * 2220);
     }
 
     static void android9Refused() {
