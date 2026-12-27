@@ -319,6 +319,15 @@ def test_all_units_reach_the_path(app, monkeypatch, name):
     assert have.min() > 0.5 * have.max() and world.lives > 90 and not world.wrong, (world.lives, have, world.wrong, world.said)
 
 
+@pytest.mark.parametrize("name, beside, most", [("Christmas 2-3", 60, 3.4), ("Christmas 2-3", 90, 3.4), ("Game 2, Night 2", -30, 4.5)])
+def test_turns_to_where_it_sees_every_way(app, monkeypatch, name, beside, most):
+    """Many directions show about as many good places, but in some of them most are for one way. Whoever came the other way met few units."""
+    one = known(app, name)
+    world = play(app, monkeypatch, PhoneNight(one, beside, money=1500, income=60, reach=14), 55)
+    have = reached(one, [(u["x"], -u["z"]) for u in world.units])
+    assert have.min() > most and not world.wrong, (have, world.swiped, world.said)
+
+
 @pytest.mark.parametrize("name", ["Game 2, Night 1", "Game 2, Night 4", "Christmas 1-1", "Christmas 1-5"])
 def test_one_turn_is_enough(app, monkeypatch, name):
     """Wherever you look, and also if the swipe goes a little too far or not far enough: every one takes a second, and there the buttons

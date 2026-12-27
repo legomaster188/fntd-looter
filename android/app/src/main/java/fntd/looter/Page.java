@@ -3,6 +3,7 @@ package fntd.looter;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -38,7 +39,8 @@ abstract class Page extends Activity {
             + "read on them, and other apps on top of the game are black. A name above a player can be read. With each report goes a random number of this copy of the app, so that "
             + "several from one phone can be told apart.";
     static final int BACK = 0xFF1B1D20, RAISED = 0xFF3A3F45, TEXT = 0xFFECEDEE, DIM = 0xFFA9AFB5, BLUE = 0xFF1677E6;
-    private static final int TINT = 0xFF1C3A5E, TINT_TEXT = 0xFF8AC2FF;
+    private static final int TINT = 0xFF1C3A5E, TINT_TEXT = 0xFF8AC2FF, OFF = 0xFF6C737A;
+    private static final int[][] ON_OR_OFF = {{android.R.attr.state_checked}, {}};
     private static final long AGAIN_MS = 1000;
 
     final Handler main = new Handler(Looper.getMainLooper());
@@ -161,6 +163,8 @@ abstract class Page extends Activity {
         s.setTextSize(16);
         s.setTextColor(TEXT);
         s.setMinHeight(dp(48));
+        s.setThumbTintList(new ColorStateList(ON_OR_OFF, new int[]{TINT_TEXT, DIM}));               // with the colours of the phone's own theme,
+        s.setTrackTintList(new ColorStateList(ON_OR_OFF, new int[]{BLUE, OFF}));                    // what is on can be as dark as the page
         s.setOnCheckedChangeListener((button, on) -> {
             if (!painting) then.accept(on);
         });

@@ -5,6 +5,7 @@ sides: those of the way out are red, all others are blue."""
 import math
 from dataclasses import replace
 
+import cv2
 import numpy as np
 
 from . import camera, layout
@@ -19,6 +20,8 @@ DOTS = (20.4, 6.9, 8.4), (22.0, 6.4, 13.4)      # where the dots are at a blue a
 INSIDE, BESIDE = 1.0, (2.7, 3.5)        # so far from its middle all of it has the dot's colour, and there is the door, which is light grey
 SIZE, OFF = (3.8, 16.0), 2.2            # how large a dot can look, in square studs, and how far it can be from where it should be
 GREY, DARK = 80, 45                     # how strong the door's colour can be at most, and how dark it can be: that is before the first wave
+OWN, GLOW = 0.75, 0.6                   # on all but the lowest graphics a dot shines onto all that is beside it. All of the dot has more than so
+#                                         much of its strongest colour, and the door has at least so much of the dot's colour as of the others
 FAR, CLEAR, DOOR_IS = 115.0, 4.5, 1.25  # dots further away than that are too small, and it is good at them when a stud is so many dots of the
 #                                         picture. A door is so much lighter than the floor
 CONE = 9.0, 16.5                        # how far the tree reaches to the sides, and how high it is
@@ -180,24 +183,34 @@ def _dot(img, u, v, stud, red):
     """The dot of that colour at about that place of the picture: how many studs beside it, and its middle. None if there is none. stud: how many
     dots of the picture a stud is there."""
     h, w = img.shape[:2]
+    if not (0 <= u < w and 0 <= v < h):
+        return None
     wide = BESIDE[1] * stud + 2
-    x0, y0, x1, y1 = (int(round(n)) for n in (u - wide, v - wide, u + wide + 1, v + wide + 1))
-    if x0 < 0 or y0 < 0 or x1 > w or y1 > h:
-        return None
-    b, g, r = (part.astype(np.float32) + 3 for part in np.moveaxis(img[y0:y1, x0:x1], -1, 0))
+    x0, y0, x1, y1 = (int(round(n)) for n in (max(0, u - wide), max(0, v - wide), min(w, u + wide + 1), min(h, v + wide + 1)))
+    part = img[y0:y1, x0:x1].astype(np.float32) + 3
+    b, g, r = np.moveaxis(part, -1, 0)
     coloured = (r > 2.2 * g) & (r > 2.2 * b) if red else (b > 2.2 * r) & (g > 1.3 * r) & (b > 1.1 * g)
-    if coloured.sum() < max(6, SIZE[0] * stud ** 2) or coloured.sum() > SIZE[1] * stud ** 2:
+    least = max(6, int(SIZE[0] * stud ** 2))
+    if coloured.sum() < least:
         return None
-    y, x = np.nonzero(coloured)
-    y, x = y.mean(), x.mean()                                                   # the dot's middle, if it is one
-    far = np.hypot(np.arange(y0, y1)[:, None] - y0 - y, np.arange(x0, x1) - x0 - x) / stud
+    strong = r - np.maximum(g, b) if red else b - r
+    most = np.partition(strong[coloured], -least)[-least]                       # the smallest dot is all as strong as that
+    _, own, sizes, middles = cv2.connectedComponentsWithStats((coloured & (strong > OWN * most)).astype(np.uint8), connectivity=4)
+    off = np.hypot(middles[1:, 0] + x0 - u, middles[1:, 1] + y0 - v)
+    fine = (sizes[1:, 4] >= least) & (sizes[1:, 4] <= SIZE[1] * stud ** 2) & (off <= OFF * stud + 2)
+    if not fine.any():
+        return None
+    k = int(np.argmin(np.where(fine, off, np.inf)))
+    (x, y), dot = middles[k + 1], own == k + 1
+    far = np.hypot(np.arange(y1 - y0)[:, None] - y, np.arange(x1 - x0) - x) / stud
     inside, beside = far <= max(INSIDE, 1 / stud), (far >= BESIDE[0]) & (far <= BESIDE[1])
-    off = math.hypot(x0 + x - u, y0 + y - v)
-    if off > OFF * stud + 2 or coloured[inside].mean() < 0.85 or coloured[beside].mean() > 0.12:
+    if dot[inside].mean() < 0.85 or beside.sum() < 8 or dot[beside].mean() > 0.12:
         return None
-    door = np.stack([b, g, r], axis=-1)[beside]
-    grey = np.median(255 * (1 - door.min(axis=1) / door.max(axis=1))) < GREY and np.median(door.max(axis=1)) > DARK
-    return (off / stud, x0 + x, y0 + y) if grey else None
+    door = part[beside]
+    others, its = (door[:, :2], door[:, 2]) if red else (door[:, 1:], door[:, 0])           # the glow adds only to its own colour
+    light = others.max(axis=1)
+    grey = np.median(255 * (1 - others.min(axis=1) / light)) < GREY and np.median(light) > DARK and np.median(its / light) >= GLOW
+    return (off[k] / stud, x0 + x, y0 + y) if grey else None
 
 
 class Ring:
@@ -267,6 +280,11 @@ class Ring:
     def guess(self, facing):
         """The most likely view, once it has looked into every direction. None if it doesn't even know where on the map you are."""
         return self._which(0, self._now(facing)) if self.view else None
+
+    def knows(self):
+        """For the report: how sure it is of the place, and how much it has seen of each door."""
+        return f"{self.worth:.2f} sure, " + ", ".join(f"{what} {' '.join(f'{n:.0f}' for n in seen)}" for what, seen in
+                                                      zip(("blue dots", "red dots", "doors without"), self.dots))
 
     def looks(self):
         """How often it turns the camera at most: once round, and then to the doors that it knows nothing about yet."""
