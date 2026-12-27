@@ -44,6 +44,7 @@ NEARER = None, (40.0, 0.45), (30.0, 0.35)      # once a night went well, units c
 #                                         time with units that are 1.2 times as strong as they have to be, the second one a little less again
 STILL, FAIR = 0.5, 0.3                  # with units that are 1.9 times as strong. What a place is worth without that still counts so much then,
 #                                         and one that is worth so much without it doesn't get worse than that: else it would run out of good places
+EXIT = -1                               # and that is the first step from the other end: near to where the enemies go out
 PATIENCE = 5                            # after a night in which that went wrong it takes so many times as many good ones until the next try
 NOBODY = 0.05                           # and a way that nobody takes yet only counts so much
 WOOD = 0.4                              # until the lamps are on the path looks like the wood that it lies on where it is higher than the floor. So
@@ -245,21 +246,21 @@ class Map:
     @cache
     def shares(self, near=0):
         """How much of each way a unit at each of those places reaches, one row for each way: 1 at the best place there is for it. near: the
-        step of NEARER."""
+        step of NEARER, or EXIT."""
         x, z, _ = self.places()
         if not near:
             out = self._reached(x, z)
         else:
-            out = self._reached(x, z, lambda at, _: np.exp(-at / NEARER[near][0]))
+            out = self._reached(x, z, lambda at, long: np.exp(-(at if near > 0 else long - at) / NEARER[abs(near)][0]))
         return out / np.maximum(1e-9, out.max(axis=1, keepdims=True))
 
     def worth(self, units, wave=None, near=0):
         """What each of those places is worth when these units stand there already, as (x, z, level). They have to stop the enemies on every
         way, so the one that they reach least counts most. wave: the one that it is in. A way that nobody takes in this one or the next
-        counts for next to nothing then. near: the step of NEARER."""
+        counts for next to nothing then. near: the step of NEARER, or EXIT."""
         if near:
             all_of_it = self.worth(units, wave)
-            early = self._worth(units, wave, near) * (all_of_it >= NEARER[near][1])
+            early = self._worth(units, wave, near) * (all_of_it >= NEARER[abs(near)][1])
             early = early / early.max()
             out = FAIR + (1 - FAIR) * np.maximum(early, STILL * all_of_it)
             return np.where(np.maximum(early, all_of_it) >= FAIR, out, all_of_it)

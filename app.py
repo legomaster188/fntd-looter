@@ -188,6 +188,10 @@ LIFTS = ((("Last played", "", "The elevator you played in last, or else the one 
          (("Christmas Endless", "christmas endless", "The one in the room behind the snow."),))
 
 
+PLACES = ((("Automatic", "", "On Easy units stand close to where the enemies come in, so nights go faster. On harder nights they stand where they "
+                             "reach most of the path, and come closer once a night went well."),
+           ("Entrance", "start", "Close to where the enemies come in, until the base gets hurt. That makes nights faster.")),
+          (("Middle", "middle", "Where they reach most of the path."), ("Exit", "end", "Close to where the enemies go out.")))
 SLOTS = "slots", "endless_slots"
 
 
@@ -204,21 +208,16 @@ class Options(tk.Frame):
             self.night.pack(anchor="w", pady=(0, px(4)))
         for name, text, note in (("upgrade", "Upgrade units", "Upgrades every unit it placed up to level 4."),
                                  ("speed", "1.5x speed", "Sets the match to 1.5x speed when it starts."),
-                                 ("faster", "Faster nights", "After a night without lost health it places units closer to where the "
-                                                             "enemies come in. If the base gets hurt, it goes back again."),
                                  ("reconnect", "Reconnect", "When the connection is lost, it presses Reconnect in Roblox and plays on. "
                                                             "Switched off, the account stays out."),
                                  ("elevator", "Walk to the elevator", "From the lobby it goes to an elevator by itself, and you choose which. "
                                                                       "Switched off, you walk into one yourself.")):
             self._switch(name, text, lambda name=name: self._set(name, not self.cfg[name]), note)
+            if name == "speed":
+                ui.label(self, "Preferred placement", colour=ui.DIM).pack(anchor="w", pady=(px(4), px(6)))
+                self._one_of(self, "place", PLACES)
         self.lifts = tk.Frame(self, bg=ui.BG)
-        for row in LIFTS:
-            line = tk.Frame(self.lifts, bg=ui.BG)
-            line.pack(anchor="w", pady=(0, px(6)))
-            for text, lift, note in row:
-                button = ui.Button(line, text, lambda lift=lift: self._set("lift", lift), None, 30, tell=tell, note=note)
-                button.pack(side="left", padx=(0, px(GAP) if lift != row[-1][1] else 0))
-                self.controls[f"lift {lift}"] = button
+        self._one_of(self.lifts, "lift", LIFTS)
         self._switch("all slots", "All unit slots", self._all_slots, "It plays with the units in all five slots of the bar at the bottom of the game. "
                                                                      "Switched off, you choose them here.")
         self.slots, self.picks = tk.Frame(self, bg=ui.BG), False       # and whether you choose, even if that is all of them right now
@@ -239,6 +238,16 @@ class Options(tk.Frame):
         self._switch("naughty", "Vote Naughty", lambda: self._set("naughty", not self.cfg["naughty"]),
                      "On Christmas Endless it votes Nice, for 25% more Cookies from every boss. Switch this on for Naughty: "
                      "the waves are harder, but every boss can drop a present.")
+
+    def _one_of(self, parent, key, rows):
+        """A button for everything that this setting can be."""
+        for row in rows:
+            line = tk.Frame(parent, bg=ui.BG)
+            line.pack(anchor="w", pady=(0, px(6)))
+            for text, value, note in row:
+                button = ui.Button(line, text, lambda value=value: self._set(key, value), None, 30, tell=self.tell, note=note)
+                button.pack(side="left", padx=(0, px(GAP) if value != row[-1][1] else 0))
+                self.controls[f"{key} {value}"] = button
 
     def _slots(self, title, name, key, where):
         ui.label(self.slots, title, colour=ui.DIM).pack(anchor="w", pady=(0, px(6)))
@@ -297,10 +306,11 @@ class Options(tk.Frame):
         for name, key in (("slot", "slots"), ("endless slot", "endless_slots")):
             for k in "123456":
                 self.controls[f"{name} {k}"].set(look="picked" if k in cfg[key] else "plain")
-        for name in "upgrade", "speed", "faster", "reconnect", "elevator", "endless", "naughty":
+        for name in "upgrade", "speed", "reconnect", "elevator", "endless", "naughty":
             self.controls[name].set(on=bool(cfg["endless_end" if name == "endless" else name]))
-        for lift in "", *lobby.WAYS:
-            self.controls[f"lift {lift}"].set(look="picked" if cfg["lift"] == lift else "plain")
+        for key, values in ("lift", lobby.WAYS), ("place", config.PLACES):
+            for value in "", *values:
+                self.controls[f"{key} {value}"].set(look="picked" if cfg[key] == value else "plain")
         picks = self.picks or any(cfg[key] != config.DEFAULTS[key] for key in SLOTS)
         self.controls["all slots"].set(on=not picks)
         self._fold(self.slots, "all slots", picks), self._fold(self.lifts, "elevator", cfg["elevator"])

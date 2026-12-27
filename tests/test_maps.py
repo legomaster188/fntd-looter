@@ -424,12 +424,57 @@ def test_only_goes_nearer_when_it_knows_that_it_went_well(monkeypatch):
     bot = play(monkeypatch, Night(MAPS[0], money=600), 1).bot
     assert _goes(bot, "wins", None) == 0                # the health couldn't be read
     assert _goes(bot, "wins", joined=True) == 0         # somebody else had begun that night
-    bot.cfg["faster"] = False
+    bot.cfg["place"] = "middle"
     assert _goes(bot, "wins") == 0
-    bot.cfg["faster"] = True
+    bot.cfg["place"] = ""
     assert _goes(bot, "wins") == 2                      # it has kept count all the same
     bot.level = "Hard"
     assert _goes(bot, "wins", None) == 0                # another difficulty is another night
+
+
+def test_an_easy_night_begins_near_the_entrance(monkeypatch):
+    """It is won anyway, so all that counts there is how long it takes. Until the base loses health."""
+    bot = play(monkeypatch, Night(MAPS[0], money=600), 1).bot
+    for bot.level, step in ("Easy", MAPS[0].nearer), ("Medium", 0), ("Hard", 0), ("Nightmare", 0):
+        bot.match = B.Match(0.0, map=MAPS[0], units=[1] * 5)
+        assert bot._nearer() == step, bot.level
+    bot.level = "Easy"
+    assert _goes(bot, "wins", 0.9) == MAPS[0].nearer - 1
+
+
+def test_a_place_that_you_prefer_counts_from_the_first_unit_on(monkeypatch):
+    bot = play(monkeypatch, Night(MAPS[0], money=600), 1).bot
+    for bot.cfg["place"], step, hurt in ("start", MAPS[0].nearer, 0), ("middle", 0, 0), ("end", maps.EXIT, maps.EXIT):
+        for bot.level in "Easy", "Nightmare":
+            bot.match = B.Match(0.0, map=MAPS[0], units=[])
+            assert bot._nearer() == step
+            bot.match.hurt.append((50.0, 0.9))           # from then on the next ones help further back
+            assert bot._nearer() == hurt
+    before = dict(bot.nears)
+    assert _goes(bot, "wins") == maps.EXIT and bot.nears == before               # that says nothing about places further to the front
+
+
+def _along(one, units, far=12):
+    """How far along the ways the pieces are that these units reach, on average: 0 is where the enemies come in, and 1 where they go out."""
+    out = [at[np.min([np.hypot(x - a, z - b) for a, b in units], axis=0) < far] / long for x, z, at, long in one._steps]
+    return np.mean(np.concatenate(out))
+
+
+@pytest.mark.parametrize("one", MAPS + LESS_SEEN, ids=lambda one: one.name)
+def test_units_can_stand_nearer_to_the_exit(one):
+    before, after = _placed(one, 0), _placed(one, maps.EXIT)
+    assert _along(one, after) >= _along(one, before) - 0.03, (_along(one, after), _along(one, before))
+    assert (reached(one, after) > 0.15 * reached(one, before)).all(), (reached(one, after), reached(one, before))
+    assert one.name != "Christmas 1-1" or _along(one, after) > _along(one, before) + 0.1, (_along(one, after), _along(one, before))
+
+
+def test_stands_where_you_want_it_to(monkeypatch):
+    along = {}
+    for wish in "start", "middle", "end":
+        world = Night(MAPS[0], money=600, income=60, caps=(8, 4))
+        play(monkeypatch, world, 45, place=wish)
+        along[wish] = _along(MAPS[0], [(u["x"], -u["z"]) for u in world.units])
+    assert along["start"] < along["middle"] - 0.05 and along["middle"] < along["end"] - 0.05, along
 
 
 def test_the_first_units_of_a_night_stand_where_they_reach_most(monkeypatch):

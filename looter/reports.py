@@ -32,7 +32,7 @@ PART = 400_000                          # so many bytes one of them may have, if
 FAR = 3                                 # so many times smaller is one of a page it doesn't know: that can be Roblox's own, with your friends
 CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size. More where
 #                                         Windows shows everything larger
-SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "faster", "elevator", "lift", "played", "reconnect", "endless_end", "naughty", "several", "all_windows",
+SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "place", "elevator", "lift", "played", "reconnect", "endless_end", "naughty", "several", "all_windows",
             "from_screen", "night", "vote_steps", "steps_before", "endless_steps")
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
 

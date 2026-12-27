@@ -3404,26 +3404,32 @@ class Bot:
         return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
 
     def _nearer(self):
-        """How near to where the enemies come in the next unit goes: the step of maps.NEARER. The first ones stand where they reach most, and
-        so do all others once the base has lost health in this night."""
-        m = self.match
-        if len(m.units) < FIRST_ONES or m.hurt or not self.cfg.get("faster", True):
+        """How near to where the enemies come in the next unit goes: the step of maps.NEARER, or maps.EXIT. The first ones stand where they
+        reach most, unless you prefer another place, and so do all others once the base has lost health in this night."""
+        m, wish = self.match, self.cfg.get("place")
+        if wish == "end":
+            return maps.EXIT
+        if wish == "middle" or m.hurt or wish != "start" and len(m.units) < FIRST_ONES:
             return 0
-        return self.nears.get((m.map.name, self.level), NEW)[0]
+        return m.map.nearer if wish == "start" else self._known(m)[0]
+
+    def _known(self, m):
+        """What it knows about this night, see Bot.nears. An easy one is won anyway, so there it begins with the last step."""
+        return self.nears.get((m.map.name, self.level), (m.map.nearer, 0, 1) if self.level == "Easy" else NEW)
 
     def _comes_nearer(self, m, won):
         """What this night says about the next one like it. Only a map that it knows has places that are nearer."""
-        if not m.map or m.map is endless or m.joined or won and m.health is None:
+        if not m.map or m.map is endless or m.joined or won and m.health is None or self.cfg.get("place") in ("start", "end"):
             return
         night, went_well = (m.map.name, self.level), won and not m.hurt
-        before, good, needs = self.nears.get(night, NEW)
+        before, good, needs = self._known(m)
         step, good = before, (good + 1) * went_well
         if not went_well:
             step, needs = max(0, before - 1), min(LONGEST, needs * maps.PATIENCE)
         elif good >= needs and before < m.map.nearer:
             step, good = before + 1, 0
         self.nears[night] = [step, good, needs]
-        if step != before and self.cfg.get("faster", True):
+        if step != before and not self.cfg.get("place"):
             self.log(self.name, "the base lost no health, so in the next night like this units go nearer to where the enemies come in" if went_well
                      else "in the next night like this units go further away from where the enemies come in again")
 

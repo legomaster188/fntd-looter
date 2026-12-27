@@ -64,10 +64,10 @@ def test_an_account_with_its_own_settings_gets_what_an_older_version_did_not_hav
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     own = {"own": True, "plays": True, "slots": slots, "endless_slots": ["1"], "upgrade": True, "speed": False, "endless_end": 90, "night": None,
            "vote_steps": [], "steps_before": [], "endless_steps": []}                             # as 2.1.1 has written it
-    config.FILE.write_text(json.dumps({"faster": False, "slots": ["3"], "accounts": {"Kiki_77": own, "Momo88": {"plays": True, "own": False}}}))
+    config.FILE.write_text(json.dumps({"place": "end", "slots": ["3"], "accounts": {"Kiki_77": own, "Momo88": {"plays": True, "own": False}}}))
     cfg = config.load()
     kiki, momo = cfg["accounts"].values()
-    assert all(name in kiki for name in config.PER_ACCOUNT) and (kiki["speed"], kiki["endless_end"], kiki["faster"]) == (False, 90, False)
+    assert all(name in kiki for name in config.PER_ACCOUNT) and (kiki["speed"], kiki["endless_end"], kiki["place"]) == (False, 90, "end")
     assert kiki["slots"] == (["3"] if slots == 5 else slots) and kiki["slots"] is not cfg["slots"]
     assert momo == {"plays": True, "own": False}, "that one goes by what is set for everybody"
 

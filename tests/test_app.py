@@ -175,7 +175,7 @@ def desk(monkeypatch, tmp_path):
 
 def test_every_setting_has_a_control_and_is_kept(desk):
     w = desk.window
-    before = {k: w.cfg[k] for k in ("upgrade", "speed", "faster", "elevator", "reconnect", "naughty", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
+    before = {k: w.cfg[k] for k in ("upgrade", "speed", "elevator", "reconnect", "naughty", "several", "all_windows", "updates") + (() if ui.MAC else ("from_screen",))}
     for name in before:
         w.controls[name].press()
     assert {k: w.cfg[k] for k in before} == {k: not v for k, v in before.items()}
@@ -183,6 +183,9 @@ def test_every_setting_has_a_control_and_is_kept(desk):
     for lift in *lobby.WAYS, "":
         w.controls[f"lift {lift}"].press()
         assert w.cfg["lift"] == lift and [other for other in ("", *lobby.WAYS) if w.controls[f"lift {other}"].on] == [lift]
+    for place in *config.PLACES, "":
+        w.controls[f"place {place}"].press()
+        assert w.cfg["place"] == place and [other for other in ("", *config.PLACES) if w.controls[f"place {other}"].on] == [place]
     w.controls["slot 6"].press()
     w.controls["slot 1"].press()
     assert w.cfg["slots"] == ["2", "3", "4", "5", "6"] and w.cfg["endless_slots"] == ["1", "2", "3", "4", "5"]
@@ -411,7 +414,7 @@ def test_an_account_that_had_its_own_settings_in_an_older_version_opens(desk):
     w.refresh()
     on = lambda name: w.own_options.controls[name].on  # noqa: E731
     assert w.page == "Account" and w.own.on and w.own_options.winfo_manager()
-    assert (on("speed"), on("upgrade"), on("faster"), on("reconnect"), on("elevator")) == (False, True, True, True, False)
+    assert (on("speed"), on("upgrade"), on("place "), on("reconnect"), on("elevator")) == (False, True, True, True, False)
     w.own_options.controls["elevator"].press()
     assert w.runner.bots[7].cfg["elevator"] and not w.cfg["elevator"]
 
