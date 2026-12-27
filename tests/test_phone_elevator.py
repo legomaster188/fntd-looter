@@ -137,6 +137,24 @@ def test_goes_on_in_the_snow_when_you_went_through_the_door_yourself(app, evenin
     assert world.hall.gone == "christmas" and not world.wrong, (world.wrong, world.hall.way)
 
 
+@pytest.mark.parametrize("side, left, more", [("north", 6.5, 3), ("south", 12, 8)])
+def test_one_step_too_far_takes_it_through_the_door_early(app, evening, side, left, more):
+    """A busy phone lets go of the screen a little late, and that is a few studs. The snow behind the door has none of the squares it goes by."""
+    world, did = Lobby(2, side=side, slow=1.5, follows=True), []
+    walk = world.on_walk
+
+    def further(*at):
+        if not did and math.dist(hall.GATE[:2], (world.hall.x, world.hall.z)) < left:
+            did.append(world.walks)
+            world.hall.late = -more / hall.SPEED
+        walk(*at)
+        world.hall.late = 0.0
+    world.on_walk = further
+    bridge = evening(world, played="christmas")
+    until(app, bridge, lambda: world.hall.gone, 150)
+    assert did and world.hall.gone == "christmas" and not world.wrong, (did, world.wrong, world.hall.way)
+
+
 def test_the_first_look_can_say_something_else_than_the_carpet_did(app, evening, monkeypatch):
     """By touch it looks before every step, so before the first one as well."""
     begins = app.lobby.Way._begins
@@ -248,6 +266,19 @@ def test_says_so_when_it_does_not_know_the_way(app, evening):
     world.hall.light = 1.0
     until(app, bridge, lambda: world.hall.gone, 120)            # it still has a look now and then
     assert "Going to an elevator" in texts(bridge)
+
+
+def test_the_log_tells_how_far_it_got(app, evening):
+    """Once Android has closed the app, the log is all that is left of a walk that ended in vain."""
+    world = Lobby(2)
+    bridge = evening(world)
+    until(app, bridge, lambda: world.walks == 3, 60)
+    lobby = world.hall.frame
+    world.hall.frame = lambda: page(lobby())
+    goes_on(app, bridge, 60)
+    last = [line for line in notes(bridge) if " x nothing in the middle" in line]
+    assert len(last) == 1 and "; walk " in last[0] and len(last[0]) < 400, notes(bridge)
+    assert "couldn't get into an elevator" in notes(bridge)[notes(bridge).index(last[0]) + 1]
 
 
 def test_does_so_only_when_that_is_switched_on_the_page(app, evening):

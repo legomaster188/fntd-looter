@@ -1,6 +1,7 @@
 """The way from the lobby back into an elevator, in a lobby that is drawn from what was measured on pictures of the real one."""
 import math
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -320,6 +321,28 @@ def test_finds_its_way_on_a_computer_that_stutters(kind, speed, cut, late, seed)
     place = hall.Hall(*hall.SPOTS[seed + 3], size=SMALL, speed=speed, side=SIDES[seed % 2])
     way, said, feet = goes(place, kind, 240, Uneven(place, cut, late, seed))
     assert place.gone == kind, (way.failed, place.way, list(way.diary))
+
+
+@pytest.mark.parametrize("turn", [90, 135], ids=["along the squares", "across them"])
+@pytest.mark.parametrize("far", [2, 2.9, 8, 25])
+def test_a_step_goes_somewhere_however_uneven_they_are(turn, far):
+    """A walk has begun at once, and a quarter of a second late. A step that couldn't go too far even then would go nowhere."""
+    way = lobby.Way("night", print, 0.0, touch=True)
+    way.spot = way.before = lobby.Spot(20, -1.5, turn)
+    end = way.spot.ahead(far)
+    way.todo, way.from_, way.late = [(end.x, end.z), (end.x + 50, end.z)], (20, -1.5), 0.25
+    way.lags.append(0.0)
+    what, _, step, _ = way._next(Feet(None, eight=False))
+    assert what == "walk" and 0.9 <= step <= lobby.STEPPING[0], step
+
+
+def test_the_log_tells_how_late_its_steps_begin():
+    """How even that is differs from one phone to another, and it decides how long a step may be."""
+    place = hall.Hall(*hall.SPOTS[0], size=(1040, 480), late=0.08)
+    way, said, _ = goes(place, "christmas", feet=Feet(place, eight=False), until=lambda: place.snow)
+    told = [re.search(r"after (\d+) steps.* began (\S+) to (\S+) s late, mostly (\S+)", text) for text in said]
+    steps, first, last, mostly = next(map(float, found.groups()) for found in told if found)
+    assert 20 < steps < 60 and first <= mostly <= last and abs(mostly - 0.08) < 0.03, said
 
 
 def test_nobody_walks_backwards():

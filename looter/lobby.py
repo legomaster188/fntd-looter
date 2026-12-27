@@ -11,6 +11,7 @@ Places are in studs from the middle of that carpet, or from where you come out i
 you when you come in, and turns are in degrees to the right of that. All of it was measured on pictures of the lobby in December 2026. When something doesn't look like
 that, it stops and leaves it to you."""
 import dataclasses
+import itertools
 import math
 from collections import deque
 
@@ -48,7 +49,8 @@ BACKWARDS = 0.15, 3.0                   # so much a stud, from so far on
 SPEED, MOST = 24.0, 17.5                # you walk so fast, or less when the game runs slowly, and in the snow so far at most before it looks again
 STEPPING, REACH = (2.7, 2.0), (4.2, 2.8)                # in the lobby so far, and it must never get further than REACH: else it can end on a square that
 #                                         looks like the one it came from. The second ones are for when it goes across the squares: there the next one is nearer
-UNEVEN = 1.3                            # it can begin to walk earlier still than it ever did in the last few steps, by so many times what that was earlier
+UNEVEN, SHORTEST = 1.3, 1.0             # it can begin to walk earlier still than it ever did in the last few steps, by so many times what that was earlier.
+#                                         But where that differs a lot, only shorter steps than SHORTEST never go too far, and most of those go nowhere
 SHORT, ASIDE = (1.5, 2.5, 4), (2.5, 3.5, 5)             # a place is reached when it isn't further ahead than that, or not further away. The second ones are for the snow:
 BY = 0.6, 1.5                           # there is more room, and it knows less well where it is. And it may go past it by so much. The last ones are for the
 #                                         room behind that: there only the direction of its first steps matters
@@ -64,10 +66,11 @@ YOURS_S, CLOSES = 10.0, 3               # a window that is open in the game befo
 WAITS_S, TRIES = 8.0, 8                 # else somebody else is in it, or it is away. So long it waits, and so often it tries that
 LEAVES_S = 90.0                         # an elevator that has counted you leaves after 8 seconds
 BLIND, LOOKS_FOR = 45.0, 10             # so far it goes without seeing the floor, and by touch it only looks for that so often, once a second
+BY_DOOR = 12.0                          # so near to the door to the snow a step that goes too far can have taken it through that
 AHEAD = 15.0                            # when you walk further aside than that, Roblox's own camera for touch turns with you. But not for two seconds
 #                                         after a swipe, and no walk takes so long
 STEPS = 240                             # so many turns and walks are enough for one try. To the one for Endless it takes about 100
-TOLD = 15, 45                           # a report tells of so many things that it did and saw at first, and of so many at last
+TOLD, LATELY = (15, 45), 9              # a report tells of so many things that it did and saw at first, and of so many at last. LATELY: and the log
 LAST = {"night": 18.5, "endless": 18.5, "christmas": 6.8, "christmas endless": 6.8}    # so far from the end of the way it walks the rest at once, through the door
 BACK = 4.5                              # the back of the elevator is so far behind the end of the way
 STANDS, AGAIN = 7, 4                    # so often it tries to walk on when it stays where it is, and so often it has another look when it isn't sure
@@ -138,6 +141,12 @@ class Spot:
     def way_to(self, x, z):
         """(how far that is, how many degrees to the right of where the camera looks)."""
         return math.dist((x, z), (self.x, self.z)), _within(math.degrees(math.atan2(x - self.x, z - self.z)) - self.turn)
+
+
+def _in_short(diary):
+    """What is in there several times in a row is there only once, with how often that was."""
+    rows = [(what, len([*same])) for what, same in itertools.groupby(diary)]
+    return [f"{many} x {what}" if many > 1 else what for what, many in rows]
 
 
 def _within(angle):
@@ -482,7 +491,8 @@ class Way:
 
     def __init__(self, kind, say, now, touch=False):
         self.kind, self.say, self.touch = kind, say, touch
-        self.late, self.lags = 0.0, deque(maxlen=12)    # so many seconds a walk begins late: as it usually was the last few times
+        self.late, self.lags = 0.0, deque(maxlen=12)    # so many seconds a walk begins late: as it usually was the last few times. lates: and all of
+        self.lates = []                                 # them, for the log
         self.knows_not = False                          # it doesn't know where you are, so it needs you
         self.failed = None
         self.steps, self.diary = 0, []                  # what it did and saw, for a report
@@ -511,8 +521,9 @@ class Way:
         self.window, self.closed = None, 0              # since when a window of the game has been open in front of all that, and how often it closed one
 
     def story(self):
-        cut = len(self.diary) - sum(TOLD)               # how it began, and what it did last
-        what = self.diary if cut <= 0 else [*self.diary[:TOLD[0]], f"({cut} more)", *self.diary[-TOLD[1]:]]
+        diary = _in_short(self.diary)
+        cut = len(diary) - sum(TOLD)                    # how it began, and what it did last
+        what = diary if cut <= 0 else [*diary[:TOLD[0]], f"({cut} more)", *diary[-TOLD[1]:]]
         return [f"the way to the elevator for {NAMES[self.kind]}: {self.failed or self.state()}. " + "; ".join(what)]
 
     def state(self):
@@ -524,6 +535,7 @@ class Way:
 
     def _fails(self, why):
         self.failed = why
+        self.say("the last steps to the elevator: " + "; ".join(_in_short(self.diary)[-LATELY:]))
         self.say(f"it couldn't get into an elevator: {why}. Walk into one yourself")
 
     # ---- without the hands
@@ -686,6 +698,10 @@ class Way:
             self.trail.append(self.spot)
         self.next_at = now + hands.walked + REST_S
         if last and self.went > 0.9 * far:
+            if self.lates:
+                began = sorted(self.lates)
+                self.say(f"there after {self.steps} steps, which began {began[0]:.2f} to {began[-1]:.2f} s late, mostly {began[len(began) // 2]:.2f}")
+                self.lates = []
             if not self._to_a_door():
                 self.in_at = now + hands.walked
             else:
@@ -740,7 +756,7 @@ class Way:
             return "walk", angle, float(far), True
         across = abs((self.spot.turn + angle) % 90 - 45) < 15
         more = UNEVEN * SPEED * max(0.0, self.late - min(self.lags, default=self.late))    # so much further it can get
-        return "walk", angle, float(left / math.ceil(left / min(STEPPING[across], REACH[across] - more))), False
+        return "walk", angle, float(left / math.ceil(left / min(STEPPING[across], max(SHORTEST, REACH[across] - more)))), False
 
     def _sees_none(self, hands, now, what):
         """There is nothing to go by. Keys do no harm then, so with them it goes on for a while. A finger waits: one of the game's own pages could be
@@ -765,12 +781,15 @@ class Way:
             read = _reads(img, self.spot, self._heights(), wide, way, least)
             if read and read[1] <= 1:
                 break
-        self.diary.append(f"at {read[0].x:.1f} {read[0].z:.1f} {read[0].turn:.0f}, {read[1]:.1f} off" if read else "sees no floor")
-        if read and not (hands.eight or _reads(_middle(img), read[0], self._heights(), 4.0, None, SOME) or _carpeted(img, read[0], self.high)):
-            read = None                                 # a page of the game is in front, and there is only floor beside that
-            self.diary.append("nothing in the middle")
-        if read is None:
-            return self._sees_none(hands, now, "the floor")
+        clear = read and (hands.eight or _reads(_middle(img), read[0], self._heights(), 4.0, None, SOME) or _carpeted(img, read[0], self.high))
+        self.diary.append("sees no floor" if not read else f"at {read[0].x:.1f} {read[0].z:.1f} {read[0].turn:.0f}, {read[1]:.1f} off" if clear else
+                          "nothing in the middle")      # a page of the game is in front, and there is only floor beside that
+        if not clear:
+            self._sees_none(hands, now, "the floor")
+            if not (read or hands.eight) and self.unseen > 1 and self._to_a_door() and math.dist((self.spot.x, self.spot.z), AT_DOOR) < BY_DOOR:
+                self.diary.append("may be through the door already")
+                self.out_at, self.looks, self.unseen, self.next_at = now, 0, 0, now + OUT_S
+            return
         spot, off = read
         if off > 1:
             self.lost += 1
@@ -786,6 +805,7 @@ class Way:
             if short < self.went - 0.5:
                 self.stuck = 0
                 self.lags.append(self.late + short / SPEED)
+                self.lates.append(self.lags[-1])
             else:
                 self.stuck += 1
             usual = sorted(self.lags)[(len(self.lags) - 1) // 2] if self.lags else LATE
