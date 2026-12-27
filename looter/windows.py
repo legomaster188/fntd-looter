@@ -644,6 +644,9 @@ def move(x, y):
     """The cursor to a spot in screen pixels."""
     _send(_to(x, y))
     time.sleep(0.02)
+    if max(abs(a - b) for a, b in zip(cursor(), (x, y))) > 3:
+        u32.ClipCursor(None)                         # a game that turns its camera with the mouse keeps it in a box meanwhile, and that can stay
+        u32.SetCursorPos(int(x), int(y))
     _send(_mouse(MOVE, 1, 0))                        # a relative nudge: Roblox updates hover on a real move
     time.sleep(0.02)
     _send(_mouse(MOVE, -1, 0))

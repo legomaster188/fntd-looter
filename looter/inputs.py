@@ -14,6 +14,9 @@ COVERED, YOURS = (("something else is in front of the game, so it waits until th
                    "The mouse is yours, so it waits until you leave it alone for 5 seconds."))
 
 
+HELD = "something else holds the mouse, so it can't click here. Is another macro or a remote desktop program running?"
+FAR, LATE = 12, 30                      # so many pixels from where it was sent, and still so after that many looks, each a hundredth of a second later
+
 WAYS = "W", "WD", "D", "SD", "S", "SA", "A", "WA"        # what to hold to walk, each an eighth of a circle further to the right
 STEP_S = 0.05                           # and meanwhile it asks so often whether it still may
 
@@ -98,10 +101,14 @@ class Hands:
         """The same, and what it does now gets to its window: that is still in front, and nothing is on top of it there."""
         self._may()
         if self.window is not None and (system.front() != self.window or at and system.covered(self.window, *at)):
-            self.covered_at, self.why = time.monotonic(), COVERED[0].upper() + COVERED[1:] + "."
+            self._waits_for(COVERED + ".")
             if system.front() != self.window:        # that was you, so all of them wait
                 self.user_at = self.covered_at
             raise HandsOff(COVERED)
+
+    def _waits_for(self, why):
+        """From now on, but only in this one window. The others may be free."""
+        self.covered_at, self.why = time.monotonic(), why[0].upper() + why[1:]
 
     def covered(self, x, y):
         """Whether something of another program is on top of its window there."""
@@ -123,7 +130,17 @@ class Hands:
             self.move(x, y)
             time.sleep(0.06)
         at = (x, y) if self.firm and x is not None else system.cursor()
+        for _ in range(LATE if x is not None else 0):
+            if not self._elsewhere(at, x, y):
+                break
+            self._may()
+            time.sleep(0.01)
+            at = system.cursor()
         self._reaches(*at)
+        if x is not None and self._elsewhere(at, x, y):          # never on what just happens to be there
+            self.tells("the mouse stays", *at)
+            self._waits_for(HELD)
+            raise HandsOff(HELD)
         with self.clicking:
             if self.firm:
                 system.press(*at, hold)
@@ -134,6 +151,11 @@ class Hands:
             system.clicked()                     # that one is known now
             self.last_click = time.monotonic(), system.cursor()
         self.tells("click", *at)
+
+    @staticmethod
+    def _elsewhere(at, x, y):
+        """Whether the cursor isn't there. At the edge of the screen it stops, but then it is still as high, or as far to the right."""
+        return min(abs(at[0] - x), abs(at[1] - y)) > FAR
 
     def has_clicked(self):
         """Whether a click that is noticed now may still be its own. A busy computer can be late to tell about it."""

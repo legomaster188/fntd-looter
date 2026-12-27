@@ -142,6 +142,42 @@ def test_a_cursor_that_stops_at_the_edge_of_the_screen_is_not_you(pc, monkeypatc
     assert pc.done == [("press", 1000, 400), ("let go", 1000, 400)] and not hands.user_active()
 
 
+def test_a_mouse_that_stays_where_it_is_clicks_nothing(pc, monkeypatch):
+    """Something held it on a tester's PC, on the button that minimizes the window of the game. That got every click for the night."""
+    hands, told = inputs.Hands(), []
+    hands.tells = lambda *what: told.append(what)
+    monkeypatch.setattr(pc, "move", lambda x, y: None)
+    pc.at = (1824, 40)
+    with pytest.raises(inputs.HandsOff) as why:
+        hands.click(700, 400)
+    assert pc.done == [] and told == [("the mouse stays", 1824, 40)]
+    assert str(why.value) == inputs.HELD and hands.waits().lower() == inputs.HELD.lower() and not hands.user_active()
+
+
+def test_a_mouse_that_you_take_is_not_a_held_one(pc, monkeypatch):
+    """You move it at the same moment. Then it waits for you, and right away."""
+    hands, slept = inputs.Hands(), []
+    monkeypatch.setattr(inputs.time, "sleep", lambda s: slept.append(s) or setattr(pc, "at", (pc.at[0] + 40, pc.at[1] + 40)))
+    with pytest.raises(inputs.HandsOff) as why:
+        hands.click(700, 400)
+    assert len(pc.done) == 1 and not why.value.args and hands.waits() == inputs.YOURS and len(slept) == 1
+
+
+def test_a_click_waits_for_a_mouse_that_gets_there_late(pc, monkeypatch):
+    slept = []
+    monkeypatch.setattr(pc, "move", lambda x, y: None)
+    monkeypatch.setattr(inputs.time, "sleep", lambda s: slept.append(s) or sum(slept) > 0.25 and setattr(pc, "at", (700, 400)))
+    inputs.Hands().click(700, 400)
+    assert pc.done == [("press", 700, 400), ("let go", 700, 400)] and sum(slept) < 0.5
+
+
+def test_a_click_on_what_is_outside_of_the_screen(pc, monkeypatch):
+    """The mouse stops at its edge. That is no reason to wait: the window stays there, and the rest of it can be reached."""
+    monkeypatch.setattr(pc, "move", lambda x, y: setattr(pc, "at", (min(x, 1000), y)))
+    inputs.Hands().click(1200, 400)
+    assert pc.done == [("press", 1000, 400), ("let go", 1000, 400)]
+
+
 STEPS = {"move": lambda hands: hands.move(300, 400), "click": lambda hands: hands.click(300, 400),
          "click where it is": lambda hands: hands.click(), "key": lambda hands: hands.key("E")}
 

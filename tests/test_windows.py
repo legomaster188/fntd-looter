@@ -310,6 +310,23 @@ def test_a_click_that_lands_while_you_move_the_mouse(monkeypatch, swapped, down,
     assert 2 <= len(sent[1:-1]) <= 8 and all(one == [at] for one in sent[1:-1])
 
 
+@pytest.mark.parametrize("held", [False, True], ids=["free", "in a box"])
+def test_gets_the_mouse_out_of_a_box(monkeypatch, held):
+    """A game keeps it in one while it turns the camera with the mouse, and now and then it doesn't let go of it again. What is sent to
+    Windows then moves nothing, but it still clicks."""
+    at, did = [1824, 40], []
+
+    def send(*items):
+        if items[0].u.mi.dwFlags & windows.ABSOLUTE and not held:
+            at[:] = 700, 400
+    monkeypatch.setattr(windows, "u32", SimpleNamespace(GetSystemMetrics={76: 0, 77: 0, 78: 1920, 79: 1080}.get, ClipCursor=did.append,
+                                                        SetCursorPos=lambda x, y: did.append((x, y)) or at.__setitem__(slice(None), (x, y))))
+    monkeypatch.setattr(windows, "_send", send)
+    monkeypatch.setattr(windows, "cursor", lambda: tuple(at))
+    windows.move(700, 400)
+    assert at == [700, 400] and did == [None, (700, 400)] * held
+
+
 @pytest.mark.parametrize("front", [55, None])
 def test_brings_back_what_you_had(monkeypatch, front):
     did = []
