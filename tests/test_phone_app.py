@@ -542,7 +542,8 @@ def test_every_setting_can_be_changed_on_the_page(app):
     there = set(re.findall(r'(?:choose|onOff)\(\w+, "[^"]+", "(\w+)"', page)) | set(re.findall(r'change\("(\w+)"', page))
     begin(app)
     assert there == set(json.loads(app.phone.settings())) - {"choices", "guide", "won", "takes"}
-    assert set(re.findall(r'case "([^"]*)":\s+return', page)) == set(app.phone.CHOICES["lift"]), "each elevator needs a name there"
+    names = set(re.findall(r'case "([^"]*)":\s+return', page))
+    assert names == {*app.phone.CHOICES["lift"], *app.phone.CHOICES["place"]}, "each elevator and each place needs a name there"
 
 
 def test_the_first_settings(app):

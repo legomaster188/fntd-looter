@@ -54,8 +54,9 @@ public class SettingsPage extends Page {
         won = note(all, "");
         onOff(all, "Upgrade units", "upgrade");
         onOff(all, "1.5x speed", "speed");
-        onOff(all, "Faster nights", "faster");
-        note(all, "After a night without lost health it places units closer to where the enemies come in. If the base gets hurt, it goes back again.");
+        choose(all, "Preferred placement", "place", can.getJSONArray("place"), 2);
+        note(all, "Where units stand on nights. Automatic: close to where the enemies come in on Easy, so nights go faster. On harder nights where they reach most of the path, and "
+                + "closer once a night went well. Entrance: always close to where they come in, until the base gets hurt. Exit: close to where they go out.");
         onOff(all, "Reconnect", "reconnect");
         note(all, "When the connection is lost, it presses Reconnect in Roblox. That leads to the lobby, so it only plays on by itself if it walks to the elevator, too.");
         onOff(all, "Walk to the elevator", "elevator");

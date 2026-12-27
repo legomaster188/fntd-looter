@@ -95,8 +95,9 @@ Tap to Move you walk to every place that it taps.
 
 Units that only make others stronger, such as Endo, go between your other units once the first of those are down.
 
-**Faster nights**: after a night without lost health on a map that it knows, it places units closer to where the enemies come in, because a wave is over when its last enemy
-is down. When the base gets hurt, it goes back again. There is a switch for that under **Settings**, too.
+**Preferred placement** under **Settings**: on nights of a map that it knows, **Automatic** places units close to where the enemies come in on Easy, because a wave is over when
+its last enemy is down. On harder nights they stand where they reach most of the path, and come closer once a night went well. When the base gets hurt, it goes back again.
+**Entrance**, **Middle** and **Exit** are for those who want it another way.
 
 Better don't drag on the game while it plays: that turns the camera. It turns it back to its units then, and that can take up to half a minute. If it can't find them
 any more, the log says so. It leaves the units it has placed alone then, and goes on with new ones.
