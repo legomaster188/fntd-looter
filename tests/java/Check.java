@@ -214,6 +214,13 @@ public final class Check {
         return null;
     }
 
+    /** Until the page shows that, and the main thread has put the rest of it there, too. */
+    static void shows(String words) {
+        until(words, () -> see(page.root, words) != null);
+        main(() -> {
+        });
+    }
+
     static void press(String button) {
         TextView t = button(page.root, button);
         must(t != null, "there is no " + button + " on the page");
@@ -1743,7 +1750,7 @@ public final class Check {
         Sender.to = "http://127.0.0.1:" + server(Map.of()).getAddress().getPort() + "/";
         open();
         page();
-        until("the choices", () -> see(page.root, "Difficulty") != null);
+        shows("Difficulty");
         press("Send a report");
         until("it says how that went", () -> see(page.root, "Sent. Thank you!") != null || see(page.root, "It couldn't be sent") != null);
         must(got.get("report") != null, "nothing has arrived, and the page says: " + (see(page.root, "Is the phone online") != null ? "It couldn't be sent. Is the phone online?" : "?"));
@@ -1755,7 +1762,7 @@ public final class Check {
     static void badConnection() {
         ready();
         page();
-        until("the choices", () -> see(page.root, "Difficulty") != null);
+        shows("Difficulty");
         sending = new CountDownLatch(1);
         press("Send a report");
         until("it is on its way", () -> asked.contains("report [sent by hand]") && see(page.root, "Sending") != null);
@@ -1778,7 +1785,7 @@ public final class Check {
     static void thePage() {
         open();
         page();
-        until("the choices", () -> see(page.root, "Difficulty") != null);
+        shows("Difficulty");
         must(see(page.root, "Set it up") != null && see(page.root, "It will play") == null, "it can't play yet");
         must(see(page.root, "not Tap to Move") != null, "with that a tap on the floor makes you walk there");
         must(see(page.root, "screen timeout to 10 minutes") != null, "in the dark it can't go on after the phone has closed it");
@@ -1837,7 +1844,7 @@ public final class Check {
         until("nothing is left", () -> see(page.root, "Set it up") == null);
         main(page::leave);
         page();
-        until("the choices", () -> see(page.root, "Difficulty") != null);
+        shows("Difficulty");
         must(see(page.root, "Set it up") == null, "the next time it isn't there");
     }
 
@@ -1847,7 +1854,7 @@ public final class Check {
         open();
         on();
         page();
-        until("the choices", () -> see(page.root, "Difficulty") != null);
+        shows("Difficulty");
         until("it doesn't do that by itself", () -> see(page.root, "then walk into an elevator") != null);
         press("Settings");
         press("Auto enchant");
@@ -1916,7 +1923,7 @@ public final class Check {
     static void theEnchants() {
         open();
         page(new EnchantPage());
-        until("the choices", () -> see(page.root, "The enchants you want") != null);
+        shows("The enchants you want");
         must(see(page.root, "in English") != null && see(page.root, "never buys any") != null, "what to know about it");
         choose("The enchants you want", "Shadow", "change [enchants, [\"Shadow\"]]");
         choose("Souls it may spend", "250", "change [enchant_souls, 250]");
@@ -1926,9 +1933,7 @@ public final class Check {
 
     private static void settingsPage() {
         page(new SettingsPage());
-        until("the switches", () -> see(page.root, "All unit slots") != null);
-        main(() -> {                                            // the main thread has put all of them there by then
-        });
+        shows("All unit slots");
     }
 
     private static boolean isOn(String title) {
@@ -1949,7 +1954,7 @@ public final class Check {
 
     /** The button in the row below that title. */
     private static void choose(String title, String button, String asks) {
-        until(title, () -> see(page.root, title) != null);                      // some only come with the answer to the change before
+        shows(title);                                           // some only come with the answer to the change before
         ViewGroup in = (ViewGroup) see(page.root, title).parent;
         int at = in.kids.indexOf(see(in, title)) + 1;
         TextView b = null;
