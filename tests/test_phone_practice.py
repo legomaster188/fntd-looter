@@ -18,7 +18,7 @@ import phone  # noqa: E402
 import shapes  # noqa: E402
 from phone import PhoneMap, play  # noqa: E402
 from practice import at  # noqa: E402
-from test_sides import Reaching  # noqa: E402
+from test_sides import ROUND, Reaching  # noqa: E402
 
 FRONT, BACK, RIGHT = [at(-45, 45), at(-15, 20), at(40, 24)], [at(140, 42), at(185, 18), at(225, 40)], [at(80, 42), at(105, 18), at(140, 40)]
 NIGHT_1 = [(-3, 53), (19, 34), (-11, 16), (-30, 37)]     # Game 1, Night 1 from above, as far as one can see it
@@ -57,6 +57,17 @@ def test_finds_the_other_side_by_swiping(app, monkeypatch):
     assert world.covered(0) and world.covered(1) and world.lives > 85 and world.lost_at[-1] < 60, (world.lives, world.lost_at, world.said)
     first = 0, *itertools.accumulate(angle for angle, _, _ in world.swiped[:3])         # how it stood when it looked at each side for the first time
     assert min(abs(world.yaw - angle) for angle in first) <= 1 and world.bot.stats["upgrades"] > 6, (world.yaw, first, world.said)
+
+
+@pytest.mark.parametrize("way", ROUND.values(), ids=ROUND)
+def test_levels_do_not_wait_for_a_dear_unit_when_the_others_hit_the_same_enemies(app, monkeypatch, way):
+    """It saw them on another side as well, and for more than a minute it bought nothing then but saved for the first unit there."""
+    world = PhoneMap([way], money=1700, income=65, caps={**dict.fromkeys(PhoneMap.PRICES, 0), "1": 9, "3": 3}, strong=False)
+    play(app, monkeypatch, world, 110, slots=["1", "3"])
+    assert fine(world) and "enemies come from another side" in str(world.said), (world.wrong, world.said)
+    bought = [when for when, text in world.said if text.startswith(("placed", "upgraded"))]
+    assert max(b - a for a, b in zip(bought, [*bought[1:], world.now])) < 40, world.said       # a level is $750 to $1400
+    assert len(world.swiped) <= 14, (world.swiped, world.said)              # it goes on looking round, because nobody is beaten here
 
 
 def test_looks_somewhere_else_when_all_it_sees_is_red(app, monkeypatch):

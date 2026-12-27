@@ -97,11 +97,15 @@ class Eye:
         """How far the camera has to turn to the right to have that place on the floor in the middle."""
         return float(np.degrees(np.arctan2(right, ahead - self.behind)))
 
-    def after(self, x, y, shape, angle):
-        """Where a place on the floor is in the picture once the camera has turned so many degrees to the right, all around your head."""
-        right, ahead = self.ground(x, y, shape)
+    def turned(self, right, ahead, angle):
+        """Where a place on the floor is, in studs to the right of the camera and ahead of it, once that has turned so many degrees to the right, all
+        around your head."""
         sin, cos, ahead = np.sin(np.radians(angle)), np.cos(np.radians(angle)), ahead - self.behind
-        return self.on_screen(right * cos - ahead * sin, right * sin + ahead * cos + self.behind, shape)
+        return right * cos - ahead * sin, right * sin + ahead * cos + self.behind
+
+    def after(self, x, y, shape, angle):
+        """And where it is in the picture then."""
+        return self.on_screen(*self.turned(*self.ground(x, y, shape), angle), shape)
 
     def on_floor(self, area, shape, apart, least):
         """Places in that part of the picture (x0, y0, x1, y1) that are as far apart on the floor as `apart` says, in studs. Far
@@ -117,9 +121,7 @@ class Eye:
     def from_side(self, x, y, shape, steps):
         """Where that place is on the picture after turning so many sides to the right, as fractions. None if it is behind the camera
         then."""
-        right, ahead = self.ground(x, y, shape)
-        a, ahead = np.radians(steps * SIDE), ahead - self.behind
-        right, ahead = right * np.cos(a) - ahead * np.sin(a), right * np.sin(a) + ahead * np.cos(a) + self.behind
+        right, ahead = self.turned(*self.ground(x, y, shape), steps * SIDE)
         return self.on_screen(right, ahead, shape) if ahead * self.cos + self.high * self.sin > 1 else None
 
 

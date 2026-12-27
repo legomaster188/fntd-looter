@@ -297,6 +297,38 @@ def test_does_not_go_back_and_forth_when_the_first_unit_there_is_dear(monkeypatc
     assert world.covered(1), world.said
 
 
+# one way that goes by in front of you and on to other sides, so that the units in front of you hit everybody who is seen there
+ROUND = {"on your right": [at(-45, 45), at(-15, 20), at(40, 24), at(80, 20), at(120, 24), at(150, 45)],
+         "from behind": [at(215, 40), at(170, 20), at(120, 22), at(80, 20), at(40, 24), at(-15, 20), at(-45, 45)]}
+
+
+@pytest.mark.parametrize("way", ROUND.values(), ids=ROUND)
+def test_levels_do_not_wait_for_a_dear_unit_when_the_others_hit_the_same_enemies(monkeypatch, way):
+    """The base lost health, and it saw them on another side as well. For more than a minute it bought nothing then but saved for the first unit there.
+    But all of them come by the units that are down, so a level helps against them too."""
+    world = Practice([way], money=900, income=20, caps=(3, 9), strong=False)
+    world.PRICES = {"1": 200, "2": 1600}
+    play(monkeypatch, world, 110)
+    assert "enemies come from another side" in str(world.said), world.said
+    bought = [when for when, text in world.said if text.startswith(("placed", "upgraded"))]
+    assert max(b - a for a, b in zip(bought, [*bought[1:], world.now])) < 40, world.said       # a level is $300 to $700
+    assert len(turned(world)) <= 12, (turned(world), world.said)            # it goes on looking round, because nobody is beaten here
+
+
+def test_does_not_turn_there_only_to_wait_for_the_money(monkeypatch):
+    world = Practice([ROUND["from behind"]], money=900, income=40, caps=(3, 9), strong=False)
+    world.PRICES = {"1": 200, "2": 1000}
+    play(monkeypatch, world, 130)
+    assert len(world.units) >= 6 and len(turned(world)) <= 8, (turned(world), world.said)
+
+
+def test_waits_for_a_dear_unit_there_when_there_is_nothing_else_to_buy(monkeypatch):
+    world = Practice([ROUND["on your right"]], money=900, income=20, caps=(3, 9), strong=False)
+    world.PRICES = {"1": 200, "2": 1600}
+    play(monkeypatch, world, 110, until=lambda: len(world.units) > 3, upgrade=False)
+    assert len(world.units) == 4 and turned(world) == ["RIGHT"], (turned(world), world.units, world.said)
+
+
 def test_goes_on_where_it_was_when_you_take_the_mouse_on_the_way_back(monkeypatch):
     """It has turned by then, but doesn't know yet how far it is off, and so where its units are now."""
     world = Practice([FRONT, BACK], money=900, income=40)

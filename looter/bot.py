@@ -127,6 +127,8 @@ ASTRAY = (0, 24, -48, 72, -96, 48)      # and when it can't tell how far it is o
 #                                         it is where it was
 SAVE_S, HOPE_S = 120.0, 10.0            # it saves up to so long for the first unit on another side: upgrades elsewhere don't help
 #                                         there. After the second time it can tell whether that will be enough
+HIT_BY, BELONGS = 1 / 3, 16.0           # unless so many of its units hit those enemies elsewhere on their way. Pieces of the path that are so
+#                                         close to each other, in studs, belong to one way
 CELL, REACH = 3.0, (8.0, 15.0)          # studs: the path is kept in pieces of this size. A unit reaches all that is this close,
 #                                         and maybe nothing further away than that: at level 1 it is 9 to 15 for most of them
 BESIDE = 4.0                            # and it has to stand so far from the middle of the path
@@ -2172,7 +2174,7 @@ class Bot:
         with_room = [s for s, it in m.sides.items() if it.walked and it.full < NO_PLACE]
         new = [s for s in with_room if not down[s] and m.sides[s].in_vain() < PATIENT] if left else []
         new = [s for s in new if self._pick_slot(money, now, s)] or new
-        if new and (self._pick_slot(money, now, new[0]) or self._saves(min(s.price for s in left), money, now)):
+        if new and (self._pick_slot(money, now, new[0]) or self._saves(new, min(left, key=lambda s: s.price), money, now)):
             return m.at if m.at in new else new[0]     # the first unit there comes before anything else
         places, ups = [s for s in with_room if self._pick_slot(money, now, s)], self.cfg.get("upgrade", True)
         helps = len(m.units) < FEW and (places or ups and self._pick_upgrade(self._spare(money, now), now, everywhere=True))   # for sure
@@ -2194,14 +2196,35 @@ class Bot:
                                      now - side.since >= STAY_S and self._pick_upgrade(spare, now, everywhere=True))
         return up.side if up else m.at if down[m.at] else max(down, key=down.get)
 
-    def _saves(self, price, money, now):
-        """Whether it does nothing else until there is enough for the first unit on another side. Not if that takes too long."""
+    def _saves(self, new, slot, money, now):
+        """Whether it does nothing else until there is enough for the first unit on one of these other sides. Not if that takes too long. When its
+        units hit the enemies there as well, a level helps, too: then it saves no longer than for one more beside them, and doesn't turn there
+        only to wait."""
         m = self.match
+        if self.cfg.get("upgrade", True) and self._pick_upgrade(math.inf, now, everywhere=True) and all(self._are_hit(s) for s in new):
+            m.purse = None
+            return m.at in new and slot.price <= self._soon(money, now, self._saves_for(slot, now))
         if m.purse and now - m.purse[0] >= SAVE_S + AGAIN_S:
             m.purse = None                             # there may be more coming in by now
         began, had = m.purse = m.purse or (now, money)
         gone = now - began
-        return gone < HOPE_S or gone < SAVE_S and price - money <= (money - had) / gone * (SAVE_S - gone)
+        return gone < HOPE_S or gone < SAVE_S and slot.price - money <= (money - had) / gone * (SAVE_S - gone)
+
+    def _are_hit(self, s):
+        """Whether enough of its units hit the enemies that only this side shows, somewhere on their way."""
+        m, shape = self.match, self.frame.shape
+        units = [m.eye.turned(*m.eye.ground(u.fx, u.fy, shape), (s - u.side) * camera.SIDE) for u in self._hitters()]
+        path = [m.eye.turned(x * CELL, y * CELL, (s - at) * camera.SIDE) for at, side in m.sides.items() for x, y in side.trail]
+        theirs = np.array([at == s and piece in side.new for at, side in m.sides.items() for piece in side.trail], bool)
+        if not units or not theirs.any():
+            return False
+        path = np.array(path, float)
+        close, more = np.linalg.norm(path[:, None] - path[None], axis=2) <= BELONGS, theirs
+        while more.any():
+            more = close[more].any(axis=0) & ~theirs
+            theirs = theirs | more
+        away = np.linalg.norm(np.array(units, float)[:, None] - path[None, theirs], axis=2).min(axis=1)
+        return bool((away < REACH[0]).mean() >= HIT_BY)
 
     def _to_look_at(self, money, now):
         """The other sides if it is time to look there, one after the other to the right, or None."""
