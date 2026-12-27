@@ -51,6 +51,7 @@ class Desk:
         self.switches, self.lock, self.logs, self.pressed, self.awake, self.flashing = [], [], {}, False, [], False
         self.late = False           # whether your clicks are noticed late
         self.fonts = set()          # the windows of a Roblox that has another font
+        self.light, self.bright = 1, {}                    # how many times as strong all light is in its pictures, as on a screen in HDR mode
 
     def open(self, hwnd, game):
         game.win, game.clock = Win(hwnd, game.SIZE), self.clock
@@ -87,7 +88,12 @@ class Desk:
         return win.hwnd in self.fonts
 
     def grab(self, win):
-        return None if win.hidden else self.games[win.hwnd].fitted()
+        img = None if win.hidden else self.games[win.hwnd].fitted()
+        if img is None or self.light == 1:
+            return img
+        if (id(img), self.light) not in self.bright:
+            self.bright[id(img), self.light] = img, shapes.brighter(img, self.light)
+        return self.bright[id(img), self.light][1]
 
     def focus(self, hwnd):
         if self.in_front != hwnd:
@@ -3185,6 +3191,97 @@ def test_goes_on_after_the_connection_was_lost(desk, number):
 LATER = "couldn't reconnect, so from now on it tries again every 5 minutes"
 
 
+# ---------------------------------------------------------------- a screen in HDR mode
+
+def _on_a_bright_screen(desk, monkeypatch, light):
+    """In these games the money is in the first pixels of the picture, and there it wouldn't be the same number."""
+    desk.light, real, seen = light, B.evened, {}
+
+    def evened(img, much):                                   # the same one gives the same again, so that it is only looked at once
+        if (id(img), much) not in seen:
+            seen[id(img), much] = img, real(img, much)
+        return seen[id(img), much][1]
+    monkeypatch.setattr(B, "evened", evened)
+    monkeypatch.setattr(B.MoneyReader, "read", lambda self, img: next(
+        (int(g.money) for g in desk.games.values() if getattr(g, "money", None) and g.screen == "match"), None))
+
+
+@pytest.mark.parametrize("light", [1.2, 1.6, 1.9, 2.2, 3.0, 3.4, 3.8, 5.0, 6.0])
+def test_plays_night_after_night_on_a_screen_in_hdr_mode(desk, monkeypatch, light):
+    """Everything is several times as bright there. The panel of the end screen then has the colour of one of Roblox's own boxes, and
+    "Roblox asks something" was all that came of it: nobody pressed Play Again."""
+    _on_a_bright_screen(desk, monkeypatch, light)
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    _play(desk, runner, 170)
+    assert game.runs >= 3 and game.missed == 0 and wrong == [], runner.said[-6:]
+    assert abs(runner.bots[1].light - light) < 0.1 * light if light > 1.4 else runner.bots[1].light == 1
+
+
+@pytest.mark.parametrize("light", [1.9, 3.0, 3.8, 5.0])
+@pytest.mark.parametrize("mode, waves", [("night", NIGHT), ("endless", ENDLESS[:2])], ids=["night", "endless"])
+def test_starts_at_the_end_screen_of_a_screen_in_hdr_mode(desk, monkeypatch, mode, waves, light):
+    """That of Endless stays until somebody presses something. There is no other picture to go by then."""
+    _on_a_bright_screen(desk, monkeypatch, light)
+    game = desk.open(1, Game(mode, waves, seconds=5))
+    game.go("end")
+    runner = _runner(vote_steps=_steps())
+    runner.refresh(), runner.toggle()
+    _play(desk, runner, 12)
+    assert game.screen in ("teleport", "loading") and game.missed == 0 and sum(e[0] == "click" for e in game.events) == 1
+
+
+@pytest.mark.parametrize("light", [1.9, 3.8, 6.0])
+def test_knows_robloxs_boxes_on_a_screen_in_hdr_mode(desk, monkeypatch, light):
+    """It closes a pop-up, presses Reconnect, and leaves a question to you. None of the three was seen there."""
+    _on_a_bright_screen(desk, monkeypatch, light)
+    match = _shot("match_night_15x")
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    assert _clicks(game) == []
+    game.image = shapes.popup(match)
+    _play(desk, runner, 1)
+    assert runner.said[-1] == ("Account 1", "closed one of Roblox's pop-ups") and len(_clicks(game)) == 1
+    game.image = match
+    _play(desk, runner, 5)
+    game.image = shapes.purchase(match)
+    _play(desk, runner, 20)
+    assert len(_clicks(game)) == 1 and runner.bots[1].state() == "Roblox asks something"
+    game.image = shapes.error(match, 277)
+    _play(desk, runner, 5)
+    x, y = _clicks(game)[1]
+    assert len(_clicks(game)) == 2 and abs(x - 640 - 93) < 6 and abs(y - 360 - 87) < 6
+
+
+def test_hdr_is_switched_off_and_on_while_it_plays(desk, monkeypatch):
+    _on_a_bright_screen(desk, monkeypatch, 3.8)
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=15), vote_steps=_steps())
+    for light in (3.8, 1, 2.4, 1):
+        desk.light, runs = light, game.runs
+        _play(desk, runner, 130)
+        assert game.runs > runs and abs(runner.bots[1].light - light) < 0.1 * light, light
+    assert game.missed == 0 and wrong == []
+
+
+def test_a_game_that_gets_dark_or_hazy_is_no_other_screen(desk):
+    """Many pop-ups darken it, and then they are gone. Some testers' windows flash white. All of the light isn't stronger by that."""
+    match = _shot("match_night_15x")
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    for shade, much in ((0, 0.5), (0, 1), (0, 0.25), (0, 1), (0, 0.75), (255, 0.95), (255, 0.9), (255, 0.8), (255, 0.6)):
+        game.image = np.round(shade + (match.astype(float) - shade) * much).astype(np.uint8)
+        _play(desk, runner, 8)
+        assert runner.bots[1].light == 1, (shade, much)
+
+
+@pytest.mark.parametrize("box", [shapes.purchase, lambda img: shapes.error(img, 999, words="Gems: #")], ids=["a purchase", "in the grey of the errors"])
+def test_a_question_in_front_of_the_end_screen_is_no_other_screen(desk, box):
+    """Its box is where the panel of that screen is, and a bit lighter."""
+    game, runner, wrong = _watched(desk, Idle("end_lost_1"), slots=[])
+    game.image = box(shapes.end(1280, 720))
+    assert B.classify(game.image, runner.T if hasattr(runner, "T") else B.Templates())[0] == "question"
+    _play(desk, runner, 20)
+    assert _clicks(game) == [] and runner.bots[1].light == 1 and runner.bots[1].state() == "Roblox asks something"
+
+
 def test_the_internet_is_gone_for_hours(desk):
     """After a click the game is there for a moment, and then the message again."""
     match, game = _shot("match_night_15x"), Idle("match_night_15x")
@@ -3431,6 +3528,22 @@ def test_what_was_in_the_way_in_a_match_does_not_hold_up_play_again(desk):
     _go_on(desk, runner, 60, until=lambda: over)
     _go_on(desk, runner, 2.5, until=lambda: game.yes)
     assert game.yes
+
+
+def test_says_that_the_game_aims_with_a_controller(desk):
+    """It aims at a white dot then, whatever the mouse does, and so do all units. Nothing said so, and two testers lost night after night."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    match = game.image
+    _play(desk, runner, 5)
+    assert R.trouble(runner.bots[1]) == "No unit slot is on"                   # so that there is nothing to do
+    game.image = shapes.dot(match)
+    _play(desk, runner, 5)
+    assert R.trouble(runner.bots[1]) == "Controller connected"
+    for img in match, shapes.dot(match):                                     # it goes away once that is unplugged
+        game.image = img
+        _play(desk, runner, 5)
+        assert (R.trouble(runner.bots[1]) == "Controller connected") is (img is not match)
+    assert len([text for _, text in runner.said if "controller" in text]) == 1 and wrong == []
 
 
 def test_says_at_once_that_roblox_has_another_font(desk):

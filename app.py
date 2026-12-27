@@ -50,6 +50,8 @@ ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the E
           "Can't see the": f"Is something on top of the money in the game? Move it away. {SEND_IT}",
           "Can't see it": f"Leave the game open with nothing on top of it. {SEND_IT}",
           "Can't reconnect": "Check your internet, then join the game again.",
+          "Controller": "Unplug it, or close the program that acts as one. With it, units go to the white dot in the middle of the game, not to the "
+                        "mouse. If the dot stays, start Roblox again.",
           "Can't read its": "Bloxstrap has put another font into this Roblox. Take it out there under Mods > Use custom font, then start "
                         "Roblox again.",
           "Disconnected": "The game window says why. Most often you can just join again.",
@@ -998,7 +1000,7 @@ def check():
 
 
 def start():
-    system.let_the_game_go_first()
+    system.share_the_processor()
     cv2.setNumThreads(1)                                 # more take half as much again of the processor and aren't faster
 
 

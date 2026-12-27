@@ -40,9 +40,10 @@ from .picker import BARE, CLICKS, COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, cho
 from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
-from .vision import (LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, carpet, confirm_button, drawn_path,
-                     enemies, has_lobby_button, health, in_hand, in_the_game, is_name, is_over, is_there, name_in, no_more, only_boosts, owner,
-                     phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place, yes_state)
+from .vision import (LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, aims_in_the_middle, carpet,
+                     confirm_button, drawn_path, evened, enemies, has_lobby_button, health, in_hand, in_the_game, is_name, is_over, is_there,
+                     name_in, no_more, only_boosts, owner, panel_light, phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place,
+                     yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -208,6 +209,10 @@ HALF = 0.8                              # and then the same places turned round,
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
 MISSED_COOL_MAX_S = 300.0
 YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks on YES. After a night it counts for 10 s only
+HDR, SAME_LIGHT = 1.4, 1.15             # from so many times the usual light on, a picture is from a screen in HDR mode. It is as much as before if it isn't
+#                                         further off than that
+BRIGHTER, AS_BEFORE = 2, 8              # so many looks in a row have to say that it is, and that it isn't any more
+DOT_LOOKS = 3                           # at so many in a row the dot of a controller is there, before it says so
 SPEED_COOL_S = 5.0                      # after a click on the speed button that did nothing, then twice as long each time
 SPEED_TRIES, SPEED_AGAIN = 6, 2         # so many of them, before it leaves it alone for this match, and in the next one
 NO_SPEED = "1.5x speed isn't unlocked on this account: that takes a won night and joining the game's group on Roblox"
@@ -625,6 +630,8 @@ class Bot:
         self.name, self.own = f"Account {number}", {}      # its real name once that is known, and what you chose for it
         self.mine, self.paid = None, Counter()     # what stands on the cards of its own units, once that is proven, and where it has paid
         self.T = Templates()
+        self.light, self.lights = 1.0, deque(maxlen=AS_BEFORE)         # how many times as strong as usual all light in its pictures is, and
+        #                                            what the last ones said that it is by now
         self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader(config.FILE.parent / "boosters")
         self.tints, self.cards = layout.now.touch, False           # a green preview, or a unit's card, was seen here before: so they
         #                                            can be. By touch nothing is placed without one
@@ -651,6 +658,7 @@ class Bot:
         self.uncounted = True                      # this match isn't in the stats yet
         self.left = False                          # you have left the game yourself while it was stopped here
         self.odd_font = False                      # this Roblox has another font, and it hasn't read anything there yet
+        self.dot_seen, self.controller = 0, False  # at how many of the last looks the game aimed with a controller, and whether it does
         self.christmas = False                     # the night that was voted for is one of the event
         self.nowhere = None                        # on a phone: the night whose map it has looked for all round, in vain
         self.endless, self.endless_game = False, None        # the last match was Endless, unless it was in the lobby since; and
@@ -861,6 +869,8 @@ class Bot:
             lines.append(f"the camera has turned by {m.facing:.0f} degrees" + (", but a swipe didn't turn it" if m.stuck else ""))
             if m.view:
                 lines.append(f"on that map it stands at {m.view.x:.0f} {m.view.z:.0f} and looks to {math.degrees(m.view.turn):.0f} degrees")
+        if self.light > 1:
+            lines.append(f"all of the game is {self.light:.2f} times as bright as usual in its pictures, as on a screen with HDR on")
         if self.took:
             lines.append(f"a look takes {np.median(self.took):.2f} s, the longest time between two was {m.gap:.0f} s")
         if self.match is None:
@@ -971,7 +981,41 @@ class Bot:
     def _now(self, seen=None, after=0.05):
         """What can be seen now. On a PC a new picture is there at once. On a phone it takes a third of a second, so there the last one does if
         nothing was touched since. seen: one that it has looked at already."""
-        return system.now(seen, after) if layout.now.touch else system.grab(self.win)
+        return system.now(seen, after) if layout.now.touch else self._grab()
+
+    def _grab(self):
+        """A new picture of its window. One from a screen in HDR mode is made as it would be on others."""
+        img = system.grab(self.win)
+        return img if img is None or self.light == 1 else evened(img, self.light)
+
+    def _is_brighter(self, img, screen, hits):
+        """Whether its pictures come from a screen in HDR mode, and this one is as bright as that. From the next ones on it is taken back out of
+        them. How much that is can only be seen: Windows would tell how the screen is set, but not what it does to the picture of a window."""
+        speed, swords, light = hits.get("speed"), hits.get("lobby_swords"), None
+        if layout.now.touch or "popup" in hits:                    # most of those darken the game
+            return False
+        if screen == "question":
+            light = panel_light(img) if is_over(img) else None
+        elif speed and speed[1]:
+            light = self.T.light(img, "speed_" + speed[0].replace(".", ""), speed[1])
+        elif swords:
+            light = self.T.light(img, "lobby_swords", swords)
+        if not light:
+            return False
+        light *= self.light
+        brighter = light >= max(HDR, SAME_LIGHT * self.light)
+        if not brighter and not (self.light > 1 and 1 / SAME_LIGHT < light < SAME_LIGHT):
+            self.lights.clear()                                    # as bright as before. Or darker: then something is in front of the game
+            return False
+        self.lights.append(light)
+        last = list(self.lights)[-(BRIGHTER if brighter else AS_BEFORE):]
+        if len(last) < (BRIGHTER if brighter else AS_BEFORE) or max(last) > SAME_LIGHT * min(last):
+            return brighter and len(self.lights) <= BRIGHTER       # what it says on such a picture may be wrong
+        self.light = float(np.median(last)) if brighter else 1.0
+        self.lights.clear()
+        self.log(self.name, f"all of the game is {self.light:.1f} times as bright as usual in its pictures, as on a screen with HDR on: it evens that out"
+                 if brighter else "the game isn't brighter than usual any more in its pictures")
+        return True
 
     def _may_be_over(self, now):
         """Whether Play Again may be there, or come up any moment: it is, or the last wave has come, or could have since it last saw one."""
@@ -1040,6 +1084,8 @@ class Bot:
         screen, hits = classify(img, self.T, self.games)
         if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
             screen, hits = "loading", {k: v for k, v in hits.items() if k == "popup"}
+        if self._is_brighter(img, screen, hits):
+            return
         hidden = layout.now.touch and screen == "loading" and bool(layout.others_on(img))         # maybe the button by which it knows a match
         wave = self.waves.read(img) if screen == "match" or hidden else None
         if hidden and wave:
@@ -1076,6 +1122,12 @@ class Bot:
                 self.speed_left, self.speed_at = SPEED_TRIES, 0.0
                 self.log(self.name, "speed set to 1.5x")
             self._see_wave(img, wave)
+            if not layout.now.touch:
+                self.dot_seen = min(self.dot_seen + 1, DOT_LOOKS) if aims_in_the_middle(img) else max(self.dot_seen - 1, 0)
+                self.controller = self.dot_seen == DOT_LOOKS or self.controller and self.dot_seen > 0
+                if self.controller:
+                    self.say_once("controller", "a controller is connected, or a program that acts as one. The game then aims at the white dot in the "
+                                                "middle and not at the mouse, so units go there. Unplug it. If the dot stays, start Roblox again")
             if self.match is not None:
                 self._see_shape(img)
                 if self.match.came is None and self.match.wave != 0:       # what has moved before was something else
@@ -1249,12 +1301,12 @@ class Bot:
         picking, and all of them count."""
         if self.screen != "choose" or self.who == "you" or self.picker is not None and self.picker.failed:
             return False
-        looks = self.frame, system.grab(self.win)      # it may have picked something here itself since the last one
+        looks = self.frame, self._grab()               # it may have picked something here itself since the last one
         return all(img is not None and is_beside(img, self._title(), self.games, x * img.shape[1], y * img.shape[0]) for img in looks)
 
     def sees(self):
         """The screen at this very moment, or "popup" if there is one in front: the last look can be a while ago."""
-        img = system.grab(self.win)
+        img = self._grab()
         screen, hits = classify(img, self.T, self.games) if img is not None else (None, {})
         return "popup" if "popup" in hits else screen
 
@@ -2534,7 +2586,7 @@ class Bot:
     def _shot(self):
         """A picture of its window in the middle of a step, or None. When the night is over in it, the step ends right there: Play Again is
         gone after ten seconds, and with a card open a slow computer was still busy with that one for nine of them."""
-        img = system.grab(self.win)
+        img = self._grab()
         if img is not None and self.screen == "match" and is_over(img):
             raise HandsOff
         return img
@@ -3451,7 +3503,7 @@ class Bot:
         """Whether the E for a unit went into Roblox's chat: that lies open over the unit, and the click was one on its box. From then
         on every key is a letter in there, and a click on its round button would send them to everybody. So it takes the keys back,
         and leaves alone what is under the chat for the rest of this match, or until you press Start again."""
-        img = system.grab(self.win)
+        img = self._grab()
         if img is None or not typed_in_chat(before, img, system.zoom(self.win)):
             return False
         self.chat_open = True
@@ -4227,11 +4279,11 @@ class Bot:
     def _by_its_card(self, u, card, money):
         """About what a level cost that only its card tells of: there is another price on it now. 0 if there isn't. Late in a night as much
         money can come in meanwhile as it cost, and then there is no less of it. There is PLENTY by then."""
-        first = system.grab(self.win) if card is not None and not card.most and u.next_cost * PLENTY <= money else None
+        first = self._grab() if card is not None and not card.most and u.next_cost * PLENTY <= money else None
         if first is None or not says_else(card, first):
             return 0
         time.sleep(0.1)                                  # what only comes by in front of it is somewhere else then: an enemy's green bar
-        again = system.grab(self.win)
+        again = self._grab()
         if again is None or not says_else(card, again) or says_else(unit_card(first), again) or says_else(unit_card(again), first):
             return 0
         return min(max(u.next_cost, card.price), round(u.last_cost * NEXT_PRICE))
@@ -4245,12 +4297,12 @@ class Bot:
         self.stats["upgrades"] += 1
         self.log(self.name, f"upgraded a slot {u.slot} unit to level {u.level} for {'about ' * bool(about)}${u.last_cost:,}")
         for n in range(layout.now.looks if layout.now.touch else 1):
-            img = system.grab(self.win) if n else self._now(after=SETTLES_S)
+            img = self._grab() if n else self._now(after=SETTLES_S)
             card, money = self._read_card(img), self.money.read(img) if img is not None else None
             if u.level < MAX_LEVEL or card is None or card.most or not card.price:
                 break                                    # at the top its card says so, but maybe a moment after the money is gone
         if card is not None and card.most and not (layout.now.touch and u.level >= MAX_LEVEL):
-            again = self._read_card(system.grab(self.win))           # only if it says so twice: nothing clicks that unit after that
+            again = self._read_card(self._grab())           # only if it says so twice: nothing clicks that unit after that
             card = card if again is None else again
         if card is not None and card.price > cost * NEXT_PRICE:              # no upgrade costs that much, so it was read wrong
             if layout.now.touch and card.price <= was * NEXT_PRICE:          # or a wave has ended meanwhile, and brought some of it back

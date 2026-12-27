@@ -158,11 +158,15 @@ def test_asking_again_and_again_keeps_only_one_handle(lock):
     assert windows.several_windows(True) and windows._held == held
 
 
-def test_the_game_gets_the_processor_first():
-    ask = ("import ctypes, sys; sys.path.insert(0, '.')\nfrom looter import windows\nwindows.let_the_game_go_first()\n"
-           "print(hex(ctypes.WinDLL('kernel32').GetPriorityClass(ctypes.c_void_p(-1))))")
+def test_gets_the_processor_as_often_as_the_games():
+    """With a lower priority Windows only gives it what they leave. With four games on a slow computer its window went white, and for a
+    minute and a half nobody looked at one of them. The versions before this one had such a priority, and so has what they start: this
+    one, after an update."""
+    ask = ("import ctypes, sys; sys.path.insert(0, '.')\nfrom looter import windows\nk32, me = ctypes.WinDLL('kernel32'), ctypes.c_void_p(-1)\n"
+           "k32.SetPriorityClass(me, 0x4000); before = k32.GetPriorityClass(me); windows.share_the_processor()\n"
+           "print(hex(before), hex(k32.GetPriorityClass(me)))")
     done = subprocess.run([sys.executable, "-c", ask], cwd=ROOT, text=True, capture_output=True)
-    assert done.stdout.strip() == "0x4000", done.stderr
+    assert done.stdout.split() == ["0x4000", "0x20"], done.stderr
 
 
 def test_the_computer_does_not_fall_asleep():

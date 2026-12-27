@@ -358,8 +358,8 @@ def clicked() -> bool:
     return before is not None and count != before
 
 
-def let_the_game_go_first():
-    """When the processor is busy, Roblox gets it before this does."""
+def share_the_processor():
+    """When it is busy, Roblox gets more of it than this does. A Mac always leaves something for everybody."""
     os.nice(5)
 
 

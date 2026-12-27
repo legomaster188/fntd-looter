@@ -860,7 +860,8 @@ def test_says_what_to_do_about_what_is_in_amber(desk):
 
 def test_there_is_advice_for_every_line_that_needs_you():
     lines = ["Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see it",
-             "Can't see the money", "Can't reconnect", "Can't read its font", "Lost the last 5 nights", "No unit slot is on", "Minimized, 3 won"]
+             "Can't see the money", "Can't reconnect", "Can't read its font", "Lost the last 5 nights", "No unit slot is on", "Minimized, 3 won",
+             "Controller connected"]
     assert all(any(line.startswith(begins) for line in lines) for begins in app.NEEDS_YOU)
     for line in lines:
         assert app.next_step([None], set(), True, [("Kiki_77", line)]), line

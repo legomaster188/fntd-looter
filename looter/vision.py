@@ -689,13 +689,19 @@ def _outlined(img, want, colour):
     return None
 
 
+def _answers(img):
+    """YES and Back To Lobby on an end screen: for each the channel of its colour, and the other two."""
+    yes, w = yes_place(img), img.shape[1]
+    for x, one in ((yes.x, 1), (w - yes.x - yes.w, 2)):
+        box = cv2.split(img[max(0, yes.y - 3):yes.y + yes.h + 3, max(0, x - 3):x + yes.w + 3])
+        yield box[one], [c for i, c in enumerate(box) if i != one]
+
+
 def yes_state(img):
     """What was answered to "Play Again?": "pressed" once YES is lit up. After a night it is Back To Lobby that is lit up at
     first: "waiting". On Endless neither ever is: "dim"."""
-    yes, w = yes_place(img), img.shape[1]
-    for name, x, one in (("pressed", yes.x, 1), ("waiting", w - yes.x - yes.w, 2)):
-        box = cv2.split(img[max(0, yes.y - 3):yes.y + yes.h + 3, max(0, x - 3):x + yes.w + 3])
-        if cv2.countNonZero(_mostly(box[one], [c for i, c in enumerate(box) if i != one], 180, 255)) > 0.04 * box[0].size:
+    for name, (one, others) in zip(("pressed", "waiting"), _answers(img)):
+        if cv2.countNonZero(_mostly(one, others, 180, 255)) > 0.04 * one.size:
             return name
     return "dim"
 
@@ -757,7 +763,8 @@ def _error(box, x, y):
     if number is None:
         return "question", None, None
     white = cv2.inRange(box, (235, 235, 235), (255, 255, 255))
-    for bx, by, wide, high, _ in cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist():
+    # Reconnect is the one at the right. On a screen in HDR mode the grey one beside it can be as white, and that leaves the game
+    for bx, by, wide, high, _ in sorted(cv2.connectedComponentsWithStats(white, connectivity=4)[2][1:].tolist(), reverse=True):
         if 120 < wide < 240 and 28 < high < 46:
             if layout.now.touch and number == LOW_MEMORY:
                 bx = 400 - bx - wide                         # the white one leaves the game, the one beside it goes on
@@ -877,6 +884,68 @@ def _is_colon(line):
     return top > 1 and below > 7 and end < 15 and not line[above + 1:, begins + 2:begins + 4].any(axis=0).all()
 
 
+# ---------------------------------------------------------------- a screen in HDR mode
+
+_shade = np.arange(256) / 255
+LINEAR = np.where(_shade <= 0.04045, _shade / 12.92, ((_shade + 0.055) / 1.055) ** 2.4)      # how much light each shade stands for
+PANEL = 0.35, 0.29, 0.65, 0.61          # where the panel of the end screen is, as parts of the window
+PANEL_SHADE, UNLIT = 31, 124            # its colour, a grey, and how bright the button is that isn't lit up. On nearly 200 pictures of 40 testers
+#                                         the first is always the same, and the second gives 0.5 to 1.4 times the light of the first
+
+
+@functools.lru_cache(8)
+def _evens(light):
+    """What becomes of each shade when a picture has so many times less light. White stays white: that is what gets too strong."""
+    much = LINEAR / light
+    out = np.round(255 * np.where(much <= 0.0031308, much * 12.92, 1.055 * much ** (1 / 2.4) - 0.055)).astype(np.uint8)
+    out[255] = 255
+    return out
+
+
+def evened(img, light):
+    """The picture of a window on a screen in HDR mode, as it is on others. Windows gives all of it with several times the light: as much as
+    white is brighter there, up to six times. On such a screen the panel of the end screen passed for one of Roblox's own boxes."""
+    return cv2.LUT(img, _evens(light))
+
+
+def panel_light(img):
+    """How many times as strong as usual the light of an end screen is, by its panel. Most of that is empty. None if that can't be told, or if
+    its buttons don't say about the same: then one of Roblox's own boxes is in front of it, and some of those are a lighter grey."""
+    h, w = img.shape[:2]
+    part = img[round(PANEL[1] * h):round(PANEL[3] * h), round(PANEL[0] * w):round(PANEL[2] * w)]
+    most, least = part.max(axis=2), part.min(axis=2)
+    many = np.bincount(most[most - least <= 6], minlength=256).astype(float)
+    many = np.convolve(many, (1, 1, 1), "same")
+    many[:12] = 0                                    # its frame and the shadows of its icons are black
+    light, unlit = float(LINEAR[many.argmax()] / LINEAR[PANEL_SHADE]), 1.0
+    for one, others in _answers(img):
+        lit = one[_mostly(one, others, 50, 255) > 0]
+        unlit = min(unlit, LINEAR[int(np.percentile(lit, 75))] if lit.size > 0.02 * one.size else 0.0)
+    return light if many.max() > 0.2 * most.size and unlit / LINEAR[UNLIT] > 0.45 * light else None
+
+
+AIM, AIM_AROUND = (0.5, 0.38), np.mgrid[:60, :60]
+
+
+def aims_in_the_middle(img):
+    """Whether the small white dot is there at which the game aims when a controller is connected. A unit then goes there and not to where the
+    mouse is. It has a thin black edge, and is at the same place in a window of any shape."""
+    x, y = AIM[0] * img.shape[1] - 0.5, AIM[1] * img.shape[0] - 0.5
+    x0, y0 = round(x) - 30, round(y) - 30
+    part = img[max(0, y0):y0 + 60, max(0, x0):x0 + 60]
+    if part.shape[:2] != (60, 60):
+        return False
+    _, spots, about, middles = cv2.connectedComponentsWithStats(cv2.inRange(part, (170, 170, 170), (255, 255, 255)), connectivity=4)
+    spot = spots[30, 30]
+    wide, high, much = about[spot][2:].tolist()
+    size, (mx, my) = (wide + high) / 2, middles[spot]
+    if not spot or not 9 <= size <= 45 or abs(wide - high) > 1 + 0.1 * size or not 0.66 < much / (wide * high) < 0.86 or max(
+            abs(mx - x + x0), abs(my - y + y0)) > 1.5:
+        return False
+    away = np.hypot(AIM_AROUND[1] - mx, AIM_AROUND[0] - my) - size / 2
+    return float(np.median(part.max(axis=2)[(away > 0.5) & (away < 2)])) < 70
+
+
 class Templates:
     """assets/templates/<name>.png cut from 1280x720 frames, plus where on screen each one lives
     (assets/templates.json: region as fractions of the window, and threshold)."""
@@ -886,6 +955,21 @@ class Templates:
         meta = self.folder.parent / "templates.json"
         self.meta = json.loads(meta.read_text()) if meta.exists() else {}
         self.cache = {}
+        self.even = {}
+
+    def light(self, img, name, hit):
+        """How many times as strong as usual the light in this picture is, by a button that was found there. It is 1 for everybody, give or take
+        a few hundredths, only not on a screen in HDR mode. None if that can't be told, because something shines over it: with the least haze
+        its darkest parts gain more than the others."""
+        tpl = self._tpl(name)
+        if name not in self.even:                    # nothing that gets white, and not the edges, so that it doesn't matter where exactly it is
+            edges = cv2.morphologyEx(tpl, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+            self.even[name] = (tpl >= 8) & (tpl < 18) & (edges < 12), (tpl > 20) & (tpl < 105) & (edges < 40)
+        part = img[max(0, hit.y):hit.y + hit.h, max(0, hit.x):hit.x + hit.w]
+        gray = cv2.resize(cv2.cvtColor(part, cv2.COLOR_BGR2GRAY), tpl.shape[::-1], interpolation=cv2.INTER_AREA)
+        darkest, others = (LINEAR[gray[even]] / LINEAR[tpl[even]] for even in self.even[name])
+        low, light, high = np.percentile(others, (25, 50, 75))
+        return float(light) if high < 1.4 * low and 0.85 < np.median(darkest) / light < 1.11 else None
 
     def _tpl(self, name):
         if name not in self.cache:

@@ -66,6 +66,25 @@ def test_whether_yes_was_pressed(size):
 
 
 @SHAPES
+def test_sees_that_the_game_aims_with_a_controller(size):
+    """At a small white dot, always at the same place. Two testers lost night after night with one."""
+    match = shapes.match(cv2.imread(str(ROOT / "tests/screens/match_night_15x.jpg")), *size, None)
+    for img in match, np.full_like(match, 12), np.full_like(match, 250):                 # in front of something dark, and of the sky
+        assert not vision.aims_in_the_middle(img)
+        for bigger in (1, 1.25, 1.5, 2):
+            assert vision.aims_in_the_middle(shapes.dot(img, bigger)), bigger
+        assert not vision.aims_in_the_middle(shapes.dot(img, 1, (4, 0))) and not vision.aims_in_the_middle(shapes.dot(img, 1, (0, 9)))
+    square = match.copy()
+    cv2.rectangle(square, (size[0] // 2 - 7, round(0.38 * size[1]) - 7), (size[0] // 2 + 6, round(0.38 * size[1]) + 6), (225, 225, 225), -1)
+    assert not vision.aims_in_the_middle(square)
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in (ROOT / "tests/screens").glob("*.jpg")))
+def test_nothing_else_looks_like_that_dot(name):
+    assert not vision.aims_in_the_middle(cv2.imread(str(ROOT / "tests/screens" / name)))
+
+
+@SHAPES
 def test_knows_for_sure_that_a_night_is_over(size):
     """By both buttons. What it is doing in a match ends there, so nothing else may look like that: it would never get anything done."""
     for pressed in True, False, None:

@@ -57,6 +57,24 @@ def _icons(out, src, size):
         _put(out, _bigger(src[y - 33:y + 33, 12:80], size), 46 / W, y / H)
 
 
+def brighter(img, light):
+    """What Windows gives as the picture of a window on a screen in HDR mode: all light in it is so many times as strong. Measured on a
+    tester's, with 3.8 times as much. What gets too strong for a picture is white."""
+    much = np.arange(256) / 255
+    much = np.where(much <= 0.04045, much / 12.92, ((much + 0.055) / 1.055) ** 2.4) * light
+    much = np.where(much <= 0.0031308, much * 12.92, 1.055 * np.minimum(much, 1) ** (1 / 2.4) - 0.055)
+    return cv2.LUT(img, np.round(255 * much).astype(np.uint8))
+
+
+def dot(img, size=1.0, off=(0, 0)):
+    """The small white dot at which the game aims when a controller is connected. size: how much bigger Windows shows all things."""
+    out, (h, w) = img.copy(), img.shape[:2]
+    at = [round(16 * v) for v in (0.5 * w - 0.5 + off[0], 0.38 * h - 0.5 + off[1])]
+    for much, colour in ((8.6, (8, 8, 8)), (6.9, (222, 222, 222))):
+        cv2.circle(out, at, round(16 * much * size), colour, -1, cv2.LINE_AA, 4)
+    return out
+
+
 def _sizes(w, h, how):
     """How big a text may turn out: held back by the window's width, or by its height."""
     sx, sy = w / W, h / H

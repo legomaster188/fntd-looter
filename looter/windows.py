@@ -597,9 +597,10 @@ def clicked() -> bool:
     return went_down
 
 
-def let_the_game_go_first():
-    """When the processor is busy, Roblox gets it before this does."""
-    k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)                    # BELOW_NORMAL_PRIORITY_CLASS
+def share_the_processor():
+    """It gets as much of it as a game does. With a lower priority it only got what they left, and when they left nothing its window went
+    white. It has to say so, because it has the priority of whatever started it."""
+    k32.SetPriorityClass(k32.GetCurrentProcess(), 0x20)                      # NORMAL_PRIORITY_CLASS
 
 
 def stay_awake(on):
