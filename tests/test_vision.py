@@ -628,8 +628,9 @@ def test_a_bit_of_the_frame_is_no_price(size, price, much):
     """How thick the frame is depends on the window, and its last row can be half there. That row was taken for the last line of the
     text, one pixel high, with a hundred digits and more. No unit got better where the card said that."""
     card, _, _ = shapes.side_card(*size, price, many=2)
-    x, _, _, y, w, h = unit_card(np.pad(card, ((9, 9), (9, 9), (0, 0)))).buttons
-    button = np.pad(card, ((9, 9), (9, 9), (0, 0)))[y:y + h, x:x + w].copy()
+    img = np.pad(card, ((9, 9), (9, size[0]), (0, 0)))                     # as wide as a window: a card is only a small part of it
+    x, _, _, y, w, h = unit_card(img).buttons
+    button = img[y:y + h, x:x + w].copy()
     inside = np.flatnonzero(vision._lit(button).mean(axis=1) < vision.FRAMED)[-1]
     for row in inside - 2, inside - 1:
         button[row, 6:6 + round(much * w)] = 16, 250, 16

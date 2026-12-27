@@ -686,7 +686,7 @@ class BehindTheSpeedButton(AtTheSide):
     def drawn(self, price):
         (w, h), img = self.size, self.base.copy()
         card, _, _ = shapes.side_card(w, h, price, left=True)
-        green = unit_card(np.pad(card, ((9, 9), (9, 9), (0, 0)))).buttons
+        green = unit_card(np.pad(card, ((9, 9), (9, w), (0, 0)))).buttons      # as wide as a window: a card is only a small part of it
         x, y = round(0.038 * h) - (green[0] - 9), round(0.677 * h) + self.off - (green[3] - 9)     # where the green one is in the game
         img[y:y + card.shape[0], max(0, x):x + card.shape[1]] = card[:, max(0, -x):] * self.light
         real = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))[540:614, 9:83]       # the round one, from a window 720 high

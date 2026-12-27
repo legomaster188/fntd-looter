@@ -3,7 +3,7 @@
 A screen-reading macro for **Five Nights TD Legacy** (Roblox). It plays by looking at the Roblox window
 and using the mouse and keyboard like a player: no memory reading, no injected scripts.
 
-<img src="docs/sidebar.png" alt="The sidebar with three accounts, the settings of one of them, and the page where a night is chosen" width="800">
+<img src="docs/sidebar.png" alt="The sidebar with three accounts, the page where a night is chosen, and the settings" width="800">
 
 ## Download
 
