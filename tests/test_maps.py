@@ -505,6 +505,14 @@ def test_all_units_reach_the_path(monkeypatch, one, beside):
     assert world.lives > 90 and have.min() > 0.4 * have.max(), (world.lives, have, world.said)       # one side of Christmas 2-3 is further away
 
 
+@pytest.mark.parametrize("one", [MAPS[0], MAPS[2], MAPS[5]], ids=lambda one: one.name)
+def test_counts_no_units_that_never_went_down(monkeypatch, one):
+    """When there is no room for more units of a slot the game says so, but only in English can it read that."""
+    monkeypatch.setattr(B, "no_more", lambda *_: False)
+    world = play(monkeypatch, Night(one, money=2500, income=120, caps=(3, 2)), 75)
+    assert len(world.units) == len(world.bot.match.units) == 5, (len(world.bot.match.units), world.said)
+
+
 class Boosted(Night):
     """The unit for $1,000 hits nobody. It makes those around it stronger."""
     PRICES, BOOSTERS = {"1": 200, "2": 800, "3": 1000}, ("3",)

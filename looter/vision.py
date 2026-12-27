@@ -420,8 +420,8 @@ class PriceReader:
         each in the place of a slot. The hotbar is in the middle of the window, and shows the slots without a unit as well:
         black. None when there is a unit whose price is covered by something. One of the boxes can look wider than it is: the frame of
         its card touches it. And one can be missing: what is on the picture of its unit goes down to it, and breaks its frame where that is only a
-        pixel thin, or is as green as that."""
-        middle = img.shape[1] / 2
+        pixel thin, or is as green as that. The most that are side by side count: what is left of a box below such a frame looks like one, too."""
+        middle, rows = img.shape[1] / 2, []
         for x, y, w, h in boxes:
             row = [b for b in boxes if abs(b[1] - y) <= 2 * s and abs(b[2] - w) <= 0.1 * w and abs(b[3] - h) <= 3 * s]
             _, top, wide, high = np.median(row, axis=0).tolist()
@@ -435,8 +435,9 @@ class PriceReader:
                     if slot not in at and (img[max(0, int(top - 2.8 * high)):int(top - high / 2), left:right] > 60).any(axis=2).mean() > 0.02:
                         at[slot] = PriceReader._between(img, place(slot), *map(round, (top, wide, high)))
                 if sum(map(bool, at.values())) > 1 or len(at) == 1:
-                    return {str(slot): at[slot] for slot in sorted(at)}
-        return {}
+                    rows.append((len(row), {str(slot): at[slot] for slot in sorted(at)}))
+                    break
+        return max(rows, key=lambda one: one[0], default=(0, {}))[1]
 
     @staticmethod
     def _between(img, middle, y, w, h):

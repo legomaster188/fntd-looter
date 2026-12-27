@@ -271,6 +271,7 @@ RISES, ALIKE = 1.03, 0.88               # each level of a unit costs at least so
 #                                         the same level of another one from its slot at least so much of that
 SETTLES_S = 0.2                         # so long after a touch everything on a phone shows what came of it
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
+STAYS_S = 1.0                           # one that no money has gone for has to stay there for so much longer: somebody who walks by doesn't
 ANSWERS_S = 2.0                         # on a phone: and so much longer a unit may take to stand there and cost money when Confirm is gone
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
 SOLD_S = 1.0                            # how long the card of a sold unit may take to close
@@ -3767,22 +3768,31 @@ class Bot:
         without it, and `held` the one with it in hand. That can also be an enemy, above all on a phone, which takes so long for this, or when
         there is no unit in that slot. So there, or without its price, the money has to go down if it can be read. When Confirm is gone the tap
         was right, and over a slow connection the game answers late."""
-        there, full, went, pays = [], [], [False], layout.now.touch or not price
+        there, full, went, had, shots, pays = [], [], [False], [], [], layout.now.touch or not price
 
-        def look(img):
+        def look(img, left):
             went.append(layout.now.touch and confirm_button(img) is None)
             bought = went[-1] and 0 < price <= money     # the end of a wave can bring as much money in that moment as a cheap unit costs
-            there.append(is_there(before, img, body) and (bought or not (pays and self.money.read(img) is not None)))
+            had.append(left)
+            there.append(is_there(before, img, body) and (bought or not (pays and left is not None)))
             full.append(no_more(held, img))
             return full[-1] or went[-1] and len(there) > 3 and stands()
+
+        def stays(img, left):
+            shots.append(img)
+            full.append(no_more(held, img))
+            return full[-1] or not is_there(before, img, body)
 
         def stands():
             return len(there) >= 3 and all(there[-3:])
         cost = self._paid(money, 0.8, look, price)
         if went[-1] and not cost and not any(full) and not stands():
             cost = self._paid(money, ANSWERS_S, look, price)
-        full = any(full) and not cost
-        return cost, bool(cost) or not full and stands(), full
+        down = bool(cost) or not any(full) and stands()
+        if down and not cost and price and None not in had:          # it hasn't cost anything. So it may be somebody who walks by: a unit stays
+            cost = self._paid(money, STAYS_S, stays, price)
+            down = bool(cost) or not shots or not any(full) and is_there(before, shots[-1], body) and not is_there(shots[0], shots[-1], body)
+        return cost, down, any(full) and not cost
 
     def _is_over(self, img):
         """Whether the match has ended meanwhile, or something is in front of it. There are other buttons to hit then. A match
@@ -4159,13 +4169,13 @@ class Bot:
     def _paid(self, before, seconds, look=None, price=0):
         """The money that went away within `seconds`, or 0. New money keeps coming in and would soon hide what a unit
         cost, so this looks often. Should the game count the money down bit by bit, it waits for the end of that. It stops
-        when look(picture) says that there is no use in waiting."""
+        when look(picture, the money there) says that there is no use in waiting."""
         most = 0
         for _ in range(layout.now.looks_in(seconds)):
             time.sleep(0.1)
             img = self._shot()
             money = self.money.read(img) if img is not None else None
-            if img is not None and look and not most and look(img):
+            if img is not None and look and not most and look(img, money):
                 break
             if money is None:
                 continue

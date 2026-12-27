@@ -237,6 +237,25 @@ def test_an_enemy_that_walks_by_is_no_unit_as_long_as_the_money_stays(sim, monke
     assert bot._placed(1000, before, before, body, price) == (0, bool(price) or money is None, False)
 
 
+@pytest.mark.parametrize("money, down", [(1000, False), (1200, False), (None, True)], ids=["the money stays", "some comes in", "it can't read the money"])
+@pytest.mark.parametrize("row", [False, True], ids=["one", "many in a row"])
+def test_an_enemy_that_walks_on_is_no_unit(sim, monkeypatch, money, down, row):
+    """The game takes no more units from that slot, and says so in a language that it can't read. Somebody walks by there in that moment. It
+    counted one more unit then, tried to open that one again and again, and left its place free for the others."""
+    bot, world, hands = sim
+    before, body, looks = world.frame(), np.argwhere(np.ones((80, 40))) + (300, 700), []
+
+    def grab(win):
+        looks.append(1)
+        img = before.copy()
+        if len(looks) <= 10 or row:
+            img[300:380, 700:740] = [(200, 120, 210), (30, 160, 250)][len(looks) // 7 % 2]
+        return img
+    monkeypatch.setattr(B.system, "grab", grab)
+    bot.money.read = lambda img: money
+    assert bot._placed(1000, before, before, body, 800) == (0, down, False)
+
+
 def test_cards_can_come_up_one_after_the_other(sim):
     """The first look finds slot 3 still black. That doesn't make it an empty one."""
     bot, world, hands = sim
