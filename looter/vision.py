@@ -188,6 +188,8 @@ class MoneyReader:
         goes on above or below the line is behind it. The letters have a black edge, so they don't touch that."""
         x0, y0, w0, h0 = dollar
         end, top, low = x0 + w0, max(0, y0 - h0 // 4), y0 + h0 + h0 // 2
+        if end >= mask.shape[1]:                         # the picture ends there
+            return
         n, _, stats, _ = cv2.connectedComponentsWithStats(mask[top:low, end:end + int(13 * step)], connectivity=8)
         for x, y, w, h, _ in sorted((x + x0 + w0, y + top, w, h, area) for x, y, w, h, area in stats[1:n].tolist()):
             if behind and (y <= top or y + h >= low):

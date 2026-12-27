@@ -370,6 +370,19 @@ def test_the_bar_of_an_enemy_beside_the_money_is_no_minus():
     assert reader.read(cv2.imread(str(ROOT / "tests" / "frames" / "match_6b09e8.png"))) == 156975
 
 
+def test_a_dollar_with_nothing_behind_it():
+    """Something green that looks like one, right where the part of the picture ends in which the money is. That ended a match on a tester's PC."""
+    img, there = np.zeros((2, 720, 1280, 3), np.uint8)
+    img[140:190, 510:770] = cv2.imread(str(MONEY[0]))
+    mask, line, (x0, _) = reader.find_line(img)
+    x, y, w, h = line[0]
+    end = x0 + mask.shape[1]
+    there[y - 1:y + h + 1, end - w:end] = img[y - 1:y + h + 1, x0 + x:x0 + x + w]
+    mask, line, _ = reader.find_line(there)
+    assert line[0][0] + line[0][2] == mask.shape[1]
+    assert reader.read(there) is None
+
+
 def test_money_none_on_black():
     assert reader.read(np.zeros((720, 1280, 3), np.uint8)) is None
 
