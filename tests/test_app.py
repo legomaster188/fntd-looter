@@ -867,6 +867,7 @@ def test_there_is_advice_for_every_line_that_needs_you():
 
 
 def test_the_advice_is_about_what_it_can_not_read():
+    assert "open it again" in app.next_step([None], set(), True, [("Kiki_77", "Roblox needs a restart")])
     assert "Bloxstrap" in app.next_step([None], set(), True, [("Kiki_77", "Can't read its font")])
 
 

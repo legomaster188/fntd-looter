@@ -1210,9 +1210,9 @@ def test_from_the_night_page_to_play_again(app, monkeypatch):
 
 
 class Slow(Night):
-    """A small phone that is still loading: for so many seconds that page has nothing but its title and the numbers of the games. The lines
-    round them, the buttons of Roblox and of the game come after that, and until then nothing there does anything."""
-    LATE = 0
+    """For so many seconds that page has nothing but its title, and maybe the numbers of the games, but not the lines round them. Until then
+    nothing there does anything."""
+    LATE, NUMBERS = 0, False
 
     def on(self):
         return self.stage == "choose" and self.now - self.since < self.LATE
@@ -1222,7 +1222,7 @@ class Slow(Night):
         if self.on():
             whole, img = img, np.zeros_like(img)
             img[190:235, 550:1004] = whole[190:235, 550:1004]
-            for x in (698, 776):
+            for x in (698, 776) if self.NUMBERS else ():
                 img[266:328, x:x + 72] = 7
                 img[280:322, x + 15:x + 60] = whole[280:322, x + 15:x + 60].max(axis=2, keepdims=True)
         return img
@@ -1234,14 +1234,16 @@ class Slow(Night):
             super().on_tap(x, y)
 
 
-@pytest.mark.parametrize("late", [14, 45])
-def test_picks_the_night_as_soon_as_a_slow_phone_shows_the_whole_page(app, monkeypatch, late):
-    """It said after eight seconds that it can't read that page, and looked at it again five minutes later."""
+@pytest.mark.parametrize("late, numbers, says", [(10, False, None), (45, False, "can't read this page"), (10, True, None), (45, True, "Close Roblox")])
+def test_picks_the_night_as_soon_as_a_slow_phone_shows_the_whole_page(app, monkeypatch, late, numbers, says):
+    """It said after eight seconds that it can't read that page, and looked at it again five minutes later. A Galaxy A15 with little memory
+    left drew no lines round anything, and no unit in hand. After Roblox had been closed and opened again all of that was there."""
     world = Slow([NIGHT_1], money=600)
-    world.LATE = late
+    world.LATE, world.NUMBERS = late, numbers
     play(app, monkeypatch, world, late + 20, lambda: world.stage != "choose", night={"game": 1, "night": 1, "level": "Nightmare"})
-    said = [text for _, text in world.said if "can't read this page" in text]
-    assert world.stage != "choose" and not world.wrong and len(said) == (late > 30), (world.now - world.since, world.wrong, world.said)
+    said = [text for _, text in world.said if "can't read this page" in text or "Close Roblox" in text]
+    assert world.stage != "choose" and not world.wrong, (world.now - world.since, world.wrong, world.said)
+    assert len(said) == (says is not None) and all(says in text for text in said), world.said
 
 
 class Beside(Night):

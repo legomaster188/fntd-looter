@@ -21,9 +21,12 @@ COLOURS = {"Easy": (79, 255, 66), "Medium": (57, 255, 252), "Hard": (45, 41, 255
 NIGHTS = 6                              # the most a game has
 CHRISTMAS = {800: 1, 801: 2}            # what its two games are called on the page with the votes
 WAITS = {"game": 2.5, "level": 2.0, "night": 3.0, "vote": 5.0, "look": 8.0}       # seconds for a click to show, or for a page to come
-LOADS_S = 20.0                          # on a small phone the games can come up so long after the title of the page
+LOADS_S = 12.0                          # on a small phone the games can come up so long after the title of the page
 NIGHTS_HERE = "This is not the page of Endless."          # why it stops when it only knows the game, and there are nights after all
 UNREAD = "can't read this page."
+BARE = "Roblox doesn't draw the frames of the buttons."   # a phone with little memory left did that until Roblox was opened again
+BARE_AT = (-0.29, -0.016), 0.11, 0.255                    # where the numbers of the games are then: how far the left edges of their boxes are from the
+#                                         middle of the title, how far those are below it, and how wide they are, in widths of the title
 COLOUR = "can't read which difficulty is chosen."     # a filter on the screen can give it a colour that none of them has
 TRIES = 3
 CLICKS, LIMIT_S = 15, 90.0              # in all. If it isn't done by then, it is going back and forth
@@ -106,6 +109,7 @@ class Page:
     coloured: bool = False              # whether there is a colour in its place that belongs to none of them
     arrows: tuple | None = None         # where to click for the difficulty before and after this one
     vote: tuple | None = None           # where to click, as soon as the button is lit
+    bare: bool = False                  # whether the numbers of the games are there without their boxes
 
 
 def _bright(part):
@@ -392,6 +396,9 @@ def read(img, title=None, known=()):
     square = [box for box in boxes if 0.7 < box.w / box.h < 1.4 and box.h > title.h and box.y - top < 5 * title.h
               and abs(box.center[0] - title.center[0]) < 0.6 * title.w]
     if not square:
+        lefts, below, wide = BARE_AT
+        places = [Box(*(round(at) for at in (title.center[0] + left * title.w, top + below * title.w, wide * title.w, wide * title.w)), "") for left in lefts]
+        page.bare = [_stands_on(img, place) for place in places] in ([1, 2], [1, "locked"])
         return page
     page.games = sorted((box for box in square if box.like(square[0]) and abs(box.y - square[0].y) < 0.3 * box.h), key=lambda box: box.x)
     page.nights = _rows(img, title)
@@ -543,7 +550,7 @@ class Picker:
             self.failed = {"game": f"Game {self.want['game']}{locked}", "level": f"{self.want.get('level')}{locked}",
                            "night": f"Night {night}{locked}", "vote": "VOTE doesn't do anything.",
                            "missing": f"There is no Night {night} on the page. Is it unlocked on this account?",
-                           "colour": COLOUR}.get(kind, UNREAD)
+                           "colour": COLOUR, "bare": BARE}.get(kind, UNREAD)
             return None
         self.ready = True
         return at
@@ -576,7 +583,7 @@ class Picker:
         """(what is to be done next, where to click for it or None to wait, what is picked so far)"""
         want = self.want
         if len(page.games) < want["game"]:
-            return "look", None, "games"
+            return "bare" if page.bare else "look", None, "games"
         if "night" not in want and (page.nights or page.level):
             return "nights", None, None
         game = page.games[want["game"] - 1]

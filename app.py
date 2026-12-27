@@ -53,6 +53,7 @@ ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the E
           "Can't read its": "Bloxstrap has put another font into this Roblox. Take it out there under Mods > Use custom font, then start "
                         "Roblox again.",
           "Disconnected": "The game window says why. Most often you can just join again.",
+          "Roblox needs": "It doesn't draw the frames of the game's buttons. Close that window and open it again.",
           "Roblox": "Answer it in the game window, then this goes on.",
           "Pick a": "Pick the night in the game yourself, then this goes on.",
           "Minimized": "Open that window again. Others may cover it, but don't minimize it.",
