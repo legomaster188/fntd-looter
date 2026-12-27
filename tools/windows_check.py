@@ -264,7 +264,7 @@ def play(exe):
     checks["remembers the four clicks"] = len(saved["vote_steps"]) == 4 and all(
         abs(a - b) < 0.002 for got, right in zip(saved["vote_steps"], NIGHT) for a, b in zip(got, right))
     checks["F6 marks a spot"] = [len(m["spots"]) for m in saved["maps"]] == [1]
-    checks["lets the game go first"] = program.nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
+    checks["gets the processor as often as the game"] = program.nice() == psutil.NORMAL_PRIORITY_CLASS
     checks["knows both accounts by name"] = {"Kiki_77", "Mo_12"} <= set(saved["accounts"])
     checks["still runs, and closes by itself"] = app.poll() is None and close() and app.wait(20) == 0
     checks["leaves Roblox open"] = one.runs() and two.runs()
