@@ -7,6 +7,8 @@ import calendar
 import functools
 import os
 import platform
+import subprocess
+import sys
 import threading
 import time
 from _multiprocessing import sem_unlink
@@ -27,7 +29,7 @@ try:                                    # macOS 14 and newer
 except Exception:                       # not always an ImportError: before macOS 12.3 there is nothing to import at all
     SCScreenshotManager = None
 
-ROBLOX = "com.roblox.robloxplayer"
+ROBLOX, APP = "com.roblox.robloxplayer", "io.github.legomaster188.fntd-looter-2"
 LOGS = Path.home() / "Library" / "Logs" / "Roblox"
 TITLE_BAR = 22 if platform.mac_ver()[0].startswith("10.15") else 28       # points. A few off does no harm: picture and clicks
                                         # use the same number
@@ -449,13 +451,28 @@ def _ask_to_look():
                                   Q.kCGWindowImageDefault)
 
 
-def to_allow():
-    """What still has to be switched on under System Settings > Privacy & Security. macOS asks for it, too."""
-    missing = []
+def _forget(what):
+    """macOS takes every version of this for another app. What you have allowed for the one before still shows as switched on then, but doesn't
+    count, and there would be nothing to switch on."""
+    try:
+        subprocess.run(["/usr/bin/tccutil", "reset", what, APP], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass                            # then you have to take it off that list yourself
+
+
+def to_allow(anew=False):
+    """What still has to be switched on under System Settings > Privacy & Security. macOS asks for it, too. anew: also if it was switched on
+    for another version of this app."""
+    missing, anew = [], anew and getattr(sys, "frozen", False)                 # else it is Terminal that needs it
     if not _may_look():
+        if anew:
+            _forget("ScreenCapture")
         _ask_to_look()
         missing.append("Screen Recording")
-    if not AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True}):
+    if not AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: not anew}):
+        if anew:
+            _forget("Accessibility")
+            AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True})
         missing.append("Accessibility")
     return missing
 

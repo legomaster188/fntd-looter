@@ -346,6 +346,33 @@ def test_lists_what_still_has_to_be_allowed_and_asks_for_it(mac, monkeypatch):
     assert mac.asked == ["screen", "accessibility"]
 
 
+def test_asks_again_when_only_the_version_before_was_allowed(mac, monkeypatch):
+    """macOS takes every version for another app. It asks, but the switch of the one before is still there and on, so there is nothing to do."""
+    looter = mac.load(monkeypatch)
+    monkeypatch.setattr(looter.subprocess, "run", mac.tool)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    mac.screen_ok, mac.access_ok, mac.on_for_another = False, False, {"ScreenCapture", "Accessibility"}
+    assert looter.to_allow(anew=True) == ["Screen Recording", "Accessibility"]
+    assert mac.asked == ["screen", "accessibility"]
+
+
+def test_leaves_what_you_have_allowed_alone(mac, monkeypatch):
+    looter, ran = mac.load(monkeypatch), []
+    monkeypatch.setattr(looter.subprocess, "run", lambda args, **_: ran.append(args))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert looter.to_allow(anew=True) == []
+    mac.screen_ok = mac.access_ok = False
+    looter.to_allow()                                       # a new version only tries whether it runs here
+    monkeypatch.setattr(sys, "frozen", False)
+    looter.to_allow(anew=True)                              # then it is Terminal that needs it
+    assert not ran
+
+
+def test_that_is_the_name_the_app_is_built_with(mac, monkeypatch):
+    built = (Path(__file__).parent.parent / "tools" / "build.py").read_text(encoding="utf-8")
+    assert f'"--osx-bundle-identifier", "{mac.load(monkeypatch).APP}"' in built
+
+
 def test_finds_that_out_before_macos_11_too(mac, monkeypatch):
     """There is no function to ask. But the titles of other programs' windows are missing when pictures aren't allowed."""
     looter = mac.load(monkeypatch, before_11=True)

@@ -145,7 +145,7 @@ def desk(monkeypatch, tmp_path):
     for name, stand_in in (("roblox_windows", lambda: [Win(h) for h in d.open]), ("grab", lambda win: FRAME),
                            ("hotkeys", d.hotkeys.update), ("log_of", lambda win: d.logs.get(win.hwnd)),
                            ("other_font", lambda win: win.hwnd in d.fonts), ("several_windows", lambda on: d.free if on else None),
-                           ("to_allow", lambda: []), ("front", lambda: 0), ("undisturbed", lambda: True), ("stay_awake", lambda on: None)):
+                           ("to_allow", lambda anew=False: []), ("front", lambda: 0), ("undisturbed", lambda: True), ("stay_awake", lambda on: None)):
         monkeypatch.setattr(app.system, name, stand_in)
     make = app.tk.Tk.__init__
 
@@ -1342,3 +1342,19 @@ def test_runs_for_somebody_with_special_letters_in_their_name(tmp_path):
         shutil.copytree(ROOT / part, home / part, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy(ROOT / "app.py", home)
     assert _open("--check", folder=home).returncode == 0
+
+
+def test_says_nothing_but_what_the_mac_has_to_allow_as_long_as_that_is_missing(desk, monkeypatch):
+    """What lies on top of the game makes no difference then."""
+    desk.window._close()
+    monkeypatch.setattr(app.system, "grab", lambda win: None)
+    monkeypatch.setattr(app.system, "to_allow", lambda anew=False: ["Screen Recording"] if anew else pytest.fail("it has to ask anew"))
+    w, desk.open = opened(), [1]
+    desk.window = w
+    desk.look()
+    w.runner.running, w.runner.bots[1].dark = True, app.time.monotonic() - 100
+    w.refresh()
+    w.tell("")
+    assert w.accounts[1].below == "Can't see it" and not w.hint["text"], (w.accounts[1].below, w.hint["text"])
+    assert "Privacy & Security > Screen Recording" in w.line["text"], w.line["text"]
+    assert "this Mac doesn't allow it yet: Screen Recording" in w.log_box.get("1.0", "end")

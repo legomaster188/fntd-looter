@@ -29,6 +29,8 @@ It isn't signed, so your computer doesn't know it and asks once before it runs:
   Privacy & Security, scroll down and click **Open Anyway**. The app then asks for **Screen Recording** and
   **Accessibility** in the same place. Switch it on under both, quit it and open it again. On macOS 12 and older that place
   is called System Preferences > Security & Privacy, with **Open Anyway** under General and the other two under Privacy.
+  A Mac asks for both again after every update. If one of them is on already and the app still can't see the game, take the app
+  off that list with **−** and open it again.
 
 ## Use
 

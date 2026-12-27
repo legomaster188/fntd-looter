@@ -713,7 +713,7 @@ def hotkeys(actions):
     threading.Thread(target=listen, daemon=True).start()
 
 
-def to_allow():
+def to_allow(anew=False):
     """Permissions the person still has to give (none on Windows)."""
     return []
 

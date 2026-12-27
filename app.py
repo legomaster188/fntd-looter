@@ -448,7 +448,7 @@ class App(tk.Tk):
         self.news, self.later, self.wanted = None, None, False       # the small window, the version it is quiet about, and
         self.opened, self.closed = time.monotonic(), False           # whether one goes in as soon as it is here
         self.controls, self.accounts, self.menu, self.columns = {}, {}, {}, {}
-        missing = system.to_allow()
+        missing = system.to_allow(anew=looks)
         self.trouble = allow_line(missing) if missing else ""
         self._build()
         self.show("Home")
@@ -460,6 +460,8 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._close)
         if looks:
             self.say_updated()
+            if missing:
+                self.log("", f"this Mac doesn't allow it yet: {' and '.join(missing)}")
             self.after(50, self._dock)
             self.runner.start(), self.updates.start()
             system.hotkeys({name: lambda does=does: self._key(does) for name, does in
@@ -607,7 +609,8 @@ class App(tk.Tk):
                 line = trouble(b) or line
             row.set(text=b.name, below=line, on=plays, dim=not plays, busy=hwnd == r.acting,
                     alarm=plays and (b.screen == "hidden" or line.startswith(NEEDS_YOU)))
-        step = next_step(list(bots.values()), r.chosen, r.running, [(row.text, row.below) for row in self.accounts.values() if row.alarm])
+        needs = [(row.text, row.below) for row in self.accounts.values() if row.alarm]
+        step = "" if self.trouble else next_step(list(bots.values()), r.chosen, r.running, needs)            # nothing else helps then
         colour = ui.AMBER if r.running else ui.DIM
         if (step, colour) != (self.hint["text"], self.nobody["fg"]):
             self.hint.configure(text=step), self.nobody.configure(fg=colour)

@@ -66,6 +66,8 @@ class FakeMac:
         self.this_desktop_only = False          # macOS 26+: ScreenCaptureKit refuses windows on another desktop
         self.wide = False                       # its screen shows more colours than the standard ones
         self.asked = []
+        self.on_for_another = set()             # what System Settings shows as switched on, though that was for the version before this one,
+        #                                         so there is nothing to switch on when it asks
         self.keeps_focus = False                # macOS 14+: the app in front doesn't give way
         self.looter_in_front = False
         self.hot = {}
@@ -152,7 +154,7 @@ class FakeMac:
             CGEventCreateKeyboardEvent=lambda source, code, down: {"key": code, "down": down, "flags": self.held},
             CGEventSetFlags=lambda event, flags: event.update(flags=flags), CGEventPost=self._post,
             CGPreflightScreenCaptureAccess=lambda: self.screen_ok,
-            CGRequestScreenCaptureAccess=lambda: self.asked.append("screen"))
+            CGRequestScreenCaptureAccess=lambda: self.asks("screen", "ScreenCapture"))
 
     # ---- AppKit and Accessibility
     def appkit(self):
@@ -214,7 +216,7 @@ class FakeMac:
 
         def trusted(options):
             if options.get("AXTrustedCheckOptionPrompt") and not self.access_ok:
-                self.asked.append("accessibility")
+                self.asks("accessibility", "Accessibility")
             return self.access_ok
 
         return dict(AXUIElementCreateApplication=lambda pid: pid, AXUIElementSetAttributeValue=set_value,
@@ -306,6 +308,15 @@ class FakeMac:
                 return handler
             return register
         return dict(quickHotKey=quick)
+
+    def asks(self, for_what, name):
+        self.asked.append(for_what + ", but it is on already" * (name in self.on_for_another))
+
+    def tool(self, args, **_):
+        """subprocess.run on this Mac."""
+        tccutil, reset, what, app = args
+        assert (tccutil, reset, app) == ("/usr/bin/tccutil", "reset", "io.github.legomaster188.fntd-looter-2"), args
+        self.on_for_another.discard(what)
 
     def load(self, monkeypatch, old=False, before_11=False):
         """looter/mac.py, running on this Mac. `old`: macOS 13, without the new screenshot call. `before_11`: it can't be asked
