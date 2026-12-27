@@ -699,10 +699,11 @@ def _answers(img):
 
 def yes_state(img):
     """What was answered to "Play Again?": "pressed" once YES is lit up. After a night it is Back To Lobby that is lit up at
-    first: "waiting". On Endless neither ever is: "dim"."""
-    for name, (one, others) in zip(("pressed", "waiting"), _answers(img)):
-        if cv2.countNonZero(_mostly(one, others, 180, 255)) > 0.04 * one.size:
-            return name
+    first: "waiting". On Endless neither ever is: "dim". On a very bright screen in HDR mode both can seem to be, but the one that is lit up
+    is so in more places: at least 3.6 times as many for YES, 1.4 times for Back To Lobby."""
+    yes, lobby = (cv2.countNonZero(_mostly(one, others, 180, 255)) / one.size for one, others in _answers(img))
+    if max(yes, lobby) > 0.04:
+        return "pressed" if yes > 2 * lobby else "waiting" if lobby > 1.25 * yes else "dim"
     return "dim"
 
 
@@ -889,6 +890,7 @@ def _is_colon(line):
 _shade = np.arange(256) / 255
 LINEAR = np.where(_shade <= 0.04045, _shade / 12.92, ((_shade + 0.055) / 1.055) ** 2.4)      # how much light each shade stands for
 PANEL = 0.35, 0.29, 0.65, 0.61          # where the panel of the end screen is, as parts of the window
+MOST_LIGHT = 6.5                        # Windows makes it six times as strong at most. What seems to be more is something else
 PANEL_SHADE, UNLIT = 31, 124            # its colour, a grey, and how bright the button is that isn't lit up. On nearly 200 pictures of 40 testers
 #                                         the first is always the same, and the second gives 0.5 to 1.4 times the light of the first
 
@@ -921,7 +923,7 @@ def panel_light(img):
     for one, others in _answers(img):
         lit = one[_mostly(one, others, 50, 255) > 0]
         unlit = min(unlit, LINEAR[int(np.percentile(lit, 75))] if lit.size > 0.02 * one.size else 0.0)
-    return light if many.max() > 0.2 * most.size and unlit / LINEAR[UNLIT] > 0.45 * light else None
+    return light if many.max() > 0.2 * most.size and unlit / LINEAR[UNLIT] > 0.45 * light and light < MOST_LIGHT else None
 
 
 AIM, AIM_AROUND = (0.5, 0.38), np.mgrid[:60, :60]
@@ -969,7 +971,7 @@ class Templates:
         gray = cv2.resize(cv2.cvtColor(part, cv2.COLOR_BGR2GRAY), tpl.shape[::-1], interpolation=cv2.INTER_AREA)
         darkest, others = (LINEAR[gray[even]] / LINEAR[tpl[even]] for even in self.even[name])
         low, light, high = np.percentile(others, (25, 50, 75))
-        return float(light) if high < 1.4 * low and 0.85 < np.median(darkest) / light < 1.11 else None
+        return float(light) if high < 1.4 * low and 0.85 < np.median(darkest) / light < 1.11 and light < MOST_LIGHT else None
 
     def _tpl(self, name):
         if name not in self.cache:

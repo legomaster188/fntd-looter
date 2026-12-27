@@ -211,7 +211,8 @@ MISSED_COOL_MAX_S = 300.0
 YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks on YES. After a night it counts for 10 s only
 HDR, SAME_LIGHT = 1.4, 1.15             # from so many times the usual light on, a picture is from a screen in HDR mode. It is as much as before if it isn't
 #                                         further off than that
-BRIGHTER, AS_BEFORE = 2, 8              # so many looks in a row have to say that it is, and that it isn't any more
+BRIGHTER, DARKER = 2, 4                 # so many looks in a row have to say that it has got brighter, and that it has got darker
+LIGHT_EVERY = 4                         # once it is brighter than usual, it looks for that only so often: these looks take twice as long
 DOT_LOOKS = 3                           # at so many in a row the dot of a controller is there, before it says so
 SPEED_COOL_S = 5.0                      # after a click on the speed button that did nothing, then twice as long each time
 SPEED_TRIES, SPEED_AGAIN = 6, 2         # so many of them, before it leaves it alone for this match, and in the next one
@@ -630,7 +631,8 @@ class Bot:
         self.name, self.own = f"Account {number}", {}      # its real name once that is known, and what you chose for it
         self.mine, self.paid = None, Counter()     # what stands on the cards of its own units, once that is proven, and where it has paid
         self.T = Templates()
-        self.light, self.lights = 1.0, deque(maxlen=AS_BEFORE)         # how many times as strong as usual all light in its pictures is, and
+        self.raw = None                                                # its last picture as it came
+        self.light, self.lights = 1.0, deque(maxlen=DARKER)            # how many times as strong as usual all light in its pictures is, and
         #                                            what the last ones said that it is by now
         self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader(config.FILE.parent / "boosters")
         self.tints, self.cards = layout.now.touch, False           # a green preview, or a unit's card, was seen here before: so they
@@ -985,36 +987,59 @@ class Bot:
 
     def _grab(self):
         """A new picture of its window. One from a screen in HDR mode is made as it would be on others."""
-        img = system.grab(self.win)
-        return img if img is None or self.light == 1 else evened(img, self.light)
+        self.raw = system.grab(self.win)
+        return self.raw if self.raw is None or self.light == 1 else evened(self.raw, self.light)
 
     def _is_brighter(self, img, screen, hits):
         """Whether its pictures come from a screen in HDR mode, and this one is as bright as that. From the next ones on it is taken back out of
         them. How much that is can only be seen: Windows would tell how the screen is set, but not what it does to the picture of a window."""
-        speed, swords, light = hits.get("speed"), hits.get("lobby_swords"), None
-        if layout.now.touch or "popup" in hits:                    # most of those darken the game
+        known, light = self.light > 1, None
+        if layout.now.touch or known and (self.looks % LIGHT_EVERY or self.raw is None):
             return False
-        if screen == "question":
-            light = panel_light(img) if is_over(img) else None
-        elif speed and speed[1]:
-            light = self.T.light(img, "speed_" + speed[0].replace(".", ""), speed[1])
-        elif swords:
-            light = self.T.light(img, "lobby_swords", swords)
-        if not light:
+        if known:                                      # evened out by a wrong number there may be nothing left to see. So it takes the one as it came
+            if screen == "error" or "popup" in hits or screen == "question" and not is_over(self.raw):
+                self.lights.clear()                    # a box of Roblox's own in just the right colours. Most of those darken the game
+                return False
+            if screen == "match" and self._reads_better(self.raw, img):
+                return self._evens_out(1.0)
+            img = self.raw
+            screen, hits = classify(img, self.T, self.games)
+            if screen == "error" or "popup" in hits or screen == "question" and not is_over(img):
+                light = 1.0                            # and this one can only be seen without that
+        light = light or self._light_of(img, screen, hits)
+        if light is None:
             return False
-        light *= self.light
-        brighter = light >= max(HDR, SAME_LIGHT * self.light)
-        if not brighter and not (self.light > 1 and 1 / SAME_LIGHT < light < SAME_LIGHT):
-            self.lights.clear()                                    # as bright as before. Or darker: then something is in front of the game
+        if light < (HDR / SAME_LIGHT if known else HDR):
+            light = 1.0
+        if 1 / SAME_LIGHT < light / self.light < SAME_LIGHT or screen == "match" and self._reads_better(img, evened(img, light)):
+            self.lights.clear()
             return False
         self.lights.append(light)
-        last = list(self.lights)[-(BRIGHTER if brighter else AS_BEFORE):]
-        if len(last) < (BRIGHTER if brighter else AS_BEFORE) or max(last) > SAME_LIGHT * min(last):
-            return brighter and len(self.lights) <= BRIGHTER       # what it says on such a picture may be wrong
-        self.light = float(np.median(last)) if brighter else 1.0
+        looks = BRIGHTER if light > self.light else DARKER
+        last = list(self.lights)[-looks:]
+        if len(last) < looks or max(last) > SAME_LIGHT * min(last):
+            return not known and len(self.lights) <= BRIGHTER      # what it says on such a picture may be wrong
+        return self._evens_out(float(np.median(last)))
+
+    def _light_of(self, img, screen, hits):
+        """How many times as strong as usual all light in this picture is, or None if there is nothing to tell that by."""
+        speed, swords = hits.get("speed"), hits.get("lobby_swords")
+        if screen in ("question", "end"):
+            return panel_light(img) if is_over(img) else None
+        if "popup" in hits or not speed and not swords or speed and not speed[1]:
+            return None
+        return self.T.light(img, *(("speed_" + speed[0].replace(".", ""), speed[1]) if speed else ("lobby_swords", swords)))
+
+    def _reads_better(self, img, other):
+        """Whether the money can be read in this picture and not in the other one. So the other is evened out by a wrong number: HDR has been
+        switched off, or it never was that, but something that only makes the dark parts brighter, such as a filter of the graphics card."""
+        return self.money.read(other) is None and self.money.read(img) is not None
+
+    def _evens_out(self, light):
+        self.light = light
         self.lights.clear()
-        self.log(self.name, f"all of the game is {self.light:.1f} times as bright as usual in its pictures, as on a screen with HDR on: it evens that out"
-                 if brighter else "the game isn't brighter than usual any more in its pictures")
+        self.say_once(f"light {light:.0f}", "the game isn't brighter than usual any more in its pictures" if light == 1 else
+                      f"all of the game is {light:.1f} times as bright as usual in its pictures, as on a screen with HDR on: it evens that out")
         return True
 
     def _may_be_over(self, now):

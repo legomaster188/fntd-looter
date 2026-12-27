@@ -3193,6 +3193,9 @@ LATER = "couldn't reconnect, so from now on it tries again every 5 minutes"
 
 # ---------------------------------------------------------------- a screen in HDR mode
 
+_reads = B.MoneyReader.read                       # the real one, which has to find the number in the picture
+
+
 def _on_a_bright_screen(desk, monkeypatch, light):
     """In these games the money is in the first pixels of the picture, and there it wouldn't be the same number."""
     desk.light, real, seen = light, B.evened, {}
@@ -3262,6 +3265,78 @@ def test_hdr_is_switched_off_and_on_while_it_plays(desk, monkeypatch):
     assert game.missed == 0 and wrong == []
 
 
+@pytest.mark.parametrize("before, after", [(3.8, 1), (4.1, 1), (5.2, 1), (5.0, 2.4), (3.0, 2.2), (6.0, 2.0), (2.0, 5.2), (1, 4.1)])
+def test_sees_the_money_again_after_the_light_has_changed(desk, monkeypatch, before, after):
+    """HDR is switched off, somebody moves its brightness, or the window goes to another screen, in the middle of a match. In the picture that
+    is still evened out by what it was before nearly nothing may be left."""
+    monkeypatch.setattr(B.MoneyReader, "read", _reads)
+    desk.light = before
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    bot = runner.bots[1]
+    _play(desk, runner, 20)
+    assert bot.match.money and abs(bot.light - before) < 0.1 * before
+    desk.light = after
+    _play(desk, runner, 40)
+    assert abs(bot.light - after) < 0.1 * after, runner.said[-3:]
+    clicks, bot.match.money = len(_clicks(game)), None
+    _play(desk, runner, 60)
+    assert bot.match.money and len(_clicks(game)) > clicks and R.trouble(bot) is None and wrong == []
+
+
+@pytest.mark.parametrize("before, after", [(4.1, 1), (5.2, 2.4), (1, 3.8)])
+def test_the_light_changes_at_the_end_screen(desk, monkeypatch, before, after):
+    """That of Endless stays until somebody presses something."""
+    _on_a_bright_screen(desk, monkeypatch, before)
+    game, runner, wrong = _watched(desk, Game("endless", ENDLESS[:2], seconds=15), vote_steps=_steps())
+    _play(desk, runner, 25)
+    assert game.screen == "match" and abs(runner.bots[1].light - before) < 0.1 * before
+    desk.light = after
+    game.go("end")
+    _play(desk, runner, 25)
+    assert game.runs >= 1 or game.screen in ("teleport", "loading"), runner.said[-4:]
+
+
+@pytest.mark.parametrize("light, unlit", [(1, 117), (3.0, 145), (3.8, 145), (5.2, 125), (6.0, 117)])
+def test_presses_yes_again_on_a_screen_in_hdr_mode_when_a_click_got_lost(desk, monkeypatch, light, unlit):
+    """There a button can be as white as the one that is lit up. So it can't tell by them whether the first click has done something."""
+    monkeypatch.setattr(Game, "DEAF", 1)
+    real = shapes.buttons
+
+    def buttons(img, pressed):
+        out = real(img, pressed)
+        if pressed is not True:
+            yes = B.yes_place(out)
+            part = out[yes.y - 5:yes.y + yes.h + 5, yes.x - 5:yes.x + yes.w + 5]
+            part[:] = np.clip(part * (unlit / 117), 0, 255)
+        return out
+    monkeypatch.setattr(shapes, "buttons", buttons)
+    _on_a_bright_screen(desk, monkeypatch, light)
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=8), vote_steps=_steps())
+    _play(desk, runner, 100)
+    assert game.runs >= 2 and game.missed == 0 and wrong == [], runner.said[-4:]
+
+
+@pytest.mark.parametrize("gamma", [0.6, 0.7, 0.75])
+def test_a_filter_of_the_graphics_card_is_no_hdr(desk, monkeypatch, gamma):
+    """It makes the dark parts of the game brighter and leaves the bright ones. The speed button, all dark, can't tell the one from the other,
+    but nothing could be read any more once that was evened out. The end screen looks like a question with it, and there it helps."""
+    table = np.round(255 * (np.arange(256) / 255) ** gamma).astype(np.uint8)
+    monkeypatch.setattr(shapes, "brighter", lambda img, much: cv2.LUT(img, table))
+    monkeypatch.setattr(B.MoneyReader, "read", _reads)
+    desk.light = gamma
+    match = _shot("match_night_15x")
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"))
+    bot = runner.bots[1]
+    for night in range(2):
+        game.image, clicks = match, len(_clicks(game))
+        _play(desk, runner, 60)
+        assert bot.match.money and bot.light == 1 and len(_clicks(game)) > clicks and wrong == [], runner.said[-4:]
+        game.image, clicks = shapes.end(1280, 720, pressed=None), len(_clicks(game))
+        _play(desk, runner, 20)
+        yes = B.yes_place(match)
+        assert any(yes.x < x < yes.x + yes.w and yes.y < y < yes.y + yes.h for x, y in _clicks(game)[clicks:]), runner.said[-4:]
+
+
 def test_a_game_that_gets_dark_or_hazy_is_no_other_screen(desk):
     """Many pop-ups darken it, and then they are gone. Some testers' windows flash white. All of the light isn't stronger by that."""
     match = _shot("match_night_15x")
@@ -3280,6 +3355,23 @@ def test_a_question_in_front_of_the_end_screen_is_no_other_screen(desk, box):
     assert B.classify(game.image, runner.T if hasattr(runner, "T") else B.Templates())[0] == "question"
     _play(desk, runner, 20)
     assert _clicks(game) == [] and runner.bots[1].light == 1 and runner.bots[1].state() == "Roblox asks something"
+
+
+@pytest.mark.parametrize("light", [3.0, 5.2, 6.0])
+def test_no_screen_is_as_bright_as_a_question_makes_it_look(desk, light):
+    """A box in the grey of the errors, in front of an end screen that isn't darkened by it, would be a panel with twelve and more times the light."""
+    desk.light = light
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 10)
+    assert abs(runner.bots[1].light - light) < 0.1 * light
+    end = shapes.end(1280, 720, pressed=False)
+    alone = shapes.purchase(np.zeros_like(end), old=True)
+    rows, columns = np.nonzero(alone.max(axis=2))
+    box = np.s_[rows.min():rows.max() + 1, columns.min():columns.max() + 1]
+    end[box] = alone[box]
+    game.image = end
+    _play(desk, runner, 60)
+    assert _clicks(game) == [] and abs(runner.bots[1].light - light) < 0.1 * light and runner.bots[1].state() == "Roblox asks something"
 
 
 def test_the_internet_is_gone_for_hours(desk):

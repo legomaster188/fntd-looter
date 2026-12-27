@@ -431,6 +431,8 @@ def test_there_is_advice_for_all_that_needs_you(app):
     advice = lambda line: next(what for begins, what in app.phone.TO_DO.items() if line.startswith(begins))
     assert "open it again" in advice("Roblox needs a restart") and "Answer it" in advice("Roblox asks something")
     for begins in app.runner.NEEDS_YOU:
+        if begins == "Controller":                               # only on a PC: a finger goes where it is put, whatever is connected
+            continue
         mine = [app.phone.SAYS.get(one, one) for one in says if one.startswith(begins)]
         assert mine and all(one.startswith(tuple(app.phone.TO_DO)) for one in mine), (begins, mine)
 
