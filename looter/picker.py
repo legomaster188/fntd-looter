@@ -50,6 +50,9 @@ GAMES = 0.22, 0.1, 0.9                  # where the boxes of the games can be on
 #                                         from the left and the right, and between these heights
 TOP = 0.15                              # above this height are the buttons of Roblox and of the game
 COLOURFUL = 80                          # so far apart are the strongest and the weakest part of what has a colour
+HUES = {"Easy": (95, 170), "Medium": (40, 85), "Hard": (-25, 25)}       # degrees. Every screen shows them a little differently: a Mac's, or one
+#                                         with a filter. Impossible is red as well, but dark: it has less than this part of the brightness of white
+DIM = 0.8
 THIN = 90                               # what is brighter is an outline: in a small window a thin one isn't white, but grey
 
 
@@ -109,6 +112,7 @@ class Page:
     level: str | None = None            # None also for Nightmare, which is black
     coloured: bool = False              # whether there is a colour in its place that belongs to none of them
     arrows: tuple | None = None         # where to click for the difficulty before and after this one
+    placed: bool = False                # whether both of them were seen where they belong
     vote: tuple | None = None           # where to click, as soon as the button is lit
     bare: bool = False                  # whether the numbers of the games are there without their boxes
 
@@ -124,8 +128,9 @@ def _colour(pixels):
 
 
 def _green(part):
-    """The parts in the green of what is picked, as a mask."""
-    return cv2.inRange(part, (0, 150, 0), (100, 255, 100))
+    """The parts in the green of what is picked, as a mask. It is a paler one on the screen of a Mac."""
+    b, g, r = cv2.split(part)
+    return cv2.bitwise_and(cv2.threshold(g, 149, 255, cv2.THRESH_BINARY)[1], cv2.compare(g, cv2.convertScaleAbs(cv2.max(b, r), alpha=1.5), cv2.CMP_GT))
 
 
 def _lines(part):
@@ -373,12 +378,17 @@ def _level(img, top, left=0, right=None):
     return found
 
 
-def _is_coloured(img, first):
-    """Whether there is a colour where the difficulty stands, below the first night. Nightmare is black in a white outline. With a
-    filter on the screen the others can have colours that it doesn't know, and that must not be taken for Nightmare."""
-    y, high, s = first.y + ARROWS_Y * first.w, 0.045 * first.w, img.shape[1] / 1280
-    part = _cut(img, first.x, int(y - high), first.x + first.w, int(y + high) + 1).astype(np.int16)
-    return part.size > 0 and int((np.ptp(part, axis=2) > COLOURFUL).sum()) > 40 * s * s
+def _by_hue(img, part, white):
+    """The difficulty by the kind of colour in that part of the page. None if there is none: Nightmare is black in a white outline. "" for one
+    that none of them has. With a filter on the screen that can be, and it must not be taken for Nightmare. white: a part with something white."""
+    strong = part[np.ptp(part, axis=2) > COLOURFUL] if part.size else part.reshape(-1, 3)
+    if len(strong) <= 40 * (img.shape[1] / 1280) ** 2:
+        return None
+    hue, _, bright = cv2.cvtColor(strong[None], cv2.COLOR_BGR2HSV_FULL)[0].astype(int).T
+    hue = (hue * 360 / 256 + 180) % 360 - 180
+    name = next((name for name, (low, high) in HUES.items() if np.mean((low < hue) & (hue < high)) > 0.8), "")
+    dark = name == "Hard" and np.percentile(bright, 90) < DIM * np.percentile(white.max(axis=2), 99)
+    return "Impossible" if dark else name
 
 
 def read(img, title=None, known=()):
@@ -391,7 +401,7 @@ def read(img, title=None, known=()):
         s, middle = games[0].w / 67, (games[0].x + games[1].x + games[1].w) / 2        # it may be the page for nights after all:
         title = Hit(int(middle - 128.5 * s), int(games[0].y - 51 * s), int(272 * s), int(28 * s), 0.0, s)    # there it would be here
         page = read(img, title)
-        return page if _are_nights(img, page.nights) or _has_level(page) else Page(games, vote=_vote_button(img, games))
+        return page if _are_nights(img, page.nights) or page.placed else Page(games, vote=_vote_button(img, games))
     page, top = Page(), title.y + title.h
     boxes = _boxes(img, top, small=0.4 * title.h)
     square = [box for box in boxes if 0.7 < box.w / box.h < 1.4 and box.h > title.h and box.y - top < 5 * title.h
@@ -413,9 +423,14 @@ def read(img, title=None, known=()):
     else:
         page.nights = _from_the_first(img, page.nights)
         first, last = page.nights[0], page.nights[-1]
-        page.level, page.arrows = _level(img, last.y + last.h, first.x, first.x + first.w)
-        page.coloured = page.level is None and _is_coloured(img, first)
-        page.arrows = page.arrows or tuple((first.x + int(x * first.w), first.y + int(ARROWS_Y * first.w)) for x in ARROWS_X)
+        right, y, high = first.x + first.w, first.y + int(ARROWS_Y * first.w), 0.045 * first.w
+        places = [(first.x + int(x * first.w), y) for x in ARROWS_X]
+        level, seen = _level(img, last.y + last.h, first.x, right)
+        there = [seen is not None and max(abs(at - to) for at, to in zip(seen[i], place)) < 0.1 * first.w for i, place in enumerate(places)]
+        page.placed = all(there)
+        page.arrows = tuple(seen[i] if there[i] else place for i, place in enumerate(places))        # else that is a letter of the word
+        kind = _by_hue(img, _cut(img, first.x, int(y - high), right, int(y + high) + 1), _cut(img, first.x, first.y, right, last.y + last.h))
+        page.level, page.coloured = kind or level, kind == "" and level is None
         votes = [box.center for box in buttons if box.y > last.y + last.h and first.x < box.center[0] < first.x + first.w]
     page.vote = max(votes, key=lambda at: at[1], default=None)
     return page
@@ -429,13 +444,6 @@ def is_beside(img, title, known, x, y):
     if page.nights:                                      # below them are the difficulty and VOTE
         return aside(page.nights[0])
     return all(box.colour != "green" for box in page.games)
-
-
-def _has_level(page):
-    """Whether a difficulty stands below the nights, and its arrows are where they belong."""
-    first = page.nights[0] if page.level else None
-    return first is not None and all(abs(x - first.x - at * first.w) < 0.1 * first.w and abs(y - first.y - ARROWS_Y * first.w) < 0.1 * first.w
-                                     for (x, y), at in zip(page.arrows, ARROWS_X))
 
 
 def _are_nights(img, boxes):
@@ -508,7 +516,9 @@ def _card(img):
         line = min(y + glyph.shape[0] for _, y, glyph in letters if glyph.shape[0] > 0.5 * tall)
         night = _number([letter for letter in letters if abs(letter[1] + letter[2].shape[0] - line) < 0.5 * tall])
         if night is not None or game in CHRISTMAS:           # in some languages the number comes first
-            return game, night, _level(img, box.y + box.h)[0]
+            (x, _), y = box.center, box.y + box.h
+            part = _cut(img, x - int(1.7 * box.w), y + int(0.7 * box.h), x + int(1.7 * box.w), y + int(2.2 * box.h))
+            return game, night, _by_hue(img, part, _cut(img, box.x, box.y, box.x + box.w, y)) or _level(img, y)[0]
     return None
 
 

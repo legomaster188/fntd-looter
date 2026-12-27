@@ -325,6 +325,51 @@ def test_a_difficulty_in_other_colours_is_not_taken_for_nightmare(size):
         assert not page.voted and p.failed == "can't read which difficulty is chosen." and did == [("game", 1)], (level, did)
 
 
+def _screen(red, green, blue):
+    """What a screen makes of red, green and blue: how much of the three it shows for each."""
+    mix = np.float32([row[::-1] for row in (blue, green, red)])
+    return lambda img: (255 * np.clip((img.astype(np.float32) / 255) ** 2.2 @ mix.T, 0, 1) ** (1 / 2.2)).round().astype(np.uint8)
+
+
+SCREENS = {"a Mac's": _screen((0.82, 0.18, 0), (0.03, 0.97, 0), (0.02, 0.07, 0.91)),              # both as on the pictures of testers
+           "a PC's": _screen((1.045, -0.045, 0), (0.06, 0.88, 0.06), (0, 0.085, 0.915)),
+           "pale": lambda img: (255 * (img / 255.0) ** 0.6).round().astype(np.uint8), "dark": lambda img: (0.7 * img).round().astype(np.uint8)}
+of_screens = pytest.mark.parametrize("screen", SCREENS.values(), ids=SCREENS)
+
+
+@of_screens
+@pytest.mark.parametrize("size", [(1920, 1009), (816, 638)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_picks_every_difficulty_on_a_screen_with_other_colours(size, screen):
+    """There it took the first letter of Easy for the arrow beside it, and clicked on that until it gave up. Hard was Impossible for it."""
+    for level, presses in PRESSES.items():
+        page = Night(size)
+        draw = page.draw
+        page.draw = lambda: screen(draw())
+        p, did = pick(page, game=2, night=3, level=level)
+        assert page.voted == dict(game=2, night=3, level=level), (level, did, p.failed)
+        assert len(did) == 3 + presses, (level, did)
+
+
+@of_screens
+def test_reads_the_difficulty_of_the_votes_on_a_screen_with_other_colours(screen):
+    for level in picker.LEVELS:
+        assert picker.chosen(screen(votes(2, 3, level))) == {"game": 2, "night": 3, "level": None if level == "Nightmare" else level}
+
+
+@pytest.mark.parametrize("which", ["left", "right", "both"])
+def test_an_arrow_that_is_not_seen_is_where_it_always_is(which):
+    """The mouse can be in front of it, or a window."""
+    for size in shapes.WINDOWS[::4]:
+        page = Night(size)
+        page.game = 1
+        img = page.image().copy()
+        for name in {"left": ["back"], "right": ["next"], "both": ["back", "next"]}[which]:
+            x0, y0, x1, y1 = (round(at) for at in page.places[name])
+            img[y0:y1, x0:x1] = 0
+        found = picker.read(img, T.find(img, "choose_game"))
+        assert found.level == "Easy" and [page.click(*at) for at in found.arrows] == ["back", "next"], (size, found.arrows)
+
+
 def test_the_word_nightmare_has_no_colour():
     """On a real page. Its outline is white."""
     page = cv2.imread(str(ROOT / "tests" / "nights" / "christmas.png"))
