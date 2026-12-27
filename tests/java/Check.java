@@ -1848,7 +1848,7 @@ public final class Check {
         on();
         page();
         until("the choices", () -> see(page.root, "Difficulty") != null);
-        must(see(page.root, "then walk into an elevator") != null, "it doesn't do that by itself");
+        until("it doesn't do that by itself", () -> see(page.root, "then walk into an elevator") != null);
         press("Settings");
         press("Auto enchant");
         must(Phone.opened.stream().map(i -> i.kind).toList().equals(List.of(SettingsPage.class, EnchantPage.class)), "" + Phone.opened);

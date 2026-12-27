@@ -1,7 +1,8 @@
 # FNTD Looter 2 for Android
 
 Plays nights of Five Nights TD Legacy by itself, on the phone. It is the macro for PCs with eyes and hands for a phone: it takes pictures of the game,
-reads them and taps. This is a **test version**. The ones before it have played more than 150 nights on real phones, and this one fixes most of what went wrong there.
+reads them and taps. This is a **test version**. The ones before it have played more than 300 nights on real phones, one phone won 230 of its 239, and this one fixes most of what
+went wrong there.
 What is new in it has only run on pretend phones so far: Endless, the way back to an elevator, auto enchant and **Turn off**. If something goes wrong there, **Send a report**
 on the app's page helps to mend it.
 

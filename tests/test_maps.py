@@ -56,14 +56,15 @@ class Night(Practice):
     def frame(self):
         """Where walls hide the path they hide the enemies as well."""
         every = self.enemies
-        self.enemies = [one for one in every if self._out(*self.along(*one[:2]))]
+        self.enemies = [one for one in every if not self._behind(*self.along(*one[:2]))]
         img, self.enemies = super().frame(), every
         return img
 
-    def _out(self, x, z):
+    def _behind(self, x, z):
         near = lambda a, b: math.dist((x, -z), np.array(a) + np.clip(np.dot((x - a[0], -z - a[1]), np.subtract(b, a)) / np.sum(np.subtract(b, a) ** 2), 0, 1)
                                       * np.subtract(b, a))
-        return not self.one.shown or any(near(a, b) < self.one.half for way in self.one.shown for a, b in zip(way, way[1:]))
+        on = lambda ways: any(near(a, b) < self.one.half for way in ways for a, b in zip(way, way[1:]))
+        return bool(self.one.shown) and on(self.one.ways) and not on(self.one.shown)
 
     def _high(self):
         return super()._high() + self.one.begin

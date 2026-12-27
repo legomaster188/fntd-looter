@@ -291,11 +291,12 @@ class Map:
                 out.append(np.linalg.norm(a + (b - a) * np.clip((p - a) @ (b - a) / max(1e-9, (b - a) @ (b - a)), 0, 1) - p))
         return float(min(out))
 
-    def find(self, img, last, still=True, tilts=False, there=None, beside=2.0, tilt=None):
+    def find(self, img, last, still=True, tilts=False, there=None, beside=2.0, tilt=None, nearly=None):
         """The view in this picture after the one before it, and that is the answer as long as it can be right: what hides the path goes
         away again. Turning the camera changes nothing but the direction. None if it has turned and the path isn't to be seen. tilts:
         a finger has been on the game, on a phone. That turns the camera and tilts it as well. there: where it has to look after that,
-        if anything says so, or up to so many degrees beside it. tilt: how steeply it looks down, if the picture says that."""
+        if anything says so, or up to so many degrees beside it. tilt: how steeply it looks down, if the picture says that. nearly: a list for
+        the best tilted view, and what the picture shows, when that isn't sure because another one fits nearly as well."""
         seen = Seen(img)
         now, found = float(self.fits(seen, CLOSE, last.turned())[0]), None
         if there:
@@ -318,6 +319,8 @@ class Map:
                 back = last.behind / np.cos(last.down)         # and now exactly: a small mistake in the last view gets larger with each turn
                 near = np.array([[view.turn, view.down, back, view.high - back * np.sin(view.down), 0.0]])
                 return max(view, _exactly(seen, self, np.degrees(view.down), near)[1], key=lambda one: one.fits)
+            if nearly is not None and tilted >= TILTS:
+                nearly.append((view, seen))
         turns = np.radians(np.arange(0, 360, 3.0))
         first = turns[np.argsort(-self.fits(seen, WIDE, last.turned(turns)))[:4]]
         turns = (first[:, None] + np.radians(np.arange(-2, 2.01, 0.25))).ravel()
@@ -326,6 +329,13 @@ class Map:
         if much[best] >= max(AGAIN, BETTER * now, SAME * tilted):                  # no tilted one fits better, so it was only turned
             return Stands(*map(float, last.turned(turns[best:best + 1])[0]), float(much[best]), last.behind)
         return last if still else None
+
+    def by_both(self, img, view, was, other, angle, beside):
+        """The view in this picture: this one, or the one that it has if that other view was right in an earlier picture, so many degrees before.
+        Hardly anything of the path may be in sight in one of them, and there a wrong view can fit better. Only the right one fits in both."""
+        here, there = (self._near(seen, one, one, beside) for seen, one in ((Seen(img), other.after(angle)), (was, view.after(-angle))))
+        better = here.fits > view.fits / 2 and here.fits + other.fits > view.fits + there.fits
+        return here if better and abs(here.turn_to(view)) > APART_BY[0] else view
 
     def again(self, img, before, view):
         """The view in this picture once the camera looks about where it did before your finger turned and tilted it. As long as you haven't
