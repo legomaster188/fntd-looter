@@ -333,7 +333,9 @@ def _screen(red, green, blue):
 
 SCREENS = {"a Mac's": _screen((0.82, 0.18, 0), (0.03, 0.97, 0), (0.02, 0.07, 0.91)),              # both as on the pictures of testers
            "a PC's": _screen((1.045, -0.045, 0), (0.06, 0.88, 0.06), (0, 0.085, 0.915)),
-           "pale": lambda img: (255 * (img / 255.0) ** 0.6).round().astype(np.uint8), "dark": lambda img: (0.7 * img).round().astype(np.uint8)}
+           "pale": lambda img: (255 * (img / 255.0) ** 0.6).round().astype(np.uint8), "dark": lambda img: (0.7 * img).round().astype(np.uint8),
+           "bluish": lambda img: (img * (1, 0.9, 0.7)).round().astype(np.uint8), "warm": lambda img: (img * (0.6, 0.85, 1)).round().astype(np.uint8),
+           "washed out": lambda img: (0.75 * img + 0.25 * img @ np.float32([0.11, 0.59, 0.3])[:, None]).round().astype(np.uint8)}
 of_screens = pytest.mark.parametrize("screen", SCREENS.values(), ids=SCREENS)
 
 

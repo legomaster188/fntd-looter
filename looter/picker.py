@@ -52,7 +52,7 @@ TOP = 0.15                              # above this height are the buttons of R
 COLOURFUL = 80                          # so far apart are the strongest and the weakest part of what has a colour
 HUES = {"Easy": (95, 170), "Medium": (40, 85), "Hard": (-25, 25)}       # degrees. Every screen shows them a little differently: a Mac's, or one
 #                                         with a filter. Impossible is red as well, but dark: it has less than this part of the brightness of white
-DIM = 0.8
+DIM = 0.77
 THIN = 90                               # what is brighter is an outline: in a small window a thin one isn't white, but grey
 
 
@@ -380,14 +380,16 @@ def _level(img, top, left=0, right=None):
 
 def _by_hue(img, part, white):
     """The difficulty by the kind of colour in that part of the page. None if there is none: Nightmare is black in a white outline. "" for one
-    that none of them has. With a filter on the screen that can be, and it must not be taken for Nightmare. white: a part with something white."""
+    that none of them has. With a filter on the screen that can be, and it must not be taken for Nightmare. white: a part with something white.
+    Some screens show that a bit blue or yellow, and everything else with it."""
+    part = np.clip(part * (255 / np.percentile(white, 99, axis=(0, 1)).clip(100)), 0, 255).astype(np.uint8)
     strong = part[np.ptp(part, axis=2) > COLOURFUL] if part.size else part.reshape(-1, 3)
     if len(strong) <= 40 * (img.shape[1] / 1280) ** 2:
         return None
     hue, _, bright = cv2.cvtColor(strong[None], cv2.COLOR_BGR2HSV_FULL)[0].astype(int).T
     hue = (hue * 360 / 256 + 180) % 360 - 180
     name = next((name for name, (low, high) in HUES.items() if np.mean((low < hue) & (hue < high)) > 0.8), "")
-    dark = name == "Hard" and np.percentile(bright, 90) < DIM * np.percentile(white.max(axis=2), 99)
+    dark = name == "Hard" and np.percentile(bright, 90) < DIM * 255
     return "Impossible" if dark else name
 
 
