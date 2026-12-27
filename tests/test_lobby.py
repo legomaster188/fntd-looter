@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import hall  # noqa: E402
-from looter import lobby  # noqa: E402
+from looter import layout, lobby  # noqa: E402
 from looter.inputs import HandsOff  # noqa: E402
 
 SCREENS = {path.stem: path for path in (ROOT / "tests" / "screens").glob("*.jpg")}
@@ -372,8 +372,9 @@ def test_a_step_goes_somewhere_however_uneven_they_are(turn, far):
     assert what == "walk" and 0.9 <= step <= lobby.STEPPING[0], step
 
 
-def test_the_log_tells_how_late_its_steps_begin():
+def test_the_log_tells_how_late_its_steps_begin(monkeypatch):
     """How even that is differs from one phone to another, and it decides how long a step may be."""
+    monkeypatch.setattr(layout, "now", layout.PHONE)
     place = hall.Hall(*hall.SPOTS[0], size=(1040, 480), late=0.08)
     way, *_ = goes(place, "christmas", feet=Feet(place, eight=False), until=lambda: place.snow)
     told = [re.search(r"after (\d+) steps.* began (\S+) to (\S+) s late, mostly (\S+)", text) for text in way.told]
