@@ -932,7 +932,7 @@ class Bot:
                 return "an end screen it doesn't know"
             if self.asks >= 3 and self.frame is not None and yes_state(self.frame) == "waiting":
                 return "the game doesn't react to clicks"
-            if self.hits.get("you_lost") and self.last is not None and not self.last.endless:
+            if self.hits.get("you_lost") and self.last is not None and not self.last.endless and (self.last.units or self.cfg.get("slots")):
                 return "lost the night" + ("" if self.last.units else " without placing a unit")
         if self.match is not None and self.match.blind is not None and now - max(looks, self.match.blind) > BLIND_S:
             return "can't read the money"

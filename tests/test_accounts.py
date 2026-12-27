@@ -414,7 +414,7 @@ def desk(monkeypatch, once, tmp_path):
 
 def _runner(**settings):
     said = []
-    runner = R.Runner({**config.DEFAULTS, "vote_steps": [], "maps": [], "accounts": {}, "slots": ["1", "2"],
+    runner = R.Runner({**config.DEFAULTS, "vote_steps": [], "maps": [], "ids": {}, "accounts": {}, "slots": ["1", "2"],
                        "endless_slots": ["1", "2"], **settings},
                       lambda who, text: said.append((who, text)))
     runner.said = said
@@ -1705,7 +1705,7 @@ def test_lets_go_at_once_when_you_take_the_mouse(desk):
 
 def test_start_says_when_nobody_plays(monkeypatch, tmp_path):
     said = []
-    r = R.Runner(dict(config.DEFAULTS), lambda who, text: said.append(text))
+    r = R.Runner({**config.DEFAULTS, "ids": {}}, lambda who, text: said.append(text))
     r.toggle()
     assert r.running and "no account is switched on" in said[-1]
     r.toggle()

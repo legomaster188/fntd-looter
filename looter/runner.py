@@ -32,7 +32,7 @@ VISIT_S = 3.0                          # so long a window in a match may keep th
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 # How the lines begin that need you. Something is wrong when it lasts for so long, or that many nights in a row are lost
-NEEDS_YOU = "Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Can't", "Lost the last"
+NEEDS_YOU = "Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Can't", "No unit", "Lost the last"
 LASTS_S, IN_A_ROW = 120.0, 5
 waited = system.waited if layout.now.touch else lambda: 0.0            # a phone only gives three pictures a second. Waiting for the
 #                                        next one is no work
@@ -44,6 +44,8 @@ def trouble(bot):
     if bot.screen in ("enchant", "lobby"):
         return None                                    # there it says itself what is wrong
     what, lost = bot.trouble or "", bot.stats.get("lost_in_a_row", 0)
+    if bot.screen == "match" and not bot.cfg.get("endless_slots" if bot.endless else "slots"):
+        return "No unit slot is on"
     if "money" in what:
         return "Can't see the money"
     if "connection" in what and not bot.reconnects:

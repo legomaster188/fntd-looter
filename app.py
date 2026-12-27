@@ -56,6 +56,7 @@ ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the E
           "Roblox": "Answer it in the game window, then this goes on.",
           "Pick a": "Pick the night in the game yourself, then this goes on.",
           "Minimized": "Open that window again. Others may cover it, but don't minimize it.",
+          "No unit": "Choose under Settings which units it may place. If it has its own settings, those are under its name.",
           "Lost": "Choose an easier night under Night to play, or bring stronger units."}
 NIGHT = "Night to play"
 CHRISTMAS = "Christmas nights count the same: for 1-1 choose Game 1, Night 1, and walk into the elevator for Christmas."

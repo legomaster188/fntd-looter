@@ -43,6 +43,7 @@ TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP
          "Disconnected": "The game says why. Most often you can just join again.",
          "Roblox": "Answer it in the game, then it goes on.",
          "Stuck": "Have a look at the game: is something in the way? If not, press Send a report.",
+         "No unit slot": "Choose in the settings which units it may place.",
          "Lost the last": "Choose an easier night here, or bring stronger units."}
 
 LIST = ((0, 0.65, 0.42, 1),)            # so much further down than those of the game there are names in Roblox's own menu

@@ -860,7 +860,7 @@ def test_says_what_to_do_about_what_is_in_amber(desk):
 
 def test_there_is_advice_for_every_line_that_needs_you():
     lines = ["Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see it",
-             "Can't see the money", "Can't reconnect", "Can't read its font", "Lost the last 5 nights", "Minimized, 3 won"]
+             "Can't see the money", "Can't reconnect", "Can't read its font", "Lost the last 5 nights", "No unit slot is on", "Minimized, 3 won"]
     assert all(any(line.startswith(begins) for line in lines) for begins in app.NEEDS_YOU)
     for line in lines:
         assert app.next_step([None], set(), True, [("Kiki_77", line)]), line
@@ -938,6 +938,27 @@ def test_trouble_that_lasts_is_in_amber(desk):
     assert line("votes", 400, other_nights=3) == ("About to start", False)   # somebody else voted for that one
     w.runner.running = False
     assert line("end", 400, strange) == ("Match over", False)
+
+
+def test_says_when_no_unit_slot_is_on(desk):
+    """A tester had switched off all of them for one account, and it lost night after night without a unit."""
+    desk.open = [7]
+    desk.look()
+    w, b, now = desk.window, desk.window.runner.bots[7], app.time.monotonic()
+    w.runner.running, b.cfg["elevator"] = True, False
+
+    def line(slots, endless_slots, endless=False, screen="match"):
+        b.cfg.update(slots=slots, endless_slots=endless_slots)
+        b.screen, b.endless, b.match = screen, endless, botmod.Match(now, wave=7, total=0 if endless else 15)
+        w.refresh()
+        return w.accounts[7].below, w.accounts[7].alarm
+    assert line([], ["1"]) == line(["1"], [], True) == ("No unit slot is on", True)
+    assert line([], ["1"], True)[1] is line(["1"], [])[1] is False
+    assert line([], [], screen="lobby") == ("Walk into an elevator", True)
+    b.last, b.hits, b.screen = b.match, {"you_lost": True}, "end"
+    assert b.problem() is None, "nobody has to look for a bug then"
+    b.cfg["slots"] = ["1"]
+    assert b.problem() == "lost the night without placing a unit"
 
 
 def test_many_nights_lost_in_a_row_are_in_amber(desk):

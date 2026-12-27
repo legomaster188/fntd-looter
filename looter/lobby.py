@@ -18,7 +18,7 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import camera
+from . import camera, layout
 from .camera import HALF_HIGH
 from .vision import Hit
 
@@ -699,7 +699,7 @@ class Way:
             self.trail.append(self.spot)
         self.next_at = now + hands.walked + REST_S
         if last and self.went > 0.9 * far:
-            if self.lates:
+            if self.lates and layout.now.touch:              # that differs from phone to phone
                 began = sorted(self.lates)
                 self.say(f"there after {self.steps} steps, which began {began[0]:.2f} to {began[-1]:.2f} s late, mostly {began[len(began) // 2]:.2f}")
                 self.lates = []
