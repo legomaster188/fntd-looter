@@ -427,8 +427,7 @@ def test_the_page_says_more_when_the_bar_sends_you_there(app):
 
 def test_there_is_advice_for_all_that_needs_you(app):
     says = ("Stuck? Have a look", "Pick a night", "Walk into an elevator", "Disconnected", "Roblox asks something", "Can't see the money",
-            "Can't reconnect", "Can't see it", "Lost the last 5 nights", "Choose a unit", "Choose an enchant", "Can't read the enchant",
-            "Can't read your Souls", "ENCHANT does nothing", "Press YES yourself")
+            "Can't reconnect", "Can't see it", "Lost the last 5 nights")
     for begins in app.runner.NEEDS_YOU:
         mine = [app.phone.SAYS.get(one, one) for one in says if one.startswith(begins)]
         assert mine and all(one.startswith(tuple(app.phone.TO_DO)) for one in mine), (begins, mine)
@@ -555,16 +554,6 @@ def test_the_first_settings(app):
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
 
 
-def test_enchants_can_be_chosen_on_the_page(app):
-    begin(app)
-    have = json.loads(app.phone.settings())
-    assert (have["enchants"], have["enchant_souls"]) == ([], 100) and have["enchant_souls"] in have["choices"]["enchant_souls"]
-    assert "Choose" in have["takes"] and set(have["choices"]["enchants"]) == set(app.enchant.CHANCES)
-    have = json.loads(app.phone.change("enchants", '["Shadow", "Range I", "Shadow"]'))
-    assert have["enchants"] == ["Range I", "Shadow"] and "About 6 Souls on average" in have["takes"]
-    assert json.loads(app.phone.change("enchant_souls", "0"))["enchant_souls"] == app.phone.cfg["enchant_souls"] == 0
-
-
 def test_the_settings_say_with_which_units_a_night_was_won(app):
     """Players found the first page crowded, so that stands beside the units' slots."""
     begin(app)
@@ -593,8 +582,7 @@ def test_the_page_says_what_a_night_pays(app):
 @pytest.mark.parametrize("name, value", [("game", "3"), ("game", "true"), ("night", "0"), ("night", '"1"'), ("level", '"easy"'), ("slots", '["7"]'),
                                          ("slots", '"12"'), ("slots", "null"), ("upgrade", "1"), ("speed", "null"), ("reports", "null"),
                                          ("endless_slots", '["7"]'), ("endless_end", "true"), ("endless_end", "false"), ("endless_end", '"150"'),
-                                         ("endless_end", "-1"), ("endless_end", "null"), ("enchants", '["Shadow II"]'), ("enchants", '"Shadow"'),
-                                         ("enchant_souls", "7"), ("enchant_souls", "false"),
+                                         ("endless_end", "-1"), ("endless_end", "null"),
                                          ("copy", '"1234"'), ("nonsense", "1"), ("night", "not JSON"), ("night", "")])
 def test_a_wrong_value_changes_nothing(app, name, value):
     begin(app)
@@ -618,14 +606,14 @@ def test_a_full_disk_is_no_disaster(app, monkeypatch):
 
 
 # ---- both languages
-PAGES = "Page", "MainActivity", "SettingsPage", "EnchantPage"
+PAGES = "Page", "MainActivity", "SettingsPage"
 
 
 def test_android_knows_all_pages():
     """One that isn't in the manifest ends the app when it is opened. Other apps have no business on any but the first."""
     here = (Path(__file__).resolve().parent.parent / "android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     there = dict(re.findall(r'<activity\s+android:name="\.(\w+)"[^>]*?android:exported="(\w+)"', here))
-    assert there == {"MainActivity": "true", "SettingsPage": "false", "EnchantPage": "false", "Allow": "false"}
+    assert there == {"MainActivity": "true", "SettingsPage": "false", "Allow": "false"}
 
 
 def java(name):

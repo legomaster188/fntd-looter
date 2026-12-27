@@ -109,22 +109,6 @@ On some Windows computers Roblox flashes white whenever a picture is taken of it
 from your screen instead (**Stop white flashes** in Settings). Then it can only see a window that nothing lies over. If yours
 overlap, they come to the front in turn, so it plays best with your Roblox windows side by side.
 
-## Auto enchant
-
-It can press ENCHANT for you until a unit has one of the enchants you want.
-
-1. Click **Auto enchant** at the end of Settings and choose the enchants, and how many Souls that may cost each time. It says how many Souls to expect, by the
-   chances that the game itself lists.
-2. Open the Enchant page in the game and choose a unit there.
-3. Press **Start** or **F1**. If it is started already, stop it first: it only rolls on a page that was open when you pressed Start.
-
-It stops as soon as the unit has one of them, or a rarer one that you didn't choose. When the game asks whether you are sure, it says YES, but
-only if the enchant that would go isn't worth keeping. When it can't read what the unit has, it stops, so that nothing good gets rolled away. It
-spends the Souls you have and never buys any.
-
-The game has an **AUTO ENCHANT** of its own now, which rolls until something comes that you haven't crossed out there. This one also stops at
-whatever is rarer than what you chose, and after as many Souls as you allow. Use only one of them at a time.
-
 ## Several accounts
 
 - Roblox allows one window at a time. The app lifts that by itself while it is open, so you can open the game once for each

@@ -40,8 +40,6 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "vote_steps": [],                # the clicks you picked your last night with
             "steps_before": [],              # those from before that, in case the last ones don't pick one
             "endless_steps": [],             # and how you did it on Endless, that has another page for it
-            "enchants": [],                  # the ones to roll for on the Enchant page, by their names there
-            "enchant_souls": 100,            # and how many Souls that may cost at most each time, 0 for all of them
             "elevator": False,               # go from the lobby into an elevator
             "lift": "",                      # and which one that is, one of lobby.WAYS. Empty: the one it played in last
             "reconnect": True,               # press Reconnect when the connection was lost
@@ -87,7 +85,7 @@ def _usable(kept, account=False):
             fine = isinstance(value, dict) and value.keys() >= FIRST.keys()
         if name == "voted" and value:
             fine = isinstance(value, list) and len(value) == 5 and isinstance(value[-1], float)
-        if name in ("slots", "endless_slots", "enchants"):
+        if name in ("slots", "endless_slots"):
             fine = fine and all(isinstance(key, str) for key in value)
         if fine:
             good[name] = value

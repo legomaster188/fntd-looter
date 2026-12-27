@@ -11,7 +11,7 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import android, config, enchant, layout, lobby, system
+from . import android, config, layout, lobby, system
 from .inputs import YOURS
 from .picker import LEVELS, NIGHTS, name_of
 from .reports import FAR, WIDE, Reports, smear
@@ -20,9 +20,8 @@ from .vision import ASSETS
 
 CHOICES = {"game": [1, 2], "night": list(range(1, NIGHTS + 1)), "level": list(LEVELS), "slots": list("123456"), "endless_slots": list("123456"),
            "endless_end": [50, 75, 100, 125, 150, 0],           # 0: never. The last present comes at wave 150
-           "enchants": sorted(list(enchant.CHANCES)[:9]) + list(enchant.CHANCES)[9:], "enchant_souls": [25, 50, 100, 250, 500, 0],           # 0: all of them
            "lift": ["", *lobby.WAYS]}                           # empty: the one it played in last
-LISTS = "slots", "endless_slots", "enchants"
+LISTS = "slots", "endless_slots"
 COUNTS = "wins", "losses", "runs", "best_wave"
 SWITCHES = "upgrade", "speed", "faster", "elevator", "reconnect", "naughty", "reports"
 SAYS = {"Minimized": "Open the game", "Can't see it": "Can't see the game", "In the lobby": "Walk into an elevator",
@@ -43,13 +42,7 @@ TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP
          "Disconnected": "The game says why. Most often you can just join again.",
          "Roblox": "Answer it in the game, then it goes on.",
          "Stuck": "Have a look at the game: is something in the way? If not, press Send a report.",
-         "Lost the last": "Choose an easier night here, or bring stronger units.",
-         "Choose an enchant": "Press Auto enchant here and choose the ones you want. Then open the Enchant page again, and press STOP and START on the bar.",
-         "Choose a unit": "Choose the unit on the Enchant page first, and press STOP and START on the bar while it is there.",
-         "ENCHANT does": "Is something on top of that button? If not, press Send a report.",
-         "The game rolls": "Its own auto enchant is on. To roll with this app, press STOP ENCHANTING there, and then STOP and START on the bar.",
-         "Can't read": "Is something on top of the Enchant page, like the chat? If not, it may be new to this app: press Send a report.",
-         "Press YES": "Then press STOP and START on the bar. And please press Send a report, so that it can do that itself."}
+         "Lost the last": "Choose an easier night here, or bring stronger units."}
 
 LIST = ((0, 0.65, 0.42, 1),)            # so much further down than those of the game there are names in Roblox's own menu
 NAMELESS = "match", "end", "choose", "lobby"             # the screens that nobody's vote is on
@@ -69,7 +62,6 @@ about = ""                              # the versions, and which phone this is
 told = None                             # what the bar got to know last
 todo = ""                               # what was wrong when it saw the game last, and what you can do about it
 wake = threading.Event()                # you have pressed START
-by_itself = False                       # or nobody has: Android had closed the app, and it goes on
 
 
 class Player(Runner):
@@ -332,7 +324,6 @@ def log(who, text):
 # ---- the bar
 def play(on):
     """START or STOP. Whether it plays then."""
-    global by_itself
     if runner.running != on:
         if on:                          # it hasn't looked since STOP
             runner.refresh()
@@ -340,20 +331,15 @@ def play(on):
             runner.failures.clear()     # the log has to say again where a mistake is: what it said days ago is in no report any more
             bot.screen, bot.since, bot.page, bot.dark, bot.trouble = "none", time.monotonic(), None, None, None
         runner.toggle()
-        bot.begins = 0 if by_itself else bot.begins
         wake.set()
         tell()
-    by_itself = False
     return runner.running
 
 
 def again():
-    """Android had closed the app in the middle of a night, and now it goes on. So it counts on, too. Only an Enchant page is left alone: that is
-    for when you press START, and it would spend as many Souls once more."""
-    global by_itself
+    """Android had closed the app in the middle of a night, and now it goes on. So it counts on, too."""
     bot.stats.update(cfg.get("counted") or {})
     bot.nears.update({(name, level): how for name, level, *how in cfg.get("nears") or ()})          # else each time it would try anew what went wrong
-    by_itself = True
 
 
 def doing():
@@ -420,8 +406,8 @@ def guide(want):
 def settings():
     night = config.night_of(cfg)
     about, won = guide(night)
-    return json.dumps({**night, **{name: cfg[name] for name in (*LISTS, "endless_end", "enchant_souls", "lift", *SWITCHES)}, "choices": CHOICES,
-                       "guide": about, "won": won, "takes": enchant.advice(cfg["enchants"])})
+    return json.dumps({**night, **{name: cfg[name] for name in (*LISTS, "endless_end", "lift", *SWITCHES)}, "choices": CHOICES,
+                       "guide": about, "won": won})
 
 
 def change(name, value):
@@ -433,10 +419,10 @@ def change(name, value):
     one_of = any(new == one and type(new) is type(one) for one in CHOICES.get(name, ()))
     if name in ("game", "night", "level") and one_of:
         cfg["night"] = {**config.night_of(cfg), name: new}
-    elif name in ("endless_end", "enchant_souls", "lift") and one_of:
+    elif name in ("endless_end", "lift") and one_of:
         cfg[name] = new
     elif name in LISTS and isinstance(new, list) and all(one in CHOICES[name] for one in new):
-        cfg[name] = [one for one in (enchant.CHANCES if name == "enchants" else CHOICES[name]) if one in new]
+        cfg[name] = [one for one in CHOICES[name] if one in new]
     elif name in SWITCHES and isinstance(new, bool):
         cfg[name] = new
     else:

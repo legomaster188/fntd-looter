@@ -10,7 +10,7 @@ from collections import ChainMap
 
 from . import config, layout, system
 from .accounts import Names
-from .bot import BEGINS, GOES, Bot, same_map, MAP_MATCH
+from .bot import GOES, Bot, same_map, MAP_MATCH
 from .inputs import YOURS, Hands, HandsOff
 from .picker import name_of
 from .touch import TouchHands
@@ -32,7 +32,7 @@ VISIT_S = 3.0                          # so long a window in a match may keep th
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 # How the lines begin that need you. Something is wrong when it lasts for so long, or that many nights in a row are lost
-NEEDS_YOU = ("Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Can't", "Lost the last", "Choose a", "ENCHANT does", "Press YES")
+NEEDS_YOU = "Stuck", "Pick a", "Walk", "Disconnected", "Roblox", "Can't", "Lost the last"
 LASTS_S, IN_A_ROW = 120.0, 5
 waited = system.waited if layout.now.touch else lambda: 0.0            # a phone only gives three pictures a second. Waiting for the
 #                                        next one is no work
@@ -196,8 +196,7 @@ class Runner(threading.Thread):
                  "started, but no account is switched on")
 
     def _begins(self, b):
-        """It begins to play that window, or it stops with it. Only one that begins rolls for enchants. And you may have walked meanwhile."""
-        b.begins, b.enchanter, b.needs = BEGINS if self.running and b.win.hwnd in self.chosen else 0, None, None
+        """It begins to play that window, or it stops with it. You may have walked meanwhile."""
         b.way, b.goes = None, GOES
         b.said.discard("goes")
 

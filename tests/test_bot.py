@@ -2474,7 +2474,7 @@ def _named_twice(source):
 
 
 def test_no_name_has_two_meanings():
-    """The text for an Enchant page that can't be read once had the same name as the picker's answer for a page in another language. So nobody was told any
+    """Another page that can't be read once had the same name as the picker's answer for a page in another language. So nobody was told any
     more to set Roblox to English. And of two tests with the same name only the second one runs."""
     assert list(_named_twice('from .picker import UNREAD, read\n\nUNREAD = "Can\'t read this page"\n')) == ["UNREAD"]
     assert list(_named_twice("class Bot:\n    def look(self):\n        return 1\n\n    def look(self):\n        return 2\n")) == ["look"]
