@@ -28,6 +28,17 @@ waiting = 0.0                           # for how many seconds it has waited for
 pace = deque(maxlen=40)                 # and how long for each of the last ones, with how old it was then
 
 
+def _never_so_narrow(do):
+    """OpenCV has code of its own for the processor of a phone. With a picture one pixel wide, that reads on and on beside it until Android ends the
+    whole app, up to OpenCV 5. With the same column twice the result is the same, and nothing goes wrong."""
+    def does(img, *more, **names):
+        return do(img, *more, **names) if img.shape[1] != 1 else do(np.repeat(img, 2, axis=1), *more, **names)[:, :1]
+    return does
+
+
+cv2.dilate, cv2.erode, cv2.morphologyEx = map(_never_so_narrow, (cv2.dilate, cv2.erode, cv2.morphologyEx))
+
+
 class Window:
     """The game. There is only one on a phone."""
     hwnd, pid, title = 1, 0, "Roblox"

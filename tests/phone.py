@@ -38,8 +38,17 @@ def _only_ransac(at, to, lens, how, *more, real=cv2.findEssentialMat):
         return real(at, to, lens, cv2.USAC_DEFAULT, *more)
 
 
+def _never_so_narrow(do):
+    """On the processor of a phone these have code of their own, and with a picture one pixel wide that reads on and on beside it. A PC doesn't."""
+    def does(img, *more, **names):
+        assert img.shape[1] != 1 or img.dtype != np.uint8, "on a phone this ends the whole app"
+        return do(img, *more, **names)
+    return does
+
+
 # the app has OpenCV 4.5.1. This is what isn't in it, or doesn't work there
-OLDER = {"createLineSegmentDetector": _gone, "findEssentialMat": _only_ransac}
+OLDER = {"createLineSegmentDetector": _gone, "findEssentialMat": _only_ransac,
+         **{name: _never_so_narrow(getattr(cv2, name)) for name in ("dilate", "erode", "morphologyEx")}}
 
 
 @contextmanager
@@ -50,10 +59,10 @@ def on_android(home):
     sys.getandroidapilevel, os.environ["HOME"] = lambda: 36, str(home)
     sys.modules.update({"looter." + name: None for name in LEFT_OUT})          # so nothing can import them
     try:
-        app = SimpleNamespace(**{name: importlib.import_module("looter." + name) for name in PARTS})
-        app.reports.ADDRESS = ""                        # no test ever reaches the real receiver,
-        app.phone.Mail.TRIES = 0,                       # or leaves one behind that tries it again later: by then another test runs, with its own clock
         with mock.patch.multiple(cv2, **OLDER):
+            app = SimpleNamespace(**{name: importlib.import_module("looter." + name) for name in PARTS})
+            app.reports.ADDRESS = ""                    # no test ever reaches the real receiver,
+            app.phone.Mail.TRIES = 0,                   # or leaves one behind that tries it again later: by then another test runs, with its own clock
             yield app
     finally:
         del sys.getandroidapilevel
