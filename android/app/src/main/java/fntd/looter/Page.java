@@ -169,7 +169,7 @@ abstract class Page extends Activity {
 
     /** What a choice is called on its button. */
     private static String called(String name, Object value) {
-        if (value.equals(0)) return name.equals("enchant_souls") ? "All" : "Never";
+        if (value.equals(0)) return "Never";
         if (!name.equals("lift")) return value.toString();
         switch (value.toString()) {
             case "": return "Last played";

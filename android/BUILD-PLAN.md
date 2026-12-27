@@ -142,9 +142,6 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 - In the lobby nothing goes on until somebody walks into an elevator. So it only looks every 2.5 seconds there (`Player.pause`).
 - On tablets and on open folding phones the units' bar goes by the width of the screen, so it is small and higher up (`layout.fit`).
 - One lost tap says nothing about a unit's limit, an open chat or a place, and neither does the time in which it couldn't look.
-- The Enchant page (`looter/enchant.py`) is the same on a PC and on a phone. Right beside ENCHANT Souls are sold for Robux, so it taps nothing there but ENCHANT, and YES when
-  the game asks before a rare enchant goes. The Souls and the new enchant come one after the other, and the button ignores a second after each press: it never presses again
-  before it knows what the last press has brought, and what it can't read ends it. It rolls only on a page that was open when you pressed START.
 - From the lobby it goes back into an elevator by itself (`looter/lobby.py`), on a PC and on a phone. Nothing on the screen says where you stand there, and the colours of the
   walls look different on each phone, so it reads the floor: how its black and white squares lie tells to a fifth of a stud where the camera is. They all look the same, so
   it begins only where everybody comes in, on a round carpet whose edges tell which square that is, and after each stretch of at most 17.5 studs it looks again. It never
@@ -181,12 +178,11 @@ The code has the macro of 2.1 since version 0.4, and that of 2.1.2 for the versi
 | `looter/android.py` (new) | The same functions as `windows.py`, over the `Bridge` object of the app |
 | `looter/touch.py` (new) | `TouchHands`: the methods of `inputs.Hands`, done with taps and swipes |
 | `looter/phone.py` (new) | What the app calls: begin, toggle, settings, report. Has the loop for one phone |
-| `looter/enchant.py` (new) | Reads the game's Enchant page, and rolls there |
 | `looter/lobby.py` (new) | Finds the way from where you come into the lobby to an elevator |
 | `looter/vision.py`, `picker.py`, `camera.py`, `bot.py`, `config.py`, `system.py`, `reports.py` | Learn the phone, see the tasks |
 | `android/settings.gradle`, `build.gradle`, `gradle.properties`, `gradlew*`, `gradle/wrapper/` | The Gradle project |
 | `android/app/build.gradle`, `src/main/AndroidManifest.xml`, `res/` | The app |
-| `android/app/src/main/java/fntd/looter/` | `App`, `LooterService`, `Eyes`, `Fingers`, `Bar`, `Brain`, `Bridge`, `Notes`, `Sender`, `Updater`, and the pages: `Page`, `MainActivity`, `SettingsPage`, `EnchantPage` |
+| `android/app/src/main/java/fntd/looter/` | `App`, `LooterService`, `Eyes`, `Fingers`, `Bar`, `Brain`, `Bridge`, `Notes`, `Sender`, `Updater`, and the pages: `Page`, `MainActivity`, `SettingsPage` |
 | `android/release.py` | Builds, signs and checks the APK, writes `version.json` |
 | `tests/phone.py`, `tests/test_phone_*.py`, `tests/phone/` | A simulated phone, the tests, and pictures without names |
 | `android/README.md` | How to build it, and the steps for a tester |
