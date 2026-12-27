@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from looter import bot as B, camera, endless, maps  # noqa: E402
 from looter.plans import LESS_SEEN, MAPS  # noqa: E402
 from practice import Endless, Practice  # noqa: E402
-from test_sides import TWO, _chat, _in_a_match, go_on, play, turned  # noqa: E402
+from test_sides import TWO, _chat, _in_a_match, go_on, play, turned, you_turn  # noqa: E402
 
 RED = dict(drawn=(24, 16, 52), on=(46, 34, 28))
 
@@ -615,6 +615,32 @@ def test_goes_on_when_you_turn_the_camera(monkeypatch, one):
     world.income = 200
     go_on(world, 40)
     assert sum(u["level"] for u in world.units) >= before + 6, (before, world.said)
+
+
+@pytest.mark.parametrize("by, tilt", [(70, 3), (110, 0), (180, 4), (-110, -3)])
+@pytest.mark.parametrize("name", ["Christmas 1-1", "Game 2, Night 1"])
+def test_turns_back_when_you_have_turned_the_camera_with_the_mouse(monkeypatch, name, by, tilt):
+    """Two of three units were out of the picture from then on. So it bought nothing any more, and lost the night with $5,859 left."""
+    one = next(one for one in MAPS if one.name == name)
+    world = play(monkeypatch, Night(one, money=700, income=40, caps=(4, 2)), 30)
+    before, yaw = _levels(world), world.yaw
+    you_turn(world, by, tilt)
+    world.income = 200
+    go_on(world, 40)
+    assert _levels(world) >= before + 10, (before, _levels(world), world.said)
+    assert abs((world.yaw - yaw + 180) % 360 - 180) <= 5
+
+
+@pytest.mark.parametrize("name", ["Christmas 1-1", "Christmas 1-5", "Game 1, Night 1", "Game 2, Night 1"])
+def test_the_camera_stays_when_you_have_only_used_the_mouse(monkeypatch, name):
+    """To close the chat, for example. That happens far more often."""
+    one = next(one for one in MAPS if one.name == name)
+    world = play(monkeypatch, Night(one, money=700, income=200, caps=(4, 6)), 30)
+    yaw, view = world.yaw, world.bot.match.view
+    for _ in range(6):
+        you_turn(world)
+        go_on(world, 4)
+    assert world.yaw == yaw and world.bot.match.view is view
 
 
 def test_the_map_does_not_turn_while_the_camera_stands_still(monkeypatch):

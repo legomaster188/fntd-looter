@@ -895,6 +895,30 @@ def test_a_slow_computer_gets_longer_breaks(desk, monkeypatch):
     assert runner.working == pytest.approx(0.1) and runner.pause() == pytest.approx(R.ROUND_S - 3.8)
 
 
+@pytest.mark.parametrize("waits", [None, 2], ids=["all want the mouse", "one has nothing to do"])
+def test_finds_out_only_what_the_next_account_has_to_do(desk, monkeypatch, waits):
+    """On Christmas Endless that can take a slow computer seconds. With four accounts there it did so for all of them in every round, and again in the
+    next one for the three that hadn't had the mouse. So 12 seconds went by from one look to the next, and every run was over at wave 3."""
+    for hwnd in 1, 2, 3, 4:
+        desk.open(hwnd, Idle("match_night_15x"))
+    runner, asked, had = _runner(all_windows=True), [], []
+    runner.refresh(), runner.toggle()
+
+    def looks(self):
+        self.screen, self.match, self.fresh = "match", self.match or B.Match(desk.clock.now), True
+
+    def wants(self, now):
+        asked.append(self.win.hwnd), desk.clock.sleep(3)
+        return self.win.hwnd != waits
+    monkeypatch.setattr(B.Bot, "observe", looks), monkeypatch.setattr(B.Bot, "wants_hands", wants)
+    monkeypatch.setattr(B.Bot, "act", lambda self, hands, now: had.append(self.win.hwnd) or desk.clock.sleep(1))
+    while len(had) < 12:
+        runner.turn()
+    order = [hwnd for hwnd in (1, 2, 3, 4) if hwnd != waits]
+    assert had == order * (12 // len(order))
+    assert len(asked) - asked.count(waits) <= len(had) + 1, asked
+
+
 def test_each_account_plays_with_its_own_settings(desk):
     games = [desk.open(hwnd, Game("night", ["match_night_15x"] * 4, 20)) for hwnd in (11, 12)]
     desk.sign_in(11, "Kiki_77"), desk.sign_in(12, "Momo88")

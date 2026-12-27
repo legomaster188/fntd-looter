@@ -2,6 +2,7 @@
 import math
 import re
 import sys
+import time
 from collections import Counter, deque
 from dataclasses import replace
 from pathlib import Path
@@ -41,6 +42,13 @@ def play(monkeypatch, world, seconds, until=lambda: False, **settings):
     bot.server = getattr(world, "server", "")
     world.bot, world.hands = bot, FakeHands(world)
     return go_on(world, seconds - world.now, until)
+
+
+def you_turn(world, by=0, tilt=0):
+    """You turn the camera with the mouse, while the window of that match is in front. By 0 degrees: you only click somewhere."""
+    world.yaw += by
+    world.down += math.radians(tilt)
+    world.bot.touched_by_you(time.monotonic())
 
 
 def go_on(world, seconds, until=lambda: False, look=0.2):
