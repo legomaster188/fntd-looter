@@ -1145,8 +1145,7 @@ def unit_card(img, but=()):
     high, wide = img.shape[:2]
     b, g, r = cv2.split(img)
     blue = _mostly(b, (r,), 34, 255) & cv2.compare(cv2.add(g, g), b, cv2.CMP_GT) & cv2.compare(b, g, cv2.CMP_GT)
-    middle, found = [button for button in _buttons(blue) if button[2] <= WIDEST * wide and _framed(blue, *button) >= FRAMED
-                     and all(np.hypot(button[0] - x, button[1] - y) >= SAME_CARD for x, y in but)], []
+    middle, found = [button for button in _buttons(blue) if button[2] <= WIDEST * wide and _framed(blue, *button) >= FRAMED], []
     if not middle:
         return None
     green, red = _mostly(g, (r, b), 34, 255), _mostly(r, (g, b), 34, 255)
@@ -1162,7 +1161,8 @@ def unit_card(img, but=()):
                     continue
                 gap, w, x = x - upgrade - w if right else sell - x - w, all_of_it, x if right else x + w - all_of_it
                 upgrade, sell = x - gap - w, x + w + gap
-            found.append((min(like, also), upgrade, sell, y, w, h, x))
+            if all(np.hypot(x - at, y - high_up) >= SAME_CARD for at, high_up in but):
+                found.append((min(like, also), upgrade, sell, y, w, h, x))
     if max(found, default=(0,))[0] < FRAMED:
         return None
     _, upgrade, sell, y, w, h, x = max(found)

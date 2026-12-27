@@ -705,6 +705,18 @@ def test_reads_a_card_that_the_edge_cuts_through(name, seen):
     assert max(abs(a + b - c) for a, b, c in zip(card.buttons, (off, off, off, 0, 0, 0), whole.buttons)) <= 3
 
 
+@pytest.mark.parametrize("off", [0, -20, 20], ids=["whole", "cut on the left", "cut on the right"])
+def test_leaves_out_what_only_looks_like_a_card(off):
+    """It says where that is, and is asked with the same place then."""
+    row = cv2.imread(str(ROOT / "tests" / "unit_cards" / "1200.png"))
+    img = np.full((720, 1280, 3), 70, np.uint8)
+    img[300:300 + row.shape[0], 500:500 + row.shape[1]] = row
+    _, x, _, _, w, _ = unit_card(img).buttons
+    img = img if not off else img[:, x - off:] if off < 0 else img[:, :x + w - off]
+    card = unit_card(img)
+    assert card and unit_card(img, (card.buttons[1:4:2],)) is None
+
+
 @pytest.mark.parametrize("left", [False, True], ids=["right", "left"])
 @pytest.mark.parametrize("many", [1, 2], ids=["one line", "two lines"])
 @pytest.mark.parametrize("price", ["MAX", "$ 800", "$ 2200", "$ 10000"])
