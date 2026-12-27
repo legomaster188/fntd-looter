@@ -43,6 +43,7 @@ public final class Check {
     static final List<String> asked = new CopyOnWriteArrayList<>();             // what Java asked of Python
     static final CountDownLatch loaded = new CountDownLatch(1);
     static volatile CountDownLatch sending;                                     // with a bad connection: until it gives up a report
+    static volatile Object went = false;                                        // and what comes of it
     static JSONObject settings;
     static int endless;
     static boolean runs;                                        // what Python says about that
@@ -85,7 +86,7 @@ public final class Check {
                 if (fails) throw new IllegalStateException("ValueError: too many values to unpack");
                 if (sending == null) return true;
                 sending.await();
-                return false;
+                return went;
             }
             default -> {
             }
@@ -1730,6 +1731,7 @@ public final class Check {
 
     // ---- Python doesn't run there
     static Map<String, String> got = new ConcurrentHashMap<>();
+    static volatile int answers = 204;
 
     static HttpServer server(Map<String, byte[]> files) throws Exception {
         HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -1737,7 +1739,7 @@ public final class Check {
             if (e.getRequestMethod().equals("POST")) got.put("report", new String(e.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             got.put("agent", String.valueOf(e.getRequestHeaders().getFirst("User-Agent")));
             byte[] file = files.get(e.getRequestURI().getPath().substring(1));
-            if (e.getRequestMethod().equals("POST")) e.sendResponseHeaders(204, -1);
+            if (e.getRequestMethod().equals("POST")) e.sendResponseHeaders(answers, -1);
             else if (file == null) e.sendResponseHeaders(404, -1);
             else {
                 e.sendResponseHeaders(200, file.length);
@@ -1779,6 +1781,12 @@ public final class Check {
         must(r.contains("name=\"what\"\r\n\r\nsent by hand: " + why) && r.contains("name=\"about\"\r\n\r\nAndroid app 0.5, samsung SM-A556B, Android 17 (36), 2340 x 1080 at 450, 8192 MB, pages of 4 KB, Roblox 2.700\r\n")
                 && r.contains("name=\"log\"; filename=\"log\"\r\n\r\n") && r.contains("==== opened") && r.endsWith("--\r\n"), "what is in it: " + r);
         must(got.get("agent").equals("fntd-looter"), "it doesn't say more about the phone than the text does");
+        answers = 429;
+        press("Send a report");
+        until("it says that there were too many", () -> see(page.root, "Too many at once. Try it again in a minute.") != null);
+        answers = 500;
+        press("Send a report");
+        until("it says that it was lost", () -> see(page.root, "It couldn't be sent. Is the phone online?") != null);
     }
 
     static boolean fails;
@@ -1815,6 +1823,9 @@ public final class Check {
         must(asked.stream().filter(a -> a.startsWith("report")).count() == 1 && see(page.root, "Sending") != null, "it is still on its way, and only once");
         sending.countDown();
         until("it says that it was lost", () -> see(page.root, "It couldn't be sent. Is the phone online?") != null);
+        went = "too many";
+        press("Send a report");
+        until("it doesn't ask for the connection when there were only too many", () -> see(page.root, "Too many at once. Try it again in a minute.") != null);
         sending = null;
         press("Send a report");
         until("the next one arrives", () -> see(page.root, "Sent. Thank you!") != null);

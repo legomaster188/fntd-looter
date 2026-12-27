@@ -187,9 +187,13 @@ class Mail(Reports):
                 break
             if self._send(dict(parts)):
                 return True
-            if getattr(self.why, "code", 0) == 429:      # the receiver has enough of them
+            if self.too_many():
                 break
         return False
+
+    def too_many(self):
+        """Whether the last one was only lost because the receiver has enough of them for now."""
+        return getattr(self.why, "code", 0) == 429
 
     def _send(self, parts):
         time.sleep(SURE_S)
@@ -444,8 +448,8 @@ def _save():
 
 # ---- reports
 def report(what):
-    """Sends one now. Whether it has arrived."""
-    return mail.send(what, bot)
+    """Sends one now. True once it has arrived, "too many" when the receiver has enough of them for now, else False."""
+    return mail.send(what, bot) or mail.too_many() and "too many"
 
 
 def wrong(what):

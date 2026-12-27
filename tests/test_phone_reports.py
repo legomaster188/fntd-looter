@@ -297,6 +297,14 @@ def test_one_that_could_not_be_sent_is_tried_again(app, begin, receiver, says, m
     assert f"couldn't send the report: HTTP Error {says}" in bridge.log()
 
 
+@pytest.mark.parametrize("says, how", [(204, True), (429, "too many"), (500, False)], ids=["it arrives", "too many", "no answer"])
+def test_the_page_gets_to_know_how_sending_one_went(app, begin, receiver, says, how):
+    """The receiver takes only a few a minute from one place. The page asked then whether the phone is online."""
+    begin()
+    receiver.answers = says
+    assert app.phone.report("sent by hand") == how
+
+
 @pytest.mark.parametrize("where", ["phone._for_others", "reports.picture"])
 @pytest.mark.parametrize("by_hand", [True, False])
 def test_a_mistake_with_the_pictures_keeps_no_report_back(app, begin, receiver, monkeypatch, by_hand, where):

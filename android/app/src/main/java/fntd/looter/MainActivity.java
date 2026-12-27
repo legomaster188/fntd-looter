@@ -193,19 +193,19 @@ public class MainActivity extends Page {
         if (!Brain.ready) plain(Brain.broken == null ? "it is still loading" : Brain.broken);
         else Brain.askAside(ok -> {
             if (ok == null) plain("a mistake while putting it together");        // the log says which, and that one has to arrive all the more
-            else sent("True".equals(ok));
+            else sent("True".equals(ok), "too many".equals(ok));
         }, "report", "sent by hand");
     }
 
     /** One without Python, so only with the log. */
     private void plain(String why) {
         new Thread(() -> {
-            boolean ok = Sender.send("sent by hand: " + why, App.about(), Notes.end(Sender.MOST) + App.now());
-            main.post(() -> sent(ok));
+            int answer = Sender.send("sent by hand: " + why, App.about(), Notes.end(Sender.MOST) + App.now());
+            main.post(() -> sent(answer / 100 == 2, answer == 429));
         }).start();
     }
 
-    private void sent(boolean ok) {
-        sent.setText(ok ? "Sent. Thank you!" : "It couldn't be sent. Is the phone online?");
+    private void sent(boolean ok, boolean many) {
+        sent.setText(ok ? "Sent. Thank you!" : many ? "Too many at once. Try it again in a minute." : "It couldn't be sent. Is the phone online?");
     }
 }

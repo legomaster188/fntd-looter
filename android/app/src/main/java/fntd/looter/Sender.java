@@ -15,8 +15,8 @@ final class Sender {
     private Sender() {
     }
 
-    /** Whether it has arrived. That can take a while. */
-    static boolean send(String what, String about, String log) {
+    /** What the receiver answers: 2.. when it has arrived, 429 when it has enough of them for now. 0 without an answer. That can take a while. */
+    static int send(String what, String about, String log) {
         String edge = UUID.randomUUID().toString();
         String form = part(edge, "what", what) + part(edge, "about", about) + part(edge, "log\"; filename=\"log", log) + "--" + edge + "--\r\n";
         try {
@@ -29,10 +29,10 @@ final class Sender {
             int answer = c.getResponseCode();
             c.disconnect();
             if (answer / 100 != 2) Notes.add("the receiver said " + answer);
-            return answer / 100 == 2;
+            return answer;
         } catch (IOException e) {
             Notes.add("no report: " + e);
-            return false;
+            return 0;
         }
     }
 
