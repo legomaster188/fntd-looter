@@ -1998,7 +1998,7 @@ class Bot:
             return 0
         shown = {angle: self._shows(m.view.after(angle)) for angle in range(-180, 180, EVERY)}
         bad = [angle for angle, (enough, _) in shown.items() if not enough]
-        shares = None if m.map is endless else m.map.shares() >= endless.GOOD
+        shares = None if m.endless else m.map.shares() >= endless.GOOD         # there they all go round and come by the same places
 
         def good(angle):
             enough, many = shown[angle]
