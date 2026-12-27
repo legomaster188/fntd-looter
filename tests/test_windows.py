@@ -94,16 +94,22 @@ def test_knows_a_program_by_its_file_name(monkeypatch):
 
 
 def test_names_the_program_in_front(monkeypatch):
-    """And has no name for it where Windows doesn't tell, as on its lock screen."""
+    """If Windows doesn't tell that, it names the kind of window. And there is no name on the lock screen, where no window is in front."""
     class User:
         def GetForegroundWindow(self):
             return 7
+
+        def GetClassNameW(self, hwnd, kind, size):
+            kind.value = "a kind of its own" if owner else ""
+            return len(kind.value)
 
         def GetWindowThreadProcessId(self, hwnd, pid):
             pid._obj.value = owner if hwnd == 7 else 0
     monkeypatch.setattr(windows, "u32", User())
     owner = os.getpid()
     assert windows.front_program() == os.path.basename(sys.executable).lower()
+    monkeypatch.setattr(windows, "_exe", lambda pid: "")
+    assert windows.front_program() == "a kind of its own"
     owner = 0
     assert windows.front_program() == ""
 
@@ -359,6 +365,28 @@ MIDDLE = LEFT + 50, TOP + 50
 def _window():
     """One of our own, above all others. With SS_NOTIFY, because without it a Static lets clicks through to what is under it."""
     return windows.u32.CreateWindowExW(0x08000008, "Static", "test", 0x90000100, LEFT, TOP, 100, 100, None, None, None, None)
+
+
+def test_finds_a_free_place_on_a_title_bar():
+    """Two of our own windows: one with a title bar, and one above all others that hides more and more of that."""
+    u32 = windows.u32
+    game = u32.CreateWindowExW(0x08000008, "#32770", "with a title", 0x90CF0000, LEFT, TOP, 400, 100, None, None, None, None)      # a Static has none
+    bare = _window()
+    over = None
+    try:
+        inside = windows.Window(game, 0, "").client_rect()
+        x, y = windows.title(game)
+        assert LEFT + 150 < x < LEFT + 250 and TOP < y < inside[1]                  # in the middle
+        assert windows.title(bare) is None                                          # as in full screen: all of it is the game
+        over = subprocess.Popen([sys.executable, "-c", OTHER, "0", str(x - 50), str(TOP)], stdout=subprocess.PIPE, text=True)
+        assert over.stdout.readline().strip() == "there"
+        other = windows.title(game)
+        assert other is not None and not x - 50 <= other[0] < x + 50 and windows._on_top(game, *other) is None
+        u32.ShowWindow(game, 6)
+        assert windows.title(game) is None
+    finally:
+        over and over.kill()
+        u32.DestroyWindow(game), u32.DestroyWindow(bare)
 
 
 OTHER = """

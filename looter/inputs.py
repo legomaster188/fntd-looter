@@ -15,6 +15,7 @@ COVERED, YOURS = (("something else is in front of the game, so it waits until th
 
 
 HELD = "something else holds the mouse, so it can't click here. Is another macro or a remote desktop program running?"
+SOON_S = 10.0                           # a window that Windows refuses to bring to the front twice in this time is taken by its title bar
 FAR, LATE = 12, 30                      # so many pixels from where it was sent, and still so after that many looks, each a hundredth of a second later
 
 WAYS = "W", "WD", "D", "SD", "S", "SA", "A", "WA"        # what to hold to walk, each an eighth of a circle further to the right
@@ -51,6 +52,7 @@ class Hands:
         self.covered_at = -self.PAUSE_S          # when something was in the way in one window. Only that one waits then
         self.clicking = threading.RLock()        # held while it clicks, so that nobody takes that for a click of yours
         self.last_click = -1.0, (0, 0)           # when that was, and where
+        self.refused = None, 0.0                 # the window that Windows wouldn't bring to the front, and when that was
 
     def begin(self):
         """You have pressed Start: it goes on right away, wherever you have put the mouse until now."""
@@ -115,10 +117,33 @@ class Hands:
         return self.window is not None and system.covered(self.window, x, y)
 
     def focus(self, hwnd) -> bool:
-        """Bring the window in front. All that comes next is for that one."""
+        """Bring the window in front. All that comes next is for that one. While the start menu is open, or the search or another one of those
+        that go away as soon as you click elsewhere, Windows lets no program do that. So the next time it clicks on the window's title bar."""
         self._may()
-        self.window = hwnd if system.focus(hwnd) else None
-        return self.window is not None
+        there, now = system.focus(hwnd), time.monotonic()
+        if not there and self.refused[0] == hwnd and now - self.refused[1] < SOON_S:
+            there = self._takes_its_title(hwnd)
+        self.refused = (None, 0.0) if there else (hwnd, now)
+        self.window = hwnd if there else None
+        return there
+
+    def _takes_its_title(self, hwnd):
+        """That click. Whether the window is in front then."""
+        at = system.title(hwnd)
+        if at is None:
+            return False
+        with self.clicking:
+            system.press(*at, 0.03)
+            system.clicked()                     # that one is known now
+            self.last_click = time.monotonic(), at
+        self.left_at = at, system.cursor()
+        self.tells("title", *at)
+        for _ in range(20):
+            if system.front() == hwnd:
+                time.sleep(0.15)                 # the game takes that in first
+                return True
+            time.sleep(0.03)
+        return False
 
     def move(self, x, y):
         self._reaches(x, y)

@@ -183,6 +183,12 @@ def mark(exe, original):
         raise PermissionError(f"{exe.name} is still held half a minute after the app closed")
 
 
+def kind_in_front():
+    kind = ctypes.create_unicode_buffer(60)
+    u32.GetClassNameW(u32.GetForegroundWindow(), kind, 60)
+    return kind.value
+
+
 def play(exe):
     """Two accounts play for some minutes, against two stand-ins for Roblox."""
     one = Roblox("Kiki_77", 20, 10, SMALL, won=True, chosen=CHOSEN)
@@ -213,6 +219,11 @@ def play(exe):
     checks["the night picked by hand starts"] = wait(lambda: two.count("screen slow"), 15)
     began, used = time.monotonic(), busy(program)
     press(F1, seconds=0)                              # as quick as can be
+    wait(lambda: any(r.count("placed") for r in both), 60)
+    for up in 0, 2:                                   # the key with the Windows sign: nothing gets past the start menu until somebody clicks elsewhere
+        u32.keybd_event(0x5B, 0, up, 0)
+    checks["the start menu is open in the middle of the night"] = wait(lambda: kind_in_front() == "Windows.UI.Core.CoreWindow", 5)
+    shot("2 start menu")
     for name, until, seconds in (("2 night", lambda: any(r.count("upgraded") >= 3 for r in both), 90),
                                  ("3 endless", lambda: any(r.count("sold") for r in both), 240),
                                  ("4 connection lost", lambda: any(r.count("screen error") for r in both), 90),

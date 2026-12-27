@@ -390,10 +390,12 @@ def front():
 
 
 def front_program() -> str:
-    """The file name of the program whose window is in front, or "" where Windows doesn't tell, as on its lock screen."""
-    pid = wt.DWORD()
-    u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(pid))
-    return _exe(pid.value) if pid.value else ""
+    """The file name of the program whose window is in front. If Windows doesn't tell that, what kind of window it is, and "" if there is none,
+    as on its lock screen."""
+    hwnd, pid, kind = u32.GetForegroundWindow(), wt.DWORD(), ctypes.create_unicode_buffer(60)
+    u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    name = _exe(pid.value) if pid.value else ""
+    return name or (kind.value if u32.GetClassNameW(hwnd, kind, 60) else "")
 
 
 def zoom(win) -> float:
@@ -626,6 +628,20 @@ def focus(hwnd) -> bool:
             return True
         time.sleep(0.03)
     return False
+
+
+def title(hwnd):
+    """A place on the title bar of this window that nothing covers, or None. In full screen it has none."""
+    inside, frame, part = wt.POINT(0, 0), wt.RECT(), ctypes.c_size_t()
+    if u32.IsIconic(hwnd) or not u32.GetClientRect(hwnd, ctypes.byref(frame)) or not u32.ClientToScreen(hwnd, ctypes.byref(inside)):
+        return None
+    y = inside.y - 8                                 # right above the game. A title bar is 23 pixels high and more
+    for share in 0.5, 0.35, 0.65, 0.2, 0.8:
+        x = inside.x + int(share * frame.right)
+        if (on_screen(x, y) and _on_top(hwnd, x, y) is None
+                and u32.SendMessageTimeoutW(hwnd, 0x84, 0, (y & 0xFFFF) << 16 | x & 0xFFFF, 2, 200, ctypes.byref(part)) and part.value == 2):
+            return x, y                              # WM_NCHITTEST says HTCAPTION: no button and no edge
+    return None
 
 
 def comes_back():

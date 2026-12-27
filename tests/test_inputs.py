@@ -15,13 +15,18 @@ class FakeSystem:
     def __init__(self):
         self.at, self.done, self.pressed = (0, 0), [], False
         self.in_front, self.over = None, []         # which window is in front, and the spots with something else on top of it
+        self.keeps, self.titles = False, {7: (600, 11)}       # whether the start menu is open: only a click takes the front from that
 
     def front(self):
         return self.in_front
 
     def focus(self, hwnd):
-        self.in_front = hwnd
-        return True
+        if not self.keeps:
+            self.in_front = hwnd
+        return self.in_front == hwnd
+
+    def title(self, hwnd):
+        return self.titles.get(hwnd)
 
     def covered(self, hwnd, x, y):
         return (x, y) in self.over
@@ -42,7 +47,9 @@ class FakeSystem:
 
     def press(self, x, y, hold):
         self.done.append(("a sure click", x, y))
-        self.pressed = True
+        self.at, self.pressed = (x, y), True
+        if (x, y) in self.titles.values():
+            self.in_front, self.keeps = next(hwnd for hwnd, at in self.titles.items() if at == (x, y)), False
 
     def comes_back(self):
         before = self.at, self.in_front
@@ -67,6 +74,56 @@ def pc(monkeypatch):
     monkeypatch.setattr(inputs.time, "monotonic", lambda: clock[0])
     fake.clock = clock
     return fake
+
+
+def test_takes_a_window_by_its_title_when_windows_refuses_it(pc):
+    """While the start menu is open, or the search, Windows lets no program bring a window to the front. A click on one closes them. You have a
+    few seconds to do that yourself."""
+    hands, told = inputs.Hands(), []
+    hands.tells = lambda what, *at: told.append((what, *at))
+    hands.begin(), hands.notices()
+    pc.in_front, pc.keeps = 99, True
+    assert not hands.focus(7) and hands.window is None and pc.done == []
+    pc.clock[0] += 3
+    assert hands.focus(7) and hands.window == 7 and pc.front() == 7
+    assert pc.done == [("a sure click", 600, 11)] and told == [("title", 600, 11)]
+    assert hands.has_clicked() and not pc.clicked()                       # nobody takes that for a click of yours
+    assert not hands.user_active()
+    hands.click(300, 400)
+    assert pc.done[1:] == [("move", 300, 400), ("press", 300, 400), ("let go", 300, 400)]
+
+
+@pytest.mark.parametrize("what", ["its title is covered", "you use the mouse", "that was long ago", "that was another window"])
+def test_leaves_the_title_alone(pc, what):
+    hands = inputs.Hands()
+    pc.titles[8] = 900, 11
+    hands.begin(), hands.notices()
+    pc.in_front, pc.keeps = 99, True
+    assert not hands.focus(8 if what == "that was another window" else 7)
+    pc.clock[0] += 60 if what == "that was long ago" else 3
+    if what == "its title is covered":
+        pc.titles.clear()
+    if what == "you use the mouse":
+        pc.at = 500, 500
+        with pytest.raises(inputs.HandsOff):
+            hands.focus(7)
+    else:
+        assert not hands.focus(7)
+    assert pc.done == [] and hands.window is None
+
+
+def test_gives_you_the_start_menu_back_after_play_again(pc):
+    """That one can't wait, so it is pressed also while you use the mouse. The cursor is back where you had it then."""
+    hands = inputs.Hands()
+    pc.at, pc.in_front, pc.keeps = (30, 40), 99, True
+    with hands.anyway():
+        assert not hands.focus(7)
+    pc.clock[0] += 1
+    with hands.anyway():
+        assert hands.focus(7)
+        hands.click(300, 400)
+    assert pc.done == [("a sure click", 600, 11), ("move", 300, 400), ("a sure click", 300, 400)]
+    assert pc.at == (30, 40) and pc.front() == 99
 
 
 def test_click_goes_there_first_then_presses_and_lets_go(pc):
