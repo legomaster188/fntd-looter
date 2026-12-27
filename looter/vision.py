@@ -520,7 +520,8 @@ class WaveReader:
         self.slash = self._with_edge(letters[self.LETTERS.index("/")])
         self.letters, self.where = (np.array(them).reshape(len(them), -1) for them in zip(*map(self._with_edge, letters[:-4])))
         self.size = 1.0                     # how large it was the last time, compared with what the window's height allows
-        self.before = None                  # how long the word is, in letters and with the space, as soon as that is known
+        self.before = self.after = None     # how long the word is, in letters and with the space, and what stood from the / on, as soon as
+        #                                     that is known
 
     @staticmethod
     def _light(grey):
@@ -542,7 +543,7 @@ class WaveReader:
         for size in (self.size, *self.SIZES):
             got = self._read_at(grey, [at * h - top for at in layout.now.slash], size * h / REF_H)
             if got:
-                self.size = size
+                self.size, self.after = size, f"/{got[1] or '∞'}"
                 return got
         return None
 
@@ -581,8 +582,9 @@ class WaveReader:
                 letter = self._letter(places, at, y) if i < 4 else " "
                 if letter in "/? " or letter == "∞" and (way < 0 or i > 1):
                     free = self._is_free(part, at, y)
-                    if letter == "?" and not free:
-                        return None                      # maybe a digit in another size: 15/15 without the outer two is 5/1
+                    if letter == "?" and not free and text[text.index("/"):] != self.after:
+                        return None                      # maybe a digit in another size: 15/15 without the outer two is 5/1. But with the
+                    #                                      same after the / as before, the word would be longer than it was, too
                     whole &= free
                     break
                 text = text + letter if way > 0 else letter + text

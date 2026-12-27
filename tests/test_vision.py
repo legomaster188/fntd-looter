@@ -452,6 +452,49 @@ def test_a_part_of_the_wave_counter_is_no_other_number(size, word):
             assert got is None, (text, hidden, got)
 
 
+def _in_front_of_a_window(text, begins, size=(1280, 720)):
+    """That counter in front of a wall in which a bright window with dark bars begins, so many letters after its text does."""
+    (w, h), behind = size, np.full((size[1], size[0], 3), (88, 78, 104), np.uint8)
+    letter = min(0.0277 * (h - 58), 0.0232 * w)
+    left = round(w / 2 + (begins - len(text) / 2) * letter)
+    behind[:, left:left + 90] = 214, 221, 236
+    for x in range(left - 3, left + 90, 24):
+        behind[:, x:x + 3] = 70, 60, 50
+    behind[14::26, left:left + 90] = behind[15::26, left:left + 90] = 70, 60, 50
+    return shapes.window(w, h, text, behind)
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (958, 599)], ids=lambda s: "%dx%d" % s)
+@pytest.mark.parametrize("word", ["eva", "evae", "evaeva"])
+def test_a_window_behind_the_space_is_no_digit(word, size):
+    """On a phone in Portuguese the window of a house was behind "Onda 25/∞", and the space in it looked a little like a digit. So the app
+    thought for a whole match that this was wave 1. The word is as long as it was then, so there can't be one more digit."""
+    wrong = []
+    for text in ("25/∞", "125/∞", "7/15", "12/15"):
+        first = f"1/{text.split('/')[1]}"
+        for begins in np.arange(len(word) - 0.5, len(word) + 1.5, 0.1):
+            one = WaveReader()
+            assert one.read(shapes.window(*size, f"{word} {first}", BRIGHT)) == _counter(first)
+            got = one.read(_in_front_of_a_window(f"{word} {text}", begins, size))
+            wrong += [(text, round(float(begins), 1), got)] if got != _counter(text) else []
+    assert wrong == []
+
+
+@pytest.mark.parametrize("text", ["113/∞", "13/15", "15/15", "10/15"])
+def test_a_digit_that_is_hard_to_read_is_not_left_out(text):
+    """Also when it knows how long the word is: 13 instead of 113 would be a new match."""
+    one, read = WaveReader(), set()
+    for strong in np.arange(0.1, 1, 0.05):
+        for k in (0, len(text) - 1):
+            assert one.read(shapes.window(1280, 720, "eva 1/" + text.split("/")[1], BRIGHT)) == _counter("1/" + text.split("/")[1])
+            img, size = shapes.window(1280, 720, f"eva {text}", BRIGHT), 0.0277 * (720 - 58)
+            x = round(640 + (4 + k - (4 + len(text)) / 2) * size)
+            part = img[70:105, x:x + round(size)]
+            part[:] = part * (1 - strong) + strong * 150
+            read.add(one.read(img))
+    assert read == {_counter(text), None}
+
+
 def test_the_health_of_the_base_is_no_wave_counter():
     """That is "100/100", in the same letters, and in the middle, too."""
     for text in ("100/100", "72/100", "9/100"):
