@@ -65,7 +65,7 @@ class Runner(threading.Thread):
         self.stop_flag = False
         self.hands = TouchHands(lambda: self.running, cfg) if layout.now.touch else Hands(lambda: self.running)
         self.lock = threading.Lock()
-        self.names = Names(lambda win: system.log_of(win))
+        self.names = Names(lambda win: system.log_of(win), cfg.setdefault("ids", {}), self._save)
         self.last_act = {}
         self.acting = None             # the window that has the mouse right now
         self.needs = None              # and the one that needs it more, as it has found out while it was at that one

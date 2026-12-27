@@ -122,8 +122,9 @@ overlap, they come to the front in turn, so it plays best with your Roblox windo
   upgrades, speed and the Endless wave can be its own, too. It remembers them, and whether the account plays.
 - With **Pick it for me** switched off, every account goes on with the night you picked in its own window.
 - The names come from the log file Roblox keeps for each window, and so does which of the game's servers a window is on:
-  that is how the app knows that two of your accounts play the same match. Both stay on your computer. A window without
-  such a file is called Account 1, 2 and so on.
+  that is how the app knows that two of your accounts play the same match. Both stay on your computer. Roblox writes the name
+  there when an account goes into its first match, and until then it is called Account 1, 2 and so on. After that the app
+  remembers it. **Show its window**, when you click on an account, brings that window to the front.
 - The accounts share one mouse, which goes from one to the next. Their windows may cover each other, but don't minimize
   them. With **Stop white flashes** on, side by side is faster.
 

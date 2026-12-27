@@ -82,6 +82,14 @@ def test_the_place_for_units_follows_from_the_switch_that_was_there_before(monke
     assert (cfg["place"], cfg["accounts"]["Kiki_77"]["place"]) == places and "faster" not in cfg and "faster" not in cfg["accounts"]["Kiki_77"]
 
 
+@pytest.mark.parametrize("kept, have", [({"123": "Kiki_77"}, {"123": "Kiki_77"}), ({"123": 5}, {}), (["Kiki_77"], {})])
+def test_names_that_go_with_a_number_and_what_is_left_of_a_damaged_file(monkeypatch, tmp_path, kept, have):
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    config.FILE.write_text(json.dumps({"ids": kept, "speed": False}))
+    cfg = config.load()
+    assert cfg["ids"] == have and not cfg["speed"]
+
+
 def test_endless_starts_with_the_slots_you_had_for_everything(monkeypatch, tmp_path):
     """Before 2.0.4 there was one choice for both: after the update nothing plays differently."""
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")

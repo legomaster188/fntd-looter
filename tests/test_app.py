@@ -55,7 +55,7 @@ def test_selftest_writes_what_it_sees(tmp_path, monkeypatch):
 
 
 def watched(endless=False, **stats):
-    b = SimpleNamespace(state=lambda: "Wave 4 of 15", match=SimpleNamespace(units=[0] * 6), endless=endless,
+    b = SimpleNamespace(name="Kiki_77", state=lambda: "Wave 4 of 15", match=SimpleNamespace(units=[0] * 6), endless=endless,
                         stats={"wins": 0, "losses": 0, "runs": 0, "best_wave": 0, "placed": 0, "upgrades": 0, "sold": 0})
     b.stats.update(stats)
     return b
@@ -192,6 +192,36 @@ def test_every_setting_has_a_control_and_is_kept(desk):
     w.controls["endless slot 2"].press()
     assert w.cfg["endless_slots"] == ["1", "3", "4", "5"] and not w.controls["endless slot 2"].on
     assert w.cfg["slots"] == ["2", "3", "4", "5", "6"] and w.controls["slot 2"].on
+
+
+def test_shows_which_window_an_account_is_in(desk, monkeypatch):
+    """Roblox says who is in a window when that goes into its first match. A tester had two accounts without a name until then."""
+    desk.open, front = [7, 8], []
+    monkeypatch.setattr(app.system, "focus", front.append)
+    desk.sign_in(7, "Kiki_77"), desk.look()
+    w = desk.window
+    for hwnd, name, waits in ((8, "Account 2", True), (7, "Kiki_77", False)):
+        w._open(hwnd), w.refresh()
+        assert name in w.back.text and ("first match" in w.did["text"]) == waits
+        w.which.press()
+    assert front == [8, 7]
+    w.runner.bots[8].stats["wins"] = 1                         # it has no log that could be read, so its name doesn't come any more
+    w._open(8), w.refresh()
+    assert "first match" not in w.did["text"]
+    w.runner.bots.clear()
+    w.which.press()                                            # that window has just been closed
+    assert front == [8, 7]
+
+
+def test_knows_an_account_that_has_played_before_while_it_is_in_the_lobby(desk):
+    desk.open, joins = [7], "FLog::GameJoinLoadTime] placeid:1, userid:123, \n"
+    desk.sign_in(7, "x"), desk.logs[7].write_text(joins + '"UserId"%3a123%2c"UserName"%3a"Kiki_77"%2c'), desk.look()
+    assert desk.window.runner.bots[7].name == "Kiki_77" and json.loads(config.FILE.read_text())["ids"] == {"123": "Kiki_77"}
+    desk.open = []
+    desk.look()
+    desk.open = [8]
+    desk.sign_in(8, "x"), desk.logs[8].write_text(joins), desk.look()
+    assert desk.window.runner.bots[8].name == "Kiki_77"
 
 
 @pytest.mark.parametrize("own", [False, True], ids=["everybody", "one account"])

@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import queue
+import re
 import sys
 import threading
 import time
@@ -158,6 +159,8 @@ def details(bot):
         lines.append(f"{s['wins']} won, {s['losses']} lost")
     if s["runs"]:
         lines.append(f"{count(s['runs'], 'run')}, best wave {s['best_wave']}")
+    if re.fullmatch(r"Account \d+", bot.name) and not s["wins"] + s["losses"] + s["runs"]:
+        lines.append("Its name comes with its first match")
     return "\n".join(lines)
 
 
@@ -600,7 +603,7 @@ class App(tk.Tk):
                 row.destroy()
             self.accounts = {hwnd: ui.Switch(self.column.inside, "", lambda hwnd=hwnd: self._plays(hwnd), WIDE + 16,
                                              hwnd in r.chosen, 44, 8, lambda hwnd=hwnd: self._open(hwnd), tell=self.tell,
-                                             note="The switch lets it play. The name opens its own settings.")
+                                             note="The switch lets it play. The name opens its page, with its own settings and its window.")
                              for hwnd in bots}
             for row in self.accounts.values():
                 row.pack(anchor="w", before=self.hint)
@@ -634,6 +637,8 @@ class App(tk.Tk):
         page, side = self._column("Account")
         self.did = ui.label(side, colour=ui.DIM, justify="left")
         self.did.pack(anchor="w", pady=(px(2), px(10)))
+        self.which = ui.Link(side, "Show its window", self._which, WIDE, 36, tell=self.tell, note="Brings the Roblox window of this account to the front.")
+        self.which.pack(anchor="w")
         self.own = ui.Switch(side, "Own settings", self._own, WIDE, h=36, tell=self.tell,
                              note="Off: this account plays the same as the others.")
         self.own.pack(anchor="w")
@@ -645,6 +650,11 @@ class App(tk.Tk):
         self.account = hwnd
         self.show("Account")
         self.refresh()
+
+    def _which(self):
+        bot = self.runner.bots.get(self.account)
+        if bot:
+            system.focus(bot.win.hwnd)
 
     def _own(self):
         self.runner.own(self.account, not self.own.on)

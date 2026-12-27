@@ -50,6 +50,42 @@ def test_a_name_that_comes_later_or_changes(tmp_path, monkeypatch):
     assert n.of(win) == "Momo88"
 
 
+LOBBIES = "2026-12-22T22:12:21.300Z,2.1,1e50,6 [FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1, clienttime:1.5, userid:NUMBER, \n"
+
+
+def test_remembers_the_name_that_goes_with_a_number(tmp_path):
+    """In the lobby Roblox writes only the number of the account. Its name comes with the first match."""
+    log, win, ids, kept = tmp_path / "a.log", SimpleNamespace(hwnd=1), {}, []
+    log.write_text(LOBBIES.replace("NUMBER", "123456"))
+    n = Names(lambda win: log, ids, lambda: kept.append(dict(ids)))
+    assert n.of(win) == "" and not ids and not kept
+    with open(log, "a") as f:
+        f.write(JOIN.replace("NAME", "Kiki_77") + LOBBIES.replace("NUMBER", "123456"))
+    assert n.of(win) == "Kiki_77" and ids == {"123456": "Kiki_77"} and kept == [ids]
+    log.write_text(LOBBIES.replace("NUMBER", "123456"))            # the next day, in the lobby
+    again = Names(lambda win: log, ids, lambda: kept.append(dict(ids)))
+    assert again.of(win) == "Kiki_77" and len(kept) == 1
+
+
+def test_somebody_else_in_the_same_window_has_another_number(tmp_path, monkeypatch):
+    log, win, clock = tmp_path / "a.log", SimpleNamespace(hwnd=1), [100.0]
+    monkeypatch.setattr(accounts.time, "monotonic", lambda: clock[0])
+    log.write_text(LOBBIES.replace("NUMBER", "123456") + JOIN.replace("NAME", "Kiki_77") + LOBBIES.replace("NUMBER", "123456"))
+    n = Names(lambda win: log, {"77": "Momo88"})
+    assert n.of(win) == "Kiki_77"
+    with open(log, "a") as f:
+        f.write("x" * 5000 + LOBBIES.replace("NUMBER", "77")[:-3])         # half written: it could be 771
+    clock[0] += 6
+    assert n.of(win) == "Kiki_77"
+    with open(log, "a") as f:
+        f.write(", \n")
+    clock[0] += 6
+    assert n.of(win) == "Momo88" and n.ids == {"77": "Momo88", "123456": "Kiki_77"}
+    log.write_text(LOBBIES.replace("NUMBER", "77") + JOIN.replace("NAME", "Mira_1").replace("123456", "77"))      # it has another name by now
+    n.forget(1)
+    assert n.of(win) == "Mira_1" and n.ids["77"] == "Mira_1"
+
+
 LOBBY, MATCH = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"       # made up, like the rest
 
 
