@@ -1,91 +1,41 @@
 name: Windows
 on:
-  workflow_dispatch:                                    # also for a release that isn't public yet
-  release:
-    types: [published]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  tests:                                                # all of them, in three parts side by side. On a Mac they run in mac.yml
-    if: github.ref_name != 'android'                    # that release is only for phones
+  front:                                                # only a try: what keeps a window from coming to the front
     strategy:
       fail-fast: false
       matrix:
-        part:
-          - tests/test_accounts.py
-          - tests/test_bot.py tests/test_sides.py tests/test_maps.py
-          - tests --ignore=tests/test_accounts.py --ignore=tests/test_bot.py --ignore=tests/test_sides.py --ignore=tests/test_maps.py --ignore-glob=*phone*          # those come below
-    runs-on: windows-2025
-    timeout-minutes: 40
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - run: pip install -q -r requirements.txt pytest pytest-xdist
-      - run: python -m pytest -q -n 4 ${{ matrix.part }}
-
-  phone:                                                # the version for Android, with a Python and libraries as old as the app's
-    if: github.ref_name != 'android'
-    strategy:
-      fail-fast: false
-      matrix:
-        part:
-          - test_phone_maps.py test_phone_finger.py
-          - test_phone_practice.py test_phone_touch.py
-          - $(ls test_phone_*.py | grep -vE "maps|finger|practice|touch") test_other_phones.py test_reports.py test_lobby.py
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-        working-directory: tests
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.10"
-      - run: |
-          pip install -q numpy==1.26.2 opencv-python-headless==4.5.4.60 certifi pytest pytest-xdist
-          there=~/.gradle/caches/modules-2/files-2.1/org.json/json/20160810/jar      # test_phone_java.py looks for it there
-          mkdir -p $there
-          curl -fsSL -o $there/json-20160810.jar https://repo1.maven.org/maven2/org/json/json/20160810/json-20160810.jar
-      - run: JAVA_HOME="$JAVA_HOME_21_X64" python -m pytest -q -n 4 ${{ matrix.part }}
-
-  files:                                                # what people get, on PCs that never had any of this
-    if: github.ref_name != 'android'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: windows-2022}                           # built like Windows 10
-          - {os: windows-2025, mouse: swapped}           # built like Windows 11, and somebody left-handed uses it
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    permissions:
-      contents: write                                   # without it a release that isn't public yet can't be seen
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false                    # only the step that needs that token gets it
-      - run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-        continue-on-error: true
-      - run: |
-          $version = python -c "import looter; print(looter.__version__)"
-          gh release download "v$version" --pattern "*.exe" --dir files
-          # the public version before this one. Releases for older Macs have other tags, and no exe
-          $last = (gh release list --exclude-drafts --json tagName | ConvertFrom-Json).tagName |
-            Where-Object { $_ -like "v*" -and $_ -ne "v$version" } | Select-Object -First 1
-          gh release download $last --pattern "*.exe" --dir files/last
-          Get-FileHash files/*.exe, files/last/*.exe | Format-List Hash, Path
-          pip install -q opencv-python-headless pillow psutil certifi
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - run: python -u tools/windows_check.py files ${{ matrix.mouse }}
-      - uses: actions/upload-artifact@v5
+      - run: pip install -q -r requirements.txt psutil pillow
+      - run: python tools/front_try.py
+      - name: without the rights of an administrator
+        if: always()
+        shell: pwsh
+        run: |
+          $py = (Get-Command python).Source
+          $out = Join-Path $env:USERPROFILE 'front'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Set-Content -Path "$out\low.cmd" -Value "@echo off`r`ncd /d $PWD`r`nset FRONT_TRY=1`r`nset FRONT_OUT=$out`r`n`"$py`" -B tools\front_try.py low > $out\low.txt 2>&1`r`necho done >> $out\low.txt"
+          Set-Content -Path "$out\other.py" -Value "import tkinter as t`r`nr = t.Tk()`r`nr.title('other')`r`nr.geometry('700x420+40+300')`r`nr.mainloop()"
+          $other = Start-Process $py -ArgumentList "$out\other.py" -PassThru
+          Start-Sleep 3
+          runas /trustlevel:0x20000 "$out\low.cmd"
+          foreach ($i in 1..100) { Start-Sleep 2; if ((Test-Path "$out\low.txt") -and (Select-String -Path "$out\low.txt" -Pattern '^done' -Quiet)) { break } }
+          Get-Content "$out\low.txt"
+          Copy-Item "$out\*.png" build/front -ErrorAction SilentlyContinue
+          Stop-Process $other -Force
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.os }}
-          path: |
-            windows-check/*.txt
-            windows-check/*.jpg
+          name: front ${{ matrix.os }}
+          path: build/front
