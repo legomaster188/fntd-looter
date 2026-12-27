@@ -164,13 +164,19 @@ def sim(monkeypatch):
 
 
 def test_places_only_on_green_and_learns_prices(sim):
+    """Until two units stand, one that it knows it can pay for comes first: the other one could cost too much, and to find that out takes
+    time in which nothing gets placed. Once it knows both, the dearer one that it can pay for comes first."""
     bot, world, hands = sim
-    for i in range(4):
+    world.money, order = 1600, []
+    for i in range(6):
+        before = dict(world.down)
         turn(bot, hands, float(i))
+        order += [k for k in world.down if world.down[k] > before[k]]
         bot.frame = world.frame()
-    assert world.down["2"] >= 1                     # the dearer affordable unit first, once its price is known
+        world.money = 1000 if len(order) == 3 else world.money
+    assert order[:4] == ["1", "1", "2", "2"]
     assert all(u.fx * 1280 >= 500 for u in bot.match.units)    # never on a red spot
-    assert bot.match.slots["2"].price == 800 or bot.match.slots["1"].price == 200
+    assert bot.match.slots["2"].price == 800 and bot.match.slots["1"].price == 200
     assert ("key", "X") not in hands.events
 
 

@@ -539,7 +539,7 @@ class Picker:
             locked, night = " can't be picked. Is it unlocked on this account?", self.want.get("night")
             self.failed = {"game": f"Game {self.want['game']}{locked}", "level": f"{self.want.get('level')}{locked}",
                            "night": f"Night {night}{locked}", "vote": "VOTE doesn't do anything.",
-                           "missing": f"This game has no Night {night}.",
+                           "missing": f"There is no Night {night} on the page. Is it unlocked on this account?",
                            "colour": COLOUR}.get(kind, UNREAD)
             return None
         self.ready = True

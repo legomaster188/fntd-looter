@@ -312,7 +312,7 @@ def test_a_night_that_can_not_be_picked(app, monkeypatch):
     app.phone.change("night", "6")                       # that page has five
     assert goes_on(app, bridge, 5) == "Picking a night"
     assert goes_on(app, bridge, 40) == "Can't pick that night" and not bridge.done
-    assert [line for line in notes(bridge) if "Night" in line] == ["This game has no Night 6. Choose another night in the app"]
+    assert [line for line in notes(bridge) if "Night" in line] == ["There is no Night 6 on the page. Is it unlocked on this account? Choose another night in the app"]
     app.phone.change("night", "2")
     goes_on(app, bridge, 2)
     assert [(round(x, -1), round(y, -1)) for _, x, y in bridge.done] == [(1080, 310)], bridge.done

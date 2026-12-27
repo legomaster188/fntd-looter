@@ -1194,9 +1194,12 @@ class Bot:
             night["level"] = night["level"] or "Nightmare"
             if night["game"] > 9:                      # an event that it doesn't know: the number tells nothing then
                 night["game"] = self.asked["game"]
-            self.other_nights = 0 if night == self.asked else self.other_nights + 1
+            theirs = next((o.name for o in self.others() if self.server and o.server == self.server and o.wanted() == night), None)
+            self.other_nights = 0 if night == self.asked or theirs else self.other_nights + 1
             self.log(self.name, f"playing {name_of(night)}" if night == self.asked else
-                     f"{name_of(night)} gets played, not {name_of(self.asked)}")
+                     f"{name_of(night)} gets played, not {name_of(self.asked)}"
+                     + (f": {theirs} is in the same match and wants that one. Choose the same night for both, or go into different elevators"
+                        if theirs else ""))
             if self.other_nights > 1 and self.cfg.get("vote_steps"):       # better the clicks that you made
                 self.gave_up, self.again_at = self.asked, math.inf
                 self.log(self.name, f"that happened {self.other_nights} times in a row, so from now on it plays the one you picked last. Press Start "
@@ -3252,8 +3255,9 @@ class Bot:
         s.says, s.asked = says, asked
 
     def _pick_slot(self, money, now, side=None):
-        """The dearest the money covers, else one whose price isn't known yet and might be covered (to learn it). But first come
-        those that were tried in vain less often. In Endless there is soon money for everything, so there one that only makes others
+        """One whose price isn't known yet and might be covered (to learn it), else the dearest the money covers. But the first two units
+        are of those that it knows it can pay for: a try in vain takes a while, and nothing would stand there when the enemies come. And first
+        come those that were tried in vain less often. In Endless there is soon money for everything, so there one that only makes others
         stronger comes after those it has money for: then it also knows where most of them are. Elsewhere one that isn't worth it yet
         comes after those that weren't tried in vain more often. For this side, or another one."""
         side = self.match.at if side is None else side
@@ -3266,7 +3270,8 @@ class Bot:
             elif rested or money > s.floor * MORE_MONEY and now >= s.tried_at + SLOT_COOL_S:
                 slots.append(s)
         last, early = lambda s: self.match.endless and bool(s.booster), lambda s: bool(s.booster) and not self._pays(s)
-        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, early(s), not s.price, -s.price), default=None)
+        few = len(self.match.units) < FIRST_ONES
+        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, early(s), bool(s.price) != few, -s.price), default=None)
 
     def _spare(self, money, now, good={}):
         """How much of the money is for upgrades: what is left after the next unit, if there is a good place for one, and at first

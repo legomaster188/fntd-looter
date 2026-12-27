@@ -408,7 +408,7 @@ def test_places_units_in_a_retina_window(mac, monkeypatch):
 
     def game_gets(event):
         if "at" in event:
-            world.cursor = (event["at"][0] - 100, event["at"][1] - 80 - BAR)
+            world.cursor = (round(event["at"][0]) - 100, round(event["at"][1]) - 80 - BAR)
             if event["kind"] == 1:
                 world.on_click()
         elif event["down"]:

@@ -2186,6 +2186,21 @@ def test_says_when_another_night_gets_played(desk):
     assert wrong[0][0] == "another night gets played than the chosen one"
 
 
+def test_says_which_of_your_accounts_wanted_the_night_that_gets_played(desk):
+    """Two accounts with a night of their own went into the same elevator, and only one of the two nights can be played there. That is no
+    problem of the app. And after two such matches it took your old clicks instead of the night that you had chosen."""
+    game, runner, wrong = _watched(desk, Picked(seconds=3), night=HARD, vote_steps=_steps())
+    b, game.others = runner.bots[1], OLDER
+    other = B.Bot(Win(2), {**b.cfg, "night": OLDER}, b.log)
+    other.name, b.others, other.server = "Momo88", lambda: [other], "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+    desk.sign_in(1, "Kiki_77", other.server)
+    _play(desk, runner, 150)
+    said = [text for _, text in runner.said if "gets played, not" in text]
+    assert len(said) >= 3 and set(said) == {"Game 1, Night 2, Easy gets played, not Game 2, Night 4, Nightmare: Momo88 is in the same match and wants "
+                                            "that one. Choose the same night for both, or go into different elevators"}, runner.said
+    assert not wrong and b.gave_up is None and not any("the one you picked last" in text for _, text in runner.said)
+
+
 def test_an_event_whose_games_have_numbers_it_does_not_know(desk, monkeypatch):
     """The games of Christmas are 800 and 801 on the page with the votes, and those of the next event will be something else. That
     is no other night, and no reason to go by old clicks."""
