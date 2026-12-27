@@ -1,15 +1,14 @@
 # FNTD Looter 2 for Android
 
 Plays nights of Five Nights TD Legacy by itself, on the phone. It is the macro for PCs with eyes and hands for a phone: it takes pictures of the game,
-reads them and taps. This is a **test version**. The ones before it have played more than 300 nights on real phones, one phone won 230 of its 239, and this one fixes most of what
+reads them and taps. This is a **test version**. The ones before it have won hundreds of nights on real phones and got beyond wave 160 on Endless, and this one fixes most of what
 went wrong there.
-What is new in it has only run on pretend phones so far: Endless, the way back to an elevator and **Turn off**. If something goes wrong there, **Send a report** on the app's
-page helps to mend it.
+What is new in it has only run on pretend phones so far. If something goes wrong, **Send a report** on the app's page helps to mend it.
 
-You need Android 9 or newer. Hold the phone sideways, whatever its size. Tablets may work, but nobody has tried. Some cheap phones have a 32-bit Android, the Galaxy A13
+You need Android 9 or newer. Hold the phone sideways, whatever its size. It has won nights on a tablet, too. Some cheap phones have a 32-bit Android, the Galaxy A13
 for example. There the phone says that the app isn't compatible or wasn't installed.
 
-**Nobody has tried Android 9, 10 and 11 yet.** They give an app no pictures of the screen, or one a second at most. So it records the screen there, and your phone asks at
+**Nobody has played a night on Android 9, 10 and 11 yet.** They give an app no pictures of the screen, or one a second at most. So it records the screen there, and your phone asks at
 **START** whether it may do that. Tick **Don't show again** if that is there (Android 9), and press **Start now**. It keeps no film, and pictures only leave your phone with a
 report. While you record something yourself with another app, it can't play.
 
@@ -45,7 +44,8 @@ newer: one from school or work doesn't allow it. The number stands in the Chrome
 Leave developer mode off: turning it on erases everything on the Chromebook. This way does without it, but **switching ADB debugging off again later erases everything, too**.
 
 1. In the Chromebook's settings, under **Developers**, set up the **Linux development environment**.
-2. Open **Develop Android apps** there and switch on **ADB debugging**. The Chromebook restarts.
+2. Open **Develop Android apps** there and switch on **ADB debugging**. The Chromebook restarts. If that switch is grey with a little person beside it, sign in with the
+   account that was the first one on this Chromebook: nobody else can change it.
 3. Download [**FNTD-Looter-2-Chromebook.apk**](https://github.com/legomaster188/fntd-looter/releases/download/android/FNTD-Looter-2-Chromebook.apk) and move it into **Linux files** in the Files app.
 4. Open the Terminal and enter these one after the other. When a window asks whether to allow debugging, allow it.
 
