@@ -58,6 +58,20 @@ def test_settings_from_an_older_version_get_what_they_lack(monkeypatch, tmp_path
     assert cfg["slots"] == ["2"] and cfg["accounts"] == {} and cfg["endless_end"] == 150
 
 
+@pytest.mark.parametrize("slots", [["2"], 5], ids=["as it was saved", "with one of them damaged"])
+def test_an_account_with_its_own_settings_gets_what_an_older_version_did_not_have(monkeypatch, tmp_path, slots):
+    """Its page has a switch for each of them, and nothing of that page came up while one was missing."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    own = {"own": True, "plays": True, "slots": slots, "endless_slots": ["1"], "upgrade": True, "speed": False, "endless_end": 90, "night": None,
+           "vote_steps": [], "steps_before": [], "endless_steps": []}                             # as 2.1.1 has written it
+    config.FILE.write_text(json.dumps({"faster": False, "slots": ["3"], "accounts": {"Kiki_77": own, "Momo88": {"plays": True, "own": False}}}))
+    cfg = config.load()
+    kiki, momo = cfg["accounts"].values()
+    assert all(name in kiki for name in config.PER_ACCOUNT) and (kiki["speed"], kiki["endless_end"], kiki["faster"]) == (False, 90, False)
+    assert kiki["slots"] == (["3"] if slots == 5 else slots) and kiki["slots"] is not cfg["slots"]
+    assert momo == {"plays": True, "own": False}, "that one goes by what is set for everybody"
+
+
 def test_endless_starts_with_the_slots_you_had_for_everything(monkeypatch, tmp_path):
     """Before 2.0.4 there was one choice for both: after the update nothing plays differently."""
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
@@ -91,15 +105,16 @@ def test_one_damaged_setting_costs_no_other(monkeypatch, tmp_path, name, value):
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     fine = {"upgrade": False, "copy": "ab12"}
     config.FILE.write_text(json.dumps({**fine, name: value, "accounts": {"Kiki_77": {"plays": True, "own": True, name: value}, "Momo88": 5}}))
-    cfg = config.load()
-    assert cfg == {**config.DEFAULTS, **fine, "accounts": {"Kiki_77": {"plays": True, "own": True}}}
+    usual = {**config.DEFAULTS, **fine}                        # and an account with its own settings gets that instead
+    own = {"plays": True, "own": True, **{one: usual[one] for one in config.PER_ACCOUNT}}
+    assert config.load() == {**usual, "accounts": {"Kiki_77": own}}
 
 
 def test_every_setting_there_can_be_is_kept(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     for night in None, False, config.FIRST:
-        own = {"plays": False, "own": True, "slots": ["1"], "endless_slots": [], "steps_before": [], "endless_steps": [], "night": night,
-               "picked": {"vote_steps": [[0.1, 0.2, 1.5]], "steps_before": []}}
+        own = {**{one: config.DEFAULTS[one] for one in config.PER_ACCOUNT}, "plays": False, "own": True, "slots": ["1"], "endless_slots": [],
+               "night": night, "elevator": True, "picked": {"vote_steps": [[0.1, 0.2, 1.5]], "steps_before": []}}
         cfg = {**config.DEFAULTS, "endless_end": 0, "reports": True, "night": night, "accounts": {"Kiki_77": own}, "from later": 1}
         config.save(cfg)
         assert config.load() == cfg

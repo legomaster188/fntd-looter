@@ -605,6 +605,29 @@ def test_what_is_always_on_top_hides_only_what_lies_under_it(monkeypatch, screen
     assert 6 <= desk.asked <= 8 and not windows.under(77)
 
 
+def test_what_lies_under_a_small_window_is_not_believed_for_long(monkeypatch, screen):
+    """Once a game only answers white, that part stays as it was. A button that was there would be there for hours."""
+    desk = Desk(monkeypatch, white=range(3, 1000))
+    desk.above, desk.front, old = {True: ANOTHER}, 77, []
+    for _ in range(80):
+        desk.now += 0.5
+        desk.next_frame()
+        img = windows.grab(desk.window)
+        assert np.array_equal(img[:, :400], desk.game[:, :400])
+        old.append(bool(img[:, 400:].any()))
+    assert 2 * 10 <= sum(old) <= 2 * 15 and not any(old[30:]), "in 40 seconds"
+
+
+def test_the_pictures_of_closed_windows_are_not_kept(monkeypatch, screen):
+    desk = Desk(monkeypatch)
+    desk.above, desk.front = {True: ANOTHER}, 77
+    assert desk.look() and len(windows._rest) == 1
+    desk.window, desk.front = windows.Window(78, 1, "Roblox"), 78
+    desk.now += 60
+    windows.grab(desk.window)
+    assert list(windows._rest) == [78]
+
+
 def test_a_flash_is_no_picture(monkeypatch, screen):
     """When the game was asked for its picture it shows white on the screen for a moment."""
     desk = Desk(monkeypatch)

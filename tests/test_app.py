@@ -398,6 +398,24 @@ def test_rows_have_the_names_of_the_accounts(desk):
     assert [row.text for row in desk.window.accounts.values()] == ["Account 1", "Kiki_77"]
 
 
+def test_an_account_that_had_its_own_settings_in_an_older_version_opens(desk):
+    """That one knew fewer of them, and the page of such an account stayed empty after the update."""
+    desk.window._close()
+    config.FILE.write_text(json.dumps({"reports": True, "accounts": {"Kiki_77": {
+        "own": True, "plays": True, "slots": ["2"], "endless_slots": ["1"], "upgrade": True, "speed": False, "endless_end": 90,
+        "night": {"game": 1, "night": 3, "level": "Hard"}, "vote_steps": [], "steps_before": [], "endless_steps": []}}}))
+    desk.window, desk.open = opened(), [7]
+    desk.sign_in(7, "Kiki_77"), desk.look()
+    w = desk.window
+    w.accounts[7].clicked(10)
+    w.refresh()
+    on = lambda name: w.own_options.controls[name].on  # noqa: E731
+    assert w.page == "Account" and w.own.on and w.own_options.winfo_manager()
+    assert (on("speed"), on("upgrade"), on("faster"), on("reconnect"), on("elevator")) == (False, True, True, True, False)
+    w.own_options.controls["elevator"].press()
+    assert w.runner.bots[7].cfg["elevator"] and not w.cfg["elevator"]
+
+
 def test_an_account_opens_its_own_settings(desk):
     desk.open = [7, 8]
     desk.sign_in(7, "Kiki_77"), desk.sign_in(8, "Momo88")

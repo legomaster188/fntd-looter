@@ -110,6 +110,9 @@ def load():
                 if "slots" in one:                       # and before 2.0.6 nobody knew the page of Endless
                     one.setdefault("endless_steps", [])
             cfg.update(kept)
+            for one in cfg["accounts"].values():
+                for name in PER_ACCOUNT if one.get("own") else ():         # and every version has some more of them
+                    one.setdefault(name, copy.deepcopy(cfg[name]))
         except (OSError, ValueError, TypeError, AttributeError):
             pass
     return cfg

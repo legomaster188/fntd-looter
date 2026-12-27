@@ -1319,7 +1319,7 @@ def test_learns_its_own_name_from_its_cards(app, monkeypatch, screen):
         assert world.bot.mine and world.bot._whose(letters) is not False and others == [False] * 4, (name, world.bot.mine, others)
 
 
-@pytest.mark.parametrize("name", ["Blue_Fox99", "abc", "NightGuard_87", "SeventeenLetters1", "AVeryLongName_123456"])
+@pytest.mark.parametrize("name", ["Blue_Fox99", "abc", "NightOwl_1987", "SeventeenLetters1", "AVeryLongName_123456"])
 def test_whose_unit_it_is(app, name):
     for picture in "card_800", "card_1200":
         letters = owned(app, phone.shot(picture), name)

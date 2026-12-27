@@ -36,6 +36,7 @@ FLASHED, WITHIN_S, WHITE = 3, 60.0, 250  # white pictures in how many seconds me
 ASK_S, SOON_S = 3.0, 1.0                # a window that flashes is asked no more often than that while it can be seen, and at the end of a
 #                                         night, when Play Again can come up any moment
 ANSWER_S = 3.0                          # so long it waits for a window to answer. One that hangs doesn't
+OLD_S = 10.0                            # and so old the answer can be that tells what lies under a window on top of the game
 ROBLOX = "robloxplayerbeta.exe"
 LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
 
@@ -170,7 +171,7 @@ _own, _screen = {}, False                            # window -> Own, and whethe
 _asked, _flashed = {}, []                            # window -> when it was asked for its picture, and when one was white instead
 _waiting = {}                                        # window that hangs -> the thread that still waits for its picture
 _under = set()                                       # windows that others lay over when their picture was to be copied from the screen
-_rest = {}                                           # window in front with something on top of it -> its picture when it was last asked for one
+_rest = {}                                           # window in front with something on top of it -> when it last gave a picture, and that
 _apart = set()                                       # windows of this app that stay open while it plays
 
 
@@ -242,12 +243,15 @@ def _on_the_screen(hwnd, x, y, w, h, every=ASK_S):
 
 def _around(hwnd, x, y, w, h, over, every):
     """The picture of a game that is in front, with windows on top of it that stay there, like a small one with a video. Around them it is copied
-    from the screen. What lies under them is from when the game was last asked for its picture."""
+    from the screen. What lies under them is from when the game was last asked for its picture, and black once that is too long ago."""
     now, img = time.monotonic(), _copy(w, h, at=(x, y))              # that comes first, because the game shows white when it is asked
+    for one, (when, _) in list(_rest.items()):
+        if now - when > OLD_S:                                       # a button that was there would stay there, and so would closed windows
+            _rest.pop(one, None)
     if now - _asked.get(hwnd, -every) >= every:
         _asked[hwnd], got = now, _ask(hwnd, w, h)
         if got is not None:
-            _rest[hwnd] = got
+            _rest[hwnd] = now, got
             return got.copy()
     if img is None:
         return None
@@ -256,7 +260,7 @@ def _around(hwnd, x, y, w, h, over, every):
         img[part] = 255
     if img[::8, ::8].min() >= WHITE:                                 # it still does
         return None
-    rest = _rest.get(hwnd)
+    _, rest = _rest.get(hwnd, (0, None))
     for part in under:
         img[part] = rest[part] if rest is not None and rest.shape == img.shape else 0
     return img
