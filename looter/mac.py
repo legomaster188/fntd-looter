@@ -333,6 +333,15 @@ def cursor():
     return p.x, p.y
 
 
+def on_screen(x, y) -> bool:
+    """Whether that spot is on one of the screens. The cursor can't leave them."""
+    for screen in Q.CGGetActiveDisplayList(16, None, None)[1]:
+        r = Q.CGDisplayBounds(screen)
+        if 0 <= x - r.origin.x < r.size.width and 0 <= y - r.origin.y < r.size.height:
+            return True
+    return False
+
+
 def swapped() -> bool:
     """Here the main button is always called the left one, also when somebody has it on the right."""
     return False

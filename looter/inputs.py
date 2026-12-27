@@ -124,23 +124,27 @@ class Hands:
         self._reaches(x, y)
         system.move(x, y)
         self.left_at = (x, y), system.cursor()
+        if not self.firm:                            # else each click takes the cursor there itself
+            self._arrives(x, y)
+
+    def _arrives(self, x, y):
+        """Waits until the cursor is there. If it stays away, nothing may be clicked: never on what just happens to be where it is."""
+        for _ in range(LATE):
+            at = system.cursor()
+            if max(abs(at[0] - x), abs(at[1] - y)) <= FAR or not system.on_screen(x, y):       # what is outside it can't reach, so it stops at the edge
+                return
+            self._may()
+            time.sleep(0.01)
+        self.tells("the mouse stays", *at)
+        self._waits_for(HELD)
+        raise HandsOff(HELD)
 
     def click(self, x=None, y=None, hold=0.06):
         if x is not None:
             self.move(x, y)
             time.sleep(0.06)
         at = (x, y) if self.firm and x is not None else system.cursor()
-        for _ in range(LATE if x is not None else 0):
-            if not self._elsewhere(at, x, y):
-                break
-            self._may()
-            time.sleep(0.01)
-            at = system.cursor()
         self._reaches(*at)
-        if x is not None and self._elsewhere(at, x, y):          # never on what just happens to be there
-            self.tells("the mouse stays", *at)
-            self._waits_for(HELD)
-            raise HandsOff(HELD)
         with self.clicking:
             if self.firm:
                 system.press(*at, hold)
@@ -151,11 +155,6 @@ class Hands:
             system.clicked()                     # that one is known now
             self.last_click = time.monotonic(), system.cursor()
         self.tells("click", *at)
-
-    @staticmethod
-    def _elsewhere(at, x, y):
-        """Whether the cursor isn't there. At the edge of the screen it stops, but then it is still as high, or as far to the right."""
-        return min(abs(at[0] - x), abs(at[1] - y)) > FAR
 
     def has_clicked(self):
         """Whether a click that is noticed now may still be its own. A busy computer can be late to tell about it."""

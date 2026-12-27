@@ -310,6 +310,12 @@ def test_a_click_that_lands_while_you_move_the_mouse(monkeypatch, swapped, down,
     assert 2 <= len(sent[1:-1]) <= 8 and all(one == [at] for one in sent[1:-1])
 
 
+def test_tells_what_is_on_one_of_the_screens():
+    wide, high = (windows.u32.GetSystemMetrics(n) for n in (0, 1))         # the main one begins at 0, 0
+    assert all(windows.on_screen(*at) for at in ((0, 0), (wide - 1, high - 1), (wide / 2, high / 3)))
+    assert not any(windows.on_screen(*at) for at in ((-90000, 5), (5, 90000), (90000, 90000)))
+
+
 @pytest.mark.parametrize("held", [False, True], ids=["free", "in a box"])
 def test_gets_the_mouse_out_of_a_box(monkeypatch, held):
     """A game keeps it in one while it turns the camera with the mouse, and now and then it doesn't let go of it again. What is sent to

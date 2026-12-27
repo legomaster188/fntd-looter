@@ -29,6 +29,9 @@ class FakeSystem:
     def cursor(self):
         return self.at
 
+    def on_screen(self, x, y):
+        return 0 <= x < 1920 and 0 <= y < 1080
+
     def move(self, x, y):
         self.at = (x, y)
         self.done.append(("move", x, y))
@@ -126,30 +129,37 @@ def test_does_nothing_more_once_you_took_the_mouse(pc):
 
 
 def test_a_cursor_that_arrives_late_is_not_you(pc, monkeypatch):
-    hands = inputs.Hands()
+    hands, slept = inputs.Hands(), []
     monkeypatch.setattr(pc, "move", lambda x, y: None)
+    monkeypatch.setattr(inputs.time, "sleep", lambda s: slept.append(s) or sum(slept) > 0.25 and setattr(pc, "at", (300, 400)))
     hands.move(300, 400)
-    pc.at = (300, 400)
+    assert 0.25 < sum(slept) < 0.3
     hands.click()
     assert pc.done == [("press", 300, 400), ("let go", 300, 400)] and not hands.user_active()
 
 
-def test_a_cursor_that_stops_at_the_edge_of_the_screen_is_not_you(pc, monkeypatch):
-    hands = inputs.Hands()
-    monkeypatch.setattr(pc, "move", lambda x, y: setattr(pc, "at", (min(x, 1000), y)))
-    hands.move(1200, 400)
+@pytest.mark.parametrize("x, y", [(2000, 400), (700, 1200), (2000, 1200)], ids=["on the right", "at the bottom", "in the corner"])
+def test_a_cursor_that_stops_at_the_edge_of_the_screen_is_not_you(pc, monkeypatch, x, y):
+    """A part of the window can be outside of it. That is no reason to wait: it stays there, and the rest can be reached."""
+    hands, there = inputs.Hands(), (min(x, 1919), min(y, 1079))
+    monkeypatch.setattr(pc, "move", lambda x, y: setattr(pc, "at", (min(x, 1919), min(y, 1079))))
+    hands.move(x, y)
     hands.click()
-    assert pc.done == [("press", 1000, 400), ("let go", 1000, 400)] and not hands.user_active()
+    hands.click(x, y)
+    assert pc.done == [("press", *there), ("let go", *there)] * 2 and not hands.user_active() and hands.waits() is None
 
 
-def test_a_mouse_that_stays_where_it_is_clicks_nothing(pc, monkeypatch):
+@pytest.mark.parametrize("step", [lambda hands, *at: hands.click(*at), lambda hands, *at: hands.move(*at) or hands.click()],
+                         ids=["a click there", "a unit in its hand"])
+@pytest.mark.parametrize("x, y", [(700, 400), (1824, 400), (700, 40)], ids=["elsewhere", "right above it", "right beside it"])
+def test_a_mouse_that_stays_where_it_is_clicks_nothing(pc, monkeypatch, x, y, step):
     """Something held it on a tester's PC, on the button that minimizes the window of the game. That got every click for the night."""
     hands, told = inputs.Hands(), []
     hands.tells = lambda *what: told.append(what)
     monkeypatch.setattr(pc, "move", lambda x, y: None)
     pc.at = (1824, 40)
     with pytest.raises(inputs.HandsOff) as why:
-        hands.click(700, 400)
+        step(hands, x, y)
     assert pc.done == [] and told == [("the mouse stays", 1824, 40)]
     assert str(why.value) == inputs.HELD and hands.waits().lower() == inputs.HELD.lower() and not hands.user_active()
 
@@ -161,21 +171,6 @@ def test_a_mouse_that_you_take_is_not_a_held_one(pc, monkeypatch):
     with pytest.raises(inputs.HandsOff) as why:
         hands.click(700, 400)
     assert len(pc.done) == 1 and not why.value.args and hands.waits() == inputs.YOURS and len(slept) == 1
-
-
-def test_a_click_waits_for_a_mouse_that_gets_there_late(pc, monkeypatch):
-    slept = []
-    monkeypatch.setattr(pc, "move", lambda x, y: None)
-    monkeypatch.setattr(inputs.time, "sleep", lambda s: slept.append(s) or sum(slept) > 0.25 and setattr(pc, "at", (700, 400)))
-    inputs.Hands().click(700, 400)
-    assert pc.done == [("press", 700, 400), ("let go", 700, 400)] and sum(slept) < 0.5
-
-
-def test_a_click_on_what_is_outside_of_the_screen(pc, monkeypatch):
-    """The mouse stops at its edge. That is no reason to wait: the window stays there, and the rest of it can be reached."""
-    monkeypatch.setattr(pc, "move", lambda x, y: setattr(pc, "at", (min(x, 1000), y)))
-    inputs.Hands().click(1200, 400)
-    assert pc.done == [("press", 1000, 400), ("let go", 1000, 400)]
 
 
 STEPS = {"move": lambda hands: hands.move(300, 400), "click": lambda hands: hands.click(300, 400),

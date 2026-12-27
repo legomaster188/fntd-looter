@@ -47,6 +47,7 @@ for fn, res, args in (
     (u32.ReleaseDC, ctypes.c_int, [wt.HWND, _vp]),
     (u32.PrintWindow, wt.BOOL, [wt.HWND, _vp, wt.UINT]),
     (u32.WindowFromPoint, wt.HWND, [wt.POINT]),
+    (u32.MonitorFromPoint, _vp, [wt.POINT, wt.DWORD]),
     (u32.GetAncestor, wt.HWND, [wt.HWND, wt.UINT]),
     (u32.GetWindowRect, wt.BOOL, [wt.HWND, _vp]),
     (dwm.DwmGetWindowAttribute, ctypes.c_long, [wt.HWND, wt.DWORD, _vp, wt.DWORD]),
@@ -565,6 +566,11 @@ def cursor():
     p = wt.POINT()
     u32.GetCursorPos(ctypes.byref(p))
     return p.x, p.y
+
+
+def on_screen(x, y) -> bool:
+    """Whether that spot is on one of the screens. The cursor can't leave them."""
+    return bool(u32.MonitorFromPoint(wt.POINT(int(x), int(y)), 0))
 
 
 def swapped() -> bool:

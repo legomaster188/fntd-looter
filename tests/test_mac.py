@@ -293,6 +293,13 @@ def test_notices_a_click_once(mac, monkeypatch):
     assert not m.clicked()
 
 
+def test_tells_what_is_on_one_of_the_screens(mac, monkeypatch):
+    mac.screens = [(0, 0, 1440, 900), (1440, -180, 1920, 1080)]
+    looter = mac.load(monkeypatch)
+    assert all(looter.on_screen(*at) for at in ((0, 0), (1439, 899), (1440, -180), (3359, 899)))
+    assert not any(looter.on_screen(*at) for at in ((-1, 0), (1439, 900), (3360, 0), (1500, -181), (700, -1)))
+
+
 def test_a_late_cursor_is_not_taken_for_yours(mac, monkeypatch):
     monkeypatch.setattr(inputs, "system", mac.load(monkeypatch))
     hands = inputs.Hands()
