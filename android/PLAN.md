@@ -26,11 +26,11 @@ It does:
   path is, before anybody walks on it. Christmas Endless begins somewhere on a ring that looks much the same all the way round, so there it looks round first
 - on normal nights, on the Christmas nights, and on Endless since 2.2: it votes for the game, places units near the exit, and sells everything at the wave you chose.
   Christmas Endless it plays until that is lost, because every tenth wave pays there
-- roll for an enchant since 2.2, but only after you have pressed Start on the game's page for that, and only with the Souls you have
 
 It doesn't, for now **(my call)**:
 - use several accounts, or spots you mark yourself. Both are made for a mouse and several windows
 - run on Android 8 or older, on 32-bit phones or on iPhones (apps can't tap in other apps there)
+- roll for enchants. It was built for 2.2 and taken out again before that came out, because the game has an **AUTO ENCHANT** of its own since 26 December 2026
 
 From the lobby it goes into an elevator by itself, as on the PC, but only from where you come in. Roblox has to stay in front with the screen on. It is made for phones held
 sideways, whatever their shape. Tablets may work, but nobody has tried **(my call)**.
@@ -209,10 +209,8 @@ All of it happens on the branch `wip/android`, brought up to `origin/main` first
 
 ## Still open
 
-- **What is new in 2.2** has only run on pretend phones: both kinds of Endless, the way back to an elevator, enchanting and **Turn off**. The first run and the first
+- **What is new in 2.2** has only run on pretend phones: both kinds of Endless, the way back to an elevator and **Turn off**. The first run and the first
   way of each kind are reported, so the reports will tell.
-- **The game's Enchant page** looks different since 26 December 2026. Its new places are measured on a PC, on a page without a unit. Nobody has seen yet where it says
-  what a roll has brought, the question it asks before a rare enchant goes, or the page on a phone. When it can't read the page it says so and presses nothing.
 - **A finger that moves the camera in the middle of a match.** A finger never swipes level, so it tilts the camera as well. Since 0.3 it looks for the tilt, too: in whole
   matches on the ten maps it knows, with seven such moves each, it found its units again in 63 of 70 (0.2: 9 of 70, and in 35 it believed a wrong view). What is left:
   Game 2, Night 4, where many views fit about as well (3 of 7), and a tilt of ten degrees with a wide turn. On a map without a plan it turns back as far as it can measure

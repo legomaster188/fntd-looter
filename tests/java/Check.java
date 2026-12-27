@@ -1848,17 +1848,17 @@ public final class Check {
         must(see(page.root, "Set it up") == null, "the next time it isn't there");
     }
 
-    /** The other pages open from the first one, and it knows what has changed there. */
-    static void theOtherPages() throws Exception {
+    /** The other page opens from the first one, and that one knows what has changed there. */
+    static void theOtherPage() throws Exception {
         settings.put("elevator", false);
         open();
         on();
         page();
         shows("Difficulty");
         until("it doesn't do that by itself", () -> see(page.root, "then walk into an elevator") != null);
+        must(see(page.root, "nchant") == null, "the game does that itself");
         press("Settings");
-        press("Auto enchant");
-        must(Phone.opened.stream().map(i -> i.kind).toList().equals(List.of(SettingsPage.class, EnchantPage.class)), "" + Phone.opened);
+        must(Phone.opened.stream().map(i -> i.kind).toList().equals(List.of(SettingsPage.class)), "" + Phone.opened);
         Page first = page;
         main(first::leave);
         settingsPage();
@@ -1918,17 +1918,6 @@ public final class Check {
         main(see(page.root, "All unit slots")::performClick);
         until("all of them again", () -> asked.contains("change [slots, [\"1\",\"2\",\"3\",\"4\",\"5\"]]") && isOn("All unit slots") && see(page.root, "Units on nights") == null);
         must(settings.getJSONArray("endless_slots").toString().equals("[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]"), "a sixth one stays, for those who have it: " + settings);
-    }
-
-    static void theEnchants() {
-        open();
-        page(new EnchantPage());
-        shows("The enchants you want");
-        must(see(page.root, "in English") != null && see(page.root, "never buys any") != null, "what to know about it");
-        choose("The enchants you want", "Shadow", "change [enchants, [\"Shadow\"]]");
-        choose("Souls it may spend", "250", "change [enchant_souls, 250]");
-        press("Back");
-        must(page.finished, "back to the first page");
     }
 
     private static void settingsPage() {

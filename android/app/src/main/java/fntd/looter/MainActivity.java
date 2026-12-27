@@ -42,9 +42,7 @@ public class MainActivity extends Page {
         add(play, text("Loading", 15, DIM, false), 8);
         add(page, button("Open Roblox", true, this::openRoblox), 20);
         starts = add(page, text("", 15, DIM, false), 8);
-        LinearLayout both = row(page);
-        cell(both, "Settings", () -> open(new Intent(this, SettingsPage.class)));
-        cell(both, "Auto enchant", () -> open(new Intent(this, EnchantPage.class)));
+        add(page, button("Settings", false, () -> open(new Intent(this, SettingsPage.class))), 8);
         add(page, button("Send a report", false, this::report), 8);
         note(page, "It sends the log, your settings, the kind of phone and pictures of the game to the maker of this.");
         sent = add(page, text("", 15, DIM, false), 8);

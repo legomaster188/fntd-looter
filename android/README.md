@@ -3,8 +3,8 @@
 Plays nights of Five Nights TD Legacy by itself, on the phone. It is the macro for PCs with eyes and hands for a phone: it takes pictures of the game,
 reads them and taps. This is a **test version**. The ones before it have played more than 300 nights on real phones, one phone won 230 of its 239, and this one fixes most of what
 went wrong there.
-What is new in it has only run on pretend phones so far: Endless, the way back to an elevator, auto enchant and **Turn off**. If something goes wrong there, **Send a report**
-on the app's page helps to mend it.
+What is new in it has only run on pretend phones so far: Endless, the way back to an elevator and **Turn off**. If something goes wrong there, **Send a report** on the app's
+page helps to mend it.
 
 You need Android 9 or newer. Hold the phone sideways, whatever its size. Tablets may work, but nobody has tried. Some cheap phones have a 32-bit Android, the Galaxy A13
 for example. There the phone says that the app isn't compatible or wasn't installed.
@@ -97,11 +97,6 @@ Units that only make others stronger, such as Endo, go between your other units 
 
 **Faster nights**: after a night without lost health on a map that it knows, it places units closer to where the enemies come in, because a wave is over when its last enemy
 is down. When the base gets hurt, it goes back again. There is a switch for that under **Settings**, too.
-
-**Auto enchant**: press that on the app's page, and choose the enchants you want and how many Souls that may cost. It says how many to expect. Then open the Enchant page in
-the game, choose a unit there and press **START**, or **STOP** and **START** if it is started already. It presses ENCHANT until the unit has one of them, or a rarer one. When it
-can't read what the unit has, it stops, so that nothing good gets rolled away. It never buys Souls. For this the game has to be in English. The game has an **AUTO ENCHANT** of
-its own now, which rolls until something comes that you haven't crossed out there. Use only one of them at a time.
 
 Better don't drag on the game while it plays: that turns the camera. It turns it back to its units then, and that can take up to half a minute. If it can't find them
 any more, the log says so. It leaves the units it has placed alone then, and goes on with new ones.
