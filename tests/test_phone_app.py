@@ -312,7 +312,7 @@ def test_a_night_that_can_not_be_picked(app, monkeypatch):
     app.phone.change("night", "6")                       # that page has five
     assert goes_on(app, bridge, 5) == "Picking a night"
     assert goes_on(app, bridge, 40) == "Can't pick that night" and not bridge.done
-    assert [line for line in notes(bridge) if "Night" in line] == ["This game has no Night 6. Choose another night in the app"]
+    assert [line for line in notes(bridge) if "Night" in line] == ["There is no Night 6 on the page. Is it unlocked on this account? Choose another night in the app"]
     app.phone.change("night", "2")
     goes_on(app, bridge, 2)
     assert [(round(x, -1), round(y, -1)) for _, x, y in bridge.done] == [(1080, 310)], bridge.done
@@ -516,13 +516,13 @@ def test_settings_stay_after_a_restart(tmp_path):
             begin(app, thread=False)
             if not _:
                 for name, value in {"game": 2, "night": 4, "level": "Hard", "slots": ["3", "1"], "upgrade": False, "speed": False,
-                                    "faster": False, "elevator": False, "lift": "endless", "reconnect": False, "endless_slots": ["6", "2"], "endless_end": 0,
+                                    "place": "end", "elevator": False, "lift": "endless", "reconnect": False, "endless_slots": ["6", "2"], "endless_end": 0,
                                     "naughty": True}.items():
                     app.phone.change(name, json.dumps(value))
             have = json.loads(app.phone.settings())
-            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "faster", "elevator", "lift", "reconnect", "endless_slots", "endless_end",
+            assert {name: have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "place", "elevator", "lift", "reconnect", "endless_slots", "endless_end",
                                                  "naughty")} == {
-                "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False, "faster": False, "elevator": False,
+                "game": 2, "night": 4, "level": "Hard", "slots": ["1", "3"], "upgrade": False, "speed": False, "place": "end", "elevator": False,
                 "lift": "endless", "reconnect": False, "endless_slots": ["2", "6"], "endless_end": 0, "naughty": True}
 
 
@@ -542,14 +542,15 @@ def test_every_setting_can_be_changed_on_the_page(app):
     there = set(re.findall(r'(?:choose|onOff)\(\w+, "[^"]+", "(\w+)"', page)) | set(re.findall(r'change\("(\w+)"', page))
     begin(app)
     assert there == set(json.loads(app.phone.settings())) - {"choices", "guide", "won", "takes"}
-    assert set(re.findall(r'case "([^"]*)":\s+return', page)) == set(app.phone.CHOICES["lift"]), "each elevator needs a name there"
+    names = set(re.findall(r'case "([^"]*)":\s+return', page))
+    assert names == {*app.phone.CHOICES["lift"], *app.phone.CHOICES["place"]}, "each elevator and each place needs a name there"
 
 
 def test_the_first_settings(app):
     begin(app)
     have = json.loads(app.phone.settings())
-    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "faster", "elevator", "lift", "reconnect", "endless_slots", "endless_end", "naughty", "reports")] == [
-        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, True, False, "", True, ["1", "2", "3", "4", "5"], 150, False, None]
+    assert [have[name] for name in ("game", "night", "level", "slots", "upgrade", "speed", "place", "elevator", "lift", "reconnect", "endless_slots", "endless_end", "naughty", "reports")] == [
+        1, 1, "Easy", ["1", "2", "3", "4", "5"], True, True, "", False, "", True, ["1", "2", "3", "4", "5"], 150, False, None]
     assert have["endless_end"] in have["choices"]["endless_end"] and 0 in have["choices"]["endless_end"]            # 0: never
     assert have["choices"]["night"] == [1, 2, 3, 4, 5, 6] and "Nightmare" in have["choices"]["level"]
 

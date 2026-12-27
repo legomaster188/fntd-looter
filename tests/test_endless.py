@@ -192,9 +192,10 @@ def test_takes_nearer_places_when_nothing_can_be_placed_that_far_away(monkeypatc
 
 
 @pytest.mark.parametrize("unread, blocked, seconds", [
-    ("1", (), 3), ("13", (), 3), ("12", (), 6), ("123", (), 6), ("13", [(-22, 79, 55)], 8), ("2", [(-22, 79, 55)], 8), ("123", [(-22, 79, 55)], 50)],
+    ("1", (), 3), ("13", (), 3), ("12", (), 6), ("123", (), 6), ("13", [(-22, 79, 55)], 8), ("2", [(-22, 79, 55)], 8),
+    ("12", [(-22, 79, 55)], 15), ("123", [(-22, 79, 55)], 18)],
     ids=["the first", "two of them", "that of the cheap one, too", "none can be read", "far away nothing can stand", "only that of the cheap one, and far away "
-         "nothing can stand", "none can be read, and far away nothing can stand"])
+         "nothing can stand", "two of them, and far away nothing can stand", "none can be read, and far away nothing can stand"])
 def test_a_price_that_can_not_be_read_does_not_hold_up_the_first_unit(monkeypatch, unread, blocked, seconds):
     """Three accounts of a tester lost 26 runs in a row at wave 3, with nothing down. One of their units cost $13,000, which couldn't be read in windows as
     small as theirs. So they tried that one first, each time with $1,050, and as nothing stood there then they took nearer places and not another unit."""

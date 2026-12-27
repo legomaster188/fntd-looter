@@ -164,13 +164,19 @@ def sim(monkeypatch):
 
 
 def test_places_only_on_green_and_learns_prices(sim):
+    """Until two units stand, one that it knows it can pay for comes first: the other one could cost too much, and to find that out takes
+    time in which nothing gets placed. Once it knows both, the dearer one that it can pay for comes first."""
     bot, world, hands = sim
-    for i in range(4):
+    world.money, order = 1600, []
+    for i in range(6):
+        before = dict(world.down)
         turn(bot, hands, float(i))
+        order += [k for k in world.down if world.down[k] > before[k]]
         bot.frame = world.frame()
-    assert world.down["2"] >= 1                     # the dearer affordable unit first, once its price is known
+        world.money = 1000 if len(order) == 3 else world.money
+    assert order[:4] == ["1", "1", "2", "2"]
     assert all(u.fx * 1280 >= 500 for u in bot.match.units)    # never on a red spot
-    assert bot.match.slots["2"].price == 800 or bot.match.slots["1"].price == 200
+    assert bot.match.slots["2"].price == 800 and bot.match.slots["1"].price == 200
     assert ("key", "X") not in hands.events
 
 
@@ -229,6 +235,25 @@ def test_an_enemy_that_walks_by_is_no_unit_as_long_as_the_money_stays(sim, monke
     monkeypatch.setattr(B.system, "grab", lambda win: after)
     bot.money.read = lambda img: money
     assert bot._placed(1000, before, before, body, price) == (0, bool(price) or money is None, False)
+
+
+@pytest.mark.parametrize("money, down", [(1000, False), (1200, False), (None, True)], ids=["the money stays", "some comes in", "it can't read the money"])
+@pytest.mark.parametrize("row", [False, True], ids=["one", "many in a row"])
+def test_an_enemy_that_walks_on_is_no_unit(sim, monkeypatch, money, down, row):
+    """The game takes no more units from that slot, and says so in a language that it can't read. Somebody walks by there in that moment. It
+    counted one more unit then, tried to open that one again and again, and left its place free for the others."""
+    bot, world, hands = sim
+    before, body, looks = world.frame(), np.argwhere(np.ones((80, 40))) + (300, 700), []
+
+    def grab(win):
+        looks.append(1)
+        img = before.copy()
+        if len(looks) <= 10 or row:
+            img[300:380, 700:740] = [(200, 120, 210), (30, 160, 250)][len(looks) // 7 % 2]
+        return img
+    monkeypatch.setattr(B.system, "grab", grab)
+    bot.money.read = lambda img: money
+    assert bot._placed(1000, before, before, body, 800) == (0, down, False)
 
 
 def test_cards_can_come_up_one_after_the_other(sim):

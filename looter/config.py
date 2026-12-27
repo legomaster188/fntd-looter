@@ -43,7 +43,7 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "elevator": False,               # go from the lobby into an elevator
             "lift": "",                      # and which one that is, one of lobby.WAYS. Empty: the one it played in last
             "reconnect": True,               # press Reconnect when the connection was lost
-            "faster": True,                  # once a night went well, place units nearer to where the enemies come in
+            "place": "",                     # where units stand on a night, one of PLACES. Empty: as hard as it is, and as it went the last time
             "naughty": False,                # when Christmas Endless asks, vote for naughty and not for nice
             "played": "",                    # what was played last, because each has its own: one of lobby.WAYS
             "maps": [],
@@ -51,9 +51,10 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "voted": None,                   # and what the votes said last: whether it is a night of Christmas, game, night, how hard, and when
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those, "picked": without its own
 #                                              settings, how you picked a night in its window}
+PLACES = "start", "middle", "end"        # near to where the enemies come in, where units reach most of their way, or near to where they go out
 FIRST = {"game": 1, "night": 1, "level": "Easy"}             # the night that every account can play
 # what they can be
-PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "faster", "elevator", "lift", "reconnect", "endless_end", "naughty", "night", "vote_steps",
+PER_ACCOUNT = ("slots", "endless_slots", "upgrade", "speed", "place", "elevator", "lift", "reconnect", "endless_end", "naughty", "night", "vote_steps",
                "steps_before", "endless_steps")
 
 
@@ -101,6 +102,8 @@ def load():
         try:
             kept = _usable(json.loads(_read()))
             for one in (kept, *kept.get("accounts", {}).values()):
+                if "faster" in one:                      # until 2.2 units went nearer to the entrance or they didn't
+                    one.setdefault("place", "" if one.pop("faster") else "middle")
                 if "slots" in one:                       # before 2.0.4 there was one choice for nights and Endless
                     one.setdefault("endless_slots", one["slots"][:])
                     one.setdefault("night", None)

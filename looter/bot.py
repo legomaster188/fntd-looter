@@ -80,6 +80,7 @@ WALKED = 20                             # so much has moved on a carpet when ene
 MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in sight again, and between tries to find it
 MAP_CHECK_S, SIGHTS = 32.0, 4           # and so often it checks whether the camera stands as it did before, at least, with so many pictures
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
+OTHERS = 4                              # so often it looks for the map of the night that the votes have named, before it tries the others, too
 MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so soon which map that is, and so often if it is none it
 #                                         knows, each time so much later
 AWAITED_S = 12.0                        # when the votes have named a night whose map it knows, that has to be there: maybe it only loads slowly. So it
@@ -273,6 +274,7 @@ RISES, ALIKE = 1.03, 0.88               # each level of a unit costs at least so
 #                                         the same level of another one from its slot at least so much of that
 SETTLES_S = 0.2                         # so long after a touch everything on a phone shows what came of it
 CARD_S = 0.5                            # how long a clicked unit's card may take to open
+STAYS_S = 1.0                           # one that no money has gone for has to stay there for so much longer: somebody who walks by doesn't
 ANSWERS_S = 2.0                         # on a phone: and so much longer a unit may take to stand there and cost money when Confirm is gone
 QUICK_S = 0.1                           # and how long it waits for one where it doesn't know of a unit
 SOLD_S = 1.0                            # how long the card of a sold unit may take to close
@@ -963,7 +965,7 @@ class Bot:
 
     def _knows_nothing(self):
         """It hasn't seen how the match before ended, nor who has done that, nor which night was picked after it."""
-        self.match = self.last = self.plays = None
+        self.match = self.last = self.plays = self.level = None
         self.christmas, self.unseen = False, 0.0
 
     def _now(self, seen=None, after=0.05):
@@ -1094,7 +1096,7 @@ class Bot:
             still = self.christmas and not (layout.now.touch and chosen(img))          # there the last thing that this page says counts
             self.christmas = still or is_christmas(img)
         elif screen in ("choose", "lobby", "enchant"):
-            self.christmas, self.plays = False, None
+            self.christmas, self.plays, self.level = False, None, None
         self._see_endless(img)
         if self.screen == "lobby":
             self.say_once("lobby", self._in_lobby())
@@ -1187,8 +1189,10 @@ class Bot:
         self.waits = self.waits if self.screen == "end" else None
         while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
             self.clicks.pop()                                  # all but the vote is still picked there
-        here = chosen(img) if self.screen == "votes" and (self.asked or not self.plays or layout.now.touch) else None
+        here = chosen(img) if self.screen == "votes" else None
         night = self.asked and here
+        if here and not night and self.plays and not layout.now.touch:
+            here = self._changed(here)
         game = {"game": self.hits["endless"]} if self.asked and self.hits.get("endless") else None
         if game:
             self.log(self.name, f"playing {name_of(game)}" if game["game"] == self.asked["game"] else
@@ -1197,9 +1201,12 @@ class Bot:
             night["level"] = night["level"] or "Nightmare"
             if night["game"] > 9:                      # an event that it doesn't know: the number tells nothing then
                 night["game"] = self.asked["game"]
-            self.other_nights = 0 if night == self.asked else self.other_nights + 1
+            theirs = next((o.name for o in self.others() if self.server and o.server == self.server and o.wanted() == night), None)
+            self.other_nights = 0 if night == self.asked or theirs else self.other_nights + 1
             self.log(self.name, f"playing {name_of(night)}" if night == self.asked else
-                     f"{name_of(night)} gets played, not {name_of(self.asked)}")
+                     f"{name_of(night)} gets played, not {name_of(self.asked)}"
+                     + (f": {theirs} is in the same match and wants that one. Choose the same night for both, or go into different elevators"
+                        if theirs else ""))
             if self.other_nights > 1 and self.cfg.get("vote_steps"):       # better the clicks that you made
                 self.gave_up, self.again_at = self.asked, math.inf
                 self.log(self.name, f"that happened {self.other_nights} times in a row, so from now on it plays the one you picked last. Press Start "
@@ -1209,6 +1216,20 @@ class Bot:
             self.voted, self.recalled = [self.christmas, *self.plays, self.level], False
         if night or game or self.screen != "votes":
             self.asked = None
+
+    def _changed(self, here):
+        """The night on the page with the votes, if that is another one now than at first: somebody else in the elevator has picked it after all.
+        It could have been misread, so the page has to say so twice."""
+        same = here["night"] == self.plays[1] and here["game"] in (self.plays[0], *range(10, 1000))         # an event that it doesn't know
+        now = {**here, "level": here["level"] or (self.level if same else "Nightmare")}
+        now, was = {**now, "game": self.plays[0]} if same else now, self.votes_say
+        self.votes_say = now
+        if same and now["level"] == self.level or now != was:
+            return None
+        self.log(self.name, f"{name_of(now)} gets played now, somebody has changed it")
+        return now
+
+    votes_say = None                           # what that page has said at the last look
 
     def picking(self):
         """Whether the click that was just noticed belongs to the night picker. The page can have changed since, because of
@@ -1377,10 +1398,11 @@ class Bot:
         found = maps.find(self.frame, first, tilt, sure)
         if tilt and not layout.now.touch and (not found or found[1].fits < FINE):
             found = max(filter(None, (found, maps.find(self.frame, first, None, maps.SURER))), key=lambda one: one[1].fits, default=None)
-        if not found and not m.map and (not self.plays or self.recalled):
+        if not found and not m.map and (not self.plays or self.recalled or first and m.missed >= OTHERS):
             found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER, LESS_SEEN)
-            if found and self.recalled:                # so it is another one, as if it had never seen those votes
-                self.christmas, self.plays, self.level = False, None, None
+            if found and self.plays:                   # so it is another one than those votes have named
+                self.christmas, *plays = found[0].nights[0]
+                self.plays, self.level = None if self.recalled else tuple(plays), None
         if not found:
             return None
         if not m.map:
@@ -3308,8 +3330,9 @@ class Bot:
         s.says, s.asked = says, asked
 
     def _pick_slot(self, money, now, side=None):
-        """The dearest the money covers, else one whose price isn't known yet and might be covered (to learn it). But first come
-        those that were tried in vain less often. In Endless there is soon money for everything, so there one that only makes others
+        """One whose price isn't known yet and might be covered (to learn it), else the dearest the money covers. But the first two units
+        are of those that it knows it can pay for: a try in vain takes a while, and nothing would stand there when the enemies come. And first
+        come those that were tried in vain less often. In Endless there is soon money for everything, so there one that only makes others
         stronger comes after those it has money for: then it also knows where most of them are. Elsewhere one that isn't worth it yet
         comes after those that weren't tried in vain more often. For this side, or another one."""
         side = self.match.at if side is None else side
@@ -3322,7 +3345,8 @@ class Bot:
             elif rested or money > s.floor * MORE_MONEY and now >= s.tried_at + SLOT_COOL_S:
                 slots.append(s)
         last, early = lambda s: self.match.endless and bool(s.booster), lambda s: bool(s.booster) and not self._pays(s)
-        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, early(s), not s.price, -s.price), default=None)
+        few = len(self.match.units) < FIRST_ONES
+        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, early(s), bool(s.price) != few, -s.price), default=None)
 
     def _spare(self, money, now, good={}):
         """How much of the money is for upgrades: what is left after the next unit, if there is a good place for one, and at first
@@ -3460,26 +3484,32 @@ class Bot:
         return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
 
     def _nearer(self):
-        """How near to where the enemies come in the next unit goes: the step of maps.NEARER. The first ones stand where they reach most, and
-        so do all others once the base has lost health in this night."""
-        m = self.match
-        if len(m.units) < FIRST_ONES or m.hurt or not self.cfg.get("faster", True):
+        """How near to where the enemies come in the next unit goes: the step of maps.NEARER, or maps.EXIT. The first ones stand where they
+        reach most, unless you prefer another place, and so do all others once the base has lost health in this night."""
+        m, wish = self.match, self.cfg.get("place")
+        if wish == "end":
+            return maps.EXIT
+        if wish == "middle" or m.hurt or wish != "start" and len(m.units) < FIRST_ONES:
             return 0
-        return self.nears.get((m.map.name, self.level), NEW)[0]
+        return m.map.nearer if wish == "start" else self._known(m)[0]
+
+    def _known(self, m):
+        """What it knows about this night, see Bot.nears. An easy one is won anyway, so there it begins with the last step."""
+        return self.nears.get((m.map.name, self.level), (m.map.nearer, 0, 1) if self.level == "Easy" else NEW)
 
     def _comes_nearer(self, m, won):
         """What this night says about the next one like it. Only a map that it knows has places that are nearer."""
-        if not m.map or m.map is endless or m.joined or won and m.health is None:
+        if not m.map or m.map is endless or m.joined or won and m.health is None or self.cfg.get("place") in ("start", "end"):
             return
         night, went_well = (m.map.name, self.level), won and not m.hurt
-        before, good, needs = self.nears.get(night, NEW)
+        before, good, needs = self._known(m)
         step, good = before, (good + 1) * went_well
         if not went_well:
             step, needs = max(0, before - 1), min(LONGEST, needs * maps.PATIENCE)
         elif good >= needs and before < m.map.nearer:
             step, good = before + 1, 0
         self.nears[night] = [step, good, needs]
-        if step != before and self.cfg.get("faster", True):
+        if step != before and not self.cfg.get("place"):
             self.log(self.name, "the base lost no health, so in the next night like this units go nearer to where the enemies come in" if went_well
                      else "in the next night like this units go further away from where the enemies come in again")
 
@@ -3743,8 +3773,8 @@ class Bot:
         now += time.monotonic() - began
         slot.floor, slot.tried_at = max(slot.floor, money), now
         self.next_at = now + 0.4
-        others = [s for s in self._left() if s is not slot and s.price <= money]
-        if m.view and m.endless and not (m.units or full) and (slot.price or all(s.refused > slot.refused for s in others)):
+        others, vain = [s for s in self._left() if s is not slot and s.price <= money], lambda s: s.refused + side.tries[s.key].vain
+        if m.view and m.endless and not (m.units or full) and (slot.price or all(vain(s) > vain(slot) for s in others)):
             # maybe that is too far away. Then it tries nearer places right away. But one whose price isn't known may only have been too dear,
             # so before that the others have a try as well
             m.within = NEARER * min(m.view.away(*p, img.shape) for p in tries.spots if tries.spots[p])
@@ -3812,22 +3842,31 @@ class Bot:
         without it, and `held` the one with it in hand. That can also be an enemy, above all on a phone, which takes so long for this, or when
         there is no unit in that slot. So there, or without its price, the money has to go down if it can be read. When Confirm is gone the tap
         was right, and over a slow connection the game answers late."""
-        there, full, went, pays = [], [], [False], layout.now.touch or not price
+        there, full, went, had, shots, pays = [], [], [False], [], [], layout.now.touch or not price
 
-        def look(img):
+        def look(img, left):
             went.append(layout.now.touch and confirm_button(img) is None)
             bought = went[-1] and 0 < price <= money     # the end of a wave can bring as much money in that moment as a cheap unit costs
-            there.append(is_there(before, img, body) and (bought or not (pays and self.money.read(img) is not None)))
+            had.append(left)
+            there.append(is_there(before, img, body) and (bought or not (pays and left is not None)))
             full.append(no_more(held, img))
             return full[-1] or went[-1] and len(there) > 3 and stands()
+
+        def stays(img, left):
+            shots.append(img)
+            full.append(no_more(held, img))
+            return full[-1] or not is_there(before, img, body)
 
         def stands():
             return len(there) >= 3 and all(there[-3:])
         cost = self._paid(money, 0.8, look, price)
         if went[-1] and not cost and not any(full) and not stands():
             cost = self._paid(money, ANSWERS_S, look, price)
-        full = any(full) and not cost
-        return cost, bool(cost) or not full and stands(), full
+        down = bool(cost) or not any(full) and stands()
+        if down and not cost and price and None not in had:          # it hasn't cost anything. So it may be somebody who walks by: a unit stays
+            cost = self._paid(money, STAYS_S, stays, price)
+            down = bool(cost) or not shots or not any(full) and is_there(before, shots[-1], body) and not is_there(shots[0], shots[-1], body)
+        return cost, down, any(full) and not cost
 
     def _is_over(self, img):
         """Whether the match has ended meanwhile, or something is in front of it. There are other buttons to hit then. A match
@@ -4204,13 +4243,13 @@ class Bot:
     def _paid(self, before, seconds, look=None, price=0):
         """The money that went away within `seconds`, or 0. New money keeps coming in and would soon hide what a unit
         cost, so this looks often. Should the game count the money down bit by bit, it waits for the end of that. It stops
-        when look(picture) says that there is no use in waiting."""
+        when look(picture, the money there) says that there is no use in waiting."""
         most = 0
         for _ in range(layout.now.looks_in(seconds)):
             time.sleep(0.1)
             img = self._shot()
             money = self.money.read(img) if img is not None else None
-            if img is not None and look and not most and look(img):
+            if img is not None and look and not most and look(img, money):
                 break
             if money is None:
                 continue

@@ -1854,7 +1854,7 @@ public final class Check {
         until("yes, and that was all", () -> asked.contains("change [reports, true]") && see(page.root, "Set it up") == null && button(page.root, "Yes") == null);
         until("no more of that", () -> see(page.root, "Please say yes or no") == null);
         must(see(page.root, "\u2713") == null && see(page.root, "It is turned on") != null && button(page.root, "Turn off") != null, "only whether it is on");
-        for (String rare : new String[] {"unit slots", "Upgrade units", "Faster nights", "Reconnect", "Walk to the elevator", "Which elevator", "Naughty", "Souls",
+        for (String rare : new String[] {"unit slots", "Upgrade units", "Preferred placement", "Reconnect", "Walk to the elevator", "Which elevator", "Naughty", "Souls",
                 "Share the log", "==== opened"}) must(see(page.root, rare) == null, rare + " belongs on another page");
         choose("Night", "3", "change [night, 3]");
         choose("Difficulty", "Hard", "change [level, \"Hard\"]");
@@ -1920,10 +1920,12 @@ public final class Check {
         choose("Which elevator", "Last played", "change [lift, \"\"]");
         flip("Walk to the elevator", "change [elevator, false]");
         until("it is gone again", () -> see(page.root, "Which elevator") == null);
-        must(isOn("Upgrade units") && isOn("1.5x speed") && isOn("Faster nights") && isOn("Reconnect") && !isOn("Vote Naughty") && !isOn("Problem reports"), "how they are at first");
+        must(isOn("Upgrade units") && isOn("1.5x speed") && isOn("Reconnect") && !isOn("Vote Naughty") && !isOn("Problem reports"), "how they are at first");
         flip("Upgrade units", "change [upgrade, false]");
         flip("1.5x speed", "change [speed, false]");
-        flip("Faster nights", "change [faster, false]");
+        choose("Preferred placement", "Exit", "change [place, \"end\"]");
+        choose("Preferred placement", "Entrance", "change [place, \"start\"]");
+        choose("Preferred placement", "Automatic", "change [place, \"\"]");
         flip("Reconnect", "change [reconnect, false]");
         flip("Vote Naughty", "change [naughty, true]");
         flip("Problem reports", "change [reports, true]");

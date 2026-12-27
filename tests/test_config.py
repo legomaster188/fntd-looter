@@ -64,12 +64,22 @@ def test_an_account_with_its_own_settings_gets_what_an_older_version_did_not_hav
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     own = {"own": True, "plays": True, "slots": slots, "endless_slots": ["1"], "upgrade": True, "speed": False, "endless_end": 90, "night": None,
            "vote_steps": [], "steps_before": [], "endless_steps": []}                             # as 2.1.1 has written it
-    config.FILE.write_text(json.dumps({"faster": False, "slots": ["3"], "accounts": {"Kiki_77": own, "Momo88": {"plays": True, "own": False}}}))
+    config.FILE.write_text(json.dumps({"place": "end", "slots": ["3"], "accounts": {"Kiki_77": own, "Momo88": {"plays": True, "own": False}}}))
     cfg = config.load()
     kiki, momo = cfg["accounts"].values()
-    assert all(name in kiki for name in config.PER_ACCOUNT) and (kiki["speed"], kiki["endless_end"], kiki["faster"]) == (False, 90, False)
+    assert all(name in kiki for name in config.PER_ACCOUNT) and (kiki["speed"], kiki["endless_end"], kiki["place"]) == (False, 90, "end")
     assert kiki["slots"] == (["3"] if slots == 5 else slots) and kiki["slots"] is not cfg["slots"]
     assert momo == {"plays": True, "own": False}, "that one goes by what is set for everybody"
+
+
+@pytest.mark.parametrize("everybody, own, places", [(False, True, ("middle", "")), (True, False, ("", "middle")), (False, None, ("middle", "middle")), (None, None, ("", ""))])
+def test_the_place_for_units_follows_from_the_switch_that_was_there_before(monkeypatch, tmp_path, everybody, own, places):
+    """Until 2.2 there was only "Faster nights", also for one account."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    switch = lambda on: {} if on is None else {"faster": on}
+    config.FILE.write_text(json.dumps({**switch(everybody), "accounts": {"Kiki_77": {"plays": True, "own": True, **switch(own)}}}))
+    cfg = config.load()
+    assert (cfg["place"], cfg["accounts"]["Kiki_77"]["place"]) == places and "faster" not in cfg and "faster" not in cfg["accounts"]["Kiki_77"]
 
 
 def test_endless_starts_with_the_slots_you_had_for_everything(monkeypatch, tmp_path):

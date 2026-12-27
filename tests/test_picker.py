@@ -271,7 +271,7 @@ def test_christmas_has_fewer_nights():
     assert page.voted == dict(game=1, night=5, level="Hard")
     page = Night(nights=5)
     p, did = pick(page, night=6)
-    assert not page.voted and p.failed == "This game has no Night 6."
+    assert not page.voted and p.failed == "There is no Night 6 on the page. Is it unlocked on this account?"
     assert did == [("game", 1)]
 
 

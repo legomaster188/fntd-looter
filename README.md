@@ -71,7 +71,8 @@ In every match it then:
   then. On Endless it places them near the exit, because every enemy comes by there
 - makes the nights shorter once your units are strong enough: after a night without lost health on a map that it knows, it
   places units closer to where the enemies come in, because a wave is over when its last enemy is down. When the base gets
-  hurt, it goes back again. **Faster nights** in Settings switches this off
+  hurt, it goes back again. An easy night begins like that right away. **Preferred placement** in Settings changes it: units
+  can always go close to the entrance, to the middle, where they reach most of the path, or close to the exit
 - turns the camera towards the path at the beginning, and later only when enemies get through: to look at the other sides
   if the base keeps losing health or no more units fit on this one. Where it finds enemies it places units as well, and in the
   next match it looks there early on. If it finds none on the two nearest sides, it first spends its money and then looks at
