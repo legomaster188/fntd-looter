@@ -676,12 +676,13 @@ def _outlined(img, want, colour):
     """A box as big as `want` about there, in an outline of that colour (0 to 2: blue, green, red), or None. On a phone the game stays
     clear of the camera on both sides, so it can be narrower: 0.86 times as wide on a Pixel 9."""
     least = 0.78 if layout.now.touch else 0.88
-    x0, y0, wide = want.x - want.w // 4, want.y - want.h // 2, want.w * 3 // 2
-    parts = cv2.split(img[y0:y0 + 2 * want.h, x0:x0 + wide])
+    x0, y0, wide, high = want.x - want.w // 4, want.y - want.h // 2, want.w * 3 // 2, 2 * want.h
+    parts = cv2.split(img[y0:y0 + high, x0:x0 + wide])
     others = [part for i, part in enumerate(parts) if i != colour]
     _, _, boxes, _ = cv2.connectedComponentsWithStats(_mostly(parts[colour], others, 60, 255), connectivity=8)
-    for x, y, w, h, _ in boxes[1:]:              # the first one is the background. What goes on at an edge is a wider button
-        if least < w / want.w < 1.12 and 0.8 < h / want.h < 1.25 and 0 < x < wide - w:
+    for x, y, w, h, _ in boxes[1:]:              # the first one is the background. What goes on at an edge is larger: a wider button,
+        # or the green tree on Christmas Endless, of which this part shows a piece between its top and the hotbar
+        if least < w / want.w < 1.12 and 0.8 < h / want.h < 1.25 and 0 < x < wide - w and 0 < y < high - h:
             return Hit(int(x0 + x), int(y0 + y), int(w), int(h), 1.0)
     return None
 

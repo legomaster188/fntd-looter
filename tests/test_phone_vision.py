@@ -55,6 +55,16 @@ def test_reads_wave_money_health(name):
     assert V.health(img) == pytest.approx(health, abs=0.01)
 
 
+@pytest.mark.parametrize("name", MATCHES)
+def test_the_big_christmas_tree_behind_the_hotbar_is_no_button(name):
+    """A Samsung took a match on Christmas Endless for finished because of it: between the top of the part where YES would be and the hotbar there
+    were 36 rows of green, and YES is 40 high."""
+    for left, right in (553, 743), (560, 720), (590, 780):
+        img = shown(name)
+        cv2.fillPoly(img, [np.array([(left, 600), (right, 600), (right - 20, 500), (left + 10, 500)], np.int32)], (48, 162, 64))
+        assert V.yes_button(img) is None and B.classify(img, T)[0] == "match", (left, right)
+
+
 def test_health_with_a_high_number_on_it():
     """It says how much is left in the middle of the bar. Where that is a little larger, the bar is in two parts."""
     for name, much in ("card_1200", 0.8), ("calm", 1.0):

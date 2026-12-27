@@ -109,6 +109,20 @@ def test_the_place_where_you_get_rewards_for_being_away(size):
     assert vision.yes_button(img) is None and B.classify(img, T)[0] == "loading"
 
 
+@SHAPES
+def test_the_big_christmas_tree_behind_the_hotbar_is_no_button(size):
+    """On Christmas Endless it stands in the middle, as green as YES. What can be seen of it above the hotbar can be as wide as that, and then the
+    match was over: the macro forgot all of its units and began again."""
+    (w, h), night = size, cv2.imread(str(ROOT / "tests" / "screens" / "match_night_15x.jpg"))
+    for wide in 0.10, 0.115, 0.125:
+        for low in 0.825, 0.835, 0.845:                         # where the hotbar begins
+            img = shapes.match(night, w, h, None)
+            corners = [(0.42 - wide / 2, low), (0.42 + wide / 2, low), (0.42 + wide / 3, 0.70), (0.42 - wide / 3, 0.70)]
+            cv2.fillPoly(img, [np.array([(round(x * w), round(y * h)) for x, y in corners], np.int32)], (48, 162, 64))
+            img[round(low * h):, round(0.34 * w):round(0.66 * w)] = 12
+            assert vision.yes_button(img) is None and B.classify(img, T)[0] == "match", (wide, low)
+
+
 @pytest.mark.parametrize("path", sorted((ROOT / "tests").glob("*/match_*.*")) + sorted((ROOT / "tests" / "screens").glob("lo*.jpg")),
                          ids=lambda p: p.stem)
 def test_nothing_else_is_taken_for_them(path):
