@@ -41,6 +41,7 @@ TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP
          "Waits for money": "A cheaper unit in one of the slots would help.",
          "Can't reconnect": "Check your internet, then join the game again.",
          "Disconnected": "The game says why. Most often you can just join again.",
+         "Roblox needs": "It doesn't draw the frames of the game's buttons. Close Roblox completely and open it again.",
          "Roblox": "Answer it in the game, then it goes on.",
          "Stuck": "Have a look at the game: is something in the way? If not, press Send a report.",
          "No unit slot": "Choose in the settings which units it may place.",

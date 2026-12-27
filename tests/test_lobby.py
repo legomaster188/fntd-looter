@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import hall  # noqa: E402
-from looter import lobby  # noqa: E402
+from looter import layout, lobby  # noqa: E402
 from looter.inputs import HandsOff  # noqa: E402
 
 SCREENS = {path.stem: path for path in (ROOT / "tests" / "screens").glob("*.jpg")}
@@ -93,7 +93,7 @@ class Stalls(Feet):
 
 
 def goes(place, kind="night", seconds=240, feet=None, until=lambda: False):
-    """Lets it find its way for so long. (the way, what it said, what did it)"""
+    """Lets it find its way for so long. (the way, what it said, what did it). How its steps were is only in way.told."""
     said, feet = [], feet or Feet(place)
     way, end = lobby.Way(kind, said.append, place.now, touch=not feet.eight), place.now + seconds
     while place.now < end and not place.gone and not way.failed and not until():
@@ -102,7 +102,8 @@ def goes(place, kind="night", seconds=240, feet=None, until=lambda: False):
         if way.wants(place.now):
             way.step(feet, img, place.now)
         place.advance(0.4)
-    return way, said, feet
+    way.told = said
+    return way, [line for line in said if not line.startswith("there after ")], feet
 
 
 def near(spot, x, z, turn, far=0.4, much=0.7):
@@ -371,13 +372,14 @@ def test_a_step_goes_somewhere_however_uneven_they_are(turn, far):
     assert what == "walk" and 0.9 <= step <= lobby.STEPPING[0], step
 
 
-def test_the_log_tells_how_late_its_steps_begin():
+def test_the_log_tells_how_late_its_steps_begin(monkeypatch):
     """How even that is differs from one phone to another, and it decides how long a step may be."""
+    monkeypatch.setattr(layout, "now", layout.PHONE)
     place = hall.Hall(*hall.SPOTS[0], size=(1040, 480), late=0.08)
-    way, said, _ = goes(place, "christmas", feet=Feet(place, eight=False), until=lambda: place.snow)
-    told = [re.search(r"after (\d+) steps.* began (\S+) to (\S+) s late, mostly (\S+)", text) for text in said]
+    way, *_ = goes(place, "christmas", feet=Feet(place, eight=False), until=lambda: place.snow)
+    told = [re.search(r"after (\d+) steps.* began (\S+) to (\S+) s late, mostly (\S+)", text) for text in way.told]
     steps, first, last, mostly = next(map(float, found.groups()) for found in told if found)
-    assert 20 < steps < 60 and first <= mostly <= last and abs(mostly - 0.08) < 0.03, said
+    assert 20 < steps < 60 and first <= mostly <= last and abs(mostly - 0.08) < 0.03, way.told
 
 
 def test_nobody_walks_backwards():

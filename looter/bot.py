@@ -36,7 +36,7 @@ import numpy as np
 from . import camera, config, enchant, endless, layout, lobby, maps, ring, system
 from .config import night_of
 from .inputs import YOURS, HandsOff, Unseen
-from .picker import CLICKS, COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
+from .picker import BARE, CLICKS, COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, chosen, endless_game, is_beside, is_christmas, is_votes, name_of, read, two_games
 from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
@@ -791,7 +791,7 @@ class Bot:
             return f"Endless, wave {m.wave}" if m.endless else f"Wave {m.wave} of {m.total}"
         if self.screen == "choose" and self._knows_page() and (
                 self.picker is not None and self.picker.failed if self.picks_itself() else self.in_vain >= 2 * len(self._ways())):
-            return "Pick a night"
+            return "Roblox needs a restart" if self.picker is not None and self.picker.failed == BARE else "Pick a night"
         if self.screen == "choose" and self.who == "you" and time.monotonic() < self.vote_at:
             return "Waits while you pick"
         if self.screen == "loading" and time.monotonic() - self.since > STUCK_S:
@@ -1789,6 +1789,8 @@ class Bot:
         elif s == "end" and self._needs_yes(self.frame, now):
             todo = self._end
         elif s == "choose" and self.picks_itself():
+            if now < self.vote_at and self._came_late():
+                self.vote_at = 0.0
             todo = self._pick(now) if now >= self.vote_at else None
         elif ((s == "choose" and self._knows_page() or s == "loading" and self.who and not self.picks_itself()) and self._both()
                 and now >= self.vote_at):
@@ -2699,9 +2701,17 @@ class Bot:
                 self.vote_at = now + LATER_S
                 other = self.picker.step and self.picker.step[0] in ("game", "level", "night", "missing")          # else another one doesn't help
                 self.say_once("pick", self.picker.failed + (
+                    " Close Roblox and open it again" if self.picker.failed == BARE else
                     " Pick a night yourself: it remembers that one, difficulty too" if not layout.now.touch else
                     " Choose another night in the app" if other else " Pick it in the game yourself, then it goes on. It tries again in 5 minutes, too"))
         return self._click_on_page if at else None
+
+    def _came_late(self):
+        """Whether the page it couldn't read has its games now. They can come up long after the title, or something was in front of them. Not
+        when you have clicked there meanwhile."""
+        p = self.picker
+        return bool(p and p.failed in (UNREAD, BARE) and not p.page.games and not p.clicks and self.who != "you"
+                    and read(self.frame, self._title(), p.games).games)
 
     def _is_covered(self, part, least=0.02):
         """On a phone: whether a window of another app lies over that part of the picture (as fractions). Not a small bubble."""
