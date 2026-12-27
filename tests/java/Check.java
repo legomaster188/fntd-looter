@@ -1949,6 +1949,7 @@ public final class Check {
 
     /** The button in the row below that title. */
     private static void choose(String title, String button, String asks) {
+        until(title, () -> see(page.root, title) != null);                      // some only come with the answer to the change before
         ViewGroup in = (ViewGroup) see(page.root, title).parent;
         int at = in.kids.indexOf(see(in, title)) + 1;
         TextView b = null;
