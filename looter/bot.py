@@ -73,6 +73,7 @@ TO = 0.74                               # there it wants the best places in the 
 #                                         Not in the middle, where the money is in front of it
 EVERY, OFTEN, MISSES = 6, 3, 0.05       # on a phone it takes the best of all directions, every so many degrees, and turns so often at most.
 #                                         A swipe can go so much too far or not far enough, as a part of it: that has to be good as well
+FAIR = 2                                # and for that way of the enemies that has the fewest good places in sight each of them counts so often more
 ROUND, GAIN = 66, (1.3, 3)              # without a map, when no place reaches the path, it looks so far to both sides for a direction that
 #                                         shows more of it beside the buttons, and turns if that is so many times as much, and so many pieces more
 WALKED = 20                             # so much has moved on a carpet when enemies walk there whose bars are behind the bar at the top
@@ -821,6 +822,7 @@ class Bot:
             lines.append(f"knows the map: {'Endless' if m.map is endless else m.map.name}"
                          + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it")
                          + (f", turned {m.sought} times to find it" if m.sought else "")
+                         + (f". On the ring: {m.ring.knows()}" if m.ring and m.ring.view and not m.view else "")
                          + (f". Wrong directions: {', '.join(f'{n} {what}' for what, n in m.strayed.items())}" if m.strayed else "")
                          + (", you stand at {:.0f} {:.0f}, it looks {:.0f} degrees round".format(*m.view.you(), math.degrees(m.view.turn))
                             if m.view and m.map is endless else ""))
@@ -2025,15 +2027,18 @@ class Bot:
 
     def _clearest(self):
         """On a phone the buttons hide more of the map. How many degrees to turn the camera there, so that most of the good places are clear
-        of them, and some for every way the enemies walk. 0 if it is as good as it gets."""
+        of them, and many for every way the enemies walk. 0 if it is as good as it gets."""
         m = self.match
         if m.looked + m.turns - m.around >= OFTEN:
             return 0
         shown = {angle: self._shows(m.view.after(angle)) for angle in range(-180, 180, EVERY)}
         bad = [angle for angle, (enough, _) in shown.items() if not enough]
+        shares = None if m.endless else m.map.shares() >= endless.GOOD         # there they all go round and come by the same places
 
         def good(angle):
             enough, many = shown[angle]
+            if enough and shares is not None:          # many directions show about as many, but then most of them can be for one way
+                many += FAIR * int(shares[:, self._in_sight(m.view.after(angle))[3]].sum(axis=1).min())
             room = min((abs((angle - one + 180) % 360 - 180) for one in bad), default=180) - EVERY
             return enough, enough and min(1.0, room / max(1.0, MISSES * abs(angle))), many, -abs(angle)
         best = max(shown, key=good)

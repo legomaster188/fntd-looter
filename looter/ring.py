@@ -310,6 +310,11 @@ class Ring:
         best = max(much, key=lambda a: (round(much[a], 2), -abs(a)), default=None)
         return best if best is not None and much[best] > 0 else None
 
+    def knows(self):
+        """For the report: how sure it is of the place, and how much it has seen of each door."""
+        return f"{self.worth:.2f} sure, " + ", ".join(f"{what} {' '.join(f'{n:.0f}' for n in seen)}" for what, seen in
+                                                      zip(("blue dots", "red dots", "doors without"), self.dots))
+
     def looks(self):
         """How often it turns the camera at most: once round, then to the doors that it knows nothing about yet, and back to the path."""
         return camera.SIDES + (MORE + 1 if self.view else 0)

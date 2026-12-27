@@ -436,7 +436,7 @@ class Christmas(Practice):
     """The map of Christmas Endless in its real size: a ring round a tree, and a door at each of its six corners. You can begin anywhere on
     it. `one` is that map with the middle of it where you stand."""
     WALL = 140.0
-    LIGHT = {"dark": 0.55, "fog": 0.65, "bright": 1.0}
+    LIGHT = {"dark": 0.55, "fog": 0.65, "bright": 1.0, "glow": 0.4}
     OPENS, MOVES = 1.5, 3.0                             # when it asks, and when it puts you somewhere else, if it does
     CARDS = (0.273, 0.353, 0.481, 0.69), (0.517, 0.353, 0.728, 0.69)      # naughty and nice: a click there is a vote, as long as it asks
 
@@ -445,7 +445,7 @@ class Christmas(Practice):
         glows: there is light all round what shines, and the doors look brown in that of the lamps, as the game draws it when its graphics are
         set high enough."""
         self.first = Christmas(*first, light, glows=glows, **more) if first else None          # where the game puts you until it asks
-        self.glows = glows
+        self.glows = glows or light == "glow"
         self.one = ring.here(Stands(*you, 0.0, 0.4, 5.0, 1.0, 0.0))[0]
         self.light, self.asks, self.votes, self.friends, self.deaf = light, asks, [], friends, deaf
         super().__init__([[(x, -z) for x, z in way] for way in self.one.ways], **{"on": (86, 100, 146), "drawn": (66, 95, 58), **more})

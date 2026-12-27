@@ -17,6 +17,7 @@ from test_phone_endless import SCREENS, TWO, fine, levels  # noqa: E402
 from test_phone_finger import finger  # noqa: E402
 
 BESIDE_THE_TREE, AT_THE_WAY_OUT, BETWEEN_TWO_HOUSES = ((15.5, 10.3), 356), ((-46, 25), 60), ((45, -27), 238)
+WHERE_A_MATCH_BEGINS, WHERE_A_PHONE_STOOD = ((-52.2, 18.5), 60), ((-28.8, -26.5), 280)
 
 
 class Asks(PhoneChristmas):
@@ -69,6 +70,15 @@ def test_a_run_by_touch(app, monkeypatch, you, looks):
     assert any("knows this map: Christmas Endless" in text for _, text in world.said), world.said
     assert len(world.units) >= 6 and sorted(beside(world))[2] < 12 and all(map(world.covered, range(5))), (beside(world), world.said)
     assert world.lives > 95 and sum(level > 1 for level in levels(world)) >= 3, (world.lives, world.units, world.said)
+
+
+@pytest.mark.parametrize("you, looks, turns", [(*WHERE_A_MATCH_BEGINS, 2), (*WHERE_A_PHONE_STOOD, 5)], ids=["where a match begins", "where a phone stood"])
+def test_a_run_by_touch_when_the_dots_glow(app, monkeypatch, you, looks, turns):
+    """They do on all but the lowest graphics. There it went on turning round, and could take the wrong door for the way out."""
+    world = play(app, monkeypatch, start(you, looks, light="glow"), 60)
+    assert fine(world) and world.votes == [1], (world.wrong, world.votes, world.said)
+    assert world.bot.match.sought <= turns, (world.bot.match.sought, world.said)
+    assert len(world.units) >= 3 and sorted(beside(world))[2] < 12, (beside(world), world.said)
 
 
 @pytest.mark.parametrize("you, looks", [BESIDE_THE_TREE, AT_THE_WAY_OUT], ids=["beside the tree", "at the way out"])

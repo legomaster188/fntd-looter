@@ -22,6 +22,27 @@ def app(tmp_path_factory):
         yield it
 
 
+# ---- OpenCV on the processor of a phone
+def test_a_unit_that_looks_like_a_tiny_card_doesnt_end_the_app(app):
+    """A unit in hand is green all over. Beside something blue and something red that looked like a card, and inside the frame of its button only
+    one column of pixels was left (a Galaxy S24 Ultra, after half an hour of Christmas Endless)."""
+    img = np.full((720, 1560, 3), 40, np.uint8)
+    for x, colour in (700, (0, 200, 0)), (713, (230, 150, 0)), (726, (0, 0, 230)):
+        img[300:312, x:x + 11] = colour
+    assert app.vision.unit_card(img).upgrade == (700, 300, 11, 12)
+
+
+@pytest.mark.parametrize("many", [1, 3])
+def test_what_is_one_pixel_wide_doesnt_end_the_app(app, many):
+    """And it comes out the same as in the middle of a wider one that is the same in every column."""
+    dots = np.random.default_rng(many).integers(0, 2, (40, 1, many)[:2 + (many > 1)], np.uint8)
+    wide, box, round_one = np.repeat(dots, 9, axis=1), np.ones((3, 3), np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    for kernel in box, round_one:
+        for do in (lambda it: cv2.dilate(it, kernel), lambda it: cv2.erode(it, kernel), lambda it: cv2.dilate(it, kernel, iterations=2),
+                   lambda it: cv2.morphologyEx(it, cv2.MORPH_CLOSE, kernel), lambda it: cv2.morphologyEx(it, cv2.MORPH_OPEN, kernel)):
+            assert do(dots).shape[:2] == (40, 1) and (do(dots).reshape(40, -1) == do(wide)[:, 4].reshape(40, -1)).all()
+
+
 # ---- Confirm
 class LosesConfirm(PhoneNight):
     """So many taps on Confirm get lost one after the other, once a unit is down."""

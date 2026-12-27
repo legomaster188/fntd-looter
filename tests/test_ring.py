@@ -1,5 +1,6 @@
 """The map of Christmas Endless: finding where on it you are, which way round it is, and what it does with that."""
 import math
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -47,13 +48,24 @@ def ways_by(world, unit):
 
 
 @ANYWHERE
-@pytest.mark.parametrize("light", ["dark", "fog", "bright"])
+@pytest.mark.parametrize("light", ["dark", "fog", "bright", "glow"])
 def test_finds_you_anywhere_and_which_way_round_it_is(you, looks, light):
     world = Christmas(you, looks, light)
     view, n = looks_round(world)
     assert view and n <= 6, n
     off, turned = beside(view, world)
     assert off < 2.6 and turned < 2.0, (n, off, turned, view)
+
+
+@ANYWHERE
+def test_sees_no_wrong_dots_when_they_glow(you, looks):
+    """On all but the lowest graphics they shine onto their doors and onto all that is beside them."""
+    world = Christmas(you, looks, "glow")
+    glows, world.glows = world.frame(), False
+    plain = world.frame()
+    view = ring._views(plain, ring.Seen(plain), None, ring._spots())[0]
+    without, with_it = (ring._sees(img, ring._shining(img), view)[:2] for img in (plain, glows))
+    assert without.sum() >= 2 and with_it.sum() >= 1 and not with_it[without == 0].any(), (without, with_it)
 
 
 @pytest.mark.parametrize("light", ["dark", "fog"])
@@ -112,6 +124,15 @@ def test_says_nothing_as_long_as_too_few_dots_are_in_sight():
     one = ring.Ring()
     assert one.look(world.frame()) is None and one.looks() > camera.SIDES
     assert one.look(world.frame(), ahead=0)             # but it knows where on the ring you are
+
+
+def test_a_report_says_what_it_has_seen_of_the_doors(monkeypatch):
+    """As long as it doesn't know which of them is the way out."""
+    monkeypatch.setattr(ring.Ring, "_which", lambda *_, **__: None)
+    world = Christmas(*PLACES["beside the tree"], "fog", begins=30, down=21, back=14)
+    play(monkeypatch, world, 14, **SLOTS)
+    line = next(line for line in world.bot.story()[0].split("\n") if line.startswith("knows the map: "))
+    assert re.search(r"to find it\. On the ring: \d\.\d\d sure, blue dots( \d+){6}, red dots( \d+){6}, doors without( \d+){6}$", line), line
 
 
 @pytest.mark.parametrize("n", range(len(ring.STARTS)))
