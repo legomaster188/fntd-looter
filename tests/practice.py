@@ -436,7 +436,9 @@ class Christmas(Practice):
     """The map of Christmas Endless in its real size: a ring round a tree, and a door at each of its six corners. You can begin anywhere on
     it. `one` is that map with the middle of it where you stand."""
     WALL = 140.0
-    LIGHT = {"dark": 0.55, "fog": 0.65, "bright": 1.0}
+    LIGHT = {"dark": 0.55, "fog": 0.65, "bright": 1.0, "glow": 0.4}
+    DOT = (225, 150, 6), (62, 42, 252)                  # blue and red
+    SHINES, GLOWS = ((80, 0, 0), (0, 0, 150)), 0.014    # what each adds to all that is beside it, if it glows, and how far that reaches
     OPENS, MOVES = 1.5, 3.0                             # when it asks, and when it puts you somewhere else, if it does
     CARDS = (0.273, 0.353, 0.481, 0.69), (0.517, 0.353, 0.728, 0.69)      # naughty and nice: a click there is a vote, as long as it asks
 
@@ -470,7 +472,13 @@ class Christmas(Practice):
             for corners, colour in parts:
                 if all(corners):
                     cv2.fillPoly(img, [np.int32([c[:2] for c in corners])], tuple(c * (1 - hides) + f * hides for c, f in zip(colour, (105, 85, 70))))
+        dots = [cv2.inRange(img, np.uint8(dot), np.uint8(dot)) for dot in self.DOT] if self.light == "glow" else ()
         img[:] = (img * self.LIGHT[self.light]).astype(np.uint8)
+        for own, shines in zip(dots, self.SHINES):                        # they do that on all but the lowest graphics
+            far = cv2.distanceTransform(255 - own, cv2.DIST_L2, 3) / img.shape[0]
+            img[:] = np.minimum(img + np.exp(-(far / self.GLOWS) ** 2 / 2)[..., None] * np.float32(shines), 255).astype(np.uint8)
+        for own, dot in zip(dots, self.DOT):
+            img[own > 0] = dot
 
     def _eye(self):
         x, _, z = self._camera()[0]
@@ -483,7 +491,7 @@ class Christmas(Practice):
         there = lambda aside, y: self.to_screen(x0 + x - aside * math.sin(turn), y, -(z0 + z + aside * math.cos(turn)))
         door = [there(a, high + b) for a, b in ((-3.4, -high), (3.4, -high), (3.4, 4), (-3.4, 4))]
         dot = [there(1.75 * math.cos(t), high + 1.75 * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 24)]
-        return [(door, (212, 208, 206)), (dot, (62, 42, 252) if red else (225, 150, 6))]
+        return [(door, (212, 208, 206)), (dot, self.DOT[red])]
 
     def frame(self):
         img = super().frame()

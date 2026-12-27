@@ -817,6 +817,7 @@ class Bot:
             lines.append(f"knows the map: {'Endless' if m.map is endless else m.map.name}"
                          + (f", fits {m.view.fits:.2f}" if m.view else ", but can't see it")
                          + (f", turned {m.sought} times to find it" if m.sought else "")
+                         + (f". On the ring: {m.ring.knows()}" if m.ring and m.ring.view and not m.view else "")
                          + (f". Wrong directions: {', '.join(f'{n} {what}' for what, n in m.strayed.items())}" if m.strayed else "")
                          + (", you stand at {:.0f} {:.0f}, it looks {:.0f} degrees round".format(*m.view.you(), math.degrees(m.view.turn))
                             if m.view and m.map is endless else ""))
