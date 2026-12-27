@@ -43,8 +43,9 @@ SEES, AGREE, CLEAR = 40.0, 0.8, 0.9     # so many square studs of the floor have
 SOME = 15.0                             # and so many in the middle of the picture before a finger does anything,
 CARPETED = 0.35, 0.25                   # or at least so much of the carpet there has to be purple, and at most so much of what is beside that
 ALONG, BESIDE = 1.7, 1.1                # after a turn it is at most so far from where it should be: the next place that looks the same is 3.5 away
-SHORTER, LONGER = 0.15, 0.3             # and after some steps every stud less than it should be counts so much, and every one more. It is rather less: a game
-#                                         that stands still for a moment doesn't walk. But nobody walks backwards, so that counts another
+SHORTER, LONGER = 0.15, 0.2             # and after some steps every stud less than it should be counts so much, and every one more. It is rather less: a game
+#                                         that stands still for a moment doesn't walk, or walks on when it does so at the end. But nobody walks backwards, so
+#                                         that counts another
 BACKWARDS = 0.15, 3.0                   # so much a stud, from so far on
 SPEED, MOST = 24.0, 17.5                # you walk so fast, or less when the game runs slowly, and in the snow so far at most before it looks again
 STEPPING, REACH = (2.7, 2.0), (4.2, 2.8)                # in the lobby so far, and it must never get further than REACH: else it can end on a square that
@@ -73,9 +74,9 @@ STEPS = 240                             # so many turns and walks are enough for
 TOLD, LATELY = (15, 45), 9              # a report tells of so many things that it did and saw at first, and of so many at last. LATELY: and the log
 LAST = {"night": 18.5, "endless": 18.5, "christmas": 6.8, "christmas endless": 6.8}    # so far from the end of the way it walks the rest at once, through the door
 BACK = 4.5                              # the back of the elevator is so far behind the end of the way
-STANDS, AGAIN = 7, 4                    # so often it tries to walk on when it stays where it is, and so often it has another look when it isn't sure
-LATER, LATE, SPARE = 0.04, 0.25, 0.06   # the game begins to walk a little late. It walks at most so many seconds longer for that after each step, and never
-#                                         more than that. SPARE: and so much longer when it stands still
+STANDS, AGAIN = 10, 4                   # so often it tries to walk on when it stays where it is, and so often it has another look when it isn't sure
+LATER, LATE = 0.04, 0.35                # the game begins to walk a little late. It walks at most so many seconds longer for that after each step, and never
+#                                         more than that
 NAMES = {"night": "nights", "endless": "Endless", "christmas": "Christmas nights", "christmas endless": "Christmas Endless"}
 
 # in the snow: the planks round the big tree and those in front of the elevators, as (x, z, how many degrees they are turned) from where you come
@@ -808,8 +809,10 @@ class Way:
                 self.lates.append(self.lags[-1])
             else:
                 self.stuck += 1
+                if self.stuck == AGAIN:                 # the game has become slower, so what it knew about that says nothing any more
+                    self.lags.clear()
             usual = sorted(self.lags)[(len(self.lags) - 1) // 2] if self.lags else LATE
-            self.late = min(usual + (SPARE if self.stuck >= AGAIN else 0), self.late + LATER, LATE)
+            self.late = min(usual, self.late + LATER, LATE)
         self.spot, self.blind, self.unseen, self.lost, self.short = spot, 0.0, 0, 0, False
         if self.stuck >= STANDS:
             self._fails("something is in the way")

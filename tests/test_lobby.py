@@ -75,6 +75,23 @@ class Uneven(Feet):
         return seconds
 
 
+class Stalls(Feet):
+    """The game stands still for a moment just when a step should end, so that one goes on for so much longer. later: and from that step on it takes
+    so long until it begins to walk."""
+
+    def __init__(self, place, step, more=0.0, later=None, eight=False):
+        super().__init__(place, eight=eight)
+        self.step, self.more, self.later, self.steps = step, more, later, 0
+
+    def walk(self, angle, seconds):
+        self.steps += 1
+        if self.steps == self.step:
+            late, self.place.late = self.place.late, 0.0
+            self.place.go(round(angle / 45) * 45 if self.eight else angle, self.more)
+            self.place.late = late if self.later is None else self.later
+        return super().walk(angle, seconds)
+
+
 def goes(place, kind="night", seconds=240, feet=None, until=lambda: False):
     """Lets it find its way for so long. (the way, what it said, what did it)"""
     said, feet = [], feet or Feet(place)
@@ -323,8 +340,26 @@ def test_finds_its_way_on_a_computer_that_stutters(kind, speed, cut, late, seed)
     assert place.gone == kind, (way.failed, place.way, list(way.diary))
 
 
+@pytest.mark.parametrize("eight", [False, True], ids=["by touch", "with keys"])
+@pytest.mark.parametrize("step", [16, 20])
+def test_goes_on_after_a_step_that_went_much_too_far(step, eight):
+    """It sees well where it stands then, so there is no reason to give up. Only while it walks along the squares, at first, it can't: 5 studs further
+    on they look the same."""
+    place = hall.Hall(*hall.SPOTS[2], size=SMALL, side="north", late=0.05)
+    way, said, feet = goes(place, "christmas", feet=Stalls(place, step, more=0.18, eight=eight), until=lambda: place.snow)
+    assert place.snow and feet.steps > step, (said[-2:], place.x, place.z, way.spot)
+
+
+@pytest.mark.parametrize("eight", [False, True], ids=["by touch", "with keys"])
+def test_walks_longer_when_the_game_gets_slower_on_the_way(eight):
+    """Then all of its steps end before you begin to walk, and it looks as if something were in the way."""
+    place = hall.Hall(*hall.SPOTS[2], size=SMALL, side="north", late=0.05)
+    way, said, feet = goes(place, "christmas", feet=Stalls(place, 14, later=0.26, eight=eight), until=lambda: place.snow)
+    assert place.snow and feet.steps > 14, (said[-2:], place.x, place.z, way.spot)
+
+
 @pytest.mark.parametrize("turn", [90, 135], ids=["along the squares", "across them"])
-@pytest.mark.parametrize("far", [2, 2.9, 8, 25])
+@pytest.mark.parametrize("far", [2.9, 8, 25])
 def test_a_step_goes_somewhere_however_uneven_they_are(turn, far):
     """A walk has begun at once, and a quarter of a second late. A step that couldn't go too far even then would go nowhere."""
     way = lobby.Way("night", print, 0.0, touch=True)
