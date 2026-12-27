@@ -2181,18 +2181,19 @@ def test_a_page_with_the_votes_that_only_comes_up_does_not_say_nightmare(monkeyp
     those in a row it went back to your own clicks."""
     said, page = [], cv2.imread(str(ROOT / "tests" / "screens" / "votes_1.jpg"))
     bot = B.Bot(FakeWin(), {"slots": ["1"], "upgrade": True, "speed": True, "maps": []}, lambda who, text: said.append(text))
+    dark, bare = (page * 0.6).astype(np.uint8), cv2.cvtColor(cv2.cvtColor(page, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
 
-    def see(*light, level="Easy"):
+    def see(*pages, level="Easy"):
         said.clear()
         bot.screen, bot.asked = "votes", {"game": 1, "night": 1, "level": level}
-        for much in light:
-            bot._see_night((page * much).astype(np.uint8))
+        for img in pages:
+            bot._see_night(img)
         bot.screen = "match"
         bot._see_night(page)
         return [*said]
-    assert see(0.75, 1, 1) == see(1, 1) == ["playing Game 1, Night 1, Easy"] and bot.other_nights == 0
-    assert see(0.75, 0.75, 0.75) == ["Game 1, Night 1, Nightmare gets played, not Game 1, Night 1, Easy"] and bot.other_nights == 1
-    assert see(0.75, level="Nightmare") == ["playing Game 1, Night 1, Nightmare"] and bot.other_nights == 0
+    assert see(bare, page, page) == see(dark, page) == see(page, page) == ["playing Game 1, Night 1, Easy"] and bot.other_nights == 0
+    assert see(bare, bare, bare) == ["Game 1, Night 1, Nightmare gets played, not Game 1, Night 1, Easy"] and bot.other_nights == 1
+    assert see(bare, level="Nightmare") == ["playing Game 1, Night 1, Nightmare"] and bot.other_nights == 0
 
 
 UNITS = [(400, 300), (560, 260), (560, 246), (900, 380)]        # one of them stands right behind another one
