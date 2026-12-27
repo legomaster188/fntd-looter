@@ -49,6 +49,7 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "maps": [],
             "turn": None,                    # on a phone: how many times as far as it should a swipe turns the camera
             "voted": None,                   # and what the votes said last: whether it is a night of Christmas, game, night, how hard, and when
+            "ids": {},                       # the number of an account at Roblox -> its name, so that a window has it before its first match
             "accounts": {}}                  # name -> {"plays", "own": has its own settings, and those, "picked": without its own
 #                                              settings, how you picked a night in its window}
 PLACES = "start", "middle", "end"        # near to where the enemies come in, where units reach most of their way, or near to where they go out
@@ -86,6 +87,8 @@ def _usable(kept, account=False):
             fine = isinstance(value, dict) and value.keys() >= FIRST.keys()
         if name == "voted" and value:
             fine = isinstance(value, list) and len(value) == 5 and isinstance(value[-1], float)
+        if name == "ids":
+            fine = fine and all(isinstance(who, str) for who in value.values())
         if name in ("slots", "endless_slots"):
             fine = fine and all(isinstance(key, str) for key in value)
         if fine:

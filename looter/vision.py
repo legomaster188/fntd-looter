@@ -1166,7 +1166,7 @@ def says_else(card, img):
     (x, _, _, y, _, _), (h, w) = card.buttons, card.green.shape[:2]
     edge, aside = max(MOVES + 1, round(h / 6)), range(-MOVES, MOVES + 1)
     before, after = _shines(card.green)[edge:h - edge, edge:w - edge], _shines(img[y:y + h, x:x + w])
-    if after.shape != (h, w):
+    if after.shape != (h, w) or not before.size:                    # cut off, or a card that is only coming up: too small to say anything
         return False
     news = min(np.count_nonzero(after[edge + dy:h - edge + dy, edge + dx:w - edge + dx] - before > 1 / 3) for dy in aside for dx in aside)
     return news >= max(2, CHANGES * before.size)

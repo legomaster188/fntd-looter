@@ -585,6 +585,18 @@ def test_tells_from_a_unit_card_whether_there_is_an_upgrade_and_how_long_its_pri
         assert got.sell[0] == pytest.approx(400 + 0.79 * w, abs=0.05 * w) and got.sell[1] == pytest.approx(200 + 0.58 * h, abs=0.1 * h)
 
 
+@pytest.mark.parametrize("high", range(4, 12))
+def test_a_card_that_is_only_coming_up_says_nothing_else_yet(high):
+    """It grows out of its unit. A tester's app read one whose buttons were 13 wide and 4 high, and there was nothing on them to compare."""
+    scene, wide = np.full((552, 943, 3), 70, np.uint8), 3 * high + 1
+    for i, colour in enumerate([(30, 230, 30), (250, 160, 20), (30, 30, 230)]):
+        x = 400 + i * (wide + 2)
+        cv2.rectangle(scene, (x, 300), (x + wide - 1, 300 + high - 1), colour, 1)
+    card = unit_card(scene)
+    assert card.green.shape[:2] == (high, wide)
+    assert not says_else(card, scene) and not says_else(card, np.roll(scene, (2, 2), (0, 1)))
+
+
 @pytest.mark.parametrize("size", [0.5, 0.8, 1, 1.7])
 def test_sees_that_a_card_says_another_price(size):
     """In 1,049 pictures of the game nothing on that button changed as long as nobody bought a level, and after 22 of 23 levels it did."""
