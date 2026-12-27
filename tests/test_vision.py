@@ -565,6 +565,21 @@ def test_specks_of_the_three_colours_are_no_card():
     assert unit_card(img) is None
 
 
+@pytest.mark.parametrize("name", ["1200", "max"])
+@pytest.mark.parametrize("size", [(800, 599), (1280, 720), (2560, 1411)], ids=str)
+def test_a_floor_that_shines_blue_is_no_card(size, name):
+    """In the light of the units there. It is as wide as the picture, so the green and the red button could only be outside of that. Every
+    unit seemed to have a card like that, which didn't close: nothing got sold, and hardly anything better."""
+    img = np.full((size[1], size[0], 3), 30, np.uint8)
+    top, thick = round(0.46 * size[1]), max(2, size[1] // 200)
+    cv2.rectangle(img, (0, top), (size[0] - 1, size[1] - 1), (160, 100, 20), thick)
+    assert unit_card(img) is None
+    card = cv2.imread(str(ROOT / "tests" / "unit_cards" / f"{name}.png"))
+    at = round(0.6 * size[1])
+    img[at:at + card.shape[0], 300:300 + card.shape[1]] = card
+    assert unit_card(img).most == (name == "max"), "and it sees the one that is open there"
+
+
 @pytest.mark.parametrize("left", [False, True], ids=["right", "left"])
 @pytest.mark.parametrize("many", [1, 2], ids=["one line", "two lines"])
 @pytest.mark.parametrize("price", ["MAX", "$ 800", "$ 2200", "$ 10000"])

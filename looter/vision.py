@@ -1060,6 +1060,7 @@ class Card:
 
 BRIDGE = 11                             # so many pixels of a button's frame may be gone where the letters on it are
 FRAMED = 0.6                            # and so much of all of it has to be there
+WIDEST = 0.25                           # of the picture. They are up to 0.13 wide, but a whole floor in blue light has a frame, too
 LONGEST, SPECK = 6, 0.07                # no price has more of them. And what is lower than that much of a button is no line of text
 SQUARE = 2                              # above a unit they are three times as wide as high, on a card at the side less than twice
 LONG, HIGH_ASIDE = 2.6, 0.07            # But on the long screen of a folding phone they are up to 2.4 times as wide, and 0.077 of the picture high at
@@ -1104,7 +1105,7 @@ def unit_card(img):
     for the blue one, and whether the others are where they have to be."""
     b, g, r = cv2.split(img)
     blue = _mostly(b, (r,), 34, 255) & cv2.compare(cv2.add(g, g), b, cv2.CMP_GT) & cv2.compare(b, g, cv2.CMP_GT)
-    middle, found = [button for button in _buttons(blue) if _framed(blue, *button) >= FRAMED], []
+    middle, found = [button for button in _buttons(blue) if button[2] <= WIDEST * img.shape[1] and _framed(blue, *button) >= FRAMED], []
     if not middle:
         return None
     green, red = _mostly(g, (r, b), 34, 255), _mostly(r, (g, b), 34, 255)
