@@ -12,7 +12,7 @@ Click on the one for your computer or phone, and open the file once it is there.
 | | |
 |---|---|
 | **Windows** (10 or 11) | [Installer](https://github.com/legomaster188/fntd-looter/releases/latest/download/FNTD-Looter-2-Setup.exe) |
-| **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/download/v2.1.2/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/download/v2.1.2/FNTD-Looter-2-Mac-Intel.zip) |
+| **Mac** (macOS 12 or newer) | [Apple chip](https://github.com/legomaster188/fntd-looter/releases/download/v2.2/FNTD-Looter-2-Mac-Apple-chip.zip) (M1 or newer) or [Intel](https://github.com/legomaster188/fntd-looter/releases/download/v2.2/FNTD-Looter-2-Mac-Intel.zip) |
 | **Older Mac** (macOS 10.15 or 11) | [Intel](https://github.com/legomaster188/fntd-looter/releases/download/older-macs-2.0.7/FNTD-Looter-2-Older-Mac-Intel.zip). A test version: nobody could try it on a Mac that old yet |
 | **Android** (9 or newer) | [App](https://github.com/legomaster188/fntd-looter/releases/download/android/FNTD-Looter-2.apk). A test version. [How to set it up](android/README.md#set-it-up) |
 | **Chromebook** (with Android 9 or newer) | [App](https://github.com/legomaster188/fntd-looter/releases/download/android/FNTD-Looter-2-Chromebook.apk). A test version: nobody could try it on a Chromebook yet. [How to install it](android/README.md#on-a-chromebook) |
@@ -166,7 +166,7 @@ went wrong.
 
 - The screen reading is tested on real pictures of the game, the whole app only against a small program that stands in for
   Roblox. So far people use it in the real game on Windows. On a Mac one tester has played with 2.0.5: it won nights there, but
-  couldn't pick them again. That should work since 2.1.2.
+  couldn't pick them again. That should work since 2.2.
 - If it can't find its way on the page where a night is picked, it says so, and you pick the night yourself.
 - **Night guide** at the end of Settings shows what each night pays and, where that is known, how long a win takes, the tokens per hour
   and the units that won it most often. You don't need those units.
@@ -189,7 +189,7 @@ went wrong.
 ## From source
 
 Windows: `pip install -r requirements.txt`, then `python app.py`, with Python 3.13. Mac: paste this line into Terminal. It puts
-everything in one folder, `FNTD Looter 2`, in your home folder. That is 2.1.2, too.
+everything in one folder, `FNTD Looter 2`, in your home folder. That is 2.2, too.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.sh | sh
