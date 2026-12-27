@@ -2025,6 +2025,28 @@ def test_the_app_itself_is_in_front_of_some_of_the_nights(desk):
     assert game.plays[:1] == [night] and wrong == [] and len(desk.switches) == 1, [text for _, text in runner.said]
 
 
+class ComesLate(Picked):
+    """A slow computer: for so many seconds that page has nothing but its title and the numbers of the games."""
+    LATE = 40
+
+    def fitted(self):
+        img = super().fitted()
+        if self.screen == "choose" and self.clock.now - self.since < self.LATE:
+            img = img.copy()
+            img[img.shape[0] // 2:] = 0
+            for x0, y0, x1, y1 in (self.page.places[name] for name in self.page.places if "game" in str(name)):
+                img[y0 - 3:y1 + 3, x0 - 3:x1 + 3] = 0
+        return img
+
+
+def test_picks_the_night_as_soon_as_the_page_shows_its_games(desk):
+    """It said after eight seconds that it can't read that page, and looked at it again five minutes later."""
+    game, runner, wrong = _watched(desk, ComesLate(), night=HARD)
+    game.go("choose")
+    _play(desk, runner, 75)
+    assert any("can't read this page" in text for _, text in runner.said) and game.plays[:1] == [HARD], [text for _, text in runner.said]
+
+
 def test_a_window_that_cannot_come_to_the_front_is_asked_once_to_show_its_page(desk):
     """Something of the system is in front and stays there. Each try is a tap on Alt in the program you are working in, and a page that
     can't be read would ask for it every few seconds for as long as it is there. Once is enough: after that it says what it can't read."""

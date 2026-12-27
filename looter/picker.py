@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from . import layout
 from .vision import DIGITS, Hit, ui_scale
 
 LEVELS = ("Easy", "Medium", "Hard", "Impossible", "Nightmare")         # the arrows go round: left of Easy is Nightmare
@@ -20,6 +21,7 @@ COLOURS = {"Easy": (79, 255, 66), "Medium": (57, 255, 252), "Hard": (45, 41, 255
 NIGHTS = 6                              # the most a game has
 CHRISTMAS = {800: 1, 801: 2}            # what its two games are called on the page with the votes
 WAITS = {"game": 2.5, "level": 2.0, "night": 3.0, "vote": 5.0, "look": 8.0}       # seconds for a click to show, or for a page to come
+LOADS_S = 20.0                          # on a small phone the games can come up so long after the title of the page
 NIGHTS_HERE = "This is not the page of Endless."          # why it stops when it only knows the game, and there are nights after all
 UNREAD = "can't read this page."
 COLOUR = "can't read which difficulty is chosen."     # a filter on the screen can give it a colour that none of them has
@@ -532,7 +534,8 @@ class Picker:
         if kind == "nights":
             self.failed = NIGHTS_HERE
         if step != self.step:                            # something has changed: on with it
-            self.step, self.tries, self.until = step, 0, now + (WAITS["look"] if at is None else SETTLE_S)
+            loads = LOADS_S if layout.now.touch and not page.games else WAITS["look"]
+            self.step, self.tries, self.until = step, 0, now + (loads if at is None else SETTLE_S)
         if self.failed or now < self.until and (self.tries or not over):
             return None
         if at is None or self.tries >= TRIES or over:

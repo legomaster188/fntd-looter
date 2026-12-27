@@ -1789,6 +1789,8 @@ class Bot:
         elif s == "end" and self._needs_yes(self.frame, now):
             todo = self._end
         elif s == "choose" and self.picks_itself():
+            if now < self.vote_at and self._came_late():
+                self.vote_at = 0.0
             todo = self._pick(now) if now >= self.vote_at else None
         elif ((s == "choose" and self._knows_page() or s == "loading" and self.who and not self.picks_itself()) and self._both()
                 and now >= self.vote_at):
@@ -2702,6 +2704,13 @@ class Bot:
                     " Pick a night yourself: it remembers that one, difficulty too" if not layout.now.touch else
                     " Choose another night in the app" if other else " Pick it in the game yourself, then it goes on. It tries again in 5 minutes, too"))
         return self._click_on_page if at else None
+
+    def _came_late(self):
+        """Whether the page it couldn't read has its games now. They can come up long after the title, or something was in front of them. Not
+        when you have clicked there meanwhile."""
+        p = self.picker
+        return bool(p and p.failed == UNREAD and not p.page.games and not p.clicks and self.who != "you"
+                    and read(self.frame, self._title(), p.games).games)
 
     def _is_covered(self, part, least=0.02):
         """On a phone: whether a window of another app lies over that part of the picture (as fractions). Not a small bubble."""
