@@ -419,7 +419,8 @@ class PriceReader:
         """{"1": its price box, ...} out of everything that is outlined in green: as large as each other, side by side, and
         each in the place of a slot. The hotbar is in the middle of the window, and shows the slots without a unit as well:
         black. None when there is a unit whose price is covered by something. One of the boxes can look wider than it is: the frame of
-        its card touches it."""
+        its card touches it. And one can be missing: what is on the picture of its unit goes down to it, and breaks its frame where that is only a
+        pixel thin, or is as green as that."""
         middle = img.shape[1] / 2
         for x, y, w, h in boxes:
             row = [b for b in boxes if abs(b[1] - y) <= 2 * s and abs(b[2] - w) <= 0.1 * w and abs(b[3] - h) <= 3 * s]
@@ -432,10 +433,23 @@ class PriceReader:
                 for slot in range(1, slots + 1):
                     left, right = int(place(slot) - 0.4 * wide), int(place(slot) + 0.4 * wide)          # without the frame that an empty one has
                     if slot not in at and (img[max(0, int(top - 2.8 * high)):int(top - high / 2), left:right] > 60).any(axis=2).mean() > 0.02:
-                        at[slot] = None
-                if len(row) > 1 or len(at) == 1:
+                        at[slot] = PriceReader._between(img, place(slot), *map(round, (top, wide, high)))
+                if sum(map(bool, at.values())) > 1 or len(at) == 1:
                     return {str(slot): at[slot] for slot in sorted(at)}
         return {}
+
+    @staticmethod
+    def _between(img, middle, y, w, h):
+        """The box that has to be there, going by the others, or None unless both of its sides are: nothing that is on a picture reaches them."""
+        near = max(2, round(0.06 * w))
+        left = max(0, round(middle - w / 2) - near)
+        green = green_text(img[y:y + h + 2, left:left + w + 2 * near], least=100)
+        lines = np.flatnonzero(green[:h - 1].mean(axis=0) > 0.8)
+        if not len(lines) or lines[0] > 2 * near or lines[-1] < w - 1:
+            return None
+        lower = np.flatnonzero(green[h - 3:, lines[0]:lines[-1] + 1].mean(axis=1) > 0.8)          # the others can be a row higher or lower
+        y += int(lower[-1]) - 2 if len(lower) else 0
+        return left + int(lines[0]), y, int(lines[-1] - lines[0]) + 1, h
 
     def _price(self, box):
         """The number in a price box: $ and what follows it, every letter as wide as the others. It is always a multiple of 50."""
@@ -1228,8 +1242,8 @@ DOTS = np.unpackbits(np.frombuffer(bytes.fromhex(
     "1c3c6cccfe0c0c00fcc0fc0606c67c003c60c0fcc6c67c00fec60c183030300078c4e4789e867c007cc6c67e060c780000000000000000fe"
     "00303000303000007c82baaabe807c000000000000000000"), np.uint8)).reshape(-1, 8, 8).astype(np.float32)
 OWNER = np.hstack([DOTS[(LETTERS + ":@ ").index(letter)] for letter in "Owner: @"])
-HALF, ROOM = 14, 5                      # so many letters that line has at most on each side of its middle: a name has 3 to 20. And it can
-#                                         be so many dots higher or lower than it should be
+HALF, ROOM = 15, 5                      # so many letters that line has at most on each side of its middle, with room for its dark edge: a name has
+#                                         3 to 20. And it can be so many dots higher or lower than it should be
 NARROW = 5.0                            # pixels: narrower letters can't be read
 GONE = -4000.0                          # what is out of the picture, or behind the wave and the money. The rest is 0 to 255
 CLEAR, UNLIKE, ANOTHER = 0.75, 0.25, 0.4      # a letter can be read if it looks that much like one of the font. Two of them that look so
@@ -1273,13 +1287,12 @@ def _soft(dots, size):
 def _owner_line(light, x, y, size):
     """That line, taken apart into dots: 8 of them are as wide as a letter, that is `size` pixels. (how much it looks like it begins
     with "Owner: @", the dots, the column and the row where the name begins, size). The middle of it is about at (x, y)."""
-    half = HALF + layout.now.touch                     # a name of 20 letters fills all of it, and the dark edge in front of the line belongs to it
-    dot, wide, high = size / 8, 16 * half, 8 + 2 * ROOM
+    dot, wide, high = size / 8, 16 * HALF, 8 + 2 * ROOM
     several = max(1, round(dot))
     way = np.array([[dot, 0, x - (wide / 2 - 1) * dot - 0.5], [0, dot, y - (high - 1) / 2 * dot - 0.5]])
     dots = cv2.warpAffine(cv2.blur(light, (several, several), borderType=cv2.BORDER_REPLICATE), way, (wide, high),
                           flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=GONE)
-    likes = cv2.matchTemplate(np.maximum(dots, 0)[:, :8 * (half + 3)], _soft(np.pad(OWNER, 1), size), cv2.TM_CCOEFF_NORMED)
+    likes = cv2.matchTemplate(np.maximum(dots, 0)[:, :8 * (HALF + 3)], _soft(np.pad(OWNER, 1), size), cv2.TM_CCOEFF_NORMED)
     _, like, _, (column, row) = cv2.minMaxLoc(likes)
     return like, dots, column + 1 + OWNER.shape[1], row + 1, size
 

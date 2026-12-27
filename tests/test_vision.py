@@ -127,6 +127,32 @@ def test_an_empty_slot_stays_empty_when_one_price_box_is_wider(empty, wide):
     assert not failed, (len(failed), failed[:5])
 
 
+def test_reads_the_prices_in_the_smallest_window():
+    """A real one, 800x599. The frame of a price is a pixel thin there, and the stars on the pictures of two units break its upper edge. Those
+    prices were never read, so their units were tried first in every match, and testers lost on Endless before anything stood there."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_2dd06fa.png"))
+    assert prices.read(img) == {"1": 600, "2": 1000, "3": 1200, "4": 5000, "5": 25000}
+
+
+@pytest.mark.parametrize("size", [(800, 450), (958, 539), (1366, 768), (1920, 1080), (2560, 1440)], ids=str)
+@pytest.mark.parametrize("what", ["something green", "stars", "feet"])
+def test_what_is_on_the_picture_of_a_unit_does_not_hide_its_price(size, what):
+    """It goes down to the frame of the price: a green coat becomes one with it, and something light breaks it."""
+    for name, right in PRICES.items():
+        if name == "2dd06fa":
+            continue
+        img = cv2.resize(cv2.imread(str(ROOT / "tests" / "frames" / f"match_{name}.png")), size, interpolation=cv2.INTER_AREA if size[0] < 1280 else cv2.INTER_CUBIC)
+        low, row = prices.cards(img)
+        for x, y, w, h in list(row.values())[1:4]:
+            thin, y = max(1, round(h / 13)), y + len(img) - len(low)
+            if what == "something green":
+                cv2.rectangle(img, (x - w // 8, y - h), (x + w + w // 8, y - 1), (60, 190, 40), -1)
+            for at in (0.2, 0.7) if what == "stars" else (0.06, 0.94) if what == "feet" else ():
+                x0 = round(x + at * w)
+                cv2.rectangle(img, (x0 - 2 * thin, y - 2 * thin), (x0 + 2 * thin, y + thin - 1), (235, 235, 235) if what == "stars" else (150, 180, 200), -1)
+        assert list(prices.read(img).values()) == right, name
+
+
 def test_a_covered_price_is_not_an_empty_slot():
     img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
     img[676:706, 700:762] = 90, 140, 200
@@ -683,6 +709,16 @@ def test_reads_whose_unit_it_is(size, near, left):
             assert other == name or vision.is_name(letters, other) is False, (name, other)
         for other in name[:-1] + "z", name[:-1] + "8", name + "1", name[:-1]:
             assert not vision.is_name(letters, other), (name, other)
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["on the right", "on the left"])
+@pytest.mark.parametrize("size", [(1366, 705), (1920, 1009), (1920, 1057), (2560, 1411), (3440, 1440)], ids=str)
+def test_reads_a_name_with_all_the_letters_it_can_have(size, left):
+    """With 20 of them that line filled all of the place where it looked, up to the dark edge in front of it. So an account with such a name never
+    knew its own units, and in Endless it sold none of them."""
+    letters = _whose(_owned(np.full((*size[::-1], 3), 70, np.uint8), OWNERS[5], 0, left))
+    assert len(OWNERS[5]) == 20 and vision.is_name(letters, OWNERS[5]) is True
+    assert vision.is_name(letters, "SomeOtherLongName_99") is False
 
 
 @pytest.mark.parametrize("near", [0, 1, 1.5, 2, 3], ids=["at the side", "far away", "nearer", "near", "very near"])

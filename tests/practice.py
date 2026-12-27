@@ -440,9 +440,12 @@ class Christmas(Practice):
     OPENS, MOVES = 1.5, 3.0                             # when it asks, and when it puts you somewhere else, if it does
     CARDS = (0.273, 0.353, 0.481, 0.69), (0.517, 0.353, 0.728, 0.69)      # naughty and nice: a click there is a vote, as long as it asks
 
-    def __init__(self, you=(45, -27), looks=238.0, light="bright", asks=0.0, first=None, friends=False, deaf=0, **more):
-        """asks: until when the game asks. It stops once you have voted, unless you have friends there. deaf: so many of your clicks get lost."""
-        self.first = Christmas(*first, light, **more) if first else None          # where the game puts you until it asks
+    def __init__(self, you=(45, -27), looks=238.0, light="bright", asks=0.0, first=None, friends=False, deaf=0, glows=False, **more):
+        """asks: until when the game asks. It stops once you have voted, unless you have friends there. deaf: so many of your clicks get lost.
+        glows: there is light all round what shines, and the doors look brown in that of the lamps, as the game draws it when its graphics are
+        set high enough."""
+        self.first = Christmas(*first, light, glows=glows, **more) if first else None          # where the game puts you until it asks
+        self.glows = glows
         self.one = ring.here(Stands(*you, 0.0, 0.4, 5.0, 1.0, 0.0))[0]
         self.light, self.asks, self.votes, self.friends, self.deaf = light, asks, [], friends, deaf
         super().__init__([[(x, -z) for x, z in way] for way in self.one.ways], **{"on": (86, 100, 146), "drawn": (66, 95, 58), **more})
@@ -462,15 +465,20 @@ class Christmas(Practice):
         a = math.radians(self.yaw)
         cone = [self.to_screen(x0 + k * wide * math.cos(a), y, -z0 - k * wide * math.sin(a)) for k, y in ((-1, 1.5), (0, high), (1, 1.5))]
         things.append(([(cone, (60, 125, 50))], math.dist((x0, z0), self._eye())))
-        fog = self.light == "fog"
-        if fog:
-            img[:] = (img * 0.8 + np.float32((20, 15, 12))).astype(np.uint8)
+        fog, light = self.light == "fog", self.LIGHT[self.light]
+        img[:] = ((img * 0.8 + np.float32((20, 15, 12)) if fog else img) * light).astype(np.uint8)
+        lamps = np.zeros_like(img)
         for parts, away in sorted(things, key=lambda it: -it[1]):
             hides = min(0.6, away / 170) if fog else 0.0            # the further away, the more fog is in front of it
-            for corners, colour in parts:
+            for corners, colour, *shines in parts:                  # what shines is as bright in the dark, and the fog hides little of it
                 if all(corners):
-                    cv2.fillPoly(img, [np.int32([c[:2] for c in corners])], tuple(c * (1 - hides) + f * hides for c, f in zip(colour, (105, 85, 70))))
-        img[:] = (img * self.LIGHT[self.light]).astype(np.uint8)
+                    corners, less = [np.int32([c[:2] for c in corners])], hides / 4 if shines else hides
+                    colour = tuple(c * (1 - less) * (1 if shines else light) + f * less * light for c, f in zip(colour, (105, 85, 70)))
+                    cv2.fillPoly(img, corners, colour)
+                    cv2.fillPoly(lamps, corners, colour if shines else (0, 0, 0))
+        if self.glows:
+            glow = cv2.convertScaleAbs(cv2.GaussianBlur(lamps, (0, 0), 0.02 * self.h), alpha=2.5)
+            img[:] = np.where(lamps.any(axis=-1, keepdims=True), img, cv2.add(img, glow))
 
     def _eye(self):
         x, _, z = self._camera()[0]
@@ -479,11 +487,11 @@ class Christmas(Practice):
     def _flat(self, x, z, high, corner, side, red):
         """Half of a door with a dot on it: the corners of both in the picture, and their colours."""
         x0, z0, *_ = self.one.tree
-        turn = math.radians(60 * corner + 45 * side)    # the doors stand open
+        turn = math.radians(60 * corner + 64 * side)    # the doors stand open
         there = lambda aside, y: self.to_screen(x0 + x - aside * math.sin(turn), y, -(z0 + z + aside * math.cos(turn)))
         door = [there(a, high + b) for a, b in ((-3.4, -high), (3.4, -high), (3.4, 4), (-3.4, 4))]
-        dot = [there(1.75 * math.cos(t), high + 1.75 * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 24)]
-        return [(door, (212, 208, 206)), (dot, (62, 42, 252) if red else (225, 150, 6))]
+        dot = [there(1.4 * math.cos(t), high + 1.4 * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 24)]
+        return [(door, (137, 159, 206) if self.glows else (212, 208, 206)), (dot, (62, 42, 252) if red else (225, 150, 6), True)]
 
     def frame(self):
         img = super().frame()

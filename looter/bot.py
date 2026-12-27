@@ -65,7 +65,7 @@ ASKS_S = 5.0                            # and so long until Christmas Endless ha
 VOTE_S, VOTES, AGAIN_VOTES_S = 2.5, 3, 3.0        # there for so long it votes. Until then the game may still put you somewhere else. A click
 #                                         can get lost, so it does that as often, and so long after each other, as long as the question is there.
 CARDS = (0.15, 1.32), (2.51, 1.32)      # The middles of the cards for naughty and nice, from the corner of the word NAUGHTY above them, in its widths
-SEEKS = "looks round to find out where on the map it is"
+SEEKS, SEEKS_S = "looks round to find out where on the map it is", 8.0      # and when the enemies walk after so long, it takes the likeliest place
 NOTHING_S, TURNS = 4.0, camera.SIDES    # how long without anybody before it turns the camera, and how often: once round
 VIEW = 51.0                             # degrees from the middle of the picture to its edge
 # On Endless it knows the map, and those of some nights.
@@ -496,10 +496,12 @@ class Match:
     wary: bool = False         # and whether it goes on looking for one that fits better
     seen_at: float = 0.0       # when it was sure about it last,
     map_in: int = 0            # the look it looked for that in,
+    used: bool = False         # on a PC: you have used the mouse while its window was in front, since it last knew that
     fingered: bool = False     # on a phone: your finger was on the game since it last knew that, so the camera may be tilted now,
     around: int = 0            # how often it has turned since then to find out where that is,
     home: object = None        # and how it stood before, while it looks somewhere else.
-    heads: tuple = None        # by touch: where its own last swipe should have turned it, and up to so many degrees beside that.
+    heads: tuple = None        # by touch and on Christmas Endless: where it should look after its own turns since then, and up to so many
+    #                            degrees beside that.
     before: object = None      # What could be seen before that, in a small picture,
     nearly: list = field(default_factory=list)             # and since then: a view that wasn't sure, what it saw there, and how far it had turned
     still: bool = False        # whether the camera stood still there,
@@ -550,6 +552,7 @@ class Match:
     money: int = None          # what there was at the last look, and now and then: (how many seconds after the start, how much)
     cash: deque = field(default_factory=lambda: deque(maxlen=40))
     units: list = field(default_factory=list)
+    asks: int = 0              # how often it has opened a card only to read what that one does
     slots: dict = field(default_factory=dict)
     cards: set = field(default_factory=set)              # the slots with a unit in them; empty while that isn't known
     cards_at: float = 0.0      # when it may look at them again,
@@ -575,7 +578,7 @@ class Match:
     said_at: float = None      # when it last said how far it has got, after how many seconds it says so again,
     say_s: float = STILL_SELLS_S
     saw: str = "nothing yet"   # and what came of the last click
-    doubted: set = field(default_factory=set)              # what stood on cards of others that it has tried to sell all the same
+    doubted: set = field(default_factory=set)              # what stood on cards of others that it has tried to sell all the same, and where
     sales: Counter = field(default_factory=Counter)        # how often another card opened at a place where it had just sold one
     blind: float = None        # since when its money can't be read
     aside: float = 0.0         # how far it has turned because of that,
@@ -751,13 +754,14 @@ class Bot:
                 self.say_once("goes", f"it was sent back to the lobby {GOES} times without a match, so walk into an elevator yourself")
                 return None
             self.way = lobby.Way(kind, lambda text: self.log(self.name, text), now, layout.now.touch)
-        self.way.see(self.frame, now)
-        return self._walk if self.way.wants(now) else None
+        way = self.way                                 # Stop can take that away meanwhile
+        way.see(self.frame, now)
+        return self._walk if way.wants(now) else None
 
     def _walk(self, hands, now):
-        img = self._now(self.frame)                    # the last one can be from before it stood still
-        if img is not None:
-            self.way.step(hands, img, now)
+        img, way = self._now(self.frame), self.way     # the last one can be from before it stood still
+        if img is not None and way:
+            way.step(hands, img, now)
 
     def say_once(self, key, text):
         if key not in self.said:
@@ -1382,10 +1386,11 @@ class Bot:
         self.nowhere = None
         return view
 
-    def _by_the_tree(self):
+    def _by_the_tree(self, now):
         """Where the camera stands on the map of Christmas Endless, once that is sure, or else when it has looked into every direction."""
         m, tilt = self.match, camera.tilt(camera.upright(self.frame))
-        view = m.ring.look(self.frame, tilt, m.facing, not m.wave) or (m.ring.guess(m.facing) if m.sought >= m.ring.looks() or m.stuck or m.units else None)
+        ahead = 0 if m.stuck or m.units else ring.LIKELY if m.wave and now - m.started >= SEEKS_S else ring.TELLS
+        view = m.ring.look(self.frame, tilt, m.facing, not m.wave, ahead)
         if not view:
             return None
         m.map, view = ring.here(view)
@@ -1471,6 +1476,10 @@ class Bot:
         if m.map is None and not comes and (m.wave is None and not self.plays or m.units or m.missed >= MAP_TRIES):
             return True
         m.map_in = self.looks
+        if m.used:                                     # on a PC. Most of the time the camera stands as it did
+            m.used, was = False, [one for v, one in m.sights if v is m.view]
+            if was and not was[0].stays(self._sight()):
+                m.still, m.fingered, m.missed, m.around, m.before, m.nearly = False, True, 0, 0, None, []
         before, turned = m.view, True
         if before and (m.fingered or m.home):
             there, beside = self._has_to_look(before)
@@ -1486,9 +1495,15 @@ class Bot:
             m.check_at = now                           # and then it has to know what this one looks like
         else:
             finger = (True,) if layout.now.touch and m.map is endless else ()        # maybe before it has seen the map for the first time
-            view = m.map.find(self.frame, before, m.still, *finger) if before or m.map is endless else self._which_map()
-            if not view and not before and m.map is endless and not self._moves_you(now):
-                view = self._by_the_tree()
+            there = m.heads if before and m.ring else None                           # another side of the ring can look just like that one
+            view = there and m.map.swiped(self.frame, *there)
+            if not view:
+                view = m.map.find(self.frame, there[0] if there else before, m.still, *finger) if before or m.map is endless else self._which_map()
+            if not view and not before and m.map is endless:
+                if now < self._stays_from():
+                    m.view_at = min(now + MAP_AGAIN_S, self._stays_from())             # that look says nothing about Christmas Endless
+                    return not self._is_away()
+                view = self._by_the_tree(now)
             better = before and m.map is not endless and not layout.now.touch and self._better(view, now)
             if before and not m.view:
                 return False                           # that wasn't right
@@ -1496,13 +1511,15 @@ class Bot:
             if wrong:                                  # and so were all the other views, that it had by turning from this one
                 self.log(self.name, "was wrong about where the camera looks on this map, and has found that out now")
                 m.sights, m.proven, m.looked = [], False, 0            # and what it has turned so far was to no purpose
-            if before and layout.now.touch and m.map is not endless and (view is None or view is not before and not m.units):
+            if before and layout.now.touch and m.map is not endless and (view is None or view is not before and not m.units and not m.ring):
                 anew = self._which_map()               # the one before was a little off, and after a turn that is more
                 view = max((one for one in (view, anew) if one), key=lambda one: one.fits, default=None)
                 view = view or m.heads and m.map.swiped(self.frame, *m.heads)
             if m.map and m.map is not endless:
                 view, turned = self._surely(view, now)
                 turned = turned and not wrong          # the units are where it has clicked, and not where it thought
+            elif view and view is not before and not layout.now.touch:
+                m.sights = [(view, self._sight())]     # so that it can tell whether you have turned the camera
         if view is None:
             m.still, m.missed = False, m.missed + 1
             m.view_at = now + (MAP_AGAIN_S * (1 if before else min(8, m.missed)) if m.map else
@@ -1520,7 +1537,7 @@ class Bot:
                 m.home = self._gets_at_most(view, m.home or before)
         if m.home and abs(view.turn_to(m.home)) < LITTLE:
             view, m.home = m.map.again(self.frame, m.home, view), None
-        m.seen_at, m.missed, m.still = now, 0, view is before
+        m.seen_at, m.missed, m.still, m.heads = now, 0, view is before, None
         if view is not before:
             m.view = view
             self._set_eye(view.eye(m.map.begin), moved)
@@ -1846,7 +1863,27 @@ class Bot:
             return lambda hands, now: self._upgrade(hands, up, money, now)
         if slot and not (ups and self._pick_upgrade(self._soon(money, now), now)):
             return lambda hands, now: self._place(hands, slot, spots, money, now, good)
-        return None
+        unread = self._unread(now) if ups else None
+        return unread and (lambda hands, now: self._read(hands, unread, money, now))
+
+    def _unread(self, now):
+        """The first unit, if it may be one that only makes others stronger and nobody has read on its card yet whether it is. It has to know that before
+        the next match begins, and in this one there may never be money for its next level."""
+        m, new = self.match, lambda s: s.price in BOOSTERS_COST and not s.booster and s.says is None and s.asked < ASKS
+        if m.asks >= ASKS or any(u.tried and not u.tried[-1].endswith("no card") for u in m.units):
+            return None
+        slots = {u.slot: self._slot(u.slot) for u in m.units}.values()
+        if not all(map(new, slots)):
+            return None
+        for s in slots:
+            if not s.asked:
+                self._recall(s)
+        return next((u for u in m.units if now >= u.again_at and u.side == m.at and _in_reach(u)), None) if all(map(new, slots)) else None
+
+    def _read(self, hands, u, money, now):
+        """Opens the card of that unit, without the money for its next level."""
+        self.match.asks += 1
+        self._upgrade(hands, u, money, now)
 
     def _hides_some(self, now):
         """Whether the base's bar may still be in front of the first enemies, on a phone. On a map that it knows that is all the same."""
@@ -1867,14 +1904,12 @@ class Bot:
         """The same as long as it doesn't know where on the map of Endless it is. That one is always the same, so it looks into every
         direction: by where the first enemies walk, all units would stand at the door these come in through."""
         m = self.match
-        looked = now < m.view_at and (m.missed > 1 or m.sought)                # the first time you may still have been falling
-        landed = now - m.started >= LANDED_S and not self._moves_you(now)
-        return m.ring.turns(m.facing) if looked and landed and m.side.heat.still else None
+        return m.ring.turns(m.facing) if m.ring.seen and self._stays_from() <= now < m.view_at else None
 
-    def _moves_you(self, now):
-        """Whether Christmas Endless has just put you somewhere else on its map, or still may: it does that when it asks its question."""
+    def _stays_from(self):
+        """From when on you stay where you are. Christmas Endless puts you somewhere else on its map when it asks its question."""
         m = self.match
-        return now - m.vote_at < LANDED_S if m.vote_at else not (m.wave or m.units) and now - m.started < ASKS_S
+        return m.vote_at + LANDED_S if m.vote_at else m.started + (LANDED_S if m.wave or m.units else ASKS_S)
 
     def _watch(self, now):
         """How many degrees to turn the camera (less than 0: to the left) so that it shows where the enemies walk. 0 when the
@@ -2006,7 +2041,8 @@ class Bot:
 
     def _turn(self, hands, angle, now, why="turned the camera to see where the enemies walk"):
         """Turns the camera before the first unit is down."""
-        m, after, done, seeks = self.match, self._turn_by(hands, angle), now + camera.hold(angle), why is SEEKS
+        m, was = self.match, self.match.heads
+        after, done, seeks = self._turn_by(hands, angle), now + camera.hold(angle), why is SEEKS
         had, m.sought = (m.looked, m.turns, m.came), m.sought + seeks
         m.still = m.still and not layout.now.touch     # else it takes the old view for the right one if it doesn't find the new one, and turns on
         if m.came is None:
@@ -2015,6 +2051,7 @@ class Bot:
             m.turns, m.came = m.turns + (not seeks), done
         m.facing += angle
         if after is not None and not has_turned(self.frame, after, m.read_eye()):
+            m.heads = was
             if layout.now.touch and (m.came is None or not why):               # the game can hang while it still loads the map
                 m.facing -= angle
                 hangs = now - m.started < LOADS_S and self.frame.shape == after.shape and cv2.absdiff(self.frame, after).mean() < 1
@@ -2099,8 +2136,9 @@ class Bot:
         if self.match is not None and self.match.view_at < math.inf:              # it looks for itself on the map right after that
             self.match.view_at = 0.0
         if self.match is not None:
-            view = self.match.view
-            self.match.heads = (view.after(angle), 2 + abs(angle) / WRONG_BY) if layout.now.touch and view and self.match.map is not endless else None
+            m = self.match
+            there, beside = m.heads or (m.view, 2)
+            m.heads = (there.after(angle), beside + abs(angle) / WRONG_BY) if m.view and m.map is not endless and (m.ring or layout.now.touch) else None
         hands.key("RIGHT" if angle > 0 else "LEFT", camera.hold(angle))
         time.sleep(0.5 if layout.now.touch else 0.2)   # a slow phone shows the end of a swipe later
         img = self._shot()
@@ -2218,6 +2256,10 @@ class Bot:
         """On a phone: your finger is on the game since then. It may have turned the camera, so afterwards it looks where its units are
         now. On a map it knows, the map tells."""
         m = self.match
+        if not layout.now.touch:                       # only its window was in front. The next look finds out whether the camera has moved
+            if m is not None and m.view and m.units:
+                m.used, m.view_at = True, 0.0
+            return
         if m is not None:
             m.joined = True                            # and you may have placed units yourself that it doesn't know
         if m is not None and (m.map or self.plays) and m.view_at < math.inf:       # so a view that doesn't fit any more isn't kept
@@ -2668,11 +2710,13 @@ class Bot:
 
     # ---- the end of an Endless run
     def _sell_points(self):
-        """What to click to find every unit: (side, unit, how far from its spot, how long to wait for its card). First the
-        ones placed there, side by side and several times over. Then the floor for those put down by hand: all over it the first time,
-        and after that on one side at a time, with half as many places."""
-        m, points = self.match, []
+        """What to click to find every unit: (side, unit, how far from its spot, how long to wait for its card). First the ones placed there:
+        each where it can be seen best then (None), beginning with those in front, because they hide others, and after that side by side and several
+        times over. Then the floor for those put down by hand: all over it the first time, and after that on one side at a time, with half as many
+        places."""
+        m = self.match
         sides = [m.at] + [s for s in m.sides if s != m.at and any(u.side == s for u in m.units)]
+        points = [(s, u, None, CARD_S) for s in sides for u in sorted(m.units, key=lambda u: -u.fy) if u.side == s]
         for ways in (0,), (1, 3, 4):
             for s, way, i in itertools.product(sides, ways, range(len(AIMS))):
                 points += [(s, u, u.aimed(i, way, self._stud(u)), CARD_S) for u in m.units if u.side == s and way in u.ways]
@@ -2701,10 +2745,15 @@ class Bot:
             self.log(self.name, f"still selling: {m.sold} sold, {len(m.units)} of those it has placed are left, {len(m.to_sell)} places to "
                                 f"click. The last click: {m.saw}")
         while m.to_sell and time.monotonic() - began < HURRY_S:
-            side, u, (right, down), seconds = m.to_sell[0]
+            side, u, place, seconds = m.to_sell[0]
             if side != m.at and not m.stuck:
                 m.others = []
                 return self._face(hands, side)
+            if place is None:
+                place = u.aimed(0, 0, self._stud(u))
+                place = self._past_others(u, *place) or place
+                m.to_sell[0] = side, u, place, seconds   # who stands there is in front of nobody else: so a second click has to go there, too
+            right, down = place
             at = int((u.fx + right) * w), int((u.fy + down) * h)
             if side != m.at or not _in_reach(u) or self._in_the_way(hands, *at):
                 m.to_sell.pop(0)
@@ -2714,6 +2763,7 @@ class Bot:
                 self._tell_sold("Now it tries those once more" if again else "Now it looks for more all over the floor")
                 if again:
                     m.to_sell = self._sell_points()
+                    m.doubted.clear()
                     continue
             self._click(hands, *at)
             last = len(m.to_sell) == 1 or time.monotonic() - began >= HURRY_S - QUICK_S
@@ -2726,10 +2776,10 @@ class Bot:
                 quick = [*quick, place][-3:] if seconds < CARD_S else []
                 continue
             letters, sold = owner(img, card), m.sold
-            mine, name = self._whose(letters, bool(m.searches)), name_in(letters)
+            mine, name = self._whose(letters, bool(m.searches)), name_in(letters, False)
             met = not mine and not card.aside and any(math.dist(_place(card), place) < SAME for place in m.others)
-            # some of its own are left after all that. Maybe it is wrong about what it is called, so each other name gets one try
-            doubt = mine is False and m.told is not None and m.units and name not in m.doubted
+            tries = name if self.mine or not u.slot else (name, id(u))
+            doubt = mine is False and tries not in m.doubted and self._may_be_its(letters, u)
             m.saw += f"a card with {'its own name' if mine else 'another name' if mine is False else 'a name it could not read'}"
             if (mine is False or met) and not doubt:   # that costs one click, and no more
                 m.theirs += not met
@@ -2742,15 +2792,24 @@ class Bot:
                 m.saw += ", sold" if m.sold > sold else ", not sold"
                 self._learn(u, card, img, letters, at)
                 if doubt and m.sold == sold:
-                    m.doubted.add(name)
+                    m.doubted.add(tries)
         if not m.to_sell:
             found, m.others = m.sold - m.had, []
             m.pause = SEARCH_S if found or not m.pause else min(SEARCH_MAX_S, 2 * m.pause)
             m.searches, m.had, m.sell_at = m.searches + 1, m.sold, now + m.pause
             m.sales.clear()
+            m.doubted.clear()
             if m.searches == 1 or m.sold != m.told:
                 self._tell_sold("If it goes on, units of other players hold it, and it looks again later")
         self.next_at = now + 0.2
+
+    def _may_be_its(self, letters, u):
+        """Whether a unit is worth a try although another name stands on its card. What it is called can be wrong in the log, or read wrong. So as
+        long as nothing has proven that, it tries once where it has placed each of its units: not only one of them, because when one is gone that
+        had the same kind behind it, it seems to be still there. And when some of its own are left after all, that may have been proven wrong."""
+        if self.match.told is not None:
+            return bool(self.match.units)
+        return bool(u.slot) and not self.mine and not any(is_name(letters, o.mine or o.name) for o in self.others())
 
     def _tell_sold(self, then):
         m = self.match
@@ -3188,7 +3247,7 @@ class Bot:
         s.says, s.asked = says, asked
 
     def _pick_slot(self, money, now, side=None):
-        """One whose price isn't known yet and might be covered (to learn it), else the dearest the money covers. But first come
+        """The dearest the money covers, else one whose price isn't known yet and might be covered (to learn it). But first come
         those that were tried in vain less often. In Endless there is soon money for everything, so there one that only makes others
         stronger comes after those it has money for: then it also knows where most of them are. Elsewhere one that isn't worth it yet
         comes after those that weren't tried in vain more often. For this side, or another one."""
@@ -3202,7 +3261,7 @@ class Bot:
             elif rested or money > s.floor * MORE_MONEY and now >= s.tried_at + SLOT_COOL_S:
                 slots.append(s)
         last, early = lambda s: self.match.endless and bool(s.booster), lambda s: bool(s.booster) and not self._pays(s)
-        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, early(s), s.price > 0, -s.price), default=None)
+        return min(slots, key=lambda s: (last(s), tries[s.key].vain + s.refused, early(s), not s.price, -s.price), default=None)
 
     def _spare(self, money, now, good={}):
         """How much of the money is for upgrades: what is left after the next unit, if there is a good place for one, and at first
@@ -3623,10 +3682,16 @@ class Bot:
         now += time.monotonic() - began
         slot.floor, slot.tried_at = max(slot.floor, money), now
         self.next_at = now + 0.4
-        if m.view and m.endless and not (m.units or full):             # maybe that is too far away. Then it tries nearer places right away
+        others = [s for s in self._left() if s is not slot and s.price <= money]
+        if m.view and m.endless and not (m.units or full) and (slot.price or all(s.refused > slot.refused for s in others)):
+            # maybe that is too far away. Then it tries nearer places right away. But one whose price isn't known may only have been too dear,
+            # so before that the others have a try as well
             m.within = NEARER * min(m.view.away(*p, img.shape) for p in tries.spots if tries.spots[p])
             if m.within < TOO_NEAR:
                 m.view, m.view_at = None, math.inf       # that isn't it either, so it goes on as on any other map
+            slot.refused += not slot.price
+            for s in others:
+                s.cool_until = 0.0
             return
         it = tries if red and not green else slot        # red is only about these spots, everything else about the unit
         if it is tries:

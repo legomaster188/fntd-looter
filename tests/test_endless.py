@@ -12,7 +12,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from looter import bot as B, endless  # noqa: E402
 from looter.camera import Eye  # noqa: E402
 from practice import Endless, Practice, at  # noqa: E402
-from test_sides import go_on, play, turned  # noqa: E402
+from test_sides import go_on, play, turned, you_turn  # noqa: E402
 
 SMALL, HIS = (801, 599), (958, 599)
 SIZES = pytest.mark.parametrize("size", [SMALL, HIS, (1280, 720), (1920, 1009)], ids=["small", "half a screen", "medium", "large"])
@@ -191,6 +191,21 @@ def test_takes_nearer_places_when_nothing_can_be_placed_that_far_away(monkeypatc
     assert len(world.units) >= 3 and not turned(world), (len(world.units), turned(world), world.said)
 
 
+@pytest.mark.parametrize("unread, blocked, seconds", [
+    ("1", (), 3), ("13", (), 3), ("12", (), 6), ("123", (), 6), ("13", [(-22, 79, 55)], 8), ("2", [(-22, 79, 55)], 8), ("123", [(-22, 79, 55)], 50)],
+    ids=["the first", "two of them", "that of the cheap one, too", "none can be read", "far away nothing can stand", "only that of the cheap one, and far away "
+         "nothing can stand", "none can be read, and far away nothing can stand"])
+def test_a_price_that_can_not_be_read_does_not_hold_up_the_first_unit(monkeypatch, unread, blocked, seconds):
+    """Three accounts of a tester lost 26 runs in a row at wave 3, with nothing down. One of their units cost $13,000, which couldn't be read in windows as
+    small as theirs. So they tried that one first, each time with $1,050, and as nothing stood there then they took nearer places and not another unit."""
+    world = Endless(-42, money=1050, income=15, caps=(4, 4, 4), blocked=blocked)
+    world.PRICES = {"1": 13000, "2": 600, "3": 5000}
+    play(monkeypatch, world, 0, endless_slots=["1", "2", "3"])
+    world.bot.prices.read = lambda img: {slot: None if slot in unread else price for slot, price in world.PRICES.items()}
+    go_on(world, 60, until=lambda: world.units)
+    assert world.units and world.units[0]["slot"] == "2" and world.now < seconds and world.bot.match.view, (world.now, world.units, world.said)
+
+
 def test_keeps_the_map_when_the_game_takes_no_more_units(monkeypatch):
     """You press STOP in the middle, and START again. As many as can be stand there already then, which says nothing about how far away they can be placed."""
     world = Endless(-42, money=4000, income=100, caps=(4, 2))
@@ -355,3 +370,24 @@ def test_a_booster_alone_goes_near_the_exit_as_well(monkeypatch):
     """You can choose only that one. Then it doesn't wait for others."""
     world = play(monkeypatch, Boosted(-42, money=3000, caps=(0, 0, 2)), 12, endless_slots=["3"])
     assert slots(world) == ["3", "3"] and max(ends(world)) < 10, (slots(world), ends(world), world.said)
+
+
+@pytest.mark.parametrize("by, tilt", [(25, 0), (110, 0), (180, 4), (-110, -3)])
+def test_turns_back_when_you_have_turned_the_camera_with_the_mouse(monkeypatch, by, tilt):
+    """Else it buys no more levels in that run: its units aren't in the picture any more."""
+    world = play(monkeypatch, Endless(-20, money=1050, income=60, caps=(4, 2)), 40, **SLOTS)
+    before, yaw = sum(u["level"] for u in world.units), world.yaw
+    you_turn(world, by, tilt)
+    world.income = 200
+    go_on(world, 60)
+    assert sum(u["level"] for u in world.units) >= 20, (before, world.said)
+    assert abs((world.yaw - yaw + 180) % 360 - 180) <= 5
+
+
+def test_the_camera_stays_when_you_have_only_used_the_mouse(monkeypatch):
+    world = play(monkeypatch, Endless(-20, money=1050, income=60, caps=(4, 2)), 40, **SLOTS)
+    yaw = world.yaw
+    for _ in range(6):
+        you_turn(world)
+        go_on(world, 4)
+    assert world.yaw == yaw

@@ -71,6 +71,15 @@ def test_a_run_by_touch(app, monkeypatch, you, looks):
     assert world.lives > 95 and sum(level > 1 for level in levels(world)) >= 3, (world.lives, world.units, world.said)
 
 
+@pytest.mark.parametrize("you, looks", [BESIDE_THE_TREE, AT_THE_WAY_OUT], ids=["beside the tree", "at the way out"])
+def test_stands_at_the_path_when_nothing_tells_which_side_it_is(app, monkeypatch, you, looks):
+    """No dots over the doors are to be seen. It can only guess then, and looks the same from all six sides."""
+    world = start(you, looks, income=40)
+    world._flat = lambda *_: []
+    play(app, monkeypatch, world, 60)
+    assert fine(world) and len(world.units) >= 3 and max(map(world.away, world.units)) < 10, ([world.away(u) for u in world.units], world.said)
+
+
 @pytest.mark.parametrize("screen", SCREENS)
 def test_a_run_on_other_phones(app, monkeypatch, screen):
     world = play(app, monkeypatch, start(*BETWEEN_TWO_HOUSES, **SCREENS[screen]), 80)

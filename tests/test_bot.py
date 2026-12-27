@@ -5,6 +5,7 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -1906,8 +1907,10 @@ def test_a_unit_that_has_turned_round_leans_the_other_way(sim):
     assert beside[3:] == [-.02, -.03, -.01] and unit.misses == 6
     assert min(beside[:3]) >= 0 and max(beside[:3]) == .01           # at first nearer to its middle, where it is more likely to open
     bot.match.units = [unit]
-    sells = [round(right, 2) for _, u, (right, _), _ in bot._sell_points() if u is unit]
-    assert sells[:6] == [.02, .03, .01, *beside[3:]] and len(sells) == 12        # it sells like that, too, and then tries its left and right half
+    first, *sells = [place for _, u, place, _ in bot._sell_points() if u is unit]
+    sells = [round(right, 2) for right, _ in sells]
+    assert first is None                                 # where it can be seen best then
+    assert sells[:6] == [.02, .03, .01, *beside[3:]] and len(sells) == 12        # and it sells like that, too, and then tries its left and right half
 
 
 def test_a_unit_that_does_not_open_is_clicked_on_its_body_before_a_pause(sim):
@@ -2335,11 +2338,11 @@ def test_a_report_says_which_wave_it_saw_last(monkeypatch, once):
     assert "the last wave it saw: 149, 120 s ago" in bot.story()[0].split("\n")
 
 
-@pytest.mark.parametrize("world, name, tries", [(EndlessWorld, "TestFox_12", 2), (Sideways, "TestFox_12", 1), (Sideways, "Account 1", 99)],
+@pytest.mark.parametrize("world, name, tries", [(EndlessWorld, "TestFox_12", 2), (Sideways, "TestFox_12", 2), (Sideways, "Account 1", 99)],
                          ids=["above the unit", "at the side", "at the side, its name unknown"])
 def test_a_unit_that_was_refused_is_not_sold(monkeypatch, once, world, name, tries):
     """It is somebody else's, and stands where one of its own was a moment ago. The card closes just the same. tries: how often it may ask
-    for that in the whole search. With the name on the card it is once for everything of that player, just in case."""
+    for that in the whole search. With the name on the card it is once for each until its own name is proven, just in case."""
     world = world([(700, 300)], theirs=[(400, 300), (560, 260)])
     bot, hands, said = _endless(monkeypatch, once, world, [(400, 300), (560, 260), (700, 300)])
     bot.name = name
@@ -2353,14 +2356,50 @@ def test_a_unit_that_was_refused_is_not_sold(monkeypatch, once, world, name, tri
     assert "sold 1 units in this run, 2 of those it has placed are left" in _told(said)[1] and bot.match.theirs >= 2
 
 
-@pytest.mark.parametrize("proven", [False, True], ids=["wrong in the log", "learned wrong"])
-def test_a_wrong_name_only_delays_the_sale(monkeypatch, once, proven):
+def test_a_name_that_nothing_has_proven_keeps_none_of_its_own_from_being_sold(monkeypatch, once):
+    """One with 20 letters was read wrong, so another player's name seemed to be on all 15 of its cards. It clicked them again and again for
+    minutes and sold none, and the run went on."""
+    world = Sideways(UNITS, theirs=[(210, 420)])
+    bot, hands, said = _endless(monkeypatch, once, world, [*UNITS, (210, 420)])
+    bot.name, sell, needed = "ABCDEFGHIJKLMNOPQRST", world.sell, []
+
+    def sold(how):
+        needed.extend([len(hands.events)] if world.open in world.units else [])
+        sell(how)
+    world.sell = sold
+    for t in range(30):
+        if world.units:
+            turn(bot, hands, float(t))
+    assert world.units == [] and len(needed) == len(UNITS), (world.units, said)
+    assert needed[-1] <= 8 * len(UNITS), (needed, hands.events[:needed[-1]])
+
+
+@pytest.mark.parametrize("known", [False, True], ids=["somebody else's", "one of your other accounts"])
+def test_as_long_as_its_name_is_not_proven_it_tries_a_unit_of_another_player_once(monkeypatch, once, known):
+    """One that stands where it has placed one itself. And none if the name is the one of another account that plays here."""
+    others = [(560, 260), (900, 380), (300, 400), (700, 420), (1000, 300)]
+    world = Sideways([(400, 300)], theirs=others)
+    bot, hands, said = _endless(monkeypatch, once, world, [*others, (400, 300)])
+    second, asked = B.Bot(FakeWin(), {}, lambda *a: None, 2), []
+    second.name = "SomebodyElse"
+    bot.others = lambda: [second] if known else []
+    bot.log = lambda who, text: (said.append(text), asked.append(hands.events.count(("key", "X"))))
+    for t in range(60):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and len(world.theirs) == 5 and bot.stats["sold"] == 1
+    tries = asked[said.index(_told(said)[0])] - 1
+    assert tries == 0 if known else 0 < tries <= len(others), hands.events
+
+
+def test_a_wrong_name_only_delays_the_sale(monkeypatch, once):
     """All of its own seem to belong to another player, and that one's to it. So after the first round it tries one of them all the same,
     and what is left right after that."""
     mine, theirs = [(400, 300), (560, 260), (900, 380)], (210, 420)
     world = Sideways(mine, [theirs])
     bot, hands, said = _endless(monkeypatch, once, world, [*mine, theirs])
-    bot.name, bot.mine = "SomebodyElse", "SomebodyElse" if proven else None
+    bot.name = bot.mine = "SomebodyElse"
     t = 0
     while len(_told(said)) < 2:
         turn(bot, hands, float(t))
@@ -2955,6 +2994,61 @@ def test_says_when_the_night_starts_with_too_little_money(thinks, wave, prices, 
         thinks.does(start + 20 * now, now=float(now))
     told = [text for text in said if "cheapest" in text]
     assert len(told) == bool(says) and (not says or says in told[0])
+
+
+def test_stop_can_come_while_it_looks_for_the_way_to_an_elevator(monkeypatch):
+    """The button is one thread and the looks are another. On a tester's PC that ended in an error, and in a report about it."""
+    bot, walked = B.Bot(FakeWin(), {"slots": ["1"], "maps": []}, lambda *a: None), []
+
+    def stop(*_):
+        bot.way = None
+    way = SimpleNamespace(kind="night", spot=None, failed=None, see=stop, wants=lambda now: True, step=lambda *a: walked.append(a))
+    monkeypatch.setattr(B.lobby, "Way", lambda *a: way)
+    bot.elevator, bot.frame = lambda: "night", np.zeros((720, 1280, 3), np.uint8)
+    bot._to_elevator(5.0)
+    bot.way, bot._now = way, lambda *a: stop() or bot.frame
+    bot._walk(None, 6.0)
+    assert not walked
+
+
+@pytest.fixture
+def lone(thinks):
+    """The same, with a first unit from slot 1 that costs as much as one that only makes others stronger. Its picture isn't known as one of
+    those, there is no money for its next level, and the unit in slot 2 costs $3,000."""
+    m = thinks.match
+    m.slots["1"], m.slots["2"], thinks.cfg["slots"] = B.Slot("1", price=1500, booster=False), B.Slot("2", price=3000, booster=False), ["1", "2"]
+    m.cards.add("2")
+    m.units.append(B.Unit(.5, .5, "1", last_cost=1500))
+    return thinks
+
+
+def test_reads_what_the_first_unit_does_when_it_could_be_one_that_only_makes_others_stronger(lone):
+    """A tester with four accounts had one of those that the app didn't know yet. It was placed first and stood alone, and the match was lost before there
+    was money for its next level, with which the app would have read on its card what it does. So it did the same in every match."""
+    m, slot, upgrade, did = lone.match, lone.match.slots["1"], lone._upgrade, ["no card"]
+
+    def clicks(hands, u, money, now):
+        upgrade()
+        u.tried += (f"+0.0 1.5 {did[0]}",)
+    lone._upgrade = clicks
+    assert [lone.does(500) for _ in range(B.ASKS + 2)] == ["upgrade"] * B.ASKS + [None] * 2            # nothing opens, so it gives up for this match
+    m.asks, did[0] = 0, "card"
+    assert [lone.does(500), lone.does(500)] == ["upgrade", None]               # and one that has opened says the same the next time
+    for slot.says in True, False:
+        m.asks, m.units[0].tried = 0, ()
+        assert lone.does(500) is None
+
+
+@pytest.mark.parametrize("what", ["costs something else", "is known", "isn't the only one", "is out of reach", "no upgrades", "has just been clicked"])
+def test_only_reads_that_when_it_has_to(lone, what):
+    m, slot = lone.match, lone.match.slots["1"]
+    slot.price, slot.booster = 1400 if what == "costs something else" else 1500, what == "is known"
+    m.units += [B.Unit(.3, .5, "2", last_cost=3000)] * (what == "isn't the only one")
+    m.units[0].fy = 2.0 if what == "is out of reach" else .5
+    m.units[0].again_at = 102.0 if what == "has just been clicked" else 0.0
+    lone.cfg["upgrade"] = what != "no upgrades"
+    assert lone.does(500) is None
+    assert lone.does(500, now=103.0) == ("upgrade" if what == "has just been clicked" else None)
 
 
 def test_marked_spots_come_in_the_order_you_marked_them(thinks):

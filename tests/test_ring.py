@@ -9,13 +9,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from looter import camera, endless, ring  # noqa: E402
+from looter import bot, camera, endless, ring  # noqa: E402
 from practice import Christmas, Endless  # noqa: E402
-from test_sides import go_on, play  # noqa: E402
+from test_sides import go_on, play, turned, you_turn  # noqa: E402
 
 SLOTS = {"endless_slots": ["1", "2"]}
 PLACES = {"between two houses": ((45, -27), 238), "beside the tree": ((15.5, 10.3), 356), "at the other houses": ((45.4, 22.7), 327),
           "inside": ((33, 19), 284), "at the way out": ((-46, 25), 60)}
+TESTERS = (-25.6, -28.9), 193
 LOOKS = 228, 328, 30, 58, 110, 138, 60, 83, 262             # where the camera looks when a match begins at each of ring.STARTS
 ANYWHERE = pytest.mark.parametrize("you, looks", PLACES.values(), ids=PLACES)
 
@@ -64,6 +65,33 @@ def test_knows_the_places_where_a_match_begins(n, light):
     assert view and looks <= 4 and beside(view, world)[0] < 2 and beside(view, world)[1] < 2, (looks, view and beside(view, world))
 
 
+@pytest.mark.parametrize("n", [n for n in range(len(ring.STARTS)) if n != 3])
+def test_looks_for_you_where_a_match_begins_before_it_does_so_anywhere(monkeypatch, n):
+    """To go through all places of the map takes a slow computer some seconds, and it did so after every turn of the camera. With four accounts
+    there the waves were at the exit before the last one had placed anything. Only at one of these places too little is in sight to be so sure."""
+    world, tried, stands = Christmas(ring.STARTS[n], LOOKS[n], "dark", glows=True), [], ring._stand
+    monkeypatch.setattr(ring, "_stand", lambda many: tried.append(len(many)) or stands(many))
+    view, looks = looks_round(world, begins=True)
+    assert view and beside(view, world)[0] < 1.5 and sum(tried) < 12000 * looks, (looks, sum(tried))
+
+
+@pytest.mark.parametrize("down", [21, 24])
+def test_turns_to_where_nothing_of_the_game_hides_the_doors(down):
+    """There the bar of the base is in front of those that it looks for, after the first turn."""
+    world = Christmas(ring.STARTS[8], LOOKS[8], "dark", glows=True, down=down, back=14)
+    view, looks = looks_round(world, begins=True)
+    assert view and beside(view, world)[0] < 1.5 and looks == 2, looks
+
+
+@pytest.mark.parametrize("light", ["dark", "bright"])
+@pytest.mark.parametrize("you, looks", [TESTERS, *PLACES.values()], ids=["where a tester stood", *PLACES])
+def test_sees_the_dots_in_the_light_of_better_graphics(you, looks, light):
+    """On a tester's phone it never saw a single dot, and looked into all nine directions while the first waves came."""
+    world = Christmas(you, looks, light, glows=True, size=(1624, 720))
+    view, n = looks_round(world)
+    assert view and n <= 3 and max(beside(view, world)) < 1, (n, view and beside(view, world))
+
+
 @pytest.mark.parametrize("size", [(801, 599), (958, 599), (1920, 1009)])
 def test_in_a_window_of_any_size(size):
     world = Christmas(*PLACES["between two houses"], size=size, down=20, back=14)
@@ -82,10 +110,8 @@ def test_says_nothing_as_long_as_too_few_dots_are_in_sight():
     world = Christmas((15.5, 10.3), 356)
     world._flat = lambda *_: []
     one = ring.Ring()
-    for _ in range(5):
-        assert one.look(world.frame(), None, world.yaw - 356) is None
-        world.yaw += camera.SIDE
-    assert one.guess(world.yaw - 356)                   # but it knows where on the ring you are
+    assert one.look(world.frame()) is None and one.looks() > camera.SIDES
+    assert one.look(world.frame(), ahead=0)             # but it knows where on the ring you are
 
 
 @pytest.mark.parametrize("n", range(len(ring.STARTS)))
@@ -98,6 +124,23 @@ def test_puts_the_units_where_all_enemies_come_by(monkeypatch, n):
     come_by = [ways_by(world, u) for u in world.units]
     assert min(come_by[:5]) >= 4, (come_by, world.said)                # all that go down first stand well
     assert world.bot.plays_in() == "christmas endless"
+
+
+def test_does_not_take_every_picture_for_the_view_that_only_a_door_has_told(monkeypatch):
+    """Of the path nothing is in sight there. So nothing could speak against that view any more, however far the camera had turned."""
+    world = Christmas(*TESTERS, "dark", glows=True, money=2000, income=40, caps=(4, 2), begins=0, down=21, back=14)
+    play(monkeypatch, world, 30, **SLOTS)
+    come_by = [ways_by(world, u) for u in world.units]
+    assert len(come_by) >= 3 and min(come_by) >= 4, (come_by, world.said)
+
+
+@pytest.mark.parametrize("you, looks", [TESTERS, PLACES["beside the tree"], PLACES["at the way out"]], ids=["where a tester stood", "beside the tree", "at the way out"])
+def test_stands_at_the_path_when_nothing_tells_which_side_it_is(monkeypatch, you, looks):
+    """It can only guess then, and looks the same from all six."""
+    world = Christmas(you, looks, money=2000, income=40, caps=(4, 2), begins=8, down=21, back=14)
+    world._flat = lambda *_: []                         # no doors at all
+    play(monkeypatch, world, 40, **SLOTS)
+    assert len(world.units) >= 3 and max(map(world.away, world.units)) < 10, ([world.away(u) for u in world.units], world.said)
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (816, 638), (1561, 720)], ids="{0[0]}x{0[1]}".format)
@@ -115,6 +158,17 @@ def test_votes_again_when_a_click_got_lost(monkeypatch):
     world = Christmas(ring.STARTS[0], LOOKS[0], asks=21.5, begins=30, first=(ring.STARTS[4], LOOKS[4]), down=21, back=14, deaf=1)
     play(monkeypatch, world, 14, **SLOTS)
     assert world.votes == [1]
+
+
+@pytest.mark.parametrize("asks", [0, 21.5], ids=["the others have voted", "it votes"])
+def test_looks_for_you_as_soon_as_you_stay_where_you_are(monkeypatch, asks):
+    """Until then the game may still put you somewhere else. It had taken that for looks in which nothing was to be found: so it turned the camera away
+    before it had searched the first picture, or waited for two more seconds."""
+    world = Christmas(ring.STARTS[0], LOOKS[0], "dark", glows=True, asks=asks, begins=30 if asks else 8, down=21, back=14,
+                      first=(ring.STARTS[4], LOOKS[4]) if asks else None)
+    play(monkeypatch, world, 14, until=lambda: world.bot.match and world.bot.match.view, **SLOTS)
+    stays = world.asks + bot.LANDED_S if asks else world.bot.match.started + bot.ASKS_S
+    assert world.bot.match.view and not turned(world) and world.now - stays < 0.5, (world.now, stays, world.said)
 
 
 def test_waits_for_friends_who_take_their_time(monkeypatch):
@@ -150,3 +204,24 @@ def test_never_sells_its_units_there(monkeypatch):
     had = len(world.units)
     go_on(world, 15)
     assert world.bot.match.wave >= 1 and len(world.units) >= had >= 5 and world.bot.match.to_sell is None, world.said
+
+
+@pytest.mark.parametrize("by, tilt", [(25, 0), (110, 0), (180, 4), (-110, -3)])
+def test_turns_back_when_you_have_turned_the_camera_with_the_mouse(monkeypatch, by, tilt):
+    """Else it buys no more levels in that run: its units aren't in the picture any more."""
+    world = play(monkeypatch, Christmas(ring.STARTS[2], LOOKS[2], "dark", money=1050, income=60, caps=(4, 2)), 40, **SLOTS)
+    before, yaw = sum(u["level"] for u in world.units), world.yaw
+    you_turn(world, by, tilt)
+    world.income = 200
+    go_on(world, 60)
+    assert sum(u["level"] for u in world.units) >= 20, (before, world.said)
+    assert abs((world.yaw - yaw + 180) % 360 - 180) <= 5
+
+
+def test_the_camera_stays_when_you_have_only_used_the_mouse(monkeypatch):
+    world = play(monkeypatch, Christmas(ring.STARTS[2], LOOKS[2], "dark", money=1050, income=60, caps=(4, 2)), 40, **SLOTS)
+    yaw = world.yaw
+    for _ in range(6):
+        you_turn(world)
+        go_on(world, 4)
+    assert world.yaw == yaw

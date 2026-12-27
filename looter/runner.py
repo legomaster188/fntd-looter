@@ -68,6 +68,7 @@ class Runner(threading.Thread):
         self.names = Names(lambda win: system.log_of(win))
         self.last_act = {}
         self.acting = None             # the window that has the mouse right now
+        self.needs = None              # and the one that needs it more, as it has found out while it was at that one
         self.wrong = lambda what, bot=None, more="": None      # gets to know what goes wrong
         self.failures = {}                     # what failed, and when that was last said
         self.several = None            # may several Roblox windows run? None: that is switched off
@@ -258,8 +259,10 @@ class Runner(threading.Thread):
         if others:                                     # the rest only get a new picture, one window each round
             playing.append(others[next(self.glances) % len(others)])
         self.looking = self.working = 0.0
+        needs, self.needs = self.needs, None
         for b in playing:
-            self._look(b)
+            if b is not needs:                         # it knows already what to do there, and that was worked out for the last look
+                self._look(b)
         if not self.running:
             return
         now, playing = time.monotonic(), [b for b in playing if b.win.hwnd in self.chosen]
@@ -269,7 +272,7 @@ class Runner(threading.Thread):
             for b in playing:
                 if b.match is not None and not b.trouble:
                     b.match.blind = None               # it doesn't look for the money until you are done
-                if layout.now.touch:
+                if layout.now.touch or system.front() == b.win.hwnd:
                     b.touched_by_you(self.hands.user_at)
                 if b.way and b.frame is not None and not b.old:
                     b.way.yours(b.frame)
@@ -280,13 +283,20 @@ class Runner(threading.Thread):
             for b in playing:
                 self._lost(b, min(gone, self.hands.PAUSE_S))
             return
-        ready = ends or [b for b in playing if self._ask(b, b.wants_hands, now)]
-        ready.sort(key=lambda b: (not b.hurries(now), self.last_act.get(b.win.hwnd, 0)))
-        for b in ready if ends else ready[:1]:
+        for b in self._in_turn(ends, now) or ([needs] if needs in playing else self._first(playing, now)):
             came = time.monotonic()
             while self._step(b) and b.screen == "match" and time.monotonic() - came < VISIT_S and self._goes_on(b):
                 pass
             self.acting = None
+
+    def _in_turn(self, bots, now):
+        """In the order in which they get the mouse: the one that has waited longest for it comes first, after those that can't wait."""
+        return sorted(bots, key=lambda b: (not b.hurries(now), self.last_act.get(b.win.hwnd, 0)))
+
+    def _first(self, playing, now):
+        """The first one that wants the mouse. What the ones after it want it doesn't find out: where the camera stands can take a slow computer
+        seconds, and by the time they get it there is another picture."""
+        return next(([b] for b in self._in_turn(playing, now) if self._ask(b, b.wants_hands, now)), [])
 
     def _anyway(self, playing, ends, now):
         """What can't wait until you leave the mouse alone. After ten seconds without a click on Play Again an account is back in the lobby
@@ -374,10 +384,11 @@ class Runner(threading.Thread):
         if not self.running or self.stop_flag or b.win.hwnd not in self.chosen or self.hands.user_active() or (
                 layout.now.rest * self.looking - self.working > 1):
             return False
-        for o in [o for o in list(self.bots.values()) if o is not b and o.win.hwnd in self.chosen]:
+        for o in self._in_turn([o for o in list(self.bots.values()) if o is not b and o.win.hwnd in self.chosen], time.monotonic()):
             self._look(o)
-            if self._ask(o, o.wants_hands, time.monotonic()) and (o.hurries(time.monotonic()) or not (
-                    o.screen == "match" and o.match and (o.match.units or o.match.to_sell is not None))):
+            plays = o.screen == "match" and o.match and (o.match.units or o.match.to_sell is not None)
+            if (o.hurries(time.monotonic()) or not plays) and self._ask(o, o.wants_hands, time.monotonic()):
+                self.needs = o
                 return False
         self._look(b)
         return b.fresh and b.screen == "match" and "popup" not in b.hits and self._ask(b, b.wants_hands, time.monotonic())
