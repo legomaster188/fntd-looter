@@ -80,6 +80,7 @@ WALKED = 20                             # so much has moved on a carpet when ene
 MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in sight again, and between tries to find it
 MAP_CHECK_S, SIGHTS = 32.0, 4           # and so often it checks whether the camera stands as it did before, at least, with so many pictures
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
+OTHERS = 4                              # so often it looks for the map of the night that the votes have named, before it tries the others, too
 MAP_SOON_S, MAP_TRIES = 0.4, 8          # after a night has begun it looks so soon which map that is, and so often if it is none it
 #                                         knows, each time so much later
 AWAITED_S = 12.0                        # when the votes have named a night whose map it knows, that has to be there: maybe it only loads slowly. So it
@@ -961,7 +962,7 @@ class Bot:
 
     def _knows_nothing(self):
         """It hasn't seen how the match before ended, nor who has done that, nor which night was picked after it."""
-        self.match = self.last = self.plays = None
+        self.match = self.last = self.plays = self.level = None
         self.christmas, self.unseen = False, 0.0
 
     def _now(self, seen=None, after=0.05):
@@ -1092,7 +1093,7 @@ class Bot:
             still = self.christmas and not (layout.now.touch and chosen(img))          # there the last thing that this page says counts
             self.christmas = still or is_christmas(img)
         elif screen in ("choose", "lobby", "enchant"):
-            self.christmas, self.plays = False, None
+            self.christmas, self.plays, self.level = False, None, None
         self._see_endless(img)
         if self.screen == "lobby":
             self.say_once("lobby", self._in_lobby())
@@ -1185,8 +1186,10 @@ class Bot:
         self.waits = self.waits if self.screen == "end" else None
         while self.clicks and self.clicks[-1] in vote:         # a vote that is turned down leads back to the same page, and
             self.clicks.pop()                                  # all but the vote is still picked there
-        here = chosen(img) if self.screen == "votes" and (self.asked or not self.plays or layout.now.touch) else None
+        here = chosen(img) if self.screen == "votes" else None
         night = self.asked and here
+        if here and not night and self.plays and not layout.now.touch:
+            here = self._changed(here)
         game = {"game": self.hits["endless"]} if self.asked and self.hits.get("endless") else None
         if game:
             self.log(self.name, f"playing {name_of(game)}" if game["game"] == self.asked["game"] else
@@ -1210,6 +1213,20 @@ class Bot:
             self.voted, self.recalled = [self.christmas, *self.plays, self.level], False
         if night or game or self.screen != "votes":
             self.asked = None
+
+    def _changed(self, here):
+        """The night on the page with the votes, if that is another one now than at first: somebody else in the elevator has picked it after all.
+        It could have been misread, so the page has to say so twice."""
+        same = here["night"] == self.plays[1] and here["game"] in (self.plays[0], *range(10, 1000))         # an event that it doesn't know
+        now = {**here, "level": here["level"] or (self.level if same else "Nightmare")}
+        now, was = {**now, "game": self.plays[0]} if same else now, self.votes_say
+        self.votes_say = now
+        if same and now["level"] == self.level or now != was:
+            return None
+        self.log(self.name, f"{name_of(now)} gets played now, somebody has changed it")
+        return now
+
+    votes_say = None                           # what that page has said at the last look
 
     def picking(self):
         """Whether the click that was just noticed belongs to the night picker. The page can have changed since, because of
@@ -1378,10 +1395,11 @@ class Bot:
         found = maps.find(self.frame, first, tilt, sure)
         if tilt and not layout.now.touch and (not found or found[1].fits < FINE):
             found = max(filter(None, (found, maps.find(self.frame, first, None, maps.SURER))), key=lambda one: one[1].fits, default=None)
-        if not found and not m.map and (not self.plays or self.recalled):
+        if not found and not m.map and (not self.plays or self.recalled or first and m.missed >= OTHERS):
             found = maps.find(self.frame, [one for one in MAPS if one not in first], tilt, maps.SURER, LESS_SEEN)
-            if found and self.recalled:                # so it is another one, as if it had never seen those votes
-                self.christmas, self.plays, self.level = False, None, None
+            if found and self.plays:                   # so it is another one than those votes have named
+                self.christmas, *plays = found[0].nights[0]
+                self.plays, self.level = None if self.recalled else tuple(plays), None
         if not found:
             return None
         if not m.map:
@@ -3699,8 +3717,8 @@ class Bot:
         now += time.monotonic() - began
         slot.floor, slot.tried_at = max(slot.floor, money), now
         self.next_at = now + 0.4
-        others = [s for s in self._left() if s is not slot and s.price <= money]
-        if m.view and m.endless and not (m.units or full) and (slot.price or all(s.refused > slot.refused for s in others)):
+        others, vain = [s for s in self._left() if s is not slot and s.price <= money], lambda s: s.refused + side.tries[s.key].vain
+        if m.view and m.endless and not (m.units or full) and (slot.price or all(vain(s) > vain(slot) for s in others)):
             # maybe that is too far away. Then it tries nearer places right away. But one whose price isn't known may only have been too dear,
             # so before that the others have a try as well
             m.within = NEARER * min(m.view.away(*p, img.shape) for p in tries.spots if tries.spots[p])

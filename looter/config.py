@@ -102,8 +102,8 @@ def load():
         try:
             kept = _usable(json.loads(_read()))
             for one in (kept, *kept.get("accounts", {}).values()):
-                if one.pop("faster", True) is False:     # until 2.2 units went nearer to the entrance or they didn't
-                    one.setdefault("place", "middle")
+                if "faster" in one:                      # until 2.2 units went nearer to the entrance or they didn't
+                    one.setdefault("place", "" if one.pop("faster") else "middle")
                 if "slots" in one:                       # before 2.0.4 there was one choice for nights and Endless
                     one.setdefault("endless_slots", one["slots"][:])
                     one.setdefault("night", None)

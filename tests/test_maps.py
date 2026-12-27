@@ -912,6 +912,20 @@ def test_waits_for_a_map_that_loads_slowly(monkeypatch, name, after, begins):
     assert world.units and all(one.away(u["x"], -u["z"]) < 10 for u in world.units if u["born"] > known), (world.units, world.said)
 
 
+@pytest.mark.parametrize("name, wrong", [("Christmas 1-5", "Christmas 1-1"), ("Game 1, Night 1", "Game 2, Night 4")])
+def test_finds_the_map_when_another_night_is_played_than_the_votes_have_named(monkeypatch, name, wrong):
+    """Somebody can still change it in the last moment. It looked for the wrong map for the whole match."""
+    one, other = (next(one for one in MAPS if one.name == what) for what in (name, wrong))
+    world = play(monkeypatch, Night(one, money=600, income=40, begins=14), 0)
+    world.bot.christmas, *plays = other.nights[0]
+    world.bot.plays = tuple(plays)
+    go_on(world, 14)
+    m = world.bot.match
+    assert m.map is one and m.view and world.off(m.view) < 0.03, world.said
+    assert world.units and all(one.away(u["x"], -u["z"]) < 10 for u in world.units), (world.units, world.said)
+    assert (world.bot.christmas, *world.bot.plays) in one.nights
+
+
 def test_a_map_that_comes_after_the_first_units_still_helps_the_next_ones(monkeypatch):
     one = MAPS[0]
     world = _told(monkeypatch, Loading(one, 40, money=600, income=40, begins=8), 75)

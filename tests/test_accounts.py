@@ -2201,6 +2201,22 @@ def test_says_which_of_your_accounts_wanted_the_night_that_gets_played(desk):
     assert not wrong and b.gave_up is None and not any("the one you picked last" in text for _, text in runner.said)
 
 
+def test_goes_by_the_last_night_that_the_votes_name(desk):
+    """A tester's three accounts were in one elevator. One of them had voted, and then another one picked another night after all. The app only took
+    in what the page had said at first, looked for the map of that night until the match was lost, and placed its first unit after 44 seconds."""
+    game, runner, _ = _watched(desk, Picked(seconds=3), night=HARD, vote_steps=_steps())
+    b = runner.bots[1]
+    _go_on(desk, runner, 60, until=lambda: game.screen == "votes" and b.plays)
+    assert b.plays == (2, 4) and b.level == "Nightmare"
+    game.plays[-1] = OLDER
+    _go_on(desk, runner, 60, until=lambda: game.screen == "match")
+    assert b.plays == (1, 2) and b.level == "Easy", runner.said
+    assert any("Game 1, Night 2, Easy gets played" in text for _, text in runner.said), runner.said
+    game.go("lobby")
+    _go_on(desk, runner, 20, until=lambda: b.screen == "lobby" and not b.plays)
+    assert (b.plays, b.level) == (None, None)            # the next one can be Endless, where units don't go close to the entrance as on an Easy night
+
+
 def test_an_event_whose_games_have_numbers_it_does_not_know(desk, monkeypatch):
     """The games of Christmas are 800 and 801 on the page with the votes, and those of the next event will be something else. That
     is no other night, and no reason to go by old clicks."""

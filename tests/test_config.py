@@ -72,6 +72,16 @@ def test_an_account_with_its_own_settings_gets_what_an_older_version_did_not_hav
     assert momo == {"plays": True, "own": False}, "that one goes by what is set for everybody"
 
 
+@pytest.mark.parametrize("everybody, own, places", [(False, True, ("middle", "")), (True, False, ("", "middle")), (False, None, ("middle", "middle")), (None, None, ("", ""))])
+def test_the_place_for_units_follows_from_the_switch_that_was_there_before(monkeypatch, tmp_path, everybody, own, places):
+    """Until 2.2 there was only "Faster nights", also for one account."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    switch = lambda on: {} if on is None else {"faster": on}
+    config.FILE.write_text(json.dumps({**switch(everybody), "accounts": {"Kiki_77": {"plays": True, "own": True, **switch(own)}}}))
+    cfg = config.load()
+    assert (cfg["place"], cfg["accounts"]["Kiki_77"]["place"]) == places and "faster" not in cfg and "faster" not in cfg["accounts"]["Kiki_77"]
+
+
 def test_endless_starts_with_the_slots_you_had_for_everything(monkeypatch, tmp_path):
     """Before 2.0.4 there was one choice for both: after the update nothing plays differently."""
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
