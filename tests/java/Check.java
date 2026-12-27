@@ -1959,6 +1959,35 @@ public final class Check {
         must(settings.getJSONArray("endless_slots").toString().equals("[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]"), "a sixth one stays, for those who have it: " + settings);
     }
 
+    /** A tester took on for off: the phone's own colours had made what is on nearly as dark as the page. */
+    static void switchesLookOnOrOff() {
+        open();
+        settingsPage();
+        Switch one = (Switch) see(page.root, "All unit slots");
+        for (boolean on : new boolean[]{true, false}) {
+            main(() -> one.setChecked(on));
+            for (int colour : new int[]{one.thumbNow(), one.trackNow()}) {
+                must(contrast(colour, Page.BACK) >= 3, (on ? "on" : "off") + " is hard to see: " + Integer.toHexString(colour));
+                must((colour & 255) - (colour >> 16 & 255) > 90 == on, "what is on is blue, and what is off is grey: " + on + " " + Integer.toHexString(colour));
+            }
+        }
+    }
+
+    /** How well one colour can be seen on another: 1 is not at all, 21 is black on white. */
+    private static double contrast(int a, int b) {
+        double x = light(a) + 0.05, y = light(b) + 0.05;
+        return Math.max(x, y) / Math.min(x, y);
+    }
+
+    private static double light(int colour) {
+        double sum = 0;
+        for (int k = 0; k < 3; k++) {
+            double c = (colour >> 16 - 8 * k & 255) / 255.0;
+            sum += new double[]{0.2126, 0.7152, 0.0722}[k] * (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+        }
+        return sum;
+    }
+
     private static void settingsPage() {
         page(new SettingsPage());
         shows("All unit slots");

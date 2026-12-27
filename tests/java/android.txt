@@ -621,7 +621,15 @@ public class CompoundButton extends TextView {
 
 //// android/widget/Switch.java
 package android.widget;
-public class Switch extends CompoundButton { public Switch(android.content.Context c) { super(c); } }
+import android.content.res.ColorStateList;
+/** Without colours of its own it takes those of the phone's theme. On some phones what is on is nearly black there. */
+public class Switch extends CompoundButton {
+    private ColorStateList thumb, track;
+    public Switch(android.content.Context c) { super(c); }
+    public void setThumbTintList(ColorStateList c) { thumb = c; } public void setTrackTintList(ColorStateList c) { track = c; }
+    public int thumbNow() { return now(thumb, 0xFF0E1A33); } public int trackNow() { return now(track, 0xFF141A24); }
+    private int now(ColorStateList c, int theirs) { return c != null ? c.getColorForState(isChecked() ? new int[]{android.R.attr.state_checked} : new int[0], 0) : isChecked() ? theirs : 0xFFBDBDBD; }
+}
 
 //// android/widget/Toast.java
 package android.widget;
@@ -842,6 +850,22 @@ public abstract class Context {
     public android.content.pm.ApplicationInfo getApplicationInfo() { return new android.content.pm.ApplicationInfo(); }
     public void startActivity(Intent i) { if (i.action.equals(sim.Phone.prefs.get("missing page"))) throw new ActivityNotFoundException("No Activity found to handle " + i.action); sim.Phone.opened.add(i); }
     public final <T> T getSystemService(Class<T> c) { try { return c.getDeclaredConstructor().newInstance(); } catch (ReflectiveOperationException e) { throw new RuntimeException(e); } }
+}
+
+//// android/R.java
+package android;
+public final class R { public static final class attr { public static final int state_checked = 0x010100a0; } }
+
+//// android/content/res/ColorStateList.java
+package android.content.res;
+/** The first one of these states that fits counts. A negative number is something that must not be so. */
+public final class ColorStateList {
+    private final int[][] states; private final int[] colours;
+    public ColorStateList(int[][] states, int[] colours) { this.states = states; this.colours = colours; }
+    public int getColorForState(int[] now, int otherwise) {
+        for (int i = 0; i < states.length; i++) if (java.util.Arrays.stream(states[i]).allMatch(s -> java.util.Arrays.stream(now).anyMatch(n -> n == Math.abs(s)) == s > 0)) return colours[i];
+        return otherwise;
+    }
 }
 
 //// android/content/res/Configuration.java
