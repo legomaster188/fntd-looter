@@ -150,7 +150,7 @@ def test_goes_through_the_door_to_those_for_christmas(evening, side):
     game = Back(begins="lobby", side=side, slow=1.2)
     runner = evening(game, 200, lambda game: game.took, played="christmas")
     assert game.took == ["christmas"] and told(runner, "goes to the elevator for Christmas nights by itself"), (runner.said, game.hall.way)
-    assert runner.states[1:4] == ["Looking around", "Going to an elevator", "In the elevator"] and not runner.wrongs, (runner.states, runner.wrongs)
+    assert runner.states[:3] == ["Looking around", "Going to an elevator", "In the elevator"] and not runner.wrongs, (runner.states, runner.wrongs)
 
 
 def test_goes_there_after_a_night_of_the_event(evening):
