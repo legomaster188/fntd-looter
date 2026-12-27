@@ -14,6 +14,7 @@ public final class Phone {
     public static int wide = 2340, high = 1080, sdk = Integer.getInteger("sdk", 36);
     public static float density = 2.8125f;                                      // an A55
     public static Point told;                                                   // the size of the screen that the app is told, if that isn't the right one
+    public static volatile java.util.function.UnaryOperator<Rect> said = r -> r; // where Android says that the window of an app is, if that is wrong
     public static java.io.File files;
     public static final Map<String, Object> prefs = new ConcurrentHashMap<>();
     public static final List<android.app.ApplicationExitInfo> ends = new ArrayList<>();
@@ -352,6 +353,7 @@ public final class Rect {
     public boolean contains(int x, int y) { return left < right && top < bottom && x >= left && x < right && y >= top && y < bottom; }
     public boolean intersect(int l, int t, int r, int b) { if (left >= r || l >= right || top >= b || t >= bottom) return false;
         left = Math.max(left, l); top = Math.max(top, t); right = Math.min(right, r); bottom = Math.min(bottom, b); return true; }
+    public void set(int l, int t, int r, int b) { left = l; top = t; right = r; bottom = b; }
 }
 
 //// android/graphics/Region.java
@@ -661,7 +663,7 @@ public final class AccessibilityWindowInfo {
     final sim.Phone.Window w; final boolean f; public AccessibilityWindowInfo(sim.Phone.Window w) { this.w = w; f = w.focused; }
     public int getType() { return w.type; } public int getId() { return w.id; } public int getLayer() { return w.layer; } public boolean isFocused() { return w.type == 1 && f; } public boolean isActive() { return isFocused(); } public CharSequence getTitle() { return w.title; }
     public AccessibilityNodeInfo getRoot() { asked.incrementAndGet(); sim.Phone.sleep(Math.max(5, sim.Phone.busy - sim.Phone.now())); return w.secret ? null : new AccessibilityNodeInfo(w.app); }
-    public void getBoundsInScreen(android.graphics.Rect r) { android.graphics.Rect p = sim.Phone.sdk < 30 && w.touches != null ? w.touches : w.place(); r.left = p.left; r.top = p.top; r.right = p.right; r.bottom = p.bottom; }
+    public void getBoundsInScreen(android.graphics.Rect r) { android.graphics.Rect p = sim.Phone.sdk < 30 && w.touches != null ? w.touches : w.type == 1 ? sim.Phone.said.apply(w.place()) : w.place(); r.left = p.left; r.top = p.top; r.right = p.right; r.bottom = p.bottom; }
     public void getRegionInScreen(android.graphics.Region r) { sim.Phone.since(30, "getRegionInScreen"); if (w.touches == null) getBoundsInScreen(r.r); else r.r.union(w.touches); }
 }
 

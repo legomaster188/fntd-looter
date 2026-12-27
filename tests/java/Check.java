@@ -949,6 +949,19 @@ public final class Check {
         must(bridge.covered(500, 500) && !bridge.covered(1200, 500), "a tap on the other app isn't for the game");
     }
 
+    /** A folding phone that is open: half of its screen is higher than it is wide, and still where Android says it is. */
+    static void besideAnotherAppOnAFold() {
+        Phone.wide = 2176;
+        Phone.high = 1812;
+        open();
+        on();
+        until("Python is there", () -> Brain.ready);
+        Phone.front(GAME, 1100, 0, 2176, 1812);
+        until("in front", bridge::front);
+        Shot s = shot();
+        must(s.wide == 1076 && s.high == 1812 && s.left == 1100 && s.top == 0, "only the game: " + s.left + ", " + s.wide + " x " + s.high);
+    }
+
     static void otherColours() {
         Phone.colours = ColorSpace.get(ColorSpace.Named.DISPLAY_P3);
         ready();
@@ -1025,6 +1038,32 @@ public final class Check {
         Shot s = it[0];
         must(s.high == 1020 && s.left == 1180 && s.top == 60 && s.pixels.length >= s.high * s.row, "its place: " + s.high + ", " + s.left + " " + s.top);
         must((s.pixels[0] & 255) == (1180 & 255) && s.pixels[2] == 60 && (s.pixels[1019 * s.row + 4 * 1159 + 2] & 255) == (1079 & 255), "and from the right place");
+    }
+
+    /** A Galaxy S8+ shows games with fewer dots, to be faster, and says that their window is larger than the screen by as much, or that it has no height at all.
+     *  There the bar came up outside of the screen, and nobody could press START. */
+    static void android9LargerThanTheScreen() {
+        Phone.wide = 2220;
+        Phone.said = r -> new Rect(r.left, r.top, r.left + r.width() * 3 / 2, r.top + r.height() * 3 / 2);
+        ready();
+        must(bar().left >= 0 && bar().right == 2220 && bar().bottom < 1080, "nobody can see the bar at " + bar().left + " " + bar().top);
+        bar("START");
+        answer(true);
+        starts(1);
+        Phone.said = r -> new Rect(0, 0, 3300, 0);
+        quiet(1000);
+        must(bar().right == 2220 && bar().top >= 0.12 * 1080 && bridge.front(), "it has gone to " + bar().left + " " + bar().top);
+        for (boolean larger : new boolean[] {false, true}) {
+            if (larger) Phone.said = r -> new Rect(r.left, r.top, r.left + r.width() * 3 / 2, r.top + r.height() * 3 / 2);
+            Shot s = shot();
+            must(s.wide == 2220 && s.high == 1080 && s.left == 0 && s.top == 0, "the game: " + s.wide + " x " + s.high);
+            right(s, 2219, 1079);
+            must(!bridge.covered(1900, 1000), "a tap there is one on the game");
+        }
+        Phone.front(GAME, 1120, 60, 2220, 1080);
+        Shot[] it = new Shot[1];
+        until("beside another app", () -> (it[0] = bridge.picture()) != null && it[0].left == 1120);
+        must(it[0].wide == 1100 && it[0].high == 1020 && it[0].top == 60 && bridge.covered(500, 500), "its place: " + it[0].wide + " x " + it[0].high);
     }
 
     static void android9Refused() {

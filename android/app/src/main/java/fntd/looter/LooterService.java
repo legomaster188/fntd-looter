@@ -10,8 +10,10 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
+import android.hardware.display.DisplayManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
@@ -20,6 +22,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -47,6 +50,7 @@ public class LooterService extends AccessibilityService {
     private static final long ALIVE_MS = 20_000;
     private static final double SMALL = 0.06;                   // what is narrower than that, as a part of the game's height, is a handle and not a message,
     private static final double LARGE = 0.5;                    // and in a window that is larger than so much of the game, nobody knows where something can be seen
+    private static final double FLAT = 0.1;                     // no window of a game is less wide or high than that, as a part of the screen's shorter side
     private static final String THE_PHONES = "android|com\\.android\\.(systemui|settings|phone|server\\.telecom|permissioncontroller|packageinstaller|cellbroadcast.*)"
             + "|com\\.google\\.android\\.(gms|permissioncontroller|packageinstaller|cellbroadcast.*|inputmethod.*)"
             + "|com\\.(samsung|sec|miui|xiaomi|oplus|coloros|oneplus|vivo|huawei|hihonor|motorola)\\..*(game|edge|cocktailbar|systemui|sidebar|securitycenter).*";
@@ -163,6 +167,7 @@ public class LooterService extends AccessibilityService {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION || !(w.isFocused() || w.isActive()) || !isGame(w)) continue;
             Rect at = new Rect();
             w.getBoundsInScreen(at);
+            onTheScreen(at);
             boolean typing = false, clear = true;
             List<Region> above = new ArrayList<>();
             StringBuilder over = new StringBuilder();
@@ -185,6 +190,23 @@ public class LooterService extends AccessibilityService {
             return new Screen(w.getId(), at, typing, above, clear ? over.toString().trim() : null);
         }
         return Screen.OTHER;
+    }
+
+    /** Samsungs can show a game with fewer dots, so that it runs faster. A Galaxy S8+ with Android 9 says then that its window is larger than the screen by as much, or
+     *  that it has no height at all. */
+    private void onTheScreen(Rect at) {
+        Point s = new Point();
+        getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(s);
+        boolean flat = Math.min(at.width(), at.height()) < FLAT * Math.min(s.x, s.y);
+        if (!flat && (at.right <= s.x && at.bottom <= s.y || at.right <= s.y && at.bottom <= s.x)) return;              // it can hear late that the phone was turned
+        int wide = at.width() > at.height() ? Math.max(s.x, s.y) : Math.min(s.x, s.y), high = s.x + s.y - wide;
+        if (told.size() < MOST && told.add(at.hashCode())) Notes.add("Android says that the game is at " + at.toShortString() + ", on a screen of " + s.x + " x " + s.y);
+        if (flat || at.left >= wide || at.top >= high) {
+            at.set(0, 0, wide, high);
+        } else {
+            double larger = Math.max(1, Math.max(at.width() / (double) (wide - at.left), at.height() / (double) (high - at.top)));
+            at.set(at.left, at.top, at.left + (int) Math.round(at.width() / larger), at.top + (int) Math.round(at.height() / larger));
+        }
     }
 
     private static void tell(AccessibilityWindowInfo w, Rect at, Rect touched) {
