@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        try: ["below 0", "below 4", "below 8", "normal 4", "normal 8", "window 8"]
+        try: ["below 4", "below 8", "normal 4", "normal 8", "window 8", "below 16"]
     runs-on: windows-2025
     timeout-minutes: 15
     steps:

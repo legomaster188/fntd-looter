@@ -16,6 +16,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(ROOT / "tests")]
 SECONDS, NAMES = 100, ("Kiki_77", "Mo_12", "Lu_345", "Bo_6789")
 u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
 k32.GetCurrentProcess.restype = k32.GetCurrentThread.restype = ctypes.c_void_p
+k32.GetPriorityClass.argtypes = [ctypes.c_void_p]
 k32.SetPriorityClass.argtypes, k32.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_uint), (ctypes.c_void_p, ctypes.c_int)
 
 
@@ -33,7 +34,9 @@ def app(kind):
         finally:
             looks.setdefault(self.name, []).append((began, time.monotonic() - began, time.thread_time() - used))
     bot.Bot.observe = look
+    k32.SetPriorityClass(k32.GetCurrentProcess(), 0x20)                    # what it is when somebody opens it
     program.start() if kind != "normal" else cv2.setNumThreads(1)
+    print("  the app has priority", hex(k32.GetPriorityClass(k32.GetCurrentProcess())), flush=True)
     if kind == "window":
         k32.SetThreadPriority(k32.GetCurrentThread(), 2)
     window, ticks = program.App(), []
@@ -81,8 +84,9 @@ def main(kind, hogs):
         games.append(check.Roblox(name, 20 + 60 * i, 10 + 30 * i, check.SMALL, chosen=check.CHOSEN))
         check.wait(lambda: games[-1].count("screen choose0") or games[-1].count("screen choose"), 20)
         time.sleep(3)
-    print(kind, "with", hogs, "busy programs,", os.cpu_count(), "processors,", sum(g.runs() for g in games), "games open", flush=True)
-    busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(hogs)]
+    print(kind, "with", hogs, "busy programs,", os.cpu_count(), "processors,", sum(g.runs() for g in games), "games open, this has priority",
+          hex(k32.GetPriorityClass(k32.GetCurrentProcess())), flush=True)
+    busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"], creationflags=0x20) for _ in range(hogs)]
     k32.SetPriorityClass(k32.GetCurrentProcess(), 0x80)                    # so this one isn't late itself
     time.sleep(5)
     program.stdin.write("start\n"), program.stdin.flush()
