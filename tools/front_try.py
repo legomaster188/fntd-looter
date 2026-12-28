@@ -33,6 +33,7 @@ def does(what):
     if what == "top": root.attributes("-topmost", True)
     if what == "nottop": root.attributes("-topmost", False)
     if what == "small": root.iconify()
+    if what == "full": root.attributes("-fullscreen", True)
 def reads():
     for line in sys.stdin: root.after(0, does, line.strip())
 threading.Thread(target=reads, daemon=True).start()
@@ -106,9 +107,25 @@ def main(low):
         u32.SetForegroundWindow(wt.HWND(there))
         time.sleep(0.4)
 
+    def own():
+        """The game itself is in front, as while it is played."""
+        tap(0x12)
+        u32.SetForegroundWindow(wt.HWND(target))
+        time.sleep(0.4)
+
+    def free():
+        """A place in the window that nothing covers, at its upper edge."""
+        r = wt.RECT()
+        u32.GetWindowRect(wt.HWND(target), ctypes.byref(r))
+        for part in 0.5, 0.35, 0.65, 0.2, 0.8:
+            x, y = int(r.left + part * (r.right - r.left)), r.top + 6
+            if u32.GetAncestor(u32.WindowFromPoint(wt.POINT(x, y)), 2) == target:
+                return x, y
+
     WIN, ESC = 0x5B, 0x1B
+    game.stdin.write("full\n"), game.stdin.flush(), time.sleep(1.5)
     cases = {"another program": (front, None)}
-    if not low:
+    if False:
         cases |= {
             "its menu is open": (lambda: (front(), says("menu")), None),
             "its file dialog is open": (lambda: (front(), says("dialog")), None),
@@ -128,15 +145,30 @@ def main(low):
         "windows x menu": (lambda: tap(WIN, 0x58), None),
         "desktop": (lambda: tap(WIN, 0x44), None),
     }
+    def escape(times=1):
+        for _ in range(times):
+            tap(ESC)
+            for n in range(25):
+                time.sleep(0.02)
+                if windows.front() in (target, there):
+                    print(f"    away after {0.02 * n:.2f} s: {who(windows)}")
+                    break
+            else:
+                print("    still there:", who(windows))
+                continue
+            break
+        return windows.focus(target)
+
     ways = {
         "as now": lambda: windows.focus(target),
-        "title": lambda: (at := grip(target)) and (click(*at), windows.front() == target)[1],
-        "both": lambda: windows.focus(target) or (at := grip(target)) and (click(*at), windows.front() == target)[1],
+        "esc": escape,
+        "esc x2": lambda: escape(2),
+        "in it": lambda: (at := free()) and (click(*at), windows.front() == target)[1],
     }
-    for name, (opens, after) in cases.items():
-        for way, does in ways.items():
+    for name, (opens, after), way, does, first in [(n, c, w, d, f) for n, c in cases.items() for w, d in ways.items() for f in (front, own)]:
+        if True:
             tap(ESC), time.sleep(0.2), tap(ESC), time.sleep(0.2)
-            front()
+            first()
             opens()
             time.sleep(1.6)
             before, at = who(windows), grip(target)
@@ -152,7 +184,7 @@ def main(low):
             right = who(windows)
             time.sleep(1.2)
             later = who(windows)
-            print(f"{name:26} {way:7} {'yes' if good else 'NO ':3} {took:4.1f} s | before: {before} | free title {'yes' if at else 'no'} | then: {right}"
+            print(f"{name:18} {'game' if first is own else 'other':5} {way:7} {'yes' if good else 'NO ':3} {took:4.1f} s | before: {before} | free title {'yes' if at else 'no'} | then: {right}"
                   + (f" | later: {later}" if later != right else ""), flush=True)
             if after:
                 after()
