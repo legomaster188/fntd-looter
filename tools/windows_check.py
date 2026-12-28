@@ -221,7 +221,7 @@ def play(exe):
     press(F1, seconds=0)                              # as quick as can be
     wait(lambda: any(r.count("placed") for r in both), 60)
     for up in 0, 2:                                   # the key with the Windows sign: nothing gets past the start menu until somebody clicks elsewhere
-        u32.keybd_event(0x5B, 0, up, 0)
+        u32.keybd_event(0x5B, 0x5B, up, 0)
     checks["the start menu is open in the middle of the night"] = wait(lambda: kind_in_front() == "Windows.UI.Core.CoreWindow", 5)
     shot("2 start menu")
     for name, until, seconds in (("2 night", lambda: any(r.count("upgraded") >= 3 for r in both), 90),
@@ -269,7 +269,7 @@ def play(exe):
         checks[f"{who}: never clicks on red"] = "placed" in got and "clicked on red" not in got
         checks[f"{who}: only clicks with the main button"] = "placed" in got and "clicked with the other button" not in got
         checks[f"{who}: presses only 1 to 5, E, Q, X and the arrows for the camera, nothing held"] = bool(keys) and keys <= {
-            f"key {k} 0" for k in (2, 3, 4, 5, 6, 0x10, 0x12, 0x2D, 0x4B, 0x4D, 0x3B, 0x40, 0x11)}      # and F1, F6, W from here
+            f"key {k} 0" for k in (2, 3, 4, 5, 6, 0x10, 0x12, 0x2D, 0x4B, 0x4D, 0x3B, 0x40, 0x11, 0x5B)}      # and F1, F6, W and the one with the Windows sign from here
         checks[f"{who}: presses X only at that wave, with a card open"] = "sold" in got and "pressed X too early" not in got
     saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
     checks["remembers the four clicks"] = len(saved["vote_steps"]) == 4 and all(
