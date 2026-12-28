@@ -246,3 +246,44 @@ def test_the_camera_stays_when_you_have_only_used_the_mouse(monkeypatch):
         you_turn(world)
         go_on(world, 4)
     assert world.yaw == yaw
+
+
+class Late(Christmas):
+    """The first time that it turns the camera, the key comes up late: on a busy computer that happens, and then the camera looks anywhere."""
+    over = 0
+
+    def on_key(self, k):
+        was = self.yaw
+        super().on_key(k)
+        if self.yaw != was:
+            self.yaw, self.over = (self.yaw + self.over * (1 if k == "RIGHT" else -1)) % 360, 0
+
+
+@pytest.mark.parametrize("n, over", [(3, 130), (5, 90), (5, 130), (7, 90), (7, 130)])
+def test_finds_out_where_the_camera_looks_when_it_has_turned_too_far(monkeypatch, n, over):
+    """It took the direction that it should look into for the right one, or waited for ten seconds and then went on without the map. Either way its first
+    units stood where nobody comes along. In a window like this, as with two of them side by side, it sees less of the path."""
+    world = Late(ring.STARTS[n], LOOKS[n], money=2000, income=20, caps=(4, 3), begins=20, asks=0, down=21, back=14, size=(858, 995))
+    world.over = over
+    play(monkeypatch, world, 30, **SLOTS)
+    put = [t for t, s in world.said if "placed a unit" in s]
+    assert not world.over and len(put) >= 4 and put[0] <= 17, (put, world.said)
+    assert min(ways_by(world, u) for u in world.units[:4]) >= 3, [ways_by(world, u) for u in world.units]
+
+
+@pytest.mark.parametrize("n, other", [(4, 5), (0, 4), (3, 0)])
+def test_knows_where_the_units_of_your_other_accounts_stand(monkeypatch, n, other):
+    """Each account has a map of its own there, with the middle where that one stands. So two in one match didn't know of each other's units, and both
+    wanted the same places."""
+    more = dict(money=2000, income=20, caps=(4, 3), begins=20, asks=0, down=21, back=14)
+    first = play(monkeypatch, Christmas(ring.STARTS[other], LOOKS[other], **more), 30, **SLOTS)
+    first.bot.server, first.bot.screen = "one", "match"
+    world = Christmas(ring.STARTS[n], LOOKS[n], **more)
+    (x0, z0), (x1, z1) = first.one.tree[:2], world.one.tree[:2]
+    world.units = [{**u, "x": u["x"] - x0 + x1, "z": u["z"] + z0 - z1, "slot": "their"} for u in first.units]
+    theirs = [(u["x"], -u["z"]) for u in world.units]
+    world.others, world.server = (first.bot,), "one"
+    play(monkeypatch, world, 30, **SLOTS)
+    known = [there for _, there, _ in world.bot._theirs()]
+    assert len(known) == len(theirs) >= 4
+    assert all(min(math.dist(a, b) for b in theirs) < 1.5 for a in known), (known, theirs)

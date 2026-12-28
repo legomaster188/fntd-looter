@@ -78,6 +78,7 @@ FAIR = 2                                # and for that way of the enemies that h
 ROUND, GAIN = 66, (1.3, 3)              # without a map, when no place reaches the path, it looks so far to both sides for a direction that
 #                                         shows more of it beside the buttons, and turns if that is so many times as much, and so many pieces more
 WALKED = 20                             # so much has moved on a carpet when enemies walk there whose bars are behind the bar at the top
+ONWARD = 90                             # and once it knows that, but has turned the camera to where no path is, it turns on by so many degrees
 MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in sight again, and between tries to find it
 MAP_CHECK_S, SIGHTS = 32.0, 4           # and so often it checks whether the camera stands as it did before, at least, with so many pictures
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
@@ -1609,9 +1610,10 @@ class Bot:
         else:
             finger = (True,) if layout.now.touch and m.map is endless else ()        # maybe before it has seen the map for the first time
             there = m.heads if before and m.ring else None                           # another side of the ring can look just like that one
-            view = there and m.map.swiped(self.frame, *there)
-            if not view:
-                view = m.map.find(self.frame, there[0] if there else before, m.still, *finger) if before or m.map is endless else self._which_map()
+            if there:                                  # with units in front of it nothing may fit any more, and then it looks where it should
+                view = m.map.anywhere(self.frame, *there) or (there[0] if m.units and m.still else None)
+            else:
+                view = m.map.find(self.frame, before, m.still, *finger) if before or m.map is endless else self._which_map()
             if not view and not before and m.map is endless:
                 if now < self._stays_from():
                     m.view_at = min(now + MAP_AGAIN_S, self._stays_from())             # that look says nothing about Christmas Endless
@@ -1904,6 +1906,8 @@ class Bot:
             m.vote_at, m.ring, m.sought = now, None, 0             # and you stand somewhere else now
             return self._naughty_or_nice if m.votes < VOTES and now >= m.vote_from else None
         if not self._see_map(now):
+            if m.ring and m.view and m.heads and m.missed and not (m.units or m.stuck or m.fingered or layout.now.touch):
+                return lambda hands, now: self._turn(hands, ONWARD, now, SEEKS)        # it has turned to where nothing of the path is in sight
             return self._look_around if self._is_away() and (m.fingered or m.missed >= BESIDE_IT[1]) else None
         if m.home and m.view:
             return self._turn_back
@@ -3311,11 +3315,17 @@ class Bot:
         windows are on the same server. Two that begin the same night at the same second, each for itself, are not. On a map it
         doesn't know there are none: nobody could tell where their units are."""
         m, found = self.match, [o.match for o in self.others() if self.server and o.server == self.server and o.screen in IN_MATCH]
-        return [o for o in found if o and m.map and o.map is m.map]
+        return [o for o in found if o and m.map and (o.map is m.map or m.ring and o.ring and o.map and m.map is not endless is not o.map)]
 
     def _theirs(self):
-        """The units of those: (unit, where on the map it stands, its slot)."""
-        return [(u, u.stands, o.slots[u.slot]) for o in self._allies() for u in list(o.units) if u.stands and u.slot in o.slots]
+        """The units of those: (unit, where on the map it stands, its slot). On Christmas Endless each account has a map of its own, with the
+        middle where that one stands. The tree is the same for all of them."""
+        m, theirs = self.match, []
+        for o in self._allies():
+            one = o.map
+            x, z = (0.0, 0.0) if one is m.map or not one else (a - b for a, b in zip(m.map.tree[:2], one.tree[:2]))
+            theirs += [(u, (u.stands[0] + x, u.stands[1] + z), o.slots[u.slot]) for u in list(o.units) if u.stands and u.slot in o.slots]
+        return theirs
 
     def _theirs_here(self):
         """The same units where this window shows them, like its own ones."""
