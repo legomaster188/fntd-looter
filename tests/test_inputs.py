@@ -17,6 +17,7 @@ class FakeSystem:
         self.in_front, self.over = None, []         # which window is in front, and the spots with something else on top of it
         self.keeps, self.titles = False, {7: (600, 11)}       # whether the start menu is open: only a click takes the front from that
         self.used_at = -1000.0                      # when somebody last used the mouse or the keyboard
+        self.menu = False                           # whether what keeps the front is one of Windows' own menus, which Esc closes
 
     def front(self):
         return self.in_front
@@ -28,6 +29,13 @@ class FakeSystem:
 
     def title(self, hwnd):
         return self.titles.get(hwnd)
+
+    def closes_menu(self):
+        if self.menu and self.keeps:
+            self.done.append("esc")
+            self.keeps, self.in_front = False, 98             # what was in front before
+            return True
+        return False
 
     def used(self):
         return self.clock[0] - self.used_at
@@ -97,6 +105,18 @@ def test_takes_a_window_by_its_title_when_windows_refuses_it(pc):
     assert pc.done[1:] == [("move", 300, 400), ("press", 300, 400), ("let go", 300, 400)]
 
 
+@pytest.mark.parametrize("titles", [{}, {7: (600, 11)}])
+def test_closes_the_start_menu_with_esc(pc, titles):
+    """Then the mouse stays where it is, and it works in full screen, where a window has no title bar."""
+    hands, pc.titles = inputs.Hands(), titles
+    hands.begin(), hands.notices()
+    pc.in_front, pc.keeps, pc.menu = 99, True, True
+    assert not hands.focus(7) and hands.window is None and pc.done == []
+    pc.clock[0] += 3
+    assert hands.focus(7) and hands.window == 7 and pc.front() == 7
+    assert pc.done == ["esc"] and not hands.user_active()
+
+
 def test_takes_one_by_its_title_when_several_take_turns(pc):
     """With three accounts it is another window that Windows refuses each time."""
     hands = inputs.Hands()
@@ -108,12 +128,13 @@ def test_takes_one_by_its_title_when_several_take_turns(pc):
     assert hands.focus(8) and pc.front() == 8 and pc.done == [("a sure click", 900, 11)]
 
 
+@pytest.mark.parametrize("menu", [False, True])
 @pytest.mark.parametrize("what", ["the mouse", "the keyboard", "the keyboard, a moment ago"])
-def test_does_not_close_the_start_menu_while_you_use_it(pc, what):
+def test_does_not_close_the_start_menu_while_you_use_it(pc, what, menu):
     """It takes Windows over half a second to refuse, and in that time you can take the mouse. Or you search for something and never touch it."""
     hands, focus = inputs.Hands(), pc.focus
     hands.begin(), hands.notices()
-    pc.in_front, pc.keeps = 99, True
+    pc.in_front, pc.keeps, pc.menu = 99, True, menu
     assert not hands.focus(7)
     pc.clock[0] += 3
     if what == "the mouse":

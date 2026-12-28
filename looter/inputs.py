@@ -15,7 +15,7 @@ COVERED, YOURS = (("something else is in front of the game, so it waits until th
 
 
 HELD = "something else holds the mouse, so it can't click here. Is another macro or a remote desktop program running?"
-SOON_S, QUIET_S = 10.0, 3.0             # when Windows refuses twice in this time to bring a window to the front, it takes one by its title bar, once
+SOON_S, QUIET_S = 10.0, 3.0             # when Windows refuses twice in this time to bring a window to the front, it closes what is in the way, once
 #                                         nobody has pressed anything for so long
 FAR, LATE = 12, 30                      # so many pixels from where it was sent, and still so after that many looks, each a hundredth of a second later
 
@@ -119,8 +119,8 @@ class Hands:
 
     def focus(self, hwnd) -> bool:
         """Bring the window in front. All that comes next is for that one. While the start menu is open, or the search or another one of those
-        that go away as soon as you click elsewhere, Windows lets no program do that. So the next time it clicks on the window's title bar, but
-        not while you type in there."""
+        that go away as soon as you click elsewhere, Windows lets no program do that. So the next time it presses Esc, or if something else is in
+        the way, it clicks on the window's title bar. But not while you type in there."""
         self._may()
         now = time.monotonic()
         again = now - self.refused < SOON_S
@@ -130,7 +130,8 @@ class Hands:
         if not there and not again:
             self.quiet_at = now
         elif not there and (self.firm or now - self.quiet_at >= QUIET_S):
-            there = self._takes_its_title(hwnd)
+            self._may()                          # Windows takes half a second and more to refuse
+            there = system.closes_menu() and system.focus(hwnd) or self._takes_its_title(hwnd)
         self.refused = -60.0 if there else time.monotonic()
         self.window = hwnd if there else None
         return there
@@ -140,7 +141,7 @@ class Hands:
         at = system.title(hwnd)
         if at is None:
             return False
-        self._may()                              # Windows takes half a second and more to refuse
+        self._may()                              # that takes a while, too
         with self.clicking:
             system.press(*at, 0.03)
             system.clicked()                     # that one is known now

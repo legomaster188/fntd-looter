@@ -532,6 +532,10 @@ SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0
         "W": 0x11, "A": 0x1E, "S": 0x1F, "D": 0x20}      # these are for walking in the lobby, see Hands.walk
 
 
+MENUS = {"searchhost.exe", "searchapp.exe", "searchui.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "shellhost.exe"}
+OVERVIEW = {"XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow", "MultitaskingViewFrame"}      # those of Explorer's that show all windows
+
+
 class LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
 
@@ -637,6 +641,22 @@ def focus(hwnd) -> bool:
             time.sleep(0.15)                         # let Roblox take the focus before input
             return True
         time.sleep(0.03)
+    return False
+
+
+def closes_menu() -> bool:
+    """While the start menu, the search, quick settings, the notifications or the overview of all windows are open, Windows lets no program bring
+    a window to the front. Esc closes them. Pressed only if one of them is in front. Whether it has gone."""
+    hwnd, program, kind = u32.GetForegroundWindow(), front_program(), ctypes.create_unicode_buffer(60)
+    if program not in MENUS and not (program == "explorer.exe" and u32.GetClassNameW(hwnd, kind, 60) and kind.value in OVERVIEW):
+        return False
+    for up in 0, K_UP:
+        _send(INPUT(1, _U(ki=KEYBDINPUT(0, 0x01, K_SCAN | up, 0, 0))))
+        time.sleep(0.05)
+    for _ in range(25):
+        if u32.GetForegroundWindow() != hwnd:
+            return True
+        time.sleep(0.02)
     return False
 
 

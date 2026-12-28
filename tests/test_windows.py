@@ -93,6 +93,37 @@ def test_knows_a_program_by_its_file_name(monkeypatch):
     assert os.getpid() in windows._roblox_processes()
 
 
+@pytest.mark.parametrize("program, kind, menu", [
+    ("searchhost.exe", "Windows.UI.Core.CoreWindow", True), ("searchapp.exe", "Windows.UI.Core.CoreWindow", True),
+    ("startmenuexperiencehost.exe", "Windows.UI.Core.CoreWindow", True), ("shellexperiencehost.exe", "Windows.UI.Core.CoreWindow", True),
+    ("shellhost.exe", "ControlCenterWindow", True), ("explorer.exe", "XamlExplorerHostIslandWindow", True),
+    ("explorer.exe", "Windows.UI.Core.CoreWindow", True), ("explorer.exe", "CabinetWClass", False), ("explorer.exe", "Progman", False),
+    ("explorer.exe", "Shell_TrayWnd", False), ("chrome.exe", "Chrome_WidgetWin_1", False), ("robloxplayerbeta.exe", "WINDOWSCLIENT", False),
+    ("lockapp.exe", "Windows.UI.Core.CoreWindow", False), ("", "", False)])
+def test_presses_esc_only_for_a_menu_of_windows(monkeypatch, program, kind, menu):
+    """Anywhere else that could close what you are working on, or open the menu of the game."""
+    class U32:
+        front = 99
+
+        def GetForegroundWindow(self):
+            return self.front
+
+        def GetClassNameW(self, hwnd, name, size):
+            name.value = kind
+            return len(kind)
+    fake, sent = U32(), []
+
+    def sends(what):
+        sent.append((what.u.ki.wScan, what.u.ki.dwFlags))
+        fake.front = 98
+    monkeypatch.setattr(windows, "u32", fake)
+    monkeypatch.setattr(windows, "front_program", lambda: program)
+    monkeypatch.setattr(windows, "_send", sends)
+    monkeypatch.setattr(windows.time, "sleep", lambda s: None)
+    assert windows.closes_menu() is menu
+    assert sent == ([(1, 8), (1, 10)] if menu else [])
+
+
 def test_knows_when_somebody_last_pressed_something():
     """Whoever types in the start menu keeps it."""
     before = windows.used()

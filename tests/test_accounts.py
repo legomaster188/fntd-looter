@@ -111,6 +111,15 @@ class Desk:
     def front_program(self):
         return "other.exe"
 
+    def title(self, hwnd):
+        return None
+
+    def closes_menu(self):
+        return False
+
+    def used(self):
+        return 3600.0
+
     def covered(self, hwnd, x, y):
         return False
 
@@ -2689,10 +2698,19 @@ def test_something_opens_while_it_places_a_unit(desk, box):
 
 
 @pytest.mark.parametrize("accounts", [1, 3])
-def test_takes_the_front_from_the_start_menu(desk, accounts):
+@pytest.mark.parametrize("how", ["Esc", "a click on the title bar"])
+def test_takes_the_front_from_the_start_menu(desk, accounts, how):
     """While that is open, Windows lets no program through, and takes its time to say so. With several accounts it is another window each time.
-    A click on a title bar closes it, but only once you have had a few seconds to do that yourself."""
+    Esc closes it, also when the game is in full screen, and a click on a title bar whatever else it may be, but only once you have had a few
+    seconds to do that yourself."""
     focus, press, taken = desk.focus, desk.press, []
+
+    def closes():
+        if desk.in_front != 99:
+            return False
+        taken.append(desk.clock.now)
+        desk.in_front = 77                                   # what was in front before
+        return True
 
     def refuses(hwnd):
         if desk.in_front != 99:
@@ -2705,7 +2723,11 @@ def test_takes_the_front_from_the_start_menu(desk, accounts):
             return press(x, y, hold)
         taken.append(desk.clock.now)
         desk.in_front, desk.at, desk.pressed = x - 600, (x, y), True
-    desk.focus, desk.press, desk.title, desk.used = refuses, presses, lambda hwnd: (600 + hwnd, -8), lambda: 3600.0
+    desk.focus, desk.press = refuses, presses
+    if how == "Esc":
+        desk.closes_menu = closes
+    else:
+        desk.title = lambda hwnd: (600 + hwnd, -8)
     games = [desk.open(n + 1, Game("night", NIGHT, seconds=30)) for n in range(accounts)]
     runner = _runner(vote_steps=_steps())
     runner.refresh(), runner.chosen.update(range(1, accounts + 1)), runner.toggle()
