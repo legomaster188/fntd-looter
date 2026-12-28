@@ -217,8 +217,9 @@ DOLLAR = (16, 124, 208, 124, 22, 252, 16, 0)
 SLOT = 1.475                # from one unit's price box to the next one, in widths of it
 CARD, BLANK, SAME = (36, 24), 10, 0.55       # (w, h) the picture on a card is compared at, how bright one that hasn't come up yet
 #                                              is at most, and from where on two of them show the same unit: it's 0.76 and more, else up to 0.28
-UNSURE = 0.3                # from here on it may be one that came with the app all the same: half of it covered it's 0.3 to 0.46, and in a
-#                             window 640 wide 0.42 and more. Two units it learned about can be this much alike (up to 0.48), so not for those
+UNSURE = {"endo": 0.3, "endo_tree": 0.45}    # from here on it may be one that came with the app all the same: half of an Endo covered it's 0.3 to
+#                             0.46, and in a window 640 wide 0.42 and more. Two units it learned about can be this much alike (up to 0.48), so
+#                             not for those. And a Shadow Freddy or a Toy Freddy is up to 0.37 like the tree
 KEPT = 12                   # so many pictures of units that it has learned about are kept at most
 
 
@@ -229,7 +230,7 @@ class PriceReader:
 
     def __init__(self, folder=None):
         self.letters = {}                   # how blurred -> what $ and the digits look like then, a dot being 2 pixels wide
-        self.known = [self._plain(load(p).astype(np.float32)) for p in sorted((ASSETS / "boosters").glob("*.png"))]
+        self.known = [self._plain(load(ASSETS / "boosters" / f"{name}.png").astype(np.float32)) for name in UNSURE]
         self.folder, self.learned = folder, []                 # where it keeps the pictures it learns, and those: (as in known, its file)
         self.seen, self.past = {}, []       # the files as they were when it looked last, and what it had learned until another window forgot it
         self._look()
@@ -340,7 +341,7 @@ class PriceReader:
         plain = self._plain(picture)
         if self._alike(plain, [*self.known, *(it for it, _ in self.learned)]):
             return True
-        return None if self._alike(plain, self.known, UNSURE) else False
+        return None if any(self._alike(plain, [it], least) for it, least in zip(self.known, UNSURE.values())) else False
 
     def learn(self, img, slot):
         """The unit in that slot only makes others stronger, so its picture is one to know from now on, also after a restart. Whether it

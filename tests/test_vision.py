@@ -233,6 +233,22 @@ def test_others_for_the_same_price_are_not_taken_for_them(size):
     assert prices.boosters(img) == {"1": False, "2": True, "3": False, "4": False, "5": False}
 
 
+@pytest.mark.parametrize("size", [None, (640, 360), (801, 451), (958, 539), (1366, 768), (1920, 1080), (2560, 1440)], ids=str)
+def test_knows_the_endo_tree_by_its_picture(size):
+    """It came with an event. In a small window the letters on its open card can't be read, so there it counted as one that hits."""
+    img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
+    for slot in 1, 5:
+        x = round(640 + 91.4 * (slot - 3))
+        img[607:705, x - 42:x + 42] = cv2.imread(str(ROOT / "tests" / "cards" / "endo_tree.png"))
+    half = img.copy()
+    half[630:676, round(640 - 2 * 91.4):round(640 - 2 * 91.4) + 34] = 0
+    if size:
+        img, half = (cv2.resize(it, size, interpolation=cv2.INTER_AREA if size[0] < 1280 else cv2.INTER_CUBIC) for it in (img, half))
+    told, covered = prices.boosters(img), prices.boosters(half)
+    assert told == {"1": True, "2": True, "3": False, "4": False, "5": True}
+    assert covered["1"] is not False and {**covered, "1": True} == told
+
+
 def test_does_not_know_that_before_the_picture_is_there():
     """The cards come up with their prices, and the pictures some seconds later."""
     img = cv2.imread(str(ROOT / "tests" / "frames" / "match_5f0708.png"))
