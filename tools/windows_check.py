@@ -570,7 +570,7 @@ def main(folder, swapped=False):
         print(text)
         for journal in OUT.glob("*_*.txt"):
             print(f"--- {journal.stem}", journal.read_text(), sep="\n")
-    return len(checks) == 77 + 2 * last.exists() and all(checks.values())
+    return len(checks) == 78 + 2 * last.exists() and all(checks.values())
 
 
 if __name__ == "__main__":
