@@ -124,6 +124,10 @@ def main(low):
 
     WIN, ESC = 0x5B, 0x1B
     game.stdin.write("full\n"), game.stdin.flush(), time.sleep(1.5)
+    target = u32.FindWindowW(None, "target")              # Tk makes a new one for that
+    r = wt.RECT()
+    u32.GetWindowRect(wt.HWND(target), ctypes.byref(r))
+    print("the game:", r.left, r.top, r.right, r.bottom, flush=True)
     cases = {"another program": (front, None)}
     if False:
         cases |= {
@@ -139,11 +143,7 @@ def main(low):
         "search": (lambda: tap(WIN, 0x53), None),
         "quick settings": (lambda: tap(WIN, 0x41), None),
         "notifications": (lambda: tap(WIN, 0x4E), None),
-        "task bar": (lambda: tap(WIN, 0x54), None),
         "task view": (lambda: tap(WIN, 0x09), None),
-        "run": (lambda: tap(WIN, 0x52), None),
-        "windows x menu": (lambda: tap(WIN, 0x58), None),
-        "desktop": (lambda: tap(WIN, 0x44), None),
     }
     def escape(times=1):
         for _ in range(times):
@@ -162,7 +162,6 @@ def main(low):
     ways = {
         "as now": lambda: windows.focus(target),
         "esc": escape,
-        "esc x2": lambda: escape(2),
         "in it": lambda: (at := free()) and (click(*at), windows.front() == target)[1],
     }
     for name, (opens, after), way, does, first in [(n, c, w, d, f) for n, c in cases.items() for w, d in ways.items() for f in (front, own)]:
