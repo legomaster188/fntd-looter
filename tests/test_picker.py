@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import bot, picker  # noqa: E402
-from looter.vision import Templates  # noqa: E402
+from looter.vision import Templates, evened  # noqa: E402
 from night_page import SPANISH, WHITE, Endless, Night, endless_votes, votes, write  # noqa: E402
 
 T = Templates()
@@ -356,6 +356,58 @@ def test_picks_every_difficulty_on_a_screen_with_other_colours(size, screen):
 def test_reads_the_difficulty_of_the_votes_on_a_screen_with_other_colours(screen):
     for level in picker.LEVELS:
         assert picker.chosen(screen(votes(2, 3, level))) == {"game": 2, "night": 3, "level": None if level == "Nightmare" else level}
+
+
+LIGHTS = [1.6, 2.0, 2.6, 3.0, 3.4, 3.7, 4.0, 5.0, 6.0]
+RED_IS_FULL = 3.8                       # with more light the dark red of Impossible is as strong as the one of Hard, and it can't tell them apart
+
+
+def _in_hdr_mode(img, light):
+    """What it gets to see of a picture from a screen in HDR mode."""
+    return evened(shapes.brighter(img, light), light)
+
+
+@pytest.mark.parametrize("light", LIGHTS)
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (816, 638)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_picks_every_difficulty_on_a_screen_in_hdr_mode(size, light):
+    """The button to vote had the green of Easy there, where the white line behind it shows through. Nightmare has no colour, so that was taken
+    for the difficulty, and it went back and forth between Nightmare and Impossible until it gave up."""
+    for level, presses in PRESSES.items():
+        if level == "Impossible" and light > RED_IS_FULL:
+            continue
+        page = Night(size)
+        draw = page.draw
+        page.draw = lambda: _in_hdr_mode(draw(), light)
+        p, did = pick(page, game=2, night=3, level=level)
+        assert page.voted == dict(game=2, night=3, level=level), (level, did, p.failed)
+        assert len(did) == 3 + presses, (level, did)
+
+
+@pytest.mark.parametrize("night", [None, 1], ids=["dim", "lit"])
+@pytest.mark.parametrize("light", LIGHTS)
+def test_nightmare_has_no_colour_on_a_screen_in_hdr_mode(light, night):
+    """The thin line round it can be of any grey. Where one of the three colours just reached the most there is and the others didn't, it was
+    red."""
+    for outline in np.linspace(0.3, 1, 29):
+        page = Night((1920, 1080), outline=outline)
+        page.game, page.level, page.night = 1, "Nightmare", night
+        img = _in_hdr_mode(page.image(), light)
+        seen = picker.read(img, T.find(img, "choose_game"))
+        assert seen.level is None and not seen.coloured and len(seen.nights) == 6, (round(outline, 3), seen.level)
+
+
+@pytest.mark.parametrize("light", LIGHTS)
+def test_reads_a_real_page_with_nightmare_on_a_screen_in_hdr_mode(light):
+    img = _in_hdr_mode(cv2.imread(str(ROOT / "tests" / "phone" / "choose_vote.jpg")), light)
+    page = picker.read(img, T.find(img, "choose_game"))
+    assert page.vote and page.level is None and not page.coloured
+
+
+@pytest.mark.parametrize("light", LIGHTS)
+def test_reads_the_difficulty_of_the_votes_on_a_screen_in_hdr_mode(light):
+    for level in picker.LEVELS:
+        seen = {"Nightmare": None, "Impossible": "Hard" if light > RED_IS_FULL else level}.get(level, level)
+        assert picker.chosen(_in_hdr_mode(votes(2, 3, level), light)) == {"game": 2, "night": 3, "level": seen}
 
 
 @pytest.mark.parametrize("which", ["left", "right", "both"])

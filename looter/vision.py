@@ -889,6 +889,8 @@ def _is_colon(line):
 
 _shade = np.arange(256) / 255
 LINEAR = np.where(_shade <= 0.04045, _shade / 12.92, ((_shade + 0.055) / 1.055) ** 2.4)      # how much light each shade stands for
+NEARLY_WHITE = 236                      # where one of the three colours is as strong as it can be, and the others at least this, it stays as it is.
+#                                         Else that one alone stays so strong: the thin line round Nightmare is grey, and was red then
 PANEL = 0.35, 0.29, 0.65, 0.61          # where the panel of the end screen is, as parts of the window
 MOST_LIGHT = 6.5                        # Windows makes it six times as strong at most. What seems to be more is something else
 PANEL_SHADE, UNLIT = 31, 124            # its colour, a grey, and how bright the button is that isn't lit up. On nearly 200 pictures of 40 testers
@@ -907,7 +909,10 @@ def _evens(light):
 def evened(img, light):
     """The picture of a window on a screen in HDR mode, as it is on others. Windows gives all of it with several times the light: as much as
     white is brighter there, up to six times. On such a screen the panel of the end screen passed for one of Roblox's own boxes."""
-    return cv2.LUT(img, _evens(light))
+    b, g, r = cv2.split(img)
+    least, most = cv2.min(cv2.min(b, g), r), cv2.max(cv2.max(b, g), r)
+    white = cv2.bitwise_and(cv2.compare(least, NEARLY_WHITE, cv2.CMP_GE), cv2.compare(most, 255, cv2.CMP_EQ))
+    return cv2.copyTo(img, white, cv2.LUT(img, _evens(light)))
 
 
 def panel_light(img):

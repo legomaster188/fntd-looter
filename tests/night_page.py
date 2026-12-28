@@ -45,11 +45,11 @@ SPANISH = {"CHOOSE GAME": "ELIGE EL JUEGO", "CHOOSE NIGHT": "ELIGE LA NOCHE", "N
            "Hard": "Duro", "Impossible": "Imposible", "Nightmare": "Pesadilla"}
 
 
-def write(img, text, x, y, px, colour):
-    """The game's dotted letters, `px` high, with their middle at x, y."""
+def write(img, text, x, y, px, colour, light=1.0):
+    """The game's dotted letters, `px` high, with their middle at x, y. light: how much of them one sees."""
     dots = np.hstack([[[row >> (7 - c) & 1 for c in range(8)] for row in LETTERS[letter]] for letter in text]).astype(np.uint8)
     size = max(1, round(len(text) * px)), max(1, round(px))
-    mask = cv2.resize(dots * 255, size, interpolation=cv2.INTER_AREA if px < 8 else cv2.INTER_NEAREST).astype(np.float32) / 255
+    mask = cv2.resize(dots * 255, size, interpolation=cv2.INTER_AREA if px < 8 else cv2.INTER_NEAREST).astype(np.float32) * (light / 255)
     x0, y0 = round(x - size[0] / 2), round(y - size[1] / 2)
     place = img[max(0, y0):y0 + size[1], max(0, x0):x0 + size[0]]
     mask = mask[max(0, -y0):, max(0, -x0):][:place.shape[0], :place.shape[1], None]
@@ -75,9 +75,10 @@ class Night:
     """The page, and what clicks on it do."""
 
     def __init__(self, size=(1280, 720), nights=6, locked=(), closed=(), lag=0.7, deaf=0, slow=0.0, skips=(), dim=False, mute=False, words=None,
-                 tint=None):
+                 tint=None, outline=1.0):
         self.size, self.count = size, nights
         self.words, self.tint = words or {}, tint        # in another language; and what the colours of the difficulty are changed by
+        self.outline = outline                           # how white the thin line round Nightmare is: in a small window it is less than a dot wide
         self.locked, self.closed, self.deaf = locked, closed, deaf          # nights, games; and clicks that get lost
         self.lag, self.slow = lag, slow                  # until a click on a night shows, and one on anything else
         self.skips, self.dim, self.mute = skips, dim, mute     # difficulties one can't get to; VOTE never lights, or does nothing
@@ -159,13 +160,19 @@ class Night:
                 if n in self.locked and not self.words:
                     self.padlock(img, middle, 19)
             colour, level = COLOURS[self.level], self.words.get(self.level, self.level)
-            colour = self.tint(colour) if self.tint else colour
-            self.text(img, level, 286, 108, min(14.2, 128 / len(level)), colour)
+            colour, px = self.tint(colour) if self.tint else colour, min(14.2, 128 / len(level))
+            ways = [(1, 0), (-1, 0), (0, 1), (0, -1)] if self.level == "Nightmare" else []       # that is black, in a thin white line
+            line = tuple(round(255 * self.outline + c * (1 - self.outline)) for c in COLOURS["Nightmare"])
+            for dx, dy in ways:
+                self.text(img, level, 286 + dx, 108 + dy, px, line)
+            self.text(img, level, 286, 108, px, colour)
             for side, name in ((-1, "back"), (1, "next")):
                 x, y = self.at(286.5 + side * 74.5, 108)
                 wide, high = side * 4 * self.s, 6 * self.s
-                cv2.polylines(img, [np.array([(x - wide, y - high), (x + wide, y), (x - wide, y + high)], np.int32)], False, colour,
-                              max(1, round(3 * self.s)))
+                arrow, thick = np.array([(x - wide, y - high), (x + wide, y), (x - wide, y + high)], np.int32), max(1, round(3 * self.s))
+                if ways:
+                    cv2.polylines(img, [arrow], False, line, thick + 2 * max(1, round(self.s)))
+                cv2.polylines(img, [arrow], False, colour, thick)
                 self.places[name] = x - 14 * self.s, y - 14 * self.s, x + 14 * self.s, y + 14 * self.s
             self.button(img, self.words.get("Vote", "Vote"), 228, 128, 1.0 if self.night and not self.dim else 0.4)
             if self.night:
@@ -185,7 +192,7 @@ class Night:
     def button(self, img, text, x, y, light=1.0):
         """The one to vote with. As long as not all is picked, one sees through it."""
         self.box(img, "vote" if light == 1 else "dim vote", x, y, 117, 45, GREEN, light, 5)
-        self.text(img, text, x + 58, y + 23, 19, [round(255 * light) if c else 0 for c in GREEN])
+        write(img, text, *self.at(x + 58, y + 23), 19 * self.s, GREEN, light)        # the white line behind it can be seen through this, too
 
     def click(self, x, y):
         self.clicks += 1
