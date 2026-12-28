@@ -2688,6 +2688,34 @@ def test_something_opens_while_it_places_a_unit(desk, box):
     assert _clicks(desk.games[1]) == before                  # it doesn't click around in there
 
 
+@pytest.mark.parametrize("accounts", [1, 3])
+def test_takes_the_front_from_the_start_menu(desk, accounts):
+    """While that is open, Windows lets no program through, and takes its time to say so. With several accounts it is another window each time.
+    A click on a title bar closes it, but only once you have had a few seconds to do that yourself."""
+    focus, press, taken = desk.focus, desk.press, []
+
+    def refuses(hwnd):
+        if desk.in_front != 99:
+            return focus(hwnd)
+        desk.clock.sleep(0.6)
+        return False
+
+    def presses(x, y, hold):
+        if y != -8:
+            return press(x, y, hold)
+        taken.append(desk.clock.now)
+        desk.in_front, desk.at, desk.pressed = x - 600, (x, y), True
+    desk.focus, desk.press, desk.title, desk.used = refuses, presses, lambda hwnd: (600 + hwnd, -8), lambda: 3600.0
+    games = [desk.open(n + 1, Game("night", NIGHT, seconds=30)) for n in range(accounts)]
+    runner = _runner(vote_steps=_steps())
+    runner.refresh(), runner.chosen.update(range(1, accounts + 1)), runner.toggle()
+    _play(desk, runner, 25)
+    opened, desk.in_front = desk.clock.now, 99
+    _play(desk, runner, 110)
+    assert len(taken) == 1 and 3 <= taken[0] - opened < 15, (opened, taken)
+    assert all(game.runs >= 1 and game.missed == 0 for game in games), [text for _, text in runner.said][-6:]
+
+
 def test_play_again_does_not_wait_for_the_clicks_in_another_window(desk):
     """You took your time with six clicks, so doing them again takes a quarter of a minute. An end screen stays for ten seconds."""
     slowly = [[*OLD[0][:2], 0], *[[0.9, 0.9, 3]] * 3, *([*step[:2], 3] for step in OLD[1:])]
@@ -3355,6 +3383,38 @@ def test_a_question_in_front_of_the_end_screen_is_no_other_screen(desk, box):
     assert B.classify(game.image, runner.T if hasattr(runner, "T") else B.Templates())[0] == "question"
     _play(desk, runner, 20)
     assert _clicks(game) == [] and runner.bots[1].light == 1 and runner.bots[1].state() == "Roblox asks something"
+
+
+@pytest.mark.parametrize("size, light, old", [((1920, 1017), 1.5, False), ((1920, 1017), 3.8, False), ((2560, 1377), 5.0, False), ((2560, 1377), 3.8, True)])
+def test_leaves_a_question_in_front_of_the_end_screen_to_you_on_a_screen_in_hdr_mode(desk, monkeypatch, size, light, old):
+    """In a big window the panel can be seen around it, in half of its shade. That is no other light, and YES would be a click behind the box."""
+    monkeypatch.setattr(Idle, "SIZE", size)
+    desk.light, end = light, shapes.end(*size, pressed=False)
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    game.image = cv2.resize(game.image, size, interpolation=cv2.INTER_LINEAR)
+    _play(desk, runner, 10)
+    assert abs(runner.bots[1].light - light) < 0.1 * light
+    game.image = shapes.purchase(end, old=old)
+    _play(desk, runner, 60)
+    assert _clicks(game) == [] and abs(runner.bots[1].light - light) < 0.1 * light and runner.bots[1].state() == "Roblox asks something"
+
+
+@pytest.mark.parametrize("light", [1.45, 1.5, 1.6])
+def test_the_page_with_the_votes_is_no_box_of_robloxs_on_a_screen_in_hdr_mode(desk, light):
+    """As bright as that it has the colour of one."""
+    size = Idle.SIZE = 1366, 697
+    try:
+        desk.light = light
+        game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+        game.image = cv2.resize(game.image, size, interpolation=cv2.INTER_LINEAR)
+        _play(desk, runner, 10)
+        assert abs(runner.bots[1].light - light) < 0.1 * light
+        game.image = shapes.votes(*size)
+        assert B.classify(shapes.brighter(game.image, light), B.Templates())[0] == "question"
+        _play(desk, runner, 30)
+        assert abs(runner.bots[1].light - light) < 0.1 * light and runner.bots[1].screen == "votes"
+    finally:
+        Idle.SIZE = 1280, 720
 
 
 @pytest.mark.parametrize("light", [3.0, 5.2, 6.0])

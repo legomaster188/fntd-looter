@@ -13,8 +13,12 @@ else:
     from .windows import (already_running, apart, button, clicked, comes_back, covered, cursor, flashes, focus, from_screen, front,  # noqa: F401
                           front_program, grab, hotkeys, key, log_of, move, on_screen, other_font, press,
                           roblox_windows, sell, several_windows, share_the_processor, stay_awake, swapped, title, to_allow, under, undisturbed,
-                          work_area, zoom)
+                          used, work_area, zoom)
 
 if sys.platform != "win32":
     def title(hwnd):
         """Where to click to bring a window to the front. Only Windows can refuse to do that without."""
+
+    def used():
+        """How many seconds ago somebody last used the mouse or the keyboard. Only title() asks for that."""
+        return 3600.0

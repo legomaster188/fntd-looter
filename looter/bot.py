@@ -993,7 +993,7 @@ class Bot:
     def _is_brighter(self, img, screen, hits):
         """Whether its pictures come from a screen in HDR mode, and this one is as bright as that. From the next ones on it is taken back out of
         them. How much that is can only be seen: Windows would tell how the screen is set, but not what it does to the picture of a window."""
-        known, light = self.light > 1, None
+        known, seen, light = self.light > 1, screen, None
         if layout.now.touch or known and (self.looks % LIGHT_EVERY or self.raw is None):
             return False
         if known:                                      # evened out by a wrong number there may be nothing left to see. So it takes the one as it came
@@ -1005,9 +1005,14 @@ class Bot:
             img = self.raw
             screen, hits = classify(img, self.T, self.games)
             if screen == "error" or "popup" in hits or screen == "question" and not is_over(img):
+                if seen in ("votes", "choose"):        # half as bright again, that with the votes has the colour of one
+                    return False
                 light = 1.0                            # and this one can only be seen without that
         light = light or self._light_of(img, screen, hits)
         if light is None:
+            return False
+        if known and seen == "question" and light < self.light:    # in a big window the end screen can be seen around it, but darkened
+            self.lights.clear()
             return False
         if light < (HDR / SAME_LIGHT if known else HDR):
             light = 1.0

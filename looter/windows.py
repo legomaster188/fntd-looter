@@ -532,6 +532,10 @@ SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0
         "W": 0x11, "A": 0x1E, "S": 0x1F, "D": 0x20}      # these are for walking in the lobby, see Hands.walk
 
 
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD),
                 ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
@@ -568,6 +572,12 @@ def cursor():
     p = wt.POINT()
     u32.GetCursorPos(ctypes.byref(p))
     return p.x, p.y
+
+
+def used() -> float:
+    """How many seconds ago somebody last used the mouse or the keyboard. What this app does with them counts as well."""
+    last = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO))
+    return ((k32.GetTickCount() - last.dwTime) & 0xFFFFFFFF) / 1000 if u32.GetLastInputInfo(ctypes.byref(last)) else 3600.0
 
 
 def on_screen(x, y) -> bool:

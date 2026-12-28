@@ -93,6 +93,14 @@ def test_knows_a_program_by_its_file_name(monkeypatch):
     assert os.getpid() in windows._roblox_processes()
 
 
+def test_knows_when_somebody_last_pressed_something():
+    """Whoever types in the start menu keeps it."""
+    before = windows.used()
+    time.sleep(0.3)
+    after = windows.used()
+    assert before >= 0 and (0.2 < after - before < 5 or after < 0.5)                      # or that was just now
+
+
 def test_names_the_program_in_front(monkeypatch):
     """If Windows doesn't tell that, it names the kind of window. And there is no name on the lock screen, where no window is in front."""
     class User:

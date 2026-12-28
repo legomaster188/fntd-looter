@@ -15,7 +15,8 @@ COVERED, YOURS = (("something else is in front of the game, so it waits until th
 
 
 HELD = "something else holds the mouse, so it can't click here. Is another macro or a remote desktop program running?"
-SOON_S = 10.0                           # a window that Windows refuses to bring to the front twice in this time is taken by its title bar
+SOON_S, QUIET_S = 10.0, 3.0             # when Windows refuses twice in this time to bring a window to the front, it takes one by its title bar, once
+#                                         nobody has pressed anything for so long
 FAR, LATE = 12, 30                      # so many pixels from where it was sent, and still so after that many looks, each a hundredth of a second later
 
 WAYS = "W", "WD", "D", "SD", "S", "SA", "A", "WA"        # what to hold to walk, each an eighth of a circle further to the right
@@ -52,7 +53,7 @@ class Hands:
         self.covered_at = -self.PAUSE_S          # when something was in the way in one window. Only that one waits then
         self.clicking = threading.RLock()        # held while it clicks, so that nobody takes that for a click of yours
         self.last_click = -1.0, (0, 0)           # when that was, and where
-        self.refused = None, 0.0                 # the window that Windows wouldn't bring to the front, and when that was
+        self.refused = self.quiet_at = -60.0     # when Windows last wouldn't bring a window to the front, and since when nobody has pressed anything
 
     def begin(self):
         """You have pressed Start: it goes on right away, wherever you have put the mouse until now."""
@@ -118,12 +119,19 @@ class Hands:
 
     def focus(self, hwnd) -> bool:
         """Bring the window in front. All that comes next is for that one. While the start menu is open, or the search or another one of those
-        that go away as soon as you click elsewhere, Windows lets no program do that. So the next time it clicks on the window's title bar."""
+        that go away as soon as you click elsewhere, Windows lets no program do that. So the next time it clicks on the window's title bar, but
+        not while you type in there."""
         self._may()
+        now = time.monotonic()
+        again = now - self.refused < SOON_S
+        if again and now - system.used() > self.refused + 0.1:     # else that was its own last try, which presses Alt
+            self.quiet_at = now - system.used()
         there, now = system.focus(hwnd), time.monotonic()
-        if not there and self.refused[0] == hwnd and now - self.refused[1] < SOON_S:
+        if not there and not again:
+            self.quiet_at = now
+        elif not there and (self.firm or now - self.quiet_at >= QUIET_S):
             there = self._takes_its_title(hwnd)
-        self.refused = (None, 0.0) if there else (hwnd, now)
+        self.refused = -60.0 if there else time.monotonic()
         self.window = hwnd if there else None
         return there
 
@@ -132,6 +140,7 @@ class Hands:
         at = system.title(hwnd)
         if at is None:
             return False
+        self._may()                              # Windows takes half a second and more to refuse
         with self.clicking:
             system.press(*at, 0.03)
             system.clicked()                     # that one is known now

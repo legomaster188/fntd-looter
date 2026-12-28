@@ -16,6 +16,7 @@ class FakeSystem:
         self.at, self.done, self.pressed = (0, 0), [], False
         self.in_front, self.over = None, []         # which window is in front, and the spots with something else on top of it
         self.keeps, self.titles = False, {7: (600, 11)}       # whether the start menu is open: only a click takes the front from that
+        self.used_at = -1000.0                      # when somebody last used the mouse or the keyboard
 
     def front(self):
         return self.in_front
@@ -27,6 +28,9 @@ class FakeSystem:
 
     def title(self, hwnd):
         return self.titles.get(hwnd)
+
+    def used(self):
+        return self.clock[0] - self.used_at
 
     def covered(self, hwnd, x, y):
         return (x, y) in self.over
@@ -93,13 +97,51 @@ def test_takes_a_window_by_its_title_when_windows_refuses_it(pc):
     assert pc.done[1:] == [("move", 300, 400), ("press", 300, 400), ("let go", 300, 400)]
 
 
-@pytest.mark.parametrize("what", ["its title is covered", "you use the mouse", "that was long ago", "that was another window"])
-def test_leaves_the_title_alone(pc, what):
+def test_takes_one_by_its_title_when_several_take_turns(pc):
+    """With three accounts it is another window that Windows refuses each time."""
     hands = inputs.Hands()
-    pc.titles[8] = 900, 11
+    pc.titles = {7: (600, 11), 8: (900, 11), 9: (1200, 11)}
     hands.begin(), hands.notices()
     pc.in_front, pc.keeps = 99, True
-    assert not hands.focus(8 if what == "that was another window" else 7)
+    assert not hands.focus(7) and pc.done == []
+    pc.clock[0] += 3
+    assert hands.focus(8) and pc.front() == 8 and pc.done == [("a sure click", 900, 11)]
+
+
+@pytest.mark.parametrize("what", ["the mouse", "the keyboard", "the keyboard, a moment ago"])
+def test_does_not_close_the_start_menu_while_you_use_it(pc, what):
+    """It takes Windows over half a second to refuse, and in that time you can take the mouse. Or you search for something and never touch it."""
+    hands, focus = inputs.Hands(), pc.focus
+    hands.begin(), hands.notices()
+    pc.in_front, pc.keeps = 99, True
+    assert not hands.focus(7)
+    pc.clock[0] += 3
+    if what == "the mouse":
+        def refuses(hwnd):
+            pc.clock[0] += 0.6
+            pc.at = 300, 700
+            return focus(hwnd)
+        pc.focus = refuses
+        with pytest.raises(inputs.HandsOff):
+            hands.focus(7)
+        assert hands.user_active()
+    else:
+        pc.used_at = pc.clock[0] - (1 if "ago" in what else 0)
+        assert not hands.focus(7)
+        pc.clock[0] += 1
+        assert not hands.focus(7) and pc.done == []
+        pc.clock[0] += 3
+        assert hands.focus(7)                                           # once you have stopped
+        return
+    assert pc.done == [] and pc.front() == 99
+
+
+@pytest.mark.parametrize("what", ["its title is covered", "you use the mouse", "that was long ago"])
+def test_leaves_the_title_alone(pc, what):
+    hands = inputs.Hands()
+    hands.begin(), hands.notices()
+    pc.in_front, pc.keeps = 99, True
+    assert not hands.focus(7)
     pc.clock[0] += 60 if what == "that was long ago" else 3
     if what == "its title is covered":
         pc.titles.clear()
