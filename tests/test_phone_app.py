@@ -695,6 +695,17 @@ def test_the_phones_opencv_has_all_that_the_macro_asks_for():
     assert not [one for one in asked if not hasattr(cv2, one[0])]
 
 
+def test_the_public_page_keeps_every_command_on_a_line_of_its_own():
+    """release.py makes one line of each paragraph for it, and had made one of the three commands for a Chromebook as well. Nobody could use that."""
+    script, guide = ((ROOT / "android" / name).read_text(encoding="utf-8") for name in ("release.py", "README.md"))
+    own = {"re": re}                                    # all of the script wants Google's tools and the key
+    exec(next(ast.get_source_segment(script, part) for part in ast.parse(script).body if getattr(part, "name", "") == "for_players"), own)
+    page = own["for_players"](guide).split("\n")
+    assert [line.strip() for line in page if re.match(r" *(sudo|adb) ", line)] == [
+        "sudo apt install adb", "adb connect arc", "adb install FNTD-Looter-2-Chromebook.apk"]
+    assert not [(one, two) for one, two in zip(page, page[1:]) if one and re.match(r" {0,3}[A-Za-z*`(]", two)], "a paragraph is one line"
+
+
 @pytest.mark.parametrize("name", sorted(p.stem for p in (ROOT / "looter").glob("*.py")))
 def test_no_number_is_set_twice(name):
     """Two of the versions for phones had one with the name of another that a new version for PCs brought along. Git sees nothing wrong in that, and the

@@ -111,6 +111,12 @@ def published():
         raise
 
 
+def for_players(guide):
+    """What of the guide goes onto the release's page. GitHub shows every line break of such a text as one, so the lines of a paragraph become one.
+    Commands, four and more spaces in, stay as they are."""
+    return re.sub(r"(?<=[^\n])\n(?!\n|#|- |\d+\. |\|| {4}) *", " ", guide.split("\n## For whoever builds it")[0])
+
+
 def publish():
     about = json.loads(ABOUT.read_text(encoding="utf-8"))
     for apk, sum_ in (APK, about["sha256"]), (CHROMEBOOK, about["chromebook"]):
@@ -118,12 +124,11 @@ def publish():
     must("everybody can see its code", run("git", "branch", "-r", "--contains", about["commit"]).strip())
     must("it is newer than the one that is there", about["code"] > published())
     new = subprocess.run(["gh", "release", "view", RELEASE, "--repo", REPO], capture_output=True).returncode
-    for_players = (HERE / "README.md").read_text(encoding="utf-8").split("\n## For whoever builds it")[0]
-    for_players = re.sub(r"(?<=[^\n])\n(?!\n|#|- |\d+\. |\|) *", " ", for_players)       # GitHub shows every line break of a release's text as one
-    for_players = for_players.replace("All of its code is here.", f"All of its code is [here](https://github.com/{REPO}/tree/{about['commit']}).")
-    must("its text leads to the code of this version", about["commit"] in for_players)      # the tag stays where the first version was
+    page = for_players((HERE / "README.md").read_text(encoding="utf-8"))
+    page = page.replace("All of its code is here.", f"All of its code is [here](https://github.com/{REPO}/tree/{about['commit']}).")
+    must("its text leads to the code of this version", about["commit"] in page)              # the tag stays where the first version was
     run("gh", "release", "create" if new else "edit", RELEASE, "--repo", REPO, *(["--target", about["commit"]] if new else []), "--title",
-        "FNTD Looter 2 for Android (test)", "--notes-file", "-", "--prerelease", "--latest=false", input=for_players)   # PCs take their updates from the latest one
+        "FNTD Looter 2 for Android (test)", "--notes-file", "-", "--prerelease", "--latest=false", input=page)   # PCs take their updates from the latest one
     for file in APK, CHROMEBOOK, ABOUT:                                 # in this order: nobody hears of an update that isn't there yet
         run("gh", "release", "upload", RELEASE, file, "--clobber", "--repo", REPO)
     must("it is there", published() == about["code"])
