@@ -3,6 +3,7 @@ Every window is a small game drawn with pieces of real screenshots, stacked on t
 Nothing here touches a real window, mouse or keyboard."""
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -74,6 +75,9 @@ class Desk:
 
     def flashes(self):
         return self.flashing
+
+    def memory(self):
+        return 16.0, 8.0
 
     def log_of(self, win):
         return self.logs.get(win.hwnd)
@@ -908,6 +912,52 @@ def test_a_slow_computer_gets_longer_breaks(desk, monkeypatch):
     monkeypatch.setattr(B.Bot, "observe", lambda self: desk.clock.sleep(1.9))
     runner.turn()                                            # on one this slow there is hardly a break, but still one step
     assert runner.working == pytest.approx(0.1) and runner.pause() == pytest.approx(R.ROUND_S - 3.8)
+
+
+@pytest.mark.parametrize("free, why", [(0.2, "Its memory is full"), (6.0, "asleep")])
+@pytest.mark.parametrize("where", ["look", "step", "break"])
+def test_says_so_when_the_computer_stands_still(desk, monkeypatch, where, free, why):
+    """One tester lost night after night, and nobody could tell why: up to two minutes went by between two looks, and one between two keys."""
+    desk.open(1, Idle("match_night_15x"))
+    runner, stands = _runner(all_windows=True), [0.0]
+    desk.memory = lambda: (8.0, free)
+    runner.refresh(), runner.toggle()
+
+    def takes(what, usual):
+        desk.clock.sleep(usual + (stands[0] if what == where else 0))
+
+    monkeypatch.setattr(B.Bot, "observe", lambda self: takes("look", 0.4) or vars(self).update(screen="match", fresh=True))
+    monkeypatch.setattr(B.Bot, "wants_hands", lambda self, now: True)
+    monkeypatch.setattr(B.Bot, "act", lambda self, hands, now: takes("step", 6.0))
+    sleep = desk.clock.sleep
+    monkeypatch.setattr(desk.clock, "sleep", lambda s: sleep(s + (stands[0] if where == "break" and s <= 0.1 else 0)))
+
+    def still():
+        return [text for who, text in runner.said if "stood still" in text]
+
+    def rounds(n):
+        for _ in range(n):
+            runner.turn(), runner._rest()
+
+    rounds(60)
+    assert still() == []                                     # a slow one isn't one that stands still
+    stands[0] = 40.0
+    rounds(1)
+    stands[0] = 0.0
+    assert len(still()) == 1 and re.search("for 4\\d s", still()[0]) and why in still()[0]
+    stands[0] = 25.0
+    rounds(2)
+    stands[0] = 0.0
+    assert len(still()) == 1                                 # not a line each time
+    rounds(100)                                              # more than ten minutes of them
+    assert len(still()) == 1
+    stands[0] = 30.0
+    rounds(1)
+    assert len(still()) == 2 and re.search(r"[3-9]\d* times, for up to 3\d s", still()[1]), still()
+    runner.toggle()
+    sleep(8 * 3600)                                          # one that is asleep while nothing plays loses nothing
+    rounds(1)
+    assert len(still()) == 2
 
 
 @pytest.mark.parametrize("waits", [None, 2], ids=["all want the mouse", "one has nothing to do"])

@@ -164,8 +164,8 @@ went wrong.
   The switch is in Settings. On a Mac you have to download it yourself, from the table above, and the app also tells you
   about versions that are only for Windows.
 - It asks once whether it may report problems by itself. A report has the end of the log, your settings, one or
-  two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, and a
-  random number that tells your copy from others. A lost night counts as a problem, too.
+  two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, how much
+  memory your computer has, and a random number that tells your copy from others. A lost night counts as a problem, too.
   When a window can't come to the front, the log names the program that is in front of it.
   The names of your accounts are taken out of the log, and in the pictures the corners with the chat and the list of players
   are blurred. A name over somebody's head can still be seen there. A page the app doesn't know, such as Roblox's own with your

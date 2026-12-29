@@ -3,6 +3,7 @@ window at a time when it has something to do. Remembers which night you pick. Ho
 F6 mark a spot, F7 forget the spots or the night."""
 import copy
 import itertools
+import math
 import threading
 import time
 import traceback
@@ -29,6 +30,9 @@ FIRST_S = 12.0                         # and so long after a night has begun wit
 VOTES_S = 30.0                         # so long the page with the votes is one and the same night
 VISIT_S = 3.0                          # so long a window in a match may keep the mouse. Four of them share it, and the way to the
                                        # next one hardly counts any more after two or three steps
+STOOD_S, STOOD_AGAIN_S = 20.0, 600.0   # a look, a step or a break never takes so long, so the computer has stood still. That gets said again
+#                                        after so long
+FULL = 0.08                            # with less of its memory free than this, that is why
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 # How the lines begin that need you. Something is wrong when it lasts for so long, or that many nights in a row are lost
@@ -82,6 +86,8 @@ class Runner(threading.Thread):
         self.looking = self.working = 0.0      # seconds the last turn took for its looks, and for a step
         self.turned = 0.0                      # and when that was
         self.stopped = 0.0                     # when you have pressed Stop
+        self.beat = math.inf                   # when a look, a step or a break was last over
+        self.stood, self.stood_at = [], -math.inf        # how long the computer has stood still each time since that was last said, and when it was
 
     # ---- windows
     def refresh(self):
@@ -230,6 +236,23 @@ class Runner(threading.Thread):
         began, pause = time.monotonic(), self.pause()
         while (left := began + pause - time.monotonic()) > 0 and self.begun <= began:
             time.sleep(min(0.1, left))
+        self._beats()
+
+    def _beats(self):
+        """Something is over that takes a few seconds at most. If it has taken much longer, the computer did nothing meanwhile, and whoever wonders why
+        a night was lost ought to know: one had less memory than Roblox needs, and stood still for up to two minutes, again and again."""
+        now, before = time.monotonic(), self.beat
+        self.beat = now
+        if now - before < STOOD_S or not self.running or layout.now.touch:       # a phone stops an app that isn't in front
+            return
+        self.stood.append(now - before)
+        if now - self.stood_at < STOOD_AGAIN_S:
+            return
+        (memory, free), times = system.memory(), len(self.stood)
+        self.log("", f"this computer stood still {f'{times} times, for up to' if times > 1 else 'for'} {max(self.stood):.0f} s, and nights are lost that way. "
+                     + ("Its memory is full, so close what you don't need" if free is not None and free < FULL * memory else
+                        "It was asleep, or something else keeps it busy"))
+        self.stood, self.stood_at = [], now
 
     def pause(self):
         """The break until the next turn. Looking may take up a quarter of a processor core at most, so on a slow
@@ -327,6 +350,7 @@ class Runner(threading.Thread):
             self.failed("look", ex, b)
         b.took.append(time.monotonic() - waited() - began)
         self.looking += b.took[-1]
+        self._beats()
 
     def _lost(self, b, seconds):
         """So long nothing could be done in a match. That is often why it went badly."""
@@ -371,6 +395,7 @@ class Runner(threading.Thread):
             b.next_at = time.monotonic() + 2
         finally:
             self.working += time.monotonic() - now
+            self._beats()
         return False
 
     def _sees_it_begin(self, b):

@@ -550,6 +550,22 @@ class WaveReader:
                 return got
         return None
 
+    def nearest(self, img):
+        """For a report about a counter that it can't read: what comes closest to the word and to the /, how large that is and where. It also looks for
+        smaller and larger ones here."""
+        (h, w), said = img.shape[:2], []
+        top, low, left, right = round(layout.now.waves[0] * h), round(layout.now.waves[1] * h), round(0.2 * w), round(0.8 * w)
+        grey = img[top:low, left:right].min(axis=2)
+        for name, letter in ("Wave", self.word), ("/", self.slash):
+            tried = []
+            for size in np.arange(0.4, 1.6, 0.04):
+                s = size * h / REF_H
+                part = cv2.resize(grey, None, fx=1 / s, fy=1 / s, interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_LINEAR)
+                far, x, y = self._best(self._light(part), *letter)
+                tried.append((far, size, (left + x * s) / w, (top + y * s) / h))
+            said.append("{} fits {:.2f} at {:.2f}, {:.2f} {:.2f}".format(name, *min(tried)))
+        return "; ".join(said)
+
     def _read_at(self, grey, middles, s):
         """The same if the letters are s times as large as in a window 720 high. The text is in the middle of the window, so
         where it begins tells how long it is. middles: between which heights its own middle can be. What is above it is as high in

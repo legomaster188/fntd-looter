@@ -185,7 +185,7 @@ UNDER_S, HIDDEN_S = 4.0, 1.0            # and after that long without a new one 
 WAVE_S = 8.0                            # night may be over by now. No wave is shorter than this. Or when it has just begun, and nothing stands
 EARLY_S = 60.0                          # there yet: every second counts then
 RARELY_S = 60.0                         # for a window with nothing to do in it these waits get longer and longer, up to this
-STILL_S = 300.0                         # and so is a wave that takes this long: none does
+STILL_S = 300.0                         # and so is a wave that takes this long: none does. Nor a match in which nothing moves for so long
 CASH_S = 15.0                           # so often it takes down the money, for a report
 LOST_S = 20.0                           # and this much time in which nothing could be done is worth a word in the log
 ASIDE_S, ASIDE, ASIDES = 3.0, 15.0, 6   # but after this long the camera turns by so many degrees, up to so often
@@ -229,6 +229,10 @@ SURE = 3                                # looks in a row that must show the same
 NO_WAVE_S = 15.0                        # a match whose wave can't be read starts after this long
 SIGNS_S = 4.0                           # but after this long if its money and cards are there and only the counter is hidden, or
 #                                         if a slow computer sees another wave at every look
+THEIRS_S, COUNTED_S = 5.0, 12.0         # an account that can't see the wave goes by another one in its match: from so long after it has begun, because
+#                                         Roblox's log tells a little late which server that is, and by what that one has read since then
+NO_COUNTER_S = 45.0                     # and when none of them sees it, it says so after this long
+GONE_FOR_S = 30.0                       # how long something has been the same only counts anew after it hasn't seen it for so long
 BRIGHT, DIMMED = 100, 80                # red of the title on an end screen, also while it fades in. What is behind it has less than that
 TITLE, TITLE_BY_TOUCH = (0.08, 0.32), (0.13, 0.34)      # between these heights it is. On a phone the game's line UPDATING IN ... is right above
 #                                         that, down to 0.093, and red as well: with that every won night counted as lost
@@ -686,12 +690,15 @@ class Bot:
         self.others_did, self.turned = 0, None     # matches in a row that took the other clicks, and the ones it turned round
         self.row = 0                               # clicks since it began with those
         self.looks, self.looked_at = 0, time.monotonic()    # how often it has seen something here, and when it last did
+        self.moved_at = self.looked_at                 # and when that last was something else than at the look before
         self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
         self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait,
         self.others_at = 0.0                       # and when a step last asked for that
         self.others = lambda: ()                   # those of your other accounts
         self.server = ""                           # which of the game's servers this window is on, if Roblox's log says so
+        self.counted, self.counted_at = None, -math.inf      # the wave as it has last read it in its own window, and when
+        self.theirs_at = -math.inf                     # and when it last went by the one that another account has read
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
         self.came_at = -100.0                      # and when it last came to the front only so that it could be seen, and how often in
@@ -800,6 +807,8 @@ class Bot:
             return "Roblox asks something"
         if self.odd_font:
             return "Can't read its font"
+        if self._is_frozen():
+            return "Roblox is frozen"
         if self.screen == "match" and m is not None:
             if m.to_sell is not None:
                 return "Selling units"
@@ -867,6 +876,8 @@ class Bot:
                   for s in m.slots.values()]
         if m.wave is not None:
             lines.append(f"the last wave it saw: {m.wave}" + (f", {time.monotonic() - m.wave_at:.0f} s ago" if m.wave_at else ""))
+        if m.started - self.counted_at > 1 and self.played is not None:                  # not once in its own window
+            lines.append("it couldn't read the wave: " + self.waves.nearest(self.played))
         if m.to_sell is not None:
             lines.append(f"selling: {m.sold} sold, {m.theirs} cards of other players, {m.deaf} didn't react, "
                          + (f"X pressed {m.blindly} times without a card, {m.brought} of them brought money, " if m.blindly else "") +
@@ -954,11 +965,14 @@ class Bot:
                 return "the game doesn't react to clicks"
             if self.hits.get("you_lost") and self.last is not None and not self.last.endless and (self.last.units or self.cfg.get("slots")):
                 return "lost the night" + ("" if self.last.units else " without placing a unit")
+        if self._is_frozen():
+            return "the game is frozen"
         if self.match is not None and self.match.blind is not None and now - max(looks, self.match.blind) > BLIND_S:
             return "can't read the money"
         if self.match is not None and self.match.told == 0 == self.match.sold and self.match.units:
             return "can't sell its units"
-        if self.screen == "match" and self.match is not None and self.match.wave_at and now - max(looks, self.match.wave_at) > STILL_S:
+        if self.screen == "match" and self.match is not None and self.match.wave_at and now - max(looks, self.match.wave_at) > STILL_S and (
+                self.theirs_at <= self.counted_at):    # else that one may only have left the match
             return "the wave hasn't changed for 5 minutes"
         if self.waits is not None and now - self.waits > STUCK_S and self.screen in ("choose", "loading") and (
                 self.endless or self._on_endless()):
@@ -968,6 +982,10 @@ class Bot:
                     "choose": "picking the night doesn't work" if self._both() else None}.get(self.screen)
 
     # ------------------------------------------------------------ looking (no input)
+    def _is_frozen(self):
+        """Whether not a single point of a match has changed for minutes. Somebody always moves there."""
+        return self.screen == "match" and self.looked_at - self.moved_at > STILL_S
+
     def _unseen(self):
         """Whether the window has had no picture for a while, although it is open. Then it plays blind: it can't press Play Again
         either, and the game sends the account to the lobby."""
@@ -1118,6 +1136,9 @@ class Bot:
                 self._looks_again(now - self.looked_at)
         if self.match is not None:
             self.match.gap = max(self.match.gap, now - self.looked_at)
+        if before is None or now - self.looked_at > GONE_FOR_S or not np.array_equal(before[::8, ::8], img[::8, ::8]):
+            self.moved_at = now
+            self.said.discard("frozen")
         self.looked_at = now
         screen, hits = classify(img, self.T, self.games)
         if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
@@ -1126,6 +1147,11 @@ class Bot:
             return
         hidden = layout.now.touch and screen == "loading" and bool(layout.others_on(img))         # maybe the button by which it knows a match
         wave = self.waves.read(img) if screen == "match" or hidden else None
+        if wave:
+            self.counted, self.counted_at = wave, now
+        elif screen == "match":
+            wave = self._their_wave(now)
+            self.theirs_at = now if wave else self.theirs_at
         if hidden and wave:
             screen, hits["speed"] = "match", ("no", None)
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
@@ -1139,6 +1165,8 @@ class Bot:
             self.say_once("stuck", f"there has been nothing it knows {'on the screen' if layout.now.touch else 'in this window'} for 3 minutes, "
                                    "so it can't go on by itself. Have a look at it. It reads the game's words and numbers, so Roblox has to be "
                                    "in English" + ("" if layout.now.touch else " and have its own font (Bloxstrap can change that one)"))
+        elif self._is_frozen():
+            self.say_once("frozen", "the game's picture hasn't moved for 5 minutes, so Roblox is frozen here. Close Roblox and join again")
         self.fresh = True
         if screen not in ("error", "loading", "question") and time.monotonic() - self.reconnect_at >= RECONNECT_S:
             self.reconnects = RECONNECTS               # sooner it could be the old picture, before the message comes back
@@ -1154,12 +1182,18 @@ class Bot:
                 self._knows_nothing()
             self.last, self.match = self.match or self.last, None
         elif screen == "match":
+            if self.match is not None and self.match.wave_at and now - self.match_at > GONE_FOR_S:
+                self.match.wave_at = now               # else a wave has been standing still for as long as there was no connection
+            self.match_at = now
             if wave or self.played is None or self.match is not None and self.match.wave is None:
                 self.played = img                      # not the black ones after it, on which only the speed button is left
             if hits["speed"][0] == "1.5x" and self.speed_left < SPEED_TRIES:
                 self.speed_left, self.speed_at = SPEED_TRIES, 0.0
                 self.log(self.name, "speed set to 1.5x")
             self._see_wave(img, wave)
+            if not layout.now.touch and self.match is not None and self.match.wave is None and now - self.match.started > NO_COUNTER_S:
+                self.say_once("counter", "can't see the wave in this window, so it doesn't know whether this is Endless. If Roblox's list of players is "
+                                         "open there, the Tab key closes it")
             if not layout.now.touch:
                 self.dot_seen = min(self.dot_seen + 1, DOT_LOOKS) if aims_in_the_middle(img) else max(self.dot_seen - 1, 0)
                 self.controller = self.dot_seen == DOT_LOOKS or self.controller and self.dot_seen > 0
@@ -1417,6 +1451,17 @@ class Bot:
                     m.longest = max(m.longest, now - m.wave_at)
                 m.wave_at = time.monotonic()
             m.wave, m.total = got
+
+    match_at = -math.inf                       # when it has last seen a match in its window
+
+    def _their_wave(self, now):
+        """The wave of this match as another one of your accounts reads it, or None. For a window in which something lies over the counter all the
+        time, like Roblox's list of players. A lower one than the last isn't taken: that account can be in the next match already."""
+        m = self.match
+        if m is None or not self.server or now - m.started < THEIRS_S:
+            return None
+        found = [o.counted for o in self.others() if o.server == self.server and o.screen == "match" and now - o.counted_at < COUNTED_S]
+        return max((one for one in found if m.wave is None or one[0] >= m.wave and one[1] == m.total), key=lambda one: one[0], default=None)
 
     def _is_other_match(self, wave, total):
         """Whether this is another match than the one it knew before it saw nothing for a while. The waves tell: the same one would have
@@ -1902,6 +1947,9 @@ class Bot:
         m, speed = self.match, self.bare_at is None and self.hits.get("speed")
         if self.unseen and self.counter:
             return None                                # in a moment it knows whether that is another match
+        if (m.wave or m.units) and not self.counter and self.same >= SURE and self.T.find(self.frame, "naughty_or_nice"):
+            self._start(self.frame)                    # only the first moments of a match have that question. So it hasn't seen the last one end
+            m = self.match
         if self.cfg.get("speed", True) and speed and speed[0] == "1x" and now >= self.speed_at and lit(self.frame, speed[1]):
             if self.speed_left:
                 return self._speed_up
@@ -2747,7 +2795,8 @@ class Bot:
             s[how] += 1
             s["lost_in_a_row"] = s["lost_in_a_row"] + 1 if how == "losses" else 0
             self.log(self.name, f"{'lost' if how == 'losses' else 'won'}{', playing again' * again} ({s['wins']} won, {s['losses']} lost)"
-                     + (f". {self._went(m)}" if m is not None else ""))
+                     + (f". {self._went(m)}" if m is not None else "")
+                     + (', and "Upgrade units" is off in Settings' if how == "losses" and not self.cfg.get("upgrade", True) else ""))
             if m is not None:
                 self._comes_nearer(m, how == "wins")
 
@@ -4597,6 +4646,12 @@ def lit(img, hit):
     return img[hit.y:hit.y + hit.h, hit.x:hit.x + hit.w].min(axis=2).max() > 200
 
 
+def _lobby_button(img):
+    """Where the button of the lobby can be in a window that isn't as wide as usual: how far down it is goes by the width. None for all others."""
+    top = 0.28 * img.shape[1] / img.shape[0]
+    return (0.8, top, 1, 0.85) if top < 0.45 and not layout.now.touch else None
+
+
 def classify(img, T, games=()):
     """(screen, hits): error / end / choose / votes / lobby / match / loading, plus the buttons found. The screens it sees
     the most of come first, so that a look at a match is a quick one. games: the boxes that are "games" in the hits of the
@@ -4633,7 +4688,7 @@ def classify(img, T, games=()):
     if enchant.is_open(img):                             # beside it there is still the button of the lobby, and from there it would walk off
         return "enchant", hits
     for name, screen in (("choose_game", "choose"), ("votes", "votes"), ("lobby_swords", "lobby")):
-        found, pair = T.find(img, name), ()
+        found, pair = T.find(img, name, region=_lobby_button(img) if screen == "lobby" else None), ()
         if found and screen == "choose" and not 0.85 < found.scale / min(img.shape[1] / 1280, img.shape[0] / 612) < 1.15:
             pair = two_games(img, games)                 # the title of another size is the one on the page of Endless
             if pair and layout.now.touch and found.scale > NIGHTS_TITLE * pair[0].w / 67:

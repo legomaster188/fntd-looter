@@ -1,6 +1,7 @@
 """Vision checks on real FNTD Legacy frames (tests/frames, tests/money). Run: python -m pytest tests"""
 import json
 import math
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -443,6 +444,21 @@ def test_wave_counter_in_another_language(size):
             img = shapes.counter(np.full((720, 1280, 3), (58, 46, 40), np.uint8), text, word)
             got = WaveReader().read(shapes.match(img, *size, (slice(72, 105), slice(480, 800))))
             assert got == _counter(text), (word, text, got)
+
+
+@pytest.mark.parametrize("much", [0.5, 1.0, 1.4], ids=["small", "as usual", "large"])
+def test_tells_what_comes_nearest_to_a_wave_it_cannot_read(much):
+    """For a report: whether the text is somewhere else, or in another size, or not there at all."""
+    img = shapes.window(1280, 720, "Wave 95/∞", (58, 46, 40))
+    part = cv2.resize(img[60:120], None, fx=much, fy=much, interpolation=cv2.INTER_AREA if much < 1 else cv2.INTER_LINEAR)
+    there = np.full_like(img, (58, 46, 40))
+    h, w = part.shape[:2]
+    left = max(0, w - 1280) // 2
+    there[60:60 + h, max(0, 640 - w // 2):max(0, 640 - w // 2) + min(w, 1280)] = part[:, left:left + 1280]
+    word, size = re.match(r"Wave fits ([\d.]+) at ([\d.]+)", WaveReader().nearest(there)).groups()
+    assert float(word) <= 0.12 and abs(float(size) - much) <= 0.05
+    nothing = WaveReader().nearest(np.full_like(img, (58, 46, 40)))
+    assert float(re.match(r"Wave fits ([\d.]+)", nothing)[1]) > 0.3
 
 
 BRIGHT = 205, 218, 226                  # the ground on the Christmas maps

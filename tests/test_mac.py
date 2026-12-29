@@ -460,3 +460,9 @@ def test_a_new_window_waits_until_the_app_is_in_front(mac, monkeypatch):
 
 def test_the_work_area_leaves_out_the_menu_bar_and_the_dock(mac, monkeypatch):
     assert mac.load(monkeypatch).work_area() == (0, 25, 2560, 1370)
+
+
+def test_tells_how_much_memory_the_mac_has(mac, monkeypatch):
+    looter = mac.load(monkeypatch)
+    monkeypatch.setattr(looter.os, "sysconf", {"SC_PAGE_SIZE": 16384, "SC_PHYS_PAGES": 524288}.get, raising=False)
+    assert looter.memory() == (8.0, None)

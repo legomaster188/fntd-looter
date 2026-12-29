@@ -613,6 +613,17 @@ def clicked() -> bool:
     return went_down
 
 
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [("dwLength", wt.DWORD), ("dwMemoryLoad", wt.DWORD), ("ullTotalPhys", ctypes.c_uint64), ("ullAvailPhys", ctypes.c_uint64),
+                ("rest", ctypes.c_uint64 * 5)]
+
+
+def memory():
+    """How much memory this computer has, and how much of it is free, in GB. (0, None) if that can't be told."""
+    now = MEMORYSTATUSEX(dwLength=ctypes.sizeof(MEMORYSTATUSEX))
+    return (now.ullTotalPhys / 2 ** 30, now.ullAvailPhys / 2 ** 30) if k32.GlobalMemoryStatusEx(ctypes.byref(now)) else (0, None)
+
+
 def share_the_processor():
     """It gets as much of it as a game does. With a lower priority it only got what they left, and when they left nothing its window went
     white. It has to say so, because it has the priority of whatever started it."""

@@ -176,7 +176,9 @@ class Reports:
         return parts
 
     def _computer(self):
-        return platform.platform() + (", mouse buttons swapped" if system.swapped() else "")
+        memory, free = system.memory()
+        return (platform.platform() + (f", {memory:.0f} GB of memory" if memory else "") + (f", {free:.1f} free" if free is not None else "")
+                + (", mouse buttons swapped" if system.swapped() else ""))
 
     def _heard(self):
         return [*self.earlier, *(["(from here on all of it)"] if self.earlier else []), *self.lines]

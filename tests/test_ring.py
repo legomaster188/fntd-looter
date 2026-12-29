@@ -192,6 +192,22 @@ def test_looks_for_you_as_soon_as_you_stay_where_you_are(monkeypatch, asks):
     assert world.bot.match.view and not turned(world) and world.now - stays < 0.5, (world.now, stays, world.said)
 
 
+@pytest.mark.parametrize("naughty", [False, True], ids=["nice", "naughty"])
+def test_votes_in_a_match_that_began_unseen(monkeypatch, naughty):
+    """A tester's account stood in front of that question with the units of its last match still in mind: the connection had been lost, the app hadn't
+    seen the lobby, and Roblox's list of players lay over the counter. It took no notice of the question, so a click for a unit could be the vote."""
+    world = Christmas(ring.STARTS[0], LOOKS[0], asks=21.5, begins=30, first=(ring.STARTS[4], LOOKS[4]), down=21, back=14)
+    play(monkeypatch, world, 0, naughty=naughty, **SLOTS)
+    world.bot.waves.read = lambda img: (world.wave, None) if world.wave else None
+    world.bot.observe(), world.bot._start(world.bot.frame)
+    world.bot.match.wave, world.bot.match.units = 102, [bot.Unit(x, 0.5, "1") for x in (0.3, 0.4)]
+    world.advance(world.OPENS)
+    go_on(world, 14)
+    assert world.votes == [0 if naughty else 1] and "votes for" in str(world.said) and all(0.3 != u.fx for u in world.bot.match.units), world.said
+    go_on(world, 25)
+    assert world.bot.match.view and world.units, world.said
+
+
 def test_waits_for_friends_who_take_their_time(monkeypatch):
     """The question stays until everybody has an answer. No unit can go down before that, and no other click may change your vote."""
     world = Christmas(ring.STARTS[0], LOOKS[0], asks=18, begins=25, first=(ring.STARTS[4], LOOKS[4]), down=21, back=14, friends=True)

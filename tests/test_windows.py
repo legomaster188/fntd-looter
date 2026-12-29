@@ -909,3 +909,8 @@ def test_a_window_of_the_app_that_stays_open_does_not_leave_the_game_black(monke
     windows.apart(hex(ours))
     assert windows._on_the_screen(game, 0, 0, 640, 480)[60, 80].tolist() == [100, 100, 100]
     assert windows._on_the_screen(game, 0, 0, 640, 480) is None
+
+
+def test_tells_how_much_memory_the_computer_has():
+    memory, free = windows.memory()
+    assert 1 < memory < 4096 and 0 <= free < memory

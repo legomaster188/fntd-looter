@@ -342,6 +342,11 @@ def on_screen(x, y) -> bool:
     return False
 
 
+def memory():
+    """How much memory this Mac has, in GB. How much of it is free can't be told: macOS fills it with what it may throw away again."""
+    return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 30, None
+
+
 def swapped() -> bool:
     """Here the main button is always called the left one, also when somebody has it on the right."""
     return False

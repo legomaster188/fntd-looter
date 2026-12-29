@@ -78,6 +78,7 @@ def test_a_report_has_the_log_the_versions_and_a_picture(receiver):
     got, = _wait(receiver)
     assert got["what"] == b"back in the lobby after a match"
     assert R.__version__.encode() in got["about"] and b"1280 x 720" in got["about"] and b"Wave 4 of 15" in got["about"]
+    assert re.search(rb", \d+ GB of memory", got["about"]) or R.system.memory()[0] == 0
     assert re.search(rb"\d\d:\d\d:\d\d  started\n\d\d:\d\d:\d\d  Account 1: match started, window 816 x 638", got["log"])
     picture = cv2.imdecode(np.frombuffer(got["picture"], np.uint8), 1)
     assert picture.shape[1] == R.WIDE and len(got["picture"]) < 200_000

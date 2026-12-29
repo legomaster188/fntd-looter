@@ -440,6 +440,20 @@ def test_counts_how_many_nights_in_a_row_are_lost(sim):
     assert rows == [1, 2, 0, 1] and bot.stats["losses"] == 3
 
 
+@pytest.mark.parametrize("ups, lost, says", [(False, True, True), (False, False, False), (True, True, False)], ids=["off and lost", "off and won", "on"])
+def test_a_lost_night_says_that_upgrading_is_off(sim, ups, lost, says):
+    """One tester lost six of them with 16 units at level 1 and up to $121,000 left, and never found out why."""
+    (bot, world, hands), said = sim, []
+    bot.log = lambda who, text: said.append(text)
+    bot.cfg["upgrade"], bot.screen = ups, "end"
+    bot.last = B.Match(0.0, wave=15, total=15, money=93007, units=[B.Unit(0.5, 0.5, "1")])
+    bot.hits = {"yes": Hit(474, 589, 140, 32, 1.0), "you_lost": Hit(0, 0, 1, 1, 1.0) if lost else None}
+    bot.uncounted = True
+    assert turn(bot, hands, 100.0)
+    line = next(text for text in said if "$93,007 left" in text)
+    assert ('"Upgrade units" is off' in line) == says, line
+
+
 def test_learns_the_right_prices_while_money_keeps_coming_in(sim, monkeypatch):
     """Late in an Endless run every second pays hundreds: that must not hide what a unit cost."""
     bot, world, hands = sim
@@ -1756,16 +1770,19 @@ def test_a_match_without_a_readable_wave_still_starts(watch, monkeypatch):
 
 @pytest.fixture
 def clock(watch, monkeypatch):
-    """Looks at saved pictures as well, or at others, but so many seconds apart: clock(bot, name, seconds, looks)."""
+    """Looks at saved pictures as well, or at others, but so many seconds apart: clock(bot, name, seconds, looks). Something moves in them all
+    the time, as in a game."""
     now = [1000.0]
     monkeypatch.setattr(B.time, "monotonic", lambda: now[0])
 
-    def look(bot, name, seconds, looks=1, covered=False):
-        img = cv2.imread(str(next(ROOT.glob(f"tests/*/{name}.*")))) if isinstance(name, str) else name
+    def look(bot, name, seconds, looks=1, covered=False, moves=True):
+        img = cv2.imread(str(next(ROOT.glob(f"tests/*/{name}.*")))) if isinstance(name, str) else name.copy()
         if covered:                                     # by Roblox's network statistics, for example
             img[img.shape[0] // 20:round(0.145 * img.shape[0]), img.shape[1] // 3:-img.shape[1] // 3] = 45
-        monkeypatch.setattr(B.system, "grab", lambda win: img)
-        for _ in range(looks):
+        monkeypatch.setattr(B.system, "grab", lambda win: img.copy())
+        for i in range(looks):
+            if moves:
+                img[-8:, :8] = 40 + 20 * (i % 2)
             now[0] += seconds
             bot.observe()
         return bot.match
@@ -1779,6 +1796,112 @@ def test_a_match_starts_soon_when_something_is_over_the_counter(watch, clock):
     match = clock(bot, "match_night_15x", 0.5, 5, covered=True)
     assert match is not None and match.wave is None
     assert clock(bot, "match_night_15x", 0.5, 4) is match and (match.wave, match.total) == (4, 15)
+
+
+@pytest.mark.parametrize("between", ["loading_grey", "error"])
+def test_a_wave_only_stands_still_while_it_can_be_seen(watch, clock, between):
+    """A tester's account had no connection for twenty minutes, and at the first look at its next match the app reported that the wave hadn't
+    changed for five."""
+    bot = watch()
+    clock(bot, "match_night_15x", 0.5, 8)
+    clock(bot, shapes.error(cv2.imread(str(ROOT / "tests" / "screens" / "match_night_15x.jpg")), 277) if between == "error" else between, 5.0, 80)
+    clock(bot, "loading_grey", 0.5, 2)
+    clock(bot, "match_night_15x", 0.5, 3, covered=True)
+    assert bot.screen == "match" and bot.match.wave == 4 and bot.problem() is None
+    clock(bot, "match_night_15x", 5.0, 62, covered=True)
+    assert bot.problem() == "the wave hasn't changed for 5 minutes"
+
+
+def test_says_so_when_the_game_is_frozen(watch, clock):
+    """In a tester's window not a single point changed for four hours, and all the app said was that the wave hadn't changed. It looks the same
+    for a while between two waves, too. And while there was no connection nobody has seen whether it moved."""
+    bot, frozen = watch(), "the game's picture hasn't moved for 5 minutes, so Roblox is frozen here. Close Roblox and join again"
+    clock(bot, "match_night_15x", 5.0, 50, moves=False)
+    assert bot.screen == "match" and bot.problem() is None and bot.state() == "Wave 4 of 15"
+    clock(bot, "match_night_15x", 5.0, 15, moves=False)
+    assert bot.problem() == "the game is frozen" and bot.state() == "Roblox is frozen" and watch.said.count(frozen) == 1
+    clock(bot, "match_night_15x", 5.0, 2)
+    assert bot.problem() != "the game is frozen" and bot.state() == "Wave 4 of 15"
+    clock(bot, "loading_grey", 5.0, 100, moves=False), clock(bot, "match_night_15x", 0.5, 8, moves=False)
+    assert bot.screen == "match" and bot.problem() is None
+    clock(bot, "match_night_15x", 5.0, 62, moves=False)
+    assert bot.problem() == "the game is frozen" and watch.said.count(frozen) == 2
+
+
+@pytest.fixture
+def two(watch):
+    """Two accounts on the same server. Something lies over the wave counter in the window of the first one."""
+    first, second = watch(), B.Bot(FakeWin(), {"vote_steps": [], "endless_end": 150}, lambda who, text: None)
+    first.others, second.others, first.server, second.server = lambda: [second], lambda: [first], "one", "one"
+    return first, second
+
+
+def test_an_account_that_cannot_see_the_wave_asks_the_others(two, clock):
+    """Roblox's list of players lay over the counter of a tester's second account all night. So that one never knew it was playing Endless, and
+    each run counted as a lost night."""
+    first, second = two
+    for _ in range(14):
+        clock(second, "match_2770a74", 0.3), clock(first, "match_2770a74", 0.3, covered=True)
+    match = first.match
+    assert match is not None and match.wave is None                            # Roblox's log can be a few seconds behind
+    for wave, name in (149, "match_2770a74"), (150, "match_35208b0"):
+        for _ in range(9):
+            clock(second, name, 0.3), clock(first, name, 0.3, covered=True)
+        assert first.match is match and (match.wave, match.endless) == (wave, True)
+    first.last, first.match = match, None
+    first._count("losses")
+    assert first.stats["runs"] == 1 and first.stats["losses"] == 0
+
+
+def test_the_wave_of_another_account_begins_no_match(two, clock):
+    """The other one can be in the next match already, or on another server, and what it saw a while ago says nothing."""
+    first, second = two
+    for _ in range(24):
+        clock(second, "match_2770a74", 0.3), clock(first, "match_2770a74", 0.3, covered=True)
+    match, units = first.match, [B.Unit(.4, .5, "1")]
+    match.units = units
+    assert match.wave == 149
+    for _ in range(9):
+        clock(second, "match_night_15x", 0.3), clock(first, "match_2770a74", 0.3, covered=True)
+    assert second.match.wave == 4 and first.match is match and (match.wave, match.total, match.units) == (149, None, units)
+    second.server = "two"
+    for _ in range(9):
+        clock(second, "match_35208b0", 0.3), clock(first, "match_2770a74", 0.3, covered=True)
+    assert second.match.wave == 150 and match.wave == 149
+    second.server = "one"
+    clock(first, "match_2770a74", 5.0, 9, covered=True)
+    assert match.wave == 149
+
+
+def test_a_wave_that_nobody_reads_any_more_stands_still_for_nobody(two, clock):
+    """The account that could see it has lost its connection. That says nothing about the match of the other one."""
+    first, second = two
+    for _ in range(26):
+        clock(second, "match_2770a74", 0.3), clock(first, "match_2770a74", 0.3, covered=True)
+    assert first.match.wave == 149
+    clock(second, "loading_grey", 0.3, 4), clock(first, "match_2770a74", 5.0, 70, covered=True)
+    assert first.screen == "match" and first.match.wave == 149 and first.problem() is None
+    clock(first, "match_2770a74", 1.0, 4), clock(first, "match_2770a74", 5.0, 70, covered=True)          # but now it has read that itself
+    assert first.problem() == "the wave hasn't changed for 5 minutes"
+
+
+def test_an_account_goes_by_its_own_wave_first(two, clock):
+    first, second = two
+    for _ in range(24):
+        clock(second, "match_35208b0", 0.3), clock(first, "match_2770a74", 0.3)
+    assert (first.match.wave, second.match.wave) == (149, 150)
+
+
+@pytest.mark.parametrize("known", [False, True], ids=["nobody sees it", "another account does"])
+def test_says_so_when_the_wave_cannot_be_seen(two, clock, watch, known):
+    first, second = two
+    for _ in range(20):                                 # that is 40 seconds
+        clock(second, "match_2770a74", 1.0, covered=not known), clock(first, "match_2770a74", 1.0, covered=True)
+    assert not any("the wave" in text for text in watch.said)
+    for _ in range(30):
+        clock(second, "match_2770a74", 1.0, covered=not known), clock(first, "match_2770a74", 1.0, covered=True)
+    assert sum("can't see the wave" in text and "Tab" in text for text in watch.said) == (not known)
+    assert ("the wave: " in first.story()[0]) and not ("the wave: " in second.story()[0]) == known
 
 
 @pytest.mark.parametrize("before", ["match_night_15x", "match_2770a74", None], ids=["after a night", "after Endless", "first"])
@@ -1846,6 +1969,19 @@ def test_knows_by_the_votes_what_gets_played(watch, clock, page, christmas, endl
     assert (bot.state(), bot.christmas, bot.endless) == ("About to start", christmas, endless)
     clock(bot, "loading_grey", 0.5, 4), clock(bot, "match_night_15x", 0.5, 2)
     assert (bot.christmas, bot.endless) == (christmas, endless)
+
+
+@pytest.mark.parametrize("w, h", [(1002, 1051), (1088, 1000), (858, 1000), (700, 1000), (800, 599), (1280, 720), (1920, 1009)], ids=str)
+def test_knows_the_lobby_in_a_window_of_any_shape(watch, clock, w, h):
+    """How far down its button is goes by the width of the window. In one as high as it is wide it was too far up to be seen, so two testers' accounts
+    stood in the lobby for hours, on a screen the app didn't know."""
+    lobby = cv2.imread(str(ROOT / "tests" / "screens" / "lobby_1.jpg"))
+    img, button = cv2.resize(lobby[:, 200:900], (w, h)), cv2.resize(lobby[438:534, 1160:1260], None, fx=w / 1280, fy=w / 1280, interpolation=cv2.INTER_AREA)
+    y, x = round(58 + 0.334 * w) - button.shape[0] // 2, round(0.945 * w) - button.shape[1] // 2
+    img[y:y + button.shape[0], x:x + button.shape[1]] = button
+    bot = watch()
+    clock(bot, img, 0.5, 4)
+    assert bot.screen == "lobby"
 
 
 def test_closes_the_popup_in_a_small_window(watch):
