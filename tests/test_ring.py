@@ -248,6 +248,26 @@ def test_the_camera_stays_when_you_have_only_used_the_mouse(monkeypatch):
     assert world.yaw == yaw
 
 
+@pytest.mark.parametrize("size", [(1280, 720), (1196, 900), (958, 1048), (858, 1000), (1080, 1857)], ids="{0[0]}x{0[1]}".format)
+def test_the_hotbar_does_not_look_like_a_still_camera(monkeypatch, size):
+    """In a window that is higher than wide it is further up. There the names of the units counted as a part of the map, that stayed where it was."""
+    world, sights = play(monkeypatch, Christmas(ring.STARTS[2], LOOKS[2], "dark", down=21, back=14, size=size), 1), {}
+    for angle in 0, 360, 20, 45, 110, 180:
+        world.yaw = LOOKS[2] + angle
+        world.bot.frame = world.frame()
+        sights[angle] = world.bot._sight()
+    assert [angle for angle, one in sights.items() if sights[0].stays(one)] == [0, 360]
+
+
+@pytest.mark.parametrize("n", [2, 3, 5, 7])
+def test_turns_no_more_than_it_has_to_in_a_window_that_is_higher_than_wide(monkeypatch, n):
+    """As with two of them side by side. After a turn the hotbar was where it had been, so it thought that the camera was, too, and turned by the same
+    again, up to five times. Its first unit came when the match was all but lost."""
+    world = Christmas(ring.STARTS[n], LOOKS[n], "dark", money=2000, income=20, caps=(4, 3), begins=20, asks=0, down=21, back=14, size=(958, 1048))
+    play(monkeypatch, world, 30, until=lambda: world.units, **SLOTS)
+    assert world.units and len(turned(world)) <= 2 and world.now < 14, (turned(world), world.said)
+
+
 class Late(Christmas):
     """The first time that it turns the camera, the key comes up late: on a busy computer that happens, and then the camera looks anywhere."""
     over = 0

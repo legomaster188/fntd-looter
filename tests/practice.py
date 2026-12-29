@@ -1,6 +1,7 @@
 """A small map in 3D to practise on. You stand in the middle of it and the arrow keys turn the camera round you, like in the
 game: what is far away moves a lot in the picture, what is next to you hardly at all. Enemies walk along paths, units stand
 where they were put, and the base loses health for everybody who gets through. Sizes are studs, angles are degrees."""
+import functools
 import math
 from dataclasses import replace
 
@@ -18,6 +19,13 @@ KEY_LATE, KEY_SPEED = 0.026, 120.0
 def at(angle, away):
     """The place on the floor in that direction from you."""
     return away * math.sin(math.radians(angle)), away * math.cos(math.radians(angle))
+
+
+def hotbar(w, h):
+    """Where that is in a window of this size, as measured in the real game: x0, y0, x1, y1, and how large a dot of 1280 x 720 is on it. It goes by
+    the width of a window that is narrower than that, so there it is smaller, and further up."""
+    s, foot = min(w / 1280, h / 720), (0.696 + 0.162 * min(w / h, 1.7)) * h                 # foot: there the prices end
+    return round(w / 2 - 246 * s), round(foot - 112 * s), round(w / 2 + 246 * s), round(foot + 13 * s), s
 
 
 def _noise(rng, high, wide):
@@ -255,6 +263,24 @@ class Practice:
         """The place of something in the middle of the picture that is there in a window of 1280 x 720."""
         return round(self.w / 2 + (x - 640) * self.k), round(y * self.k)
 
+    @staticmethod
+    @functools.lru_cache
+    def _cards(wide, high, s):
+        """The five cards of the hotbar: a frame with the name of the unit in it, what it looks like, and its price below."""
+        img, put = np.full((high, wide, 3), 12, np.uint8), lambda x, y: (round(x * s), round(y * s))
+        for i, (price, colour) in enumerate([("$30000", (190, 80, 30)), ("$600", (60, 60, 60)), ("$25000", (200, 40, 210)), ("$15000", (150, 70, 90)),
+                                             ("$1000", (70, 65, 75))]):
+            x = 23 + 91 * i
+            cv2.rectangle(img, put(x, 21), put(x + 80, 90), (70, 60, 230), 1)
+            cv2.ellipse(img, put(x + 40, 68), put(30, 18), 20 * i, 0, 360, colour, -1)
+            cv2.circle(img, put(x + 32, 60), put(5, 0)[0], (245, 245, 245), -1)
+            for y, name in (28, "PUPPETS"), (40, "NIGHTMARE"):
+                cv2.putText(img, name, put(x + 6, y), cv2.FONT_HERSHEY_PLAIN, 0.95 * s, (240, 200, 215), 1)
+            cv2.rectangle(img, put(x + 9, 92), put(x + 71, 112), (12, 12, 12), -1)
+            cv2.rectangle(img, put(x + 9, 92), put(x + 71, 112), (40, 225, 30), 1)
+            cv2.putText(img, price, put(x + 16, 106), cv2.FONT_HERSHEY_PLAIN, 0.95 * s, (40, 225, 30), 1)
+        return img
+
     def _body(self, x, z, slot):
         return self._box(x, z, 2, 5, 3.5) if slot in self.flies else self._box(x, z, 5, 2.2)
 
@@ -302,6 +328,8 @@ class Practice:
                 cv2.rectangle(img, (x - wide // 2, y), (x + wide // 2 - 1, y + high - 1), (60, 205, 45), -1)
                 cv2.rectangle(img, (x - wide // 6, y), (x + wide // 6, y + high - 1), (235, 235, 235), -1)
         cv2.rectangle(img, self._hud(612, 340), self._hud(668, 480), (60, 190, 230), -1)        # you
+        x0, y0, x1, y1, s = hotbar(self.w, self.h)
+        img[y0:y1, x0:x1] = self._cards(x1 - x0, y1 - y0, s)
         x, wide = round((1 - self.bar) / 2 * self.w), self.bar * self.w                         # what the base has left
         (_, y), (_, bottom) = self._hud(0, 112), self._hud(0, 140)
         cv2.rectangle(img, (x - 4, y - 4), (self.w - x + 3, bottom + 4), (10, 10, 10), -1)
