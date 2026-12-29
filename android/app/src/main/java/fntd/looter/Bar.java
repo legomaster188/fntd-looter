@@ -50,6 +50,7 @@ final class Bar {
     private float height, touchY, touchAt;                      // height: how far down it is, as a part of the way it can go
     private boolean through;                                    // taps go through it to the game
     private boolean leaves;                                     // it was turned off, and is only still there to say so
+    private boolean up, refused;                                // Android has let its window up, or didn't
 
     Bar(LooterService service) {
         this.service = service;
@@ -88,7 +89,7 @@ final class Bar {
         at.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT < 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         if (Build.VERSION.SDK_INT >= 30) at.setFitInsetsTypes(0);
-        windows.addView(root, at);
+        comesUp();
         show("", Brain.playing);
         place();
     }
@@ -135,13 +136,24 @@ final class Bar {
                 | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH            // else it gets no finger while another one is on the game, up to Android 15
                 | (there ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         if (through) at.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        if (anew) {
+        if (anew && up) {
             windows.removeViewImmediate(root);
-            windows.addView(root, at);
-        } else {
-            windows.updateViewLayout(root, at);
+            up = false;
         }
+        if (up) windows.updateViewLayout(root, at);
+        else comesUp();
         moved();
+    }
+
+    /** Android refuses that while it switches the service off, and only tells the service so a moment later. If it stays on after all, the next look tries again. */
+    private void comesUp() {
+        try {
+            windows.addView(root, at);
+            up = true;
+        } catch (WindowManager.BadTokenException e) {
+            if (!refused) Notes.add("Android doesn't let its bar up");
+            refused = true;
+        }
     }
 
     /** How far down it can go. */
@@ -150,7 +162,7 @@ final class Bar {
     }
 
     private void moved() {
-        covers = there ? new Rect(at.x, at.y, at.x + root.getWidth(), at.y + root.getHeight()) : new Rect();
+        covers = there && up ? new Rect(at.x, at.y, at.x + root.getWidth(), at.y + root.getHeight()) : new Rect();
     }
 
     /** Whether it is on top of the game there. From any thread, like the next one. */
@@ -213,7 +225,7 @@ final class Bar {
     /** Whether the game is in front, and where its window is. The size of the screen won't do for that: Android 12 can go on telling an app the one from
      *  before the phone was turned. stays: whether the screen stays on all the same, because it is about to open the game again. */
     void there(boolean now, Rect at, boolean stays) {
-        if (now == there && stays == this.stays && (!now || at.equals(game))) return;
+        if (up && now == there && stays == this.stays && (!now || at.equals(game))) return;
         boolean anew = now || there;                            // else only the screen may go off now, or no longer
         there = now;
         this.stays = stays;
@@ -273,6 +285,6 @@ final class Bar {
     void gone() {
         gone = true;
         main.removeCallbacksAndMessages(null);
-        windows.removeView(root);
+        if (up) windows.removeView(root);
     }
 }

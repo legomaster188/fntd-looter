@@ -58,6 +58,8 @@ public final class Phone {
         synchronized (changes) { while (!changes.isEmpty() && changes.peek().from <= now()) { Change c = changes.poll(); c.w.now = c.now; } }
     }
     public static volatile int slow;                                            // so many ms the main thread needs to put something off: others are quicker
+    /** Android is switching the service off, and has already taken its right to windows away. It only tells it so a moment later. */
+    public static volatile boolean leaving;
     /** From where to where a window of the app has glided. Android does that with each one that gets another place, for all to see. */
     public static final List<String> glided = new CopyOnWriteArrayList<>();
 
@@ -653,8 +655,11 @@ public final class WindowManager {
         public void setTitle(CharSequence t) { title = t.toString(); } public void setFitInsetsTypes(int t) { sim.Phone.since(30, "setFitInsetsTypes"); }
         LayoutParams copy() { LayoutParams p = new LayoutParams(width, height, 0, flags, 0); p.x = x; p.y = y; p.title = title; p.layoutInDisplayCutoutMode = layoutInDisplayCutoutMode; return p; }
     }
+    public static class BadTokenException extends RuntimeException { public BadTokenException(String what) { super(what); } }
     private static sim.Phone.Window of(View v) { for (sim.Phone.Window w : sim.Phone.windows) if (w.root == v) return w; throw new IllegalArgumentException("View=" + v + " not attached to window manager"); }
-    public void addView(View v, ViewGroup.LayoutParams p) { android.os.Looper.mustBeMain("addView"); LayoutParams l = ((LayoutParams) p).copy(); v.params = l; v.isRoot = true;
+    public void addView(View v, ViewGroup.LayoutParams p) { android.os.Looper.mustBeMain("addView");
+        if (sim.Phone.leaving) throw new BadTokenException("Unable to add window -- token android.os.BinderProxy@cb3c2fa is not valid; is your activity running?");
+        LayoutParams l = ((LayoutParams) p).copy(); v.params = l; v.isRoot = true;
         sim.Phone.Window w = new sim.Phone.Window(4, 100, "fntd.looter", l.title, new android.graphics.Rect()); w.root = v; w.now = l; w.focused = false; sim.Phone.windows.add(w); v.changed("addView"); }
     /** What touches a window takes is only known to the rest of the phone a moment later. */
     public void updateViewLayout(View v, ViewGroup.LayoutParams p) { android.os.Looper.mustBeMain("updateViewLayout"); sim.Phone.Window w = of(v); LayoutParams l = ((LayoutParams) p).copy(), before = (LayoutParams) v.params; v.params = l; v.changed("updateViewLayout");

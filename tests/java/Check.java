@@ -1506,6 +1506,35 @@ public final class Check {
         must(log().contains("switched off"), "in the log");
     }
 
+    /** Somebody switches it on and off again within seconds. Android takes its right to a bar away first, and only tells it so a moment later. */
+    static void switchedOffAtOnce() {
+        ready();
+        Phone.front(OTHER);
+        until("only a dot", () -> bar().width() <= 1);
+        Phone.leaving = true;
+        Phone.front(GAME);
+        until("the game is in front again", () -> LooterService.on.settled());
+        quiet(1500);
+        must(window() == null && !bridge.covered(Phone.wide - 20, Phone.high / 4), "there is no bar then");
+        Phone.leaving = false;
+        until("it comes up as soon as it may", () -> window() != null && bar().width() > 10);
+        Phone.front(OTHER);
+        until("only a dot again", () -> bar().width() <= 1);
+        Phone.leaving = true;
+        Phone.front(GAME);
+        quiet(1500);
+        main(() -> Phone.service.onUnbind(null));
+        on();                                                   // this time Android has changed its mind before the app hears of it
+        quiet(1500);
+        main(() -> Phone.service.onUnbind(null));
+        Phone.leaving = false;
+        on();
+        until("the bar again", () -> bar().width() > 10);
+        shot();
+        bar("START");
+        until("it plays", () -> asked.contains("play [true]"));
+    }
+
     /** In the middle of a night you look at something else and come back. The game may even have been opened anew. */
     static void youLookElsewhere() {
         ready();
