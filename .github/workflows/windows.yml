@@ -19,22 +19,6 @@ jobs:
           architecture: x64
       - run: pip install -q -r requirements.txt psutil pillow
       - run: python tools/front_try.py refused
-      - name: without the rights of an administrator
-        if: always()
-        shell: pwsh
-        run: |
-          $py = (Get-Command python).Source
-          $out = Join-Path $env:USERPROFILE 'front'
-          New-Item -ItemType Directory -Force $out | Out-Null
-          Set-Content -Path "$out\low.cmd" -Value "@echo off`r`ncd /d $PWD`r`nset FRONT_TRY=1`r`nset FRONT_OUT=$out`r`n`"$py`" -B tools\front_try.py low refused > $out\low.txt 2>&1`r`necho done >> $out\low.txt"
-          Set-Content -Path "$out\other.py" -Value "import tkinter as t`r`nr = t.Tk()`r`nr.title('other')`r`nr.geometry('700x420+40+300')`r`nr.configure(bg='#602020')`r`nr.after(500, lambda: r.state('zoomed'))`r`nr.mainloop()"
-          $other = Start-Process $py -ArgumentList "$out\other.py" -PassThru
-          Start-Sleep 3
-          runas /trustlevel:0x20000 "$out\low.cmd"
-          foreach ($i in 1..500) { Start-Sleep 2; if ((Test-Path "$out\low.txt") -and (Select-String -Path "$out\low.txt" -Pattern '^done' -Quiet)) { break } }
-          Get-Content "$out\low.txt"
-          Copy-Item "$out\*.png" build/front -ErrorAction SilentlyContinue
-          Stop-Process $other -Force
       - uses: actions/upload-artifact@v4
         if: always()
         with:

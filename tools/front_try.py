@@ -89,8 +89,9 @@ def main(low, refused=False):
     levels = subprocess.run("whoami /groups", capture_output=True, text=True).stdout
     asks = subprocess.run(r"reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v EnableLUA", capture_output=True, text=True).stdout
     print("level:", [" ".join(line.split())[:60] for line in levels.splitlines() if "Mandatory Level" in line], asks.split()[-1:], "refused:", refused, flush=True)
-    if refused:                                         # as if Windows let no program take the front, whatever is there
-        inputs.system.focus = lambda hwnd: windows.front() == hwnd or bool(time.sleep(0.6))
+    sends, quiet = windows._send, [False]
+    if refused:                                         # without the Alt key that the app taps first, Windows really refuses it the front
+        windows._send = lambda *keys: None if quiet[0] and any(k.type == 1 and k.u.ki.wVk == ALT for k in keys) else sends(*keys)
     game, target = window("target", "800x560+420+60", "#206020")
     if low:
         other, there = None, u32.FindWindowW(None, "other")
@@ -111,6 +112,7 @@ def main(low, refused=False):
     other and says(other, "max")
 
     def to(hwnd):
+        quiet[0] = False
         for _ in range(3):
             if windows.focus(hwnd):
                 break
@@ -202,7 +204,8 @@ def main(low, refused=False):
                     ImageGrab.grab().save(OUT / f"{'low ' if low else ''}{name} {first}.png")
                 except Exception as e:
                     print("  no picture:", e)
-                hands, began, tries = inputs.Hands(), time.monotonic(), []
+                hands, began, tries, quiet[0] = inputs.Hands(), time.monotonic(), [], refused
+                iconic = bool(u32.IsIconic(wt.HWND(target)))
                 hands.tells = lambda what, *at: tries.append(what)
                 for n in range(5):                      # as the app does it: every 3 seconds, and from the second time on with more than that
                     try:
@@ -213,7 +216,7 @@ def main(low, refused=False):
                         break
                     time.sleep(3)
                 right = who()
-                line = (f"{name:20} over the {first:5} {'yes' if good else 'NO '} after {n + 1} tries {tries} {time.monotonic() - began:4.1f} s | before: {before} | "
+                line = (f"{name:20} over the {first:5} {'yes' if good else 'NO '} after {n + 1} tries {tries} {time.monotonic() - began:4.1f} s | iconic: {iconic} | before: {before} | "
                         f"free title: {'yes' if at else 'no'}, over it: {over} | then: {right}")
                 if not good:
                     lift(target)
@@ -223,6 +226,21 @@ def main(low, refused=False):
                         windows.press(*at, 0.03)
                         time.sleep(0.5)
                     line += f" | LIFTED: {up}, free title: {'yes' if at else 'no'}, clicked: {'yes' if windows.front() == target else 'NO'} {who()}"
+                if refused:                             # the same once more, only made small and large again
+                    away()
+                    to(target)
+                    if first == "other":
+                        to(there)
+                    opens()
+                    time.sleep(1.6)
+                    quiet[0], was = True, windows.front() == target
+                    if not was:
+                        u32.ShowWindow(wt.HWND(target), 6)
+                        time.sleep(0.4)
+                        u32.ShowWindow(wt.HWND(target), 9)
+                        time.sleep(0.8)
+                    over = [kind(over) if over else over for over in (windows._on_top(target, x, 12) for x in (200, 500, 800))]
+                    line += f" | SMALL AND BACK: {'was there' if was else 'yes' if windows.front() == target else 'NO'} {who()} over it: {over}"
                 print(line, flush=True)
             except Exception as e:
                 print(name, first, "went wrong:", type(e).__name__, e, flush=True)
