@@ -439,7 +439,9 @@ def test_goes_above_a_large_window_that_hides_its_title_bar():
     try:
         assert over.stdout.readline().strip() == "there"
         other = int(over.stdout.readline())
-        assert all(windows._on_top(game, LEFT + x, TOP + 12) == other for x in range(20, 400, 40)) and windows._on_top(bare, LEFT + 50, TOP + 250) == other
+        for above in -1, -2:                         # on a desktop in use, a new window can begin below others
+            u32.SetWindowPos(other, above, 0, 0, 0, 0, 0x13)
+        assert [windows._on_top(game, LEFT + x, TOP + 12) for x in range(20, 400, 40)] + [windows._on_top(bare, LEFT + 50, TOP + 250)] == 11 * [other]
         assert windows.title(bare) is None and windows._on_top(bare, LEFT + 50, TOP + 250) == other               # nothing to click, so it stays there
         at = windows.title(game)
         assert at is not None and TOP < at[1] < TOP + 40 and windows._on_top(game, *at) is None

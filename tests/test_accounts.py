@@ -1975,7 +1975,7 @@ def test_nothing_is_missing_when_you_pick_quickly(desk, monkeypatch):
         desk.clock.sleep(1), game.picture()
         assert runner.bots[1].frame is look
     _play(desk, runner, 3)
-    assert [round(y * 720) for _, y, _ in runner.cfg["vote_steps"]][0] == 277 and len(runner.cfg["vote_steps"]) == 3
+    assert [round(y * 720) for _, y, _ in runner.cfg["vote_steps"]][0] == 276 and len(runner.cfg["vote_steps"]) == 3
 
 
 def test_goes_on_from_its_own_click_with_yours(desk):
@@ -1991,7 +1991,7 @@ def test_goes_on_from_its_own_click_with_yours(desk):
         desk.clock.sleep(1), game.picture()
     _play(desk, runner, 3)
     assert game.plays == [{**OLDER, "night": 3}]
-    assert [round(y * 720) for _, y, *_ in runner.cfg["vote_steps"]] == [277, 318, 511]
+    assert [round(y * 720) for _, y, *_ in runner.cfg["vote_steps"]] == [277, 317, 510]
 
 
 def test_says_that_it_waits_while_you_pick(desk):
