@@ -188,6 +188,37 @@ def main(low, refused=False):
         "start menu": lambda: tap(WIN),
         "widgets": lambda: tap(WIN, 0x57),
     }
+    if "desktop" in sys.argv[1:]:                       # what gets a game back that lies below the desktop, without asking for the front
+        def rise():
+            u32.SetWindowPos(target, wt.HWND(-1), 0, 0, 0, 0, 0x4013)
+
+        ways = {"topmost": rise, "win+d": lambda: tap(WIN, 0x44), "topmost and not": lambda: lift(target), "nothing": lambda: None}
+        for name in "the desktop", "the desktop's menu", "a folder, alt", "another program":
+            for first in "other", "game":
+                for way, does in ways.items():
+                    try:
+                        away()
+                        to(target)
+                        if first == "other":
+                            to(there)
+                        cases[name]()
+                        time.sleep(1.6)
+                        look = lambda: [kind(over) if over else over for over in (windows._on_top(target, x, 12) for x in (200, 500, 800))]
+                        before, over = who(), look()
+                        does()
+                        time.sleep(0.5)
+                        after, now = who(), look()
+                        free = [x for x, on in zip((200, 500, 800), now) if on is None]
+                        if free:
+                            windows.press(free[0], 12, 0.03)
+                            time.sleep(0.5)
+                        there_now = windows.front() == target
+                        u32.SetWindowPos(target, wt.HWND(-2), 0, 0, 0, 0, 0x4013)
+                        time.sleep(0.4)
+                        print(f"{name:20} over the {first:5} {way:16} {'yes' if there_now else 'NO '} | {before} {over} -> {after} {now} -> {who()} {look()}", flush=True)
+                    except Exception as e:
+                        print(name, first, way, "went wrong:", type(e).__name__, e, flush=True)
+        cases = {}
     for name, opens in cases.items():
         for first in ("other", "game"):
             try:
