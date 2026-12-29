@@ -218,13 +218,16 @@ def test_a_start_in_the_middle_does_not_say_yet_which_endless_it_is(monkeypatch,
     assert world.bot.plays_in() == "christmas endless", world.said
 
 
-def test_never_sells_its_units_there(monkeypatch):
-    """The old Endless pays nothing more after wave 150, but this one with every tenth wave."""
-    world = Christmas(ring.STARTS[0], LOOKS[0], money=2000, income=40, caps=(4, 2), begins=20, asks=8, down=21, back=14)
-    play(monkeypatch, world, 45, endless_end=1, **SLOTS)
-    had = len(world.units)
-    go_on(world, 15)
-    assert world.bot.match.wave >= 1 and len(world.units) >= had >= 5 and world.bot.match.to_sell is None, world.said
+@pytest.mark.parametrize("n", range(3))
+def test_sells_its_units_there_at_the_wave_you_chose(monkeypatch, n):
+    """Every tenth wave pays there, so it went on until the run was lost. But whoever chooses a wave wants the next run to begin then, and it said
+    nothing about that in the settings: players took it for a mistake."""
+    world = Christmas(ring.STARTS[n], LOOKS[n], money=2000, income=40, caps=(4, 2), begins=20, asks=8, down=21, back=14)
+    play(monkeypatch, world, 45, endless_end=0, **SLOTS)
+    assert world.bot.match.wave >= 1 and len(world.units) >= 5 and world.bot.plays_in() == "christmas endless", world.said
+    world.bot.cfg["endless_end"] = 1
+    go_on(world, 60, until=lambda: not world.units)
+    assert world.units == [], (len(world.units), world.said[-5:])
 
 
 @pytest.mark.parametrize("by, tilt", [(25, 0), (110, 0), (180, 4), (-110, -3)])

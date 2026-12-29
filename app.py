@@ -91,7 +91,8 @@ HELP = (
     ("Endless",
      ENDLESS,
      "The units go near the exit, because all enemies come by there.",
-     "At the wave you set, it sells every unit so the run ends, then plays again. The last present comes at wave 150.",
+     "At the wave you set, it sells every unit so the run ends, then plays again. The last present comes at wave 150, but on Christmas Endless every "
+     "tenth wave pays. For more of those set a higher one, or switch Endless until off.",
      "In a match with other players, the run goes on until their units are gone too."),
     ("Several accounts",
      "The switches say which of them play.",
@@ -235,7 +236,8 @@ class Options(tk.Frame):
                                                                   int(self.wave.get() or config.DEFAULTS["endless_end"])),
                      "At this wave it sells every unit, so the run ends and it can play again.")
         self.field = ui.Field(self, self.wave, 48, 26, tell=tell, validate="key",
-                              note="The last present comes at wave 150, about 35 minutes into a run.",
+                              note="The last present comes at wave 150, about 35 minutes into a run. On Christmas Endless every tenth wave pays, "
+                                   "so a higher one can be worth it there.",
                               validatecommand=(self.register(lambda t: t == "" or t.isdigit() and len(t) <= 3), "%P"))
         self.field.place(in_=self.controls["endless"], relx=1, x=-px(48), rely=0.5, anchor="e")
         self.field.entry.bind("<Return>", lambda e: self._take_wave())

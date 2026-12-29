@@ -2580,11 +2580,10 @@ class Bot:
         m, at = self.match, self.cfg.get("endless_end", 0)
         if not at or not m.endless or m.wave < at:
             return False
-        if self.plays_in() == "christmas endless":
-            self.say_once("goes on", "every tenth wave of Christmas Endless pays, so it goes on until that is lost")
-            return False
         if m.to_sell is None:
             self.log(self.name, f"Endless wave {m.wave}: selling every unit, so the run ends and a new one can start")
+            cash = [*m.cash][-6:]
+            m.earns = max(((then - had) / (t - s) for (s, had), (t, then) in zip(cash, cash[1:]) if t > s), default=0)
         if not m.to_sell and now >= m.sell_at:
             m.to_sell = self._sell_points()
         return True

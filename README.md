@@ -101,7 +101,8 @@ there, and for Christmas Endless on through a second door, to the elevators for 
 changes that) it sells every unit, the run ends and the next one starts: after Play Again it picks the same game and votes,
 also with **Pick it for me** switched off. Each account sells its own units and leaves those of others alone. If others play
 with you, the run goes on until their units are gone, too. It never sells at any other time, and never presses Back To Lobby
-or Notify Me. On **Christmas Endless** every tenth wave pays, the later ones more, so there it doesn't sell but plays until the run is lost.
+or Notify Me. On **Christmas Endless** every tenth wave pays, the later ones more: set a higher wave there, or switch **Endless until** off to
+play on until the run is lost.
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it, and the macro waits until you have
 left it alone for 5 seconds. Only **Play Again?** can't wait, because that is gone after 10. So it presses YES as soon as you rest
