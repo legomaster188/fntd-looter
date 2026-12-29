@@ -120,8 +120,11 @@ class Game : Form
         journal.WriteLine(clock.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + "\t" + line);
     }
 
+    double sellsUntil;
+
     void Go(string next)
     {
+        if (screen == "late") sellsUntil = clock.Elapsed.TotalSeconds + 3;                // a step of the app that has begun by then goes on
         screen = next;
         holding = false;
         chosen = null;
@@ -256,7 +259,10 @@ class Game : Form
             if (bought == 8) Later(4000, "popup");
         }
         if (scan == 0x2D)                                                                                        // X
-            if (screen != "late") Note("pressed X too early"); else if (chosen != null) Sell();
+        {
+            if (screen == "late") { if (chosen != null) Sell(); }
+            else if (clock.Elapsed.TotalSeconds > sellsUntil) Note("pressed X too early");
+        }
         Invalidate();
     }
 }
