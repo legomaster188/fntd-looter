@@ -19,7 +19,7 @@ YES = (470, 585, 618, 625)                      # its outline: x0, y0, x1, y1
 LOBBY = (662, 585, 810, 625)
 
 # what windows people really have: Roblox's normal window, maximized on small and big screens, half of a screen, ...
-WINDOWS = [(816, 638), (800, 599), (784, 561), (1024, 768), (1000, 700), (1280, 720), (1280, 984), (1366, 705), (1366, 768),
+WINDOWS = [(816, 638), (800, 599), (784, 561), (1024, 768), (1000, 700), (1280, 720), (1280, 984), (1366, 705), (1366, 768), (858, 1000), (1080, 1857),
            (1536, 793), (1600, 837), (1920, 1017), (1920, 1080), (960, 1017), (683, 705), (2560, 1377), (2560, 1440),
            (3440, 1377), (3440, 1440), (3840, 2097)]
 
@@ -123,9 +123,8 @@ def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=
 
 def page(w, h):
     """The page of the night picker keeps its shape. Where its middle is in a w x h window, and how big it is compared with
-    the one in a 1280x720 window: that is known from there and from a window as wide as those of 21:9 screens."""
-    size = min(w / 1280, h * 0.755 / 462)
-    return 0.5 * w, 0.638 * h - 0.213 * 462 * size, size
+    the one in a 1280x720 window. In real ones from 1916x547 to 858x1000 it was in the middle of the window."""
+    return 0.5 * w, 0.5 * h, min(w / 1280, h * 0.755 / 462)
 
 
 def choose(w, h, how=None):
@@ -137,14 +136,14 @@ def choose(w, h, how=None):
 
 
 def votes(w, h, how="height", src=None):
-    """What everyone picked, before the night starts."""
+    """What everyone picked, before the night starts. The box with the number of the game stays a square, as in a real window of 1658x1001."""
     src = cv2.imread(str(SCREENS / "votes_1.jpg")) if src is None else src
-    texts = [(412, 96, 866, 134), (404, 658, 876, 682), (540, 256, 732, 292), (620, 334, 662, 388), (560, 428, 720, 458), (584, 476, 694, 510)]
-    bare = src.copy()
-    for x0, y0, x1, y1 in texts:
-        bare[y0:y1, x0:x1] = src[y0, x0]
+    texts = [(412, 96, 866, 134), (404, 658, 876, 682), (540, 256, 732, 292), (540, 428, 740, 458), (490, 474, 790, 512)]
+    game, bare = (597, 317, 683, 402), src.copy()
+    for x0, y0, x1, y1 in (*texts, game):
+        bare[y0 - 1:y1 + 1, x0 - 1:x1 + 1] = src[y0 - 2, x0 - 2]
     out = cv2.resize(bare, (w, h), interpolation=cv2.INTER_AREA if w < W else cv2.INTER_LINEAR)
-    for text in texts:
+    for text in (*texts, game):
         _text(out, src, text, _sizes(w, h, how))
     return out
 

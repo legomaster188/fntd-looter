@@ -3109,6 +3109,28 @@ def test_says_when_neither_money_nor_waves_can_be_read(thinks, monkeypatch):
     assert thinks.does(500, 61.0) == "place" and thinks.problem() is None
 
 
+@pytest.mark.parametrize("name, size", [("match_2dd06fa", None), ("match_2dd06fa", (958, 599)), ("match_121017e", None), ("match_121017e", (1920, 1080))])
+def test_a_report_shows_the_money_that_it_cannot_read(thinks, monkeypatch, name, size):
+    """In a narrow window the corner with the chat, which nobody may read, reaches over it. The chat itself doesn't: it is at most two fifths as
+    wide as the window, and begins 8 pixels from its edge."""
+    img = cv2.imread(f"tests/frames/{name}.png")
+    img = cv2.resize(img, size, interpolation=cv2.INTER_CUBIC) if size else img
+    money, (h, w) = B.MoneyReader(), img.shape[:2]
+    _, line, (x0, y0) = money.find_line(img)
+    thinks.frame, thinks.match.row, thinks.match.blind = img, "the buttons", None
+    assert thinks.close_up() == "the buttons"
+    thinks.match.blind = 100.0
+    part = thinks.close_up()
+    assert part.shape[0] < 0.2 * h and part.shape[1] < 0.2 * w
+    at = next(x for x in range(w) if (img[round(B.MONEY[0] * h):round(B.MONEY[0] * h) + part.shape[0], x:x + part.shape[1]] == part).all())
+    left, right = (x0 + line[i][0] + k * line[i][2] for i, k in ((0, 0), (-1, 1)))
+    top, low = round(B.MONEY[0] * h), round(B.MONEY[0] * h) + part.shape[0]
+    assert at > 8 + 0.4 * w and at < left - 8 and right + 8 < at + part.shape[1]
+    assert top < y0 + line[0][1] - 4 and y0 + line[0][1] + line[0][3] + 4 < low
+    monkeypatch.setattr(B.layout, "now", B.layout.PHONE)
+    assert thinks.close_up() == "the buttons"            # there that corner is far away from it
+
+
 def test_leaves_out_places_that_something_small_covers(sim):
     """A video in a corner stays on top of the game. Waiting there would stop it for as long as that runs."""
     bot, world, hands = sim

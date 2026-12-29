@@ -83,6 +83,7 @@ HELP = (
      "It picks the night, places units near the path the enemies take, upgrades them to level 4, sets 1.5x speed and presses "
      "Play Again.",
      "It uses your mouse and brings Roblox to the front. Move the mouse yourself and it waits 5 seconds, and F1 stops it.",
+     "Leave the computer unlocked and its screen on. On a locked one it can't play.",
      "When the base loses health to enemies it can't see, it turns the camera to look at the other sides, and puts units there "
      "as well if enemies come from there."),
     ("Keys that work in the game" + (" (hold fn)" if ui.MAC else ""),

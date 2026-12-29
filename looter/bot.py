@@ -196,6 +196,7 @@ NO_UNIT, RED, FULL_UP = 3, "most of it was red", "the game says there can't be m
 #                                         other reasons than these two, until the log and the bar say so
 NO_UPGRADES = 6                         # tries in vain, with enough money and before the first upgrade, until the log says what they saw
 MOST_PNG = 20_000                       # bytes of the picture of a button in a report
+MONEY = 0.15, 0.29, 0.43, 0.57          # between which heights and widths of the window the money stands, for a report. The chat doesn't get that far
 NEXT_PRICE = 2.5                        # no upgrade costs more than this many times the unit's last price
 AIMS = tuple((0, -up / REF_H) for up in (0, 28, 48))       # where to click a unit whose body it hasn't seen: its spot, then higher
 #                                         up. How far away from the spot that is, as fractions of the picture
@@ -920,8 +921,12 @@ class Bot:
         return lines
 
     def close_up(self):
-        """The buttons of the last card that did nothing, for a report: what they say is too small in its other pictures."""
+        """The buttons of the last card that did nothing, for a report: what they say is too small in its other pictures. While it can't read the
+        money, that: in a narrow window the blurred corner with the chat covers it there."""
         m = self.match or self.last
+        if m is not None and m.blind is not None and self.frame is not None and not layout.now.touch:
+            (h, w), (top, low, left, right) = self.frame.shape[:2], MONEY
+            return self.frame[round(top * h):round(low * h), round(left * w):round(right * w)]
         return m.row if m is not None else None
 
     @staticmethod
@@ -2650,6 +2655,8 @@ class Bot:
             self.behind, who = now, system.front_program()
             self.say_once("front", f"couldn't bring the window to the front: {who or 'the lock screen or a question from the system'} "
                                    "stays there, so it keeps trying")
+            if self.screen == "end" and self.last is not None:
+                self.last.held = f"{who or 'The lock screen or a question from the system'} is in front of this one, and Windows doesn't let it come back"
             self.next_at = now + (1 if self.screen == "end" else 3)
             self._opens_later(now)
             return

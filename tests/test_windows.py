@@ -117,7 +117,7 @@ def test_presses_esc_only_for_a_menu_of_windows(monkeypatch, program, kind, menu
         sent.append((what.u.ki.wScan, what.u.ki.dwFlags))
         fake.front = 98
     monkeypatch.setattr(windows, "u32", fake)
-    monkeypatch.setattr(windows, "front_program", lambda: program)
+    monkeypatch.setattr(windows, "front_program", lambda: f"{program} ({kind})" if program == "explorer.exe" else program)
     monkeypatch.setattr(windows, "_send", sends)
     monkeypatch.setattr(windows.time, "sleep", lambda s: None)
     assert windows.closes_menu() is menu
@@ -147,6 +147,8 @@ def test_names_the_program_in_front(monkeypatch):
     monkeypatch.setattr(windows, "u32", User())
     owner = os.getpid()
     assert windows.front_program() == os.path.basename(sys.executable).lower()
+    monkeypatch.setattr(windows, "_exe", lambda pid: "explorer.exe")                      # the taskbar is one of its windows, and so is each folder
+    assert windows.front_program() == "explorer.exe (a kind of its own)"
     monkeypatch.setattr(windows, "_exe", lambda pid: "")
     assert windows.front_program() == "a kind of its own"
     owner = 0
@@ -428,10 +430,29 @@ def test_finds_a_free_place_on_a_title_bar():
         u32.DestroyWindow(game), u32.DestroyWindow(bare)
 
 
+def test_goes_above_a_large_window_that_hides_its_title_bar():
+    """A tester left one open with a box in front of it to pick a file. Past that Windows let the game no more, and there was no place to click it."""
+    u32 = windows.u32
+    game = u32.CreateWindowExW(0x08000000, "#32770", "with a title", 0x90CF0000, LEFT, TOP, 400, 100, None, None, None, None)
+    bare = u32.CreateWindowExW(0x08000000, "Static", "bare", 0x90000100, LEFT, TOP + 200, 100, 100, None, None, None, None)
+    over = subprocess.Popen([sys.executable, "-c", OTHER, "8", str(LEFT - 50), str(TOP - 50), str(0x90000100), "600"], stdout=subprocess.PIPE, text=True)
+    try:
+        assert over.stdout.readline().strip() == "there"
+        other = int(over.stdout.readline())
+        assert all(windows._on_top(game, LEFT + x, TOP + 12) == other for x in range(20, 400, 40)) and windows._on_top(bare, LEFT + 50, TOP + 250) == other
+        assert windows.title(bare) is None and windows._on_top(bare, LEFT + 50, TOP + 250) == other               # nothing to click, so it stays there
+        at = windows.title(game)
+        assert at is not None and TOP < at[1] < TOP + 40 and windows._on_top(game, *at) is None
+        assert not u32.GetWindowLongW(game, -20) & 8                                # and it doesn't stay above all others for good
+    finally:
+        over.kill()
+        u32.DestroyWindow(game), u32.DestroyWindow(bare)
+
+
 OTHER = """
 import ctypes, sys, time
 from ctypes import wintypes
-u32, style, left, top = ctypes.windll.user32, 0x08000008 | int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+u32, style, left, top = ctypes.windll.user32, 0x08000008 ^ int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 u32.CreateWindowExW.restype = wintypes.HWND
 look, size = (int(more) for more in (*sys.argv[4:], 0x90000100, 100)[:2])
 window = wintypes.HWND(u32.CreateWindowExW(style, "Static", "other", look, left, top, size, size, None, None, None, None))

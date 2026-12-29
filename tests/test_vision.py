@@ -360,6 +360,21 @@ def test_money_in_front_of_all_kinds_of_green_things(size):
     assert sum(right == got for right, got in read) >= 0.8 * len(read)
 
 
+@pytest.mark.parametrize("size", [(1080, 1857), (1080, 1920), (1440, 2497), (720, 1217)], ids=str)
+def test_money_on_an_upright_monitor(size):
+    """There it goes by the height, so it is much larger than all the rest: 33 dots in a window of 1080 x 1857, and 11 in one of 1280 x 720.
+    It was never read, and a tester lost five nights."""
+    (w, h), read = size, []
+    for path in MONEY:
+        text, img = cv2.imread(str(path)), np.full((h, w, 3), 60, np.uint8)
+        text = cv2.resize(text, None, fx=3 * h / 1857, fy=3 * h / 1857, interpolation=cv2.INTER_CUBIC)
+        high, wide = text.shape[:2]
+        top, left = round(0.188 * h - high / 2), (w - wide) // 2
+        img[top:top + high, left:left + wide] = text
+        read.append((int(path.stem.split("_")[0]), reader.read(img)))
+    assert [r for r in read if r[0] != r[1]] == []
+
+
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (960, 540), (800, 600)], ids=str)
 @pytest.mark.parametrize("path", MONEY, ids=lambda p: p.stem)
 def test_money_below_zero_is_not_the_same_money_above_it(path, size):

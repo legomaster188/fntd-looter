@@ -3669,6 +3669,18 @@ def test_presses_play_again_as_soon_as_it_can(desk, rests, busy, why, told):
         assert runner.said[-1][1] == f"back in the lobby: {told}. Walk into an elevator"
 
 
+def test_says_what_was_in_front_when_windows_never_let_it_go_back(desk):
+    """Somebody left a window open in which they had to pick a file, and went to bed. The night was won, and nobody could press Play Again."""
+    game, runner, wrong = _watched(desk, Game("night", NIGHT, seconds=30), vote_steps=_steps())
+    _until(desk, runner, lambda: game.since and desk.clock.now > game.since + 20)
+    desk.focus, desk.in_front = lambda hwnd: False, 77
+    _until(desk, runner, lambda: game.screen == "lobby", 200)
+    _play(desk, runner, 10)
+    assert ("Account 1", "couldn't bring the window to the front: other.exe stays there, so it keeps trying") in runner.said
+    assert runner.said[-1][1] == "back in the lobby: another window was in front of Play Again. Walk into an elevator", runner.said[-3:]
+    assert "YES: 0 clicks, the last look at it: waiting. other.exe is in front of this one, and Windows doesn't let it come back" in runner.bots[1].story()[0]
+
+
 def _busy(desk):
     """You use the mouse without a break, in a window of your own."""
     def cursor():
@@ -4199,6 +4211,19 @@ def test_what_fails_in_a_window_that_does_not_play_is_reported_without_it(desk):
     runner.chosen.add(1), runner.toggle(), fails()
     assert told == [("look failed: ValueError", bot, True) for bot in (b, None, None)]
     assert ("Account 1", "look failed: ValueError: oops") in runner.said
+
+
+@pytest.mark.parametrize("ex", [
+    MemoryError("Unable to allocate 5.93 MiB for an array with shape (1080, 1920, 3) and data type uint8"), RuntimeError("can't start new thread"),
+    cv2.error("OpenCV(5.1.0) alloc.cpp:73: error: (-4:Insufficient memory) Failed to allocate 8294400 bytes in function 'OutOfMemoryError'")],
+    ids=["numpy", "a thread", "OpenCV"])
+def test_says_so_when_the_computer_is_out_of_memory(desk, ex):
+    """Four testers had such lines in their logs, and nobody could tell from them what to do."""
+    _, runner, told = _watched(desk, Idle("match_night_15x"))
+    runner.wrong = lambda what, bot=None, more="": told.append(what)
+    runner.failed("look", ex, runner.bots[1])
+    assert runner.said[-1] == ("Account 1", "this computer is out of memory, so a look failed. Close what you don't need")
+    assert told == [f"look failed: {type(ex).__name__}"]
 
 
 def test_a_report_that_cannot_be_written_does_not_stop_the_others(desk, monkeypatch):

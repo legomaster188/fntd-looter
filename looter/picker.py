@@ -524,7 +524,8 @@ def _card(img):
         sign = _inside(img, box) if game is None else None
         if sign is not None and _looks_like(sign, INFINITY) > 0.7:
             game = ENDLESS
-        below = _cut(img, box.x - int(1.5 * box.w), box.y + box.h + 3, box.x + int(2.5 * box.w), box.y + int(2.6 * box.h))
+        high = max(box.h, 0.116 * h)                     # the box is a square, but how far apart the lines are goes by the height of the window
+        below = _cut(img, box.x - int(1.5 * box.w), box.y + box.h + 3, box.x + int(2.5 * box.w), box.y + int(2.6 * high))
         letters = [letter for letter in _glyphs(below) if letter[2].shape[0] < 0.8 * below.shape[0]]     # nor the sides of its card
         if game is None or not letters:
             continue
@@ -533,7 +534,7 @@ def _card(img):
         night = _number([letter for letter in letters if abs(letter[1] + letter[2].shape[0] - line) < 0.5 * tall])
         if night is not None or game in CHRISTMAS:           # in some languages the number comes first
             (x, _), y = box.center, box.y + box.h
-            line = x - int(1.7 * box.w), y + int(0.7 * box.h), x + int(1.7 * box.w), y + int(2.2 * box.h)
+            line = x - int(1.7 * box.w), y + int(0.7 * high), x + int(1.7 * box.w), y + int(2.2 * high)
             return game, night, _by_hue(img, _cut(img, *line), _cut(img, box.x, box.y, box.x + box.w, y)) or _level(img, *line)[0]
     return None
 

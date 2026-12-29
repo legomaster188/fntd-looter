@@ -49,13 +49,14 @@ def green_text(img, exact=False, least=150):
     return ((g > least) & (g - r > 7 * least // 15) & (g - b > 4 * least // 15)).astype(np.uint8)
 
 
-def _glyph_boxes(mask, s):
-    """Glyph-sized blobs as (x, y, w, h), left to right."""
+def _glyph_boxes(mask, s, stretched=1.0):
+    """Glyph-sized blobs as (x, y, w, h), left to right. stretched: how far the window is from the usual shape. On an upright monitor the money goes
+    by the height, so it is much larger there than the rest."""
     n, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     out = []
     for i in range(1, n):
         x, y, w, h, area = stats[i]
-        if (8 if layout.now.touch else 9) * s <= h <= 34 * s and w <= 1.6 * h and area >= 12 * s * s:
+        if (8 if layout.now.touch else 9) * s <= h <= max(34, 18 * stretched) * s and w <= 1.6 * h and area >= 12 * s * s:
             out.append((int(x), int(y), int(w), int(h)))
     return sorted(out)
 
@@ -124,7 +125,7 @@ class MoneyReader:
         mask = green_text(crop, exact)
         s = ui_scale(img)
         best = None
-        for ln in _lines(_glyph_boxes(mask, s)):
+        for ln in _lines(_glyph_boxes(mask, s, stretch(img))):
             for i, box in enumerate(ln if behind else ln[:1]):
                 c, d = self.classify(mask, box)
                 if c == "$" and d <= 0.35 and (best is None or len(ln) - i > len(best)):
