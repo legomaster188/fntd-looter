@@ -390,12 +390,18 @@ def front():
     return u32.GetForegroundWindow()
 
 
+def _kind(hwnd) -> str:
+    """What kind of window it is, by the name that its program gave that."""
+    name = ctypes.create_unicode_buffer(60)
+    return name.value if u32.GetClassNameW(hwnd, name, 60) else ""
+
+
 def front_program() -> str:
     """The file name of the program whose window is in front. If Windows doesn't tell that, what kind of window it is, and "" if there is none,
     as on its lock screen. Both for Explorer: the taskbar is one of its windows, and so is each folder."""
-    hwnd, pid, kind = u32.GetForegroundWindow(), wt.DWORD(), ctypes.create_unicode_buffer(60)
+    hwnd, pid = u32.GetForegroundWindow(), wt.DWORD()
     u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    name, kind = _exe(pid.value) if pid.value else "", kind.value if u32.GetClassNameW(hwnd, kind, 60) else ""
+    name, kind = _exe(pid.value) if pid.value else "", _kind(hwnd)
     return f"{name} ({kind})" if name == "explorer.exe" and kind else name or kind
 
 
@@ -535,6 +541,7 @@ SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0
 
 MENUS = {"searchhost.exe", "searchapp.exe", "searchui.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "shellhost.exe"}
 OVERVIEW = {"XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow", "MultitaskingViewFrame"}      # those of Explorer's that show all windows
+DESKTOP = {"Progman", "WorkerW"}                      # and the desktop itself. After Win + D that lies above all windows
 
 
 class LASTINPUTINFO(ctypes.Structure):
@@ -659,8 +666,8 @@ def focus(hwnd) -> bool:
 def closes_menu() -> bool:
     """While the start menu, the search, quick settings, the notifications or the overview of all windows are open, Windows lets no program bring
     a window to the front. Esc closes them. Pressed only if one of them is in front. Whether it has gone."""
-    hwnd, program, kind = u32.GetForegroundWindow(), front_program(), ctypes.create_unicode_buffer(60)
-    if program not in MENUS and not (program.startswith("explorer.exe") and u32.GetClassNameW(hwnd, kind, 60) and kind.value in OVERVIEW):
+    hwnd, program = u32.GetForegroundWindow(), front_program()
+    if program not in MENUS and not (program.startswith("explorer.exe") and _kind(hwnd) in OVERVIEW):
         return False
     for up in 0, K_UP:
         _send(INPUT(1, _U(ki=KEYBDINPUT(0, 0x01, K_SCAN | up, 0, 0))))
@@ -674,9 +681,12 @@ def closes_menu() -> bool:
 
 def title(hwnd):
     """A place on the title bar of this window to click, or None. In full screen it has none. If a large window hides all of it, this one goes above
-    that first. Windows lets a program do so at any time, only not take the front."""
-    inside, frame, part, places = wt.POINT(0, 0), wt.RECT(), ctypes.c_size_t(), []
+    that first. Windows lets a program do so at any time, only not take the front. Above the desktop nothing goes, so that gets put away."""
+    inside, frame, part, places, away = wt.POINT(0, 0), wt.RECT(), ctypes.c_size_t(), [], wt.DWORD()
     if u32.IsIconic(hwnd) or not u32.GetClientRect(hwnd, ctypes.byref(frame)) or not u32.ClientToScreen(hwnd, ctypes.byref(inside)):
+        return None
+    dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(away), 4)
+    if away.value:                                   # DWMWA_CLOAKED: it is on another one of the desktops that Windows can have
         return None
     y = inside.y - 8                                 # right above the game. A title bar is 23 pixels high and more
     for share in 0.5, 0.35, 0.65, 0.2, 0.8:
@@ -684,11 +694,15 @@ def title(hwnd):
         if (on_screen(x, y) and u32.SendMessageTimeoutW(hwnd, 0x84, 0, (y & 0xFFFF) << 16 | x & 0xFFFF, 2, 200, ctypes.byref(part))
                 and part.value == 2):                # WM_NCHITTEST says HTCAPTION: no button and no edge
             places.append((x, y))
-    for look in range(25 * bool(places)):
-        for at in places:
-            if _on_top(hwnd, *at) is None:
-                return at
-        if look == 0:
+    for look in range(40 * bool(places)):
+        over = [_on_top(hwnd, *at) for at in places]
+        if None in over:
+            return places[over.index(None)]
+        below = any(_kind(each) in DESKTOP for each in over)
+        if look == 0 and below:                      # the same keys once more. Then what was in front before is there again, and that can hide it, too
+            for code, up in (0x5B, 0), (0x44, 0), (0x44, K_UP), (0x5B, K_UP):
+                _send(INPUT(1, _U(ki=KEYBDINPUT(code, 0, up, 0, 0))))
+        elif look in (0, 20) and not below:
             for above in -1, -2:                     # HWND_TOPMOST, and HWND_NOTOPMOST right after it, or it would stay above all others
                 u32.SetWindowPos(hwnd, above, 0, 0, 0, 0, 0x4013)          # keeps its place, its size and who is in front, and doesn't wait for a game
         time.sleep(0.02)                             # that hangs

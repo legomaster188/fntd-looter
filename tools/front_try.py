@@ -90,6 +90,8 @@ def main(low, refused=False):
     asks = subprocess.run(r"reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v EnableLUA", capture_output=True, text=True).stdout
     print("level:", [" ".join(line.split())[:60] for line in levels.splitlines() if "Mandatory Level" in line], asks.split()[-1:], "refused:", refused, flush=True)
     sends, quiet = windows._send, [False]
+    if "always" in sys.argv[1:]:                        # as if Windows let no program take the front, whatever is there
+        inputs.system.focus = lambda hwnd: windows.front() == hwnd or bool(time.sleep(0.6))
     if refused:                                         # without the Alt key that the app taps first, Windows really refuses it the front
         windows._send = lambda *keys: None if quiet[0] and any(k.type == 1 and k.u.ki.wVk == ALT for k in keys) else sends(*keys)
     game, target = window("target", "800x560+420+60", "#206020")
