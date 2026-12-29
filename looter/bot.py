@@ -291,6 +291,9 @@ STILL_SELLS_S = 30.0                    # so often it says how far it has got wi
 SELL_TRIES = 3                          # on one unit of its own that won't sell
 SEEMS_SOLD = 2                          # so often one may seem to be sold at the same place, if nobody knows whose they are
 SEARCH_S, SEARCH_MAX_S = 60.0, 480.0    # until it looks for units that weren't sold again, then twice as long each time
+OUT_OF_SIGHT = 0.04, 0.13               # a unit that is so much beside or below what hides cards can have its own behind that,
+BRINGS, RUSH_S = 0.35, 1.5              # and is sold when so much of what it has cost comes back at once (the game gives half of it), and more than
+#                                         comes in anyway in so many seconds
 STUCK_S = 180.0
 LATER_S = 300.0                         # before it tries again what didn't work: picking the chosen night, reconnecting, closing a pop-up
 RECONNECTS = 3                          # times it presses Reconnect in a row, before it only does so every LATER_S
@@ -585,6 +588,9 @@ class Match:
     fixed: tuple = None        # where something on this side only looks like a card, for unit_card. None: it hasn't looked for that yet
     theirs: int = 0            # so many cards belonged to other players,
     deaf: int = 0              # and so many units of its own didn't sell
+    blindly: int = 0           # so often it pressed X where a card would be out of sight,
+    brought: int = 0           # and so often enough money came in for that
+    earns: float = 0.0         # what came in every second before it began to sell
     button: bool = False       # a click on Sell has sold a unit that X didn't, so that comes first for the next ones
     told: int = None           # how many were sold when it last said so
     said_at: float = None      # when it last said how far it has got, after how many seconds it says so again,
@@ -863,6 +869,7 @@ class Bot:
             lines.append(f"the last wave it saw: {m.wave}" + (f", {time.monotonic() - m.wave_at:.0f} s ago" if m.wave_at else ""))
         if m.to_sell is not None:
             lines.append(f"selling: {m.sold} sold, {m.theirs} cards of other players, {m.deaf} didn't react, "
+                         + (f"X pressed {m.blindly} times without a card, {m.brought} of them brought money, " if m.blindly else "") +
                          f"its own name is {'known' if self.mine else 'not known yet'}")
         lines.append("money " + (", ".join(f"${much:,} after {after:.0f} s" for after, much in m.cash) or "never seen"))
         lines.append("health " + (", ".join(f"{left:.2f} after {after:.0f} s" for after, left in m.hurt[-20:]) or "never lost"))
@@ -2955,8 +2962,15 @@ class Bot:
             slow = self.aside or m.searches and not self.cards         # then the next click would close it before it was seen
             seconds = CARD_S if last or slow else seconds
             card, img = self._card(True, seconds)
+            came = self._sells_unseen(hands, u, at, img) if card is None else ""
+            if came == "a card":                       # it has only opened late
+                card, img = self._card(True, CARD_S)
             m.saw = f"at {at[0] / w:.2f} {at[1] / h:.2f}, " + ("no card" if card is None else "")
             if card is None:
+                if came == "money":
+                    m.saw += ", sold with X all the same"
+                    if self._there(at):                # one that stood in front of that one, or stands behind it
+                        continue
                 place = m.to_sell.pop(0)
                 quick = [*quick, place][-3:] if seconds < CARD_S else []
                 continue
@@ -2987,6 +3001,51 @@ class Bot:
             if m.searches == 1 or m.sold != m.told:
                 self._tell_sold("If it goes on, units of other players hold it, and it looks again later")
         self.next_at = now + 0.2
+
+    def _sells_unseen(self, hands, u, at, img):
+        """X without a card. The one above a unit that stands far back opens behind the wave and what the base has left, so nothing shows whether the
+        click has opened it. X sells that unit all the same, and does nothing where none is open or where it belongs to somebody else. By touch there
+        is no such key. Returns "money" when that came in for a unit, "a card" when one is there by now, or "" when nothing tells anything."""
+        m, (h, w) = self.match, self.frame.shape[:2]
+        spot, place = (u.fx, u.fy) if u.slot else (at[0] / w, at[1] / h), (at[0] / w, at[1] / h)
+        beside, below = OUT_OF_SIGHT
+        hides = [(x0 - beside, 0, x1 + beside, y1 + below) for x0, _, x1, y1 in layout.now.hides]
+        if layout.now.touch or self.aside or not layout.inside(*spot, hides) or self.chat_open and self._by_the_chat(place):
+            return ""
+        had, last = self.money.read(img) if img is not None else None, [None]
+
+        def nothing():
+            last[0] = self._shot()
+            return last[0] is not None and self._read_card(last[0]) is None
+        if not hands.sell(nothing):
+            return "a card" if last[0] is not None else ""
+        m.blindly += 1
+        if self._by_the_chat(place) and self._typed(hands, last[0]):
+            return ""
+        came = self._comes_of_it(had, self._brings(u, at), CARD_S if u.slot else QUICK_S)
+        if came == "money":
+            m.brought += 1
+            self._sold(at)
+        return came
+
+    def _brings(self, u, at):
+        """How much has to come in at once, so that a unit there was surely sold, or 0 if it can't know that."""
+        prices = [s.price for s in self.match.slots.values() if s.price]
+        costs = [self._slot(o.slot).price + sum(o.paid) for o in (u, *self._there(at)) if o.slot] or [min(prices, default=0)]
+        return max(BRINGS * min(costs), RUSH_S * self.match.earns) if min(costs) else 0
+
+    def _comes_of_it(self, had, least, seconds):
+        """Whether there is so much more money than before within that time ("money"), or a card ("a card"), or neither ("")."""
+        knows = had is not None and least > 0
+        for _ in range(layout.now.looks_in(seconds if knows else QUICK_S)):
+            time.sleep(0.1)
+            img = self._shot()
+            money = self.money.read(img) if knows and img is not None else None
+            if money is not None and money - had >= least:
+                return "money"
+            if self._read_card(img) is not None:
+                return "a card"
+        return ""
 
     def _fixed(self, hands):
         """Where something looks like a card above a unit while none is open. With that in the picture no card would ever seem to close."""

@@ -366,6 +366,8 @@ class Practice:
             self.holding = k
         elif k == "Q":
             self.holding, self.selected = None, None
+        elif k == "X":
+            self._sells()
         elif k == "E" and self.selected and self.selected["level"] < 4:
             price = self.costs(self.selected)
             if self.money >= price:
@@ -376,10 +378,22 @@ class Practice:
         """What the next level of a unit costs, and 0 when it has all of them."""
         return (*self.UPGRADES, 0)[u["level"] - 1]
 
+    def _sells(self):
+        """The unit that is open is gone, and half of what it has cost comes back."""
+        if self.selected in self.units:
+            self.money += (self.PRICES.get(self.selected["slot"], 0) + sum(self.UPGRADES[:self.selected["level"] - 1])) / 2
+            self.units.remove(self.selected)
+        self.selected = None
+
     def card(self):
-        """The card of the unit that is open."""
-        price = self.selected and self.costs(self.selected)
-        return Card(self.button(), not price, 10 ** (len(str(price)) - 1) if price else 0) if self.button() else None
+        """The card of the unit that is open, as far as it isn't behind the wave and what the base has left."""
+        price, at = self.selected and self.costs(self.selected), self.button()
+        return Card(at, not price, 10 ** (len(str(price)) - 1) if price else 0) if at and not self.hides(*at) else None
+
+    def hides(self, x, y):
+        """Whether the wave or what the base has left is in front of a button there."""
+        edge = (1 - self.bar) / 2 * self.w
+        return edge - 4 <= x <= self.w - edge + 4 and self._hud(0, 70)[1] <= y <= self._hud(0, 144)[1]
 
     def button(self):
         """Where the Sell button is on the card of the unit that is open."""
@@ -392,9 +406,7 @@ class Practice:
         if self.writing:
             return
         if self.selected and self.button() == (x, y):
-            self.units.remove(self.selected)
-            self.selected = None
-            return
+            return self._sells()
         if k:
             spot = self.to_floor(x, y)
             if self.free(spot) and self.money >= self.PRICES[k]:

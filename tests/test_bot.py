@@ -107,9 +107,9 @@ class FakeHands:
         self.world.on_key(k)
 
     def sell(self, is_open):
-        """X. Without a card nothing may press it."""
+        """X. Without a card only what looks for those that are out of sight may press it, and then mostly nothing comes of it."""
         if is_open():
-            self.events.append(("key", "X"))
+            self.events.append(("key", "X" if getattr(self.world, "open", True) else "X in vain"))
             self.world.on_key("X")
             return True
 
@@ -2213,7 +2213,7 @@ def test_sells_every_unit_at_wave_150(monkeypatch, once, world):
         assert turn(bot, hands, float(turns)) and turns < 40
         turns += 1
     assert world.units == [] and bot.stats["sold"] == 4 and bot.match.units == []
-    assert not [e for e in hands.events if e[0] == "key" and e[1] not in "QX"]     # nothing placed or upgraded
+    assert {e[1] for e in hands.events if e[0] == "key"} <= {"Q", "X", "X in vain"}                # nothing placed or upgraded
     assert any("150" in line for line in said) and any("sold 4 units in this run, 0 of" in line for line in said)
 
 
@@ -2323,6 +2323,123 @@ def test_says_what_became_of_its_units_whatever_works(monkeypatch, once, world, 
     assert f"sold {sold} units" in line and f"{4 - sold} of those it has placed are left" in line
     assert (" 0 didn't react" in line) == bool(reacts)
     assert f"selling: {sold} sold, 0 cards of other players, {bot.match.deaf} didn't react" in bot.story()[0]
+
+
+class PaysBack(EndlessWorld):
+    """Half of what a unit has cost comes back for it."""
+    COSTS = 6000
+
+    def sell(self, how):
+        was = len(self.units)
+        super().sell(how)
+        self.money += self.COSTS // 2 * (was - len(self.units))
+
+
+class BehindTheHealth(PaysBack):
+    """What the base has left is in front of the cards of units that stand far back."""
+    blind = 0
+
+    def frame(self):
+        img = super().frame().copy()
+        img[0:160, 400:880] = 14
+        return img
+
+    def sell(self, how):
+        x, y = self.corner() if self.open else (0, 0)
+        self.blind += 400 <= x + 40 <= 880 and y + 31 < 160 and self.open in self.units and how in self.reacts
+        super().sell(how)
+
+
+FAR_BACK = [(700, 176), (640, 170), (560, 186), (900, 380), (400, 300)]         # three of them have their card behind it
+
+
+def _sells_all(monkeypatch, once, world, known, turns=60, until=1, price=6000, money=True):
+    bot, hands, said = _endless(monkeypatch, once, world, known)
+    bot.money.read = lambda img: world.money if money else None
+    bot.match.slots["1"] = B.Slot("1", price)
+    for t in range(turns):
+        if len(_told(said)) >= until:
+            break
+        turn(bot, hands, float(t))
+    return bot, hands, said
+
+
+def test_sells_units_whose_card_is_behind_the_health_of_the_base(monkeypatch, once):
+    """Nothing showed that the click had opened one of those. In a whole run 9 of 16 units were left, and it went on for 56 more waves."""
+    world = BehindTheHealth(FAR_BACK)
+    bot, hands, said = _sells_all(monkeypatch, once, world, FAR_BACK)
+    assert world.units == [] and world.blind == 3, (world.units, said)
+    assert bot.stats["sold"] == 5 and bot.match.units == [] and "sold 5 units in this run, 0 of" in _told(said)[0], said
+
+
+def test_sells_all_of_those_that_stand_behind_one_another_there(monkeypatch, once):
+    """A click opens the one in front, and what is behind it comes next."""
+    units = [(700, 176), (706, 168), (694, 184), (640, 170), (648, 178)]
+    world = BehindTheHealth(units)
+    bot, hands, said = _sells_all(monkeypatch, once, world, units)
+    assert world.units == [] and bot.stats["sold"] == 5 and bot.match.units == [], (world.units, said)
+
+
+@pytest.mark.parametrize("money", [False, True], ids=["it can't read the money", "it doesn't know what they cost"])
+def test_sells_them_also_when_the_money_does_not_tell(monkeypatch, once, money):
+    """Then nobody knows whether one is gone, so it goes on with the other ways to click it. But it says nothing that isn't so."""
+    world = BehindTheHealth(FAR_BACK)
+    world.COSTS = 100
+    bot, hands, said = _sells_all(monkeypatch, once, world, FAR_BACK, price=0 if money else 6000, money=money)
+    assert world.units == [] and bot.stats["sold"] == 2 and len(bot.match.units) == 3, (world.units, said)
+
+
+def test_one_of_another_player_there_does_not_count_as_sold(monkeypatch, once):
+    """The game refuses, and no money comes."""
+    world = BehindTheHealth(FAR_BACK[1:], theirs=FAR_BACK[:1])
+    bot, hands, said = _sells_all(monkeypatch, once, world, FAR_BACK, until=2)
+    assert world.units == [] and world.theirs == FAR_BACK[:1] and bot.stats["sold"] == 4 and len(bot.match.units) == 1, said
+
+
+def test_finds_those_put_down_by_hand_there(monkeypatch, once):
+    world = BehindTheHealth(FAR_BACK)
+    bot, hands, said = _sells_all(monkeypatch, once, world, [], turns=90, until=2)
+    assert world.units == [] and bot.stats["sold"] == 5, (world.units, said)
+
+
+class OpensLate(PaysBack):
+    """On a slow computer a card comes up so many pictures after the click, and until then X does nothing."""
+    late, since = 0, 0
+
+    def frame(self):
+        self.since += 1
+        real, self.open = self.open, self.open if self.since > self.late else None
+        img, self.open = super().frame(), real
+        return img
+
+    def on_click(self):
+        super().on_click()
+        self.since = 0
+
+    def sell(self, how):
+        if self.since >= self.late or how != "X":
+            super().sell(how)
+
+
+@pytest.mark.parametrize("late", range(3))
+def test_a_card_that_opens_late_there_is_not_missed(monkeypatch, once, late):
+    """Far back X comes right after a click that seemed to open nothing. A card that comes up during that belongs to that click."""
+    world = OpensLate(FAR_BACK[:3])
+    world.late = late
+    bot, hands, said = _sells_all(monkeypatch, once, world, [], turns=90, until=2)
+    assert world.units == [] and bot.stats["sold"] == 3, (world.units, said)
+
+
+def test_x_is_not_pressed_as_long_as_there_is_no_picture(monkeypatch, once):
+    """Without a card it only presses X where it can see that none is there."""
+    world = BehindTheHealth(FAR_BACK[:3])
+    bot, hands, said = _endless(monkeypatch, once, world, FAR_BACK[:3])
+    turn(bot, hands, 0.0)
+    del hands.events[:]
+    monkeypatch.setattr(bot, "_grab", lambda *a, **k: None)
+    bot.match.to_sell, bot.next_at = bot._sell_points(), 0
+    bot._sell(hands, 1.0)
+    assert ("click", FAR_BACK[2]) in hands.events and not [e for e in hands.events if e[1] in ("X", "X in vain")], hands.events
 
 
 class OnlyCloses(Sideways):
@@ -2592,8 +2709,9 @@ def test_nothing_else_can_press_x():
             for part in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(part, ast.FunctionDef):
                     yield from ((path.stem, part.name) for it in ast.walk(part) if ast.unparse(it) in names)
-    assert list(uses("hands.sell", "self.hands.sell", "system.sell")) == [("bot", "_closes"), ("bot", "_taps_sell")] + 2 * [("inputs", "sell")]
-    for name, by in ("_taps_sell", "_closes"), ("_closes", "_sell_it"), ("_sell_it", "_sell"), ("_sell", "_next_in_match"):
+    asks = [("bot", "_sells_unseen"), ("bot", "_closes"), ("bot", "_taps_sell")]
+    assert list(uses("hands.sell", "self.hands.sell", "system.sell")) == asks + 2 * [("inputs", "sell")]
+    for name, by in ("_taps_sell", "_closes"), ("_closes", "_sell_it"), ("_sell_it", "_sell"), ("_sells_unseen", "_sell"), ("_sell", "_next_in_match"):
         assert list(uses("self." + name)) == [("bot", by)]
 
 
