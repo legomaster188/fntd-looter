@@ -93,17 +93,64 @@ def test_knows_a_program_by_its_file_name(monkeypatch):
     assert os.getpid() in windows._roblox_processes()
 
 
+@pytest.mark.parametrize("program, kind, menu", [
+    ("searchhost.exe", "Windows.UI.Core.CoreWindow", True), ("searchapp.exe", "Windows.UI.Core.CoreWindow", True),
+    ("startmenuexperiencehost.exe", "Windows.UI.Core.CoreWindow", True), ("shellexperiencehost.exe", "Windows.UI.Core.CoreWindow", True),
+    ("shellhost.exe", "ControlCenterWindow", True), ("explorer.exe", "XamlExplorerHostIslandWindow", True),
+    ("explorer.exe", "Windows.UI.Core.CoreWindow", True), ("explorer.exe", "CabinetWClass", False), ("explorer.exe", "Progman", False),
+    ("explorer.exe", "Shell_TrayWnd", False), ("chrome.exe", "Chrome_WidgetWin_1", False), ("robloxplayerbeta.exe", "WINDOWSCLIENT", False),
+    ("lockapp.exe", "Windows.UI.Core.CoreWindow", False), ("", "", False)])
+def test_presses_esc_only_for_a_menu_of_windows(monkeypatch, program, kind, menu):
+    """Anywhere else that could close what you are working on, or open the menu of the game."""
+    class U32:
+        front = 99
+
+        def GetForegroundWindow(self):
+            return self.front
+
+        def GetClassNameW(self, hwnd, name, size):
+            name.value = kind
+            return len(kind)
+    fake, sent = U32(), []
+
+    def sends(what):
+        sent.append((what.u.ki.wScan, what.u.ki.dwFlags))
+        fake.front = 98
+    monkeypatch.setattr(windows, "u32", fake)
+    monkeypatch.setattr(windows, "front_program", lambda: f"{program} ({kind})" if program == "explorer.exe" else program)
+    monkeypatch.setattr(windows, "_send", sends)
+    monkeypatch.setattr(windows.time, "sleep", lambda s: None)
+    assert windows.closes_menu() is menu
+    assert sent == ([(1, 8), (1, 10)] if menu else [])
+
+
+def test_knows_when_somebody_last_pressed_something():
+    """Whoever types in the start menu keeps it."""
+    before = windows.used()
+    time.sleep(0.3)
+    after = windows.used()
+    assert before >= 0 and (0.2 < after - before < 5 or after < 0.5)                      # or that was just now
+
+
 def test_names_the_program_in_front(monkeypatch):
-    """And has no name for it where Windows doesn't tell, as on its lock screen."""
+    """If Windows doesn't tell that, it names the kind of window. And there is no name on the lock screen, where no window is in front."""
     class User:
         def GetForegroundWindow(self):
             return 7
+
+        def GetClassNameW(self, hwnd, kind, size):
+            kind.value = "a kind of its own" if owner else ""
+            return len(kind.value)
 
         def GetWindowThreadProcessId(self, hwnd, pid):
             pid._obj.value = owner if hwnd == 7 else 0
     monkeypatch.setattr(windows, "u32", User())
     owner = os.getpid()
     assert windows.front_program() == os.path.basename(sys.executable).lower()
+    monkeypatch.setattr(windows, "_exe", lambda pid: "explorer.exe")                      # the taskbar is one of its windows, and so is each folder
+    assert windows.front_program() == "explorer.exe (a kind of its own)"
+    monkeypatch.setattr(windows, "_exe", lambda pid: "")
+    assert windows.front_program() == "a kind of its own"
     owner = 0
     assert windows.front_program() == ""
 
@@ -361,10 +408,53 @@ def _window():
     return windows.u32.CreateWindowExW(0x08000008, "Static", "test", 0x90000100, LEFT, TOP, 100, 100, None, None, None, None)
 
 
+def test_finds_a_free_place_on_a_title_bar():
+    """Two of our own windows: one with a title bar, and one above all others that hides more and more of that."""
+    u32 = windows.u32
+    game = u32.CreateWindowExW(0x08000008, "#32770", "with a title", 0x90CF0000, LEFT, TOP, 400, 100, None, None, None, None)      # a Static has none
+    bare = _window()
+    over = None
+    try:
+        inside = windows.Window(game, 0, "").client_rect()
+        x, y = windows.title(game)
+        assert LEFT + 150 < x < LEFT + 250 and TOP < y < inside[1]                  # in the middle
+        assert windows.title(bare) is None                                          # as in full screen: all of it is the game
+        over = subprocess.Popen([sys.executable, "-c", OTHER, "0", str(x - 50), str(TOP)], stdout=subprocess.PIPE, text=True)
+        assert over.stdout.readline().strip() == "there"
+        other = windows.title(game)
+        assert other is not None and not x - 50 <= other[0] < x + 50 and windows._on_top(game, *other) is None
+        u32.ShowWindow(game, 6)
+        assert windows.title(game) is None
+    finally:
+        over and over.kill()
+        u32.DestroyWindow(game), u32.DestroyWindow(bare)
+
+
+def test_goes_above_a_large_window_that_hides_its_title_bar():
+    """A tester left one open with a box in front of it to pick a file. Past that Windows let the game no more, and there was no place to click it."""
+    u32 = windows.u32
+    game = u32.CreateWindowExW(0x08000000, "#32770", "with a title", 0x90CF0000, LEFT, TOP, 400, 100, None, None, None, None)
+    bare = u32.CreateWindowExW(0x08000000, "Static", "bare", 0x90000100, LEFT, TOP + 200, 100, 100, None, None, None, None)
+    over = subprocess.Popen([sys.executable, "-c", OTHER, "8", str(LEFT - 50), str(TOP - 50), str(0x90000100), "600"], stdout=subprocess.PIPE, text=True)
+    try:
+        assert over.stdout.readline().strip() == "there"
+        other = int(over.stdout.readline())
+        for above in -1, -2:                         # on a desktop in use, a new window can begin below others
+            u32.SetWindowPos(other, above, 0, 0, 0, 0, 0x13)
+        assert [windows._on_top(game, LEFT + x, TOP + 12) for x in range(20, 400, 40)] + [windows._on_top(bare, LEFT + 50, TOP + 250)] == 11 * [other]
+        assert windows.title(bare) is None and windows._on_top(bare, LEFT + 50, TOP + 250) == other               # nothing to click, so it stays there
+        at = windows.title(game)
+        assert at is not None and TOP < at[1] < TOP + 40 and windows._on_top(game, *at) is None
+        assert not u32.GetWindowLongW(game, -20) & 8                                # and it doesn't stay above all others for good
+    finally:
+        over.kill()
+        u32.DestroyWindow(game), u32.DestroyWindow(bare)
+
+
 OTHER = """
 import ctypes, sys, time
 from ctypes import wintypes
-u32, style, left, top = ctypes.windll.user32, 0x08000008 | int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+u32, style, left, top = ctypes.windll.user32, 0x08000008 ^ int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 u32.CreateWindowExW.restype = wintypes.HWND
 look, size = (int(more) for more in (*sys.argv[4:], 0x90000100, 100)[:2])
 window = wintypes.HWND(u32.CreateWindowExW(style, "Static", "other", look, left, top, size, size, None, None, None, None))
@@ -842,3 +932,8 @@ def test_a_window_of_the_app_that_stays_open_does_not_leave_the_game_black(monke
     windows.apart(hex(ours))
     assert windows._on_the_screen(game, 0, 0, 640, 480)[60, 80].tolist() == [100, 100, 100]
     assert windows._on_the_screen(game, 0, 0, 640, 480) is None
+
+
+def test_tells_how_much_memory_the_computer_has():
+    memory, free = windows.memory()
+    assert 1 < memory < 4096 and 0 <= free < memory

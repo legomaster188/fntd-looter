@@ -17,8 +17,8 @@ jobs:
         with:
           python-version: "3.13"
           architecture: x64
-      - run: pip install -q -r requirements.txt psutil pillow
-      - run: python tools/front_try.py always
+      - run: pip install -q -r requirements.txt psutil pillow pytest
+      - run: python -m pytest -q tests/test_windows.py -k "title_bar" -rf
       - uses: actions/upload-artifact@v4
         if: always()
         with:
