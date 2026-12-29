@@ -190,6 +190,14 @@ def main(low, refused=False):
         "start menu": lambda: tap(WIN),
         "widgets": lambda: tap(WIN, 0x57),
     }
+    if "flyouts" in sys.argv[1:]:                       # those at the edge of the screen
+        cases = {
+            "quick settings": lambda: tap(WIN, 0x41),
+            "sound output": lambda: tap(WIN, 0x11, 0x56),
+            "cast": lambda: tap(WIN, 0x4B),
+            "project": lambda: tap(WIN, 0x50),
+            "notifications": lambda: tap(WIN, 0x4E),
+        }
     if "desktop" in sys.argv[1:]:                       # what gets a game back that lies below the desktop, without asking for the front
         def rise():
             u32.SetWindowPos(target, wt.HWND(-1), 0, 0, 0, 0, 0x4013)
