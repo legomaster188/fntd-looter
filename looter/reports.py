@@ -24,6 +24,8 @@ ADDRESS = "https://fntd-looter-reports.legomaster188.workers.dev/"      # the re
 AGAIN_S = 3600                          # before the same problem is reported again
 MOST = 20                               # reports from the time the app opens until it closes
 LINES, CHARS = 400, 100_000             # of the log, from its end
+EARLIER = 300                           # so many of the lines before those, without what every match is full of
+EVERY_MATCH = re.compile(r": (upgraded a slot|placed a unit|slot \d+ is at its limit|can't open one of the slot|speed set to|the units cost)")
 KEPT = "log.json"                       # next to the settings: those lines, from the last time the app was open
 WIDE, QUALITY = 1280, (70,)             # pixels of a picture. A smaller window is sent as it is
 if layout.now.touch:                    # there it is 720 high already. Made smaller once more, nobody could find out why the money can't be read on it
@@ -87,7 +89,7 @@ def _pack(parts):
 
 class Reports:
     def __init__(self, cfg, log):
-        self.cfg, self.log, self.lines, self.names = cfg, log, deque(maxlen=LINES), []
+        self.cfg, self.log, self.lines, self.names, self.earlier = cfg, log, deque(maxlen=LINES), [], deque(maxlen=EARLIER)
         self.sent, self.count, self.lock = {}, 0, threading.Lock()
         self.missed = None                               # the last page that it didn't know, small
 
@@ -95,11 +97,13 @@ class Reports:
         """Every line of the log comes by here."""
         if who and who not in self.names:
             self.names.append(who)
+        if len(self.lines) == LINES and not EVERY_MATCH.search(self.lines[0]):
+            self.earlier.append(self.lines[0])
         self.lines.append(time.strftime("%H:%M:%S  ") + (f"{who}: " if who else "") + text)
 
     def keep(self):
         """Keeps the log for the next time: an update closes the app, and right after it many want to send what has happened before."""
-        kept = {"names": self.names, "lines": [*self.lines, time.strftime("%H:%M:%S  closed on %Y-%m-%d")][-LINES:]}
+        kept = {"names": self.names, "lines": [*self.lines, time.strftime("%H:%M:%S  closed on %Y-%m-%d")][-LINES:], "earlier": [*self.earlier]}
         try:
             config.FILE.with_name(KEPT).write_text(json.dumps(kept), encoding="utf-8")
         except OSError:                                  # a full disk. Then there is no old log
@@ -109,13 +113,14 @@ class Reports:
         """The lines from the last time."""
         try:
             kept = json.loads(config.FILE.with_name(KEPT).read_text(encoding="utf-8"))
-            names, lines = kept["names"], kept["lines"]
-            if not all(isinstance(text, str) for text in names + lines):
+            names, lines, earlier = kept["names"], kept["lines"], kept.get("earlier", [])
+            if not all(isinstance(text, str) for text in names + lines + earlier):
                 return []
         except (OSError, ValueError, TypeError, KeyError):                 # there is none, or it is damaged
             return []
         self.names += names
         self.lines.extend(lines)
+        self.earlier.extend(earlier)
         return lines
 
     def _clean(self, text):
@@ -174,7 +179,7 @@ class Reports:
         return platform.platform() + (", mouse buttons swapped" if system.swapped() else "")
 
     def _heard(self):
-        return self.lines
+        return [*self.earlier, *(["(from here on all of it)"] if self.earlier else []), *self.lines]
 
     def _send(self, parts):
         try:

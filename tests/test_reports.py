@@ -338,13 +338,40 @@ def test_the_log_is_still_there_after_an_update(receiver, monkeypatch, tmp_path)
                      log) and "Somebody" not in log
 
 
-@pytest.mark.parametrize("kept", [None, "", "{", "[]", '{"names": [], "lines": 4}', '{"names": 3, "lines": []}', '{"names": [1], "lines": [null]}'])
+def test_what_happened_hours_ago_is_still_in_the_log(receiver, monkeypatch, tmp_path):
+    """After a night only the upgrades of the last hour were in it, and not that two windows had closed. It leaves out what every match has."""
+    monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
+    r = _reports()
+    r.heard("", "started")
+    r.heard("Somebody 日本", "window closed")
+    for n in range(R.LINES):
+        for text in f"upgraded a slot 4 unit to level {n} for $26,434", "placed a unit from slot 2 for $1,200 (4 down now)", "speed set to 1.5x":
+            r.heard("Somebody 日本", text)
+    r.keep()
+    after = _reports()
+    assert len(after.remember()) == R.LINES
+    after.heard("", "this is version 9.9.9 now")
+    assert after.send("sent by hand")
+    log = receiver.got[0]["log"].decode()
+    first = re.search(r"\n\d\d:\d\d:\d\d  started\n\d\d:\d\d:\d\d  Account A: window closed\n(.+)\n\d\d:\d\d:\d\d  Account A: (upgraded|placed|speed)", log)
+    assert first and "Somebody" not in log and log.count("upgraded a slot") <= R.LINES / 3 + 1
+
+
+def test_not_more_than_so_many_of_those_lines(monkeypatch, tmp_path):
+    r = _reports()
+    for n in range(3 * R.LINES):
+        r.heard("", f"lost {n}, playing again")
+    assert len(r.earlier) == R.EARLIER and "lost 799," in r.earlier[-1] and "lost 800," in r.lines[0]
+
+
+@pytest.mark.parametrize("kept", [None, "", "{", "[]", '{"names": [], "lines": 4}', '{"names": 3, "lines": []}', '{"names": [1], "lines": [null]}',
+                                  '{"names": [], "lines": [], "earlier": 4}', '{"names": [], "lines": ["1"], "earlier": [null]}'])
 def test_a_damaged_log_keeps_nothing_from_opening(monkeypatch, tmp_path, kept):
     monkeypatch.setattr(config, "FILE", tmp_path / "settings.json")
     if kept is not None:
         (tmp_path / R.KEPT).write_text(kept)
     r = _reports()
-    assert r.remember() == [] and not r.lines and r.names == []
+    assert r.remember() == [] and not r.lines and not r.earlier and r.names == []
 
 
 def test_a_log_that_cannot_be_kept_is_no_problem(monkeypatch, tmp_path):
