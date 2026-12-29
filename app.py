@@ -69,6 +69,7 @@ GAMES = {800: "Christmas game 1", 801: "Christmas game 2"}
 WIDE, EDGE = 200, 16                                     # the controls, and the room left and right of them
 SQUARE, GAP = 29, 4.6                                    # buttons with a digit: six of them fit into WIDE at any scaling
 OPENING_S = 20                                           # an update goes in by itself only this soon after the app opened
+LAST_WAVE = 999                                          # the highest one that fits into its field
 HELP = (
     ("Getting started",
      "1. Open Five Nights TD Legacy. Each Roblox window shows up in the sidebar.",
@@ -291,12 +292,15 @@ class Options(tk.Frame):
 
     def _wave_typed(self):
         """With every key there is another number, and at a wave that is over already it sells every unit. So a lower one has to
-        stay for two seconds. A higher one counts at once: you may press Start right after it, and it can't sell too early."""
+        stay for two seconds. A higher one counts at once: you may press Start right after it, and it can't sell too early.
+        Whoever types one wants it, so that switches it on: a click beside the number switches it off, which is easy to miss."""
         if self.typing:
             self.after_cancel(self.typing)
         text, self.typing = self.wave.get(), None
         if self.cfg is None:
             return
+        if not self.cfg["endless_end"] and text.isdigit() and int(text):
+            self._set("endless_end", LAST_WAVE)
         if text.isdigit() and int(text) > self.cfg["endless_end"]:
             self._take_wave()
         else:

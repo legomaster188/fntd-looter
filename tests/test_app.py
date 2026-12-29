@@ -306,6 +306,29 @@ def test_a_wave_counts_once_you_have_typed_all_of_it(desk, monkeypatch):
         assert w.cfg["endless_end"] == end
 
 
+def test_a_wave_you_type_while_it_is_off_switches_it_on(desk, monkeypatch):
+    """One click beside the number switches it off. A wave typed after that did nothing, and every run went on until it was lost."""
+    w, due = desk.window, []
+    monkeypatch.setattr(app.Options, "after", lambda self, ms, do: due.append((ms, do)) or "later")
+    monkeypatch.setattr(app.Options, "after_cancel", lambda self, which: due.clear())
+    switch = w.controls["endless"]
+    switch.press()
+    for text in ("", "0"):
+        w.wave.set(text), leave(w.options)
+        assert w.cfg["endless_end"] == 0 and not switch.on
+    for text in ("5", "50"):                                    # it can be seen at once, but no run ends at wave 5
+        w.wave.set(text)
+        assert switch.on and w.cfg["endless_end"] == 999 and [ms for ms, _ in due] == [2000]
+    due.pop()[1]()
+    assert switch.on and w.cfg["endless_end"] == json.loads(config.FILE.read_text())["endless_end"] == 50
+    switch.press(), leave(w.options)                            # off stays off as long as you type nothing
+    assert w.cfg["endless_end"] == 0 and not switch.on
+    w.wave.set("60"), leave(w.options, "<Return>")
+    assert switch.on and w.cfg["endless_end"] == 60
+    switch.press(), w.wave.set("70"), switch.press(), due.pop()[1]()                # and when you switch it off right after that
+    assert w.cfg["endless_end"] == 0 and not switch.on
+
+
 def test_a_wave_you_typed_right_before_you_close_it_is_kept(desk):
     w = desk.window
     w.wave.set("100")
