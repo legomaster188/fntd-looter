@@ -78,6 +78,7 @@ FAIR = 2                                # and for that way of the enemies that h
 ROUND, GAIN = 66, (1.3, 3)              # without a map, when no place reaches the path, it looks so far to both sides for a direction that
 #                                         shows more of it beside the buttons, and turns if that is so many times as much, and so many pieces more
 WALKED = 20                             # so much has moved on a carpet when enemies walk there whose bars are behind the bar at the top
+ONWARD = 90                             # and once it knows that, but has turned the camera to where no path is, it turns on by so many degrees
 MAP_S, MAP_AGAIN_S = 10.0, 2.0          # so long it waits for the map to be in sight again, and between tries to find it
 MAP_CHECK_S, SIGHTS = 32.0, 4           # and so often it checks whether the camera stands as it did before, at least, with so many pictures
 NEARER, TOO_NEAR = 0.75, 25.0           # as long as nothing can be placed it tries places that are so much nearer, in studs at least
@@ -184,7 +185,7 @@ UNDER_S, HIDDEN_S = 4.0, 1.0            # and after that long without a new one 
 WAVE_S = 8.0                            # night may be over by now. No wave is shorter than this. Or when it has just begun, and nothing stands
 EARLY_S = 60.0                          # there yet: every second counts then
 RARELY_S = 60.0                         # for a window with nothing to do in it these waits get longer and longer, up to this
-STILL_S = 300.0                         # and so is a wave that takes this long: none does
+STILL_S = 300.0                         # and so is a wave that takes this long: none does. Nor a match in which nothing moves for so long
 CASH_S = 15.0                           # so often it takes down the money, for a report
 LOST_S = 20.0                           # and this much time in which nothing could be done is worth a word in the log
 ASIDE_S, ASIDE, ASIDES = 3.0, 15.0, 6   # but after this long the camera turns by so many degrees, up to so often
@@ -211,7 +212,8 @@ MISSED_COOL_MAX_S = 300.0
 YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks on YES. After a night it counts for 10 s only
 HDR, SAME_LIGHT = 1.4, 1.15             # from so many times the usual light on, a picture is from a screen in HDR mode. It is as much as before if it isn't
 #                                         further off than that
-BRIGHTER, AS_BEFORE = 2, 8              # so many looks in a row have to say that it is, and that it isn't any more
+BRIGHTER, DARKER = 2, 4                 # so many looks in a row have to say that it has got brighter, and that it has got darker
+LIGHT_EVERY = 4                         # once it is brighter than usual, it looks for that only so often: these looks take twice as long
 DOT_LOOKS = 3                           # at so many in a row the dot of a controller is there, before it says so
 SPEED_COOL_S = 5.0                      # after a click on the speed button that did nothing, then twice as long each time
 SPEED_TRIES, SPEED_AGAIN = 6, 2         # so many of them, before it leaves it alone for this match, and in the next one
@@ -227,6 +229,10 @@ SURE = 3                                # looks in a row that must show the same
 NO_WAVE_S = 15.0                        # a match whose wave can't be read starts after this long
 SIGNS_S = 4.0                           # but after this long if its money and cards are there and only the counter is hidden, or
 #                                         if a slow computer sees another wave at every look
+THEIRS_S, COUNTED_S = 5.0, 12.0         # an account that can't see the wave goes by another one in its match: from so long after it has begun, because
+#                                         Roblox's log tells a little late which server that is, and by what that one has read since then
+NO_COUNTER_S = 45.0                     # and when none of them sees it, it says so after this long
+GONE_FOR_S = 30.0                       # how long something has been the same only counts anew after it hasn't seen it for so long
 BRIGHT, DIMMED = 100, 80                # red of the title on an end screen, also while it fades in. What is behind it has less than that
 TITLE, TITLE_BY_TOUCH = (0.08, 0.32), (0.13, 0.34)      # between these heights it is. On a phone the game's line UPDATING IN ... is right above
 #                                         that, down to 0.093, and red as well: with that every won night counted as lost
@@ -289,6 +295,9 @@ STILL_SELLS_S = 30.0                    # so often it says how far it has got wi
 SELL_TRIES = 3                          # on one unit of its own that won't sell
 SEEMS_SOLD = 2                          # so often one may seem to be sold at the same place, if nobody knows whose they are
 SEARCH_S, SEARCH_MAX_S = 60.0, 480.0    # until it looks for units that weren't sold again, then twice as long each time
+OUT_OF_SIGHT = 0.04, 0.13               # a unit that is so much beside or below what hides cards can have its own behind that,
+BRINGS, RUSH_S = 0.35, 1.5              # and is sold when so much of what it has cost comes back at once (the game gives half of it), and more than
+#                                         comes in anyway in so many seconds
 STUCK_S = 180.0
 LATER_S = 300.0                         # before it tries again what didn't work: picking the chosen night, reconnecting, closing a pop-up
 RECONNECTS = 3                          # times it presses Reconnect in a row, before it only does so every LATER_S
@@ -583,6 +592,9 @@ class Match:
     fixed: tuple = None        # where something on this side only looks like a card, for unit_card. None: it hasn't looked for that yet
     theirs: int = 0            # so many cards belonged to other players,
     deaf: int = 0              # and so many units of its own didn't sell
+    blindly: int = 0           # so often it pressed X where a card would be out of sight,
+    brought: int = 0           # and so often enough money came in for that
+    earns: float = 0.0         # what came in every second before it began to sell
     button: bool = False       # a click on Sell has sold a unit that X didn't, so that comes first for the next ones
     told: int = None           # how many were sold when it last said so
     said_at: float = None      # when it last said how far it has got, after how many seconds it says so again,
@@ -630,7 +642,8 @@ class Bot:
         self.name, self.own = f"Account {number}", {}      # its real name once that is known, and what you chose for it
         self.mine, self.paid = None, Counter()     # what stands on the cards of its own units, once that is proven, and where it has paid
         self.T = Templates()
-        self.light, self.lights = 1.0, deque(maxlen=AS_BEFORE)         # how many times as strong as usual all light in its pictures is, and
+        self.raw = None                                                # its last picture as it came
+        self.light, self.lights = 1.0, deque(maxlen=DARKER)            # how many times as strong as usual all light in its pictures is, and
         #                                            what the last ones said that it is by now
         self.money, self.waves, self.prices = MoneyReader(), WaveReader(), PriceReader(config.FILE.parent / "boosters")
         self.tints, self.cards = layout.now.touch, False           # a green preview, or a unit's card, was seen here before: so they
@@ -677,12 +690,15 @@ class Bot:
         self.others_did, self.turned = 0, None     # matches in a row that took the other clicks, and the ones it turned round
         self.row = 0                               # clicks since it began with those
         self.looks, self.looked_at = 0, time.monotonic()    # how often it has seen something here, and when it last did
+        self.moved_at = self.looked_at                 # and when that last was something else than at the look before
         self.fresh = False                         # nothing was done here since the last look
         self.next_at = 0.0
         self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait,
         self.others_at = 0.0                       # and when a step last asked for that
         self.others = lambda: ()                   # those of your other accounts
         self.server = ""                           # which of the game's servers this window is on, if Roblox's log says so
+        self.counted, self.counted_at = None, -math.inf      # the wave as it has last read it in its own window, and when
+        self.theirs_at = -math.inf                     # and when it last went by the one that another account has read
         self.said = set()
         self.touched = time.monotonic()            # the last time this window got any input
         self.came_at = -100.0                      # and when it last came to the front only so that it could be seen, and how often in
@@ -791,6 +807,8 @@ class Bot:
             return "Roblox asks something"
         if self.odd_font:
             return "Can't read its font"
+        if self._is_frozen():
+            return "Roblox is frozen"
         if self.screen == "match" and m is not None:
             if m.to_sell is not None:
                 return "Selling units"
@@ -858,8 +876,11 @@ class Bot:
                   for s in m.slots.values()]
         if m.wave is not None:
             lines.append(f"the last wave it saw: {m.wave}" + (f", {time.monotonic() - m.wave_at:.0f} s ago" if m.wave_at else ""))
+        if m.started - self.counted_at > 1 and self.played is not None:                  # not once in its own window
+            lines.append("it couldn't read the wave: " + self.waves.nearest(self.played))
         if m.to_sell is not None:
             lines.append(f"selling: {m.sold} sold, {m.theirs} cards of other players, {m.deaf} didn't react, "
+                         + (f"X pressed {m.blindly} times without a card, {m.brought} of them brought money, " if m.blindly else "") +
                          f"its own name is {'known' if self.mine else 'not known yet'}")
         lines.append("money " + (", ".join(f"${much:,} after {after:.0f} s" for after, much in m.cash) or "never seen"))
         lines.append("health " + (", ".join(f"{left:.2f} after {after:.0f} s" for after, left in m.hurt[-20:]) or "never lost"))
@@ -944,11 +965,14 @@ class Bot:
                 return "the game doesn't react to clicks"
             if self.hits.get("you_lost") and self.last is not None and not self.last.endless and (self.last.units or self.cfg.get("slots")):
                 return "lost the night" + ("" if self.last.units else " without placing a unit")
+        if self._is_frozen():
+            return "the game is frozen"
         if self.match is not None and self.match.blind is not None and now - max(looks, self.match.blind) > BLIND_S:
             return "can't read the money"
         if self.match is not None and self.match.told == 0 == self.match.sold and self.match.units:
             return "can't sell its units"
-        if self.screen == "match" and self.match is not None and self.match.wave_at and now - max(looks, self.match.wave_at) > STILL_S:
+        if self.screen == "match" and self.match is not None and self.match.wave_at and now - max(looks, self.match.wave_at) > STILL_S and (
+                self.theirs_at <= self.counted_at):    # else that one may only have left the match
             return "the wave hasn't changed for 5 minutes"
         if self.waits is not None and now - self.waits > STUCK_S and self.screen in ("choose", "loading") and (
                 self.endless or self._on_endless()):
@@ -958,6 +982,10 @@ class Bot:
                     "choose": "picking the night doesn't work" if self._both() else None}.get(self.screen)
 
     # ------------------------------------------------------------ looking (no input)
+    def _is_frozen(self):
+        """Whether not a single point of a match has changed for minutes. Somebody always moves there."""
+        return self.screen == "match" and self.looked_at - self.moved_at > STILL_S
+
     def _unseen(self):
         """Whether the window has had no picture for a while, although it is open. Then it plays blind: it can't press Play Again
         either, and the game sends the account to the lobby."""
@@ -985,36 +1013,64 @@ class Bot:
 
     def _grab(self):
         """A new picture of its window. One from a screen in HDR mode is made as it would be on others."""
-        img = system.grab(self.win)
-        return img if img is None or self.light == 1 else evened(img, self.light)
+        self.raw = system.grab(self.win)
+        return self.raw if self.raw is None or self.light == 1 else evened(self.raw, self.light)
 
     def _is_brighter(self, img, screen, hits):
         """Whether its pictures come from a screen in HDR mode, and this one is as bright as that. From the next ones on it is taken back out of
         them. How much that is can only be seen: Windows would tell how the screen is set, but not what it does to the picture of a window."""
-        speed, swords, light = hits.get("speed"), hits.get("lobby_swords"), None
-        if layout.now.touch or "popup" in hits:                    # most of those darken the game
+        known, seen, light = self.light > 1, screen, None
+        if layout.now.touch or known and (self.looks % LIGHT_EVERY or self.raw is None):
             return False
-        if screen == "question":
-            light = panel_light(img) if is_over(img) else None
-        elif speed and speed[1]:
-            light = self.T.light(img, "speed_" + speed[0].replace(".", ""), speed[1])
-        elif swords:
-            light = self.T.light(img, "lobby_swords", swords)
-        if not light:
+        if known:                                      # evened out by a wrong number there may be nothing left to see. So it takes the one as it came
+            if screen == "error" or "popup" in hits or screen == "question" and not is_over(self.raw):
+                self.lights.clear()                    # a box of Roblox's own in just the right colours. Most of those darken the game
+                return False
+            if screen == "match" and self._reads_better(self.raw, img):
+                return self._evens_out(1.0)
+            img = self.raw
+            screen, hits = classify(img, self.T, self.games)
+            if screen == "error" or "popup" in hits or screen == "question" and not is_over(img):
+                if seen in ("votes", "choose"):        # half as bright again, that with the votes has the colour of one
+                    return False
+                light = 1.0                            # and this one can only be seen without that
+        light = light or self._light_of(img, screen, hits)
+        if light is None:
             return False
-        light *= self.light
-        brighter = light >= max(HDR, SAME_LIGHT * self.light)
-        if not brighter and not (self.light > 1 and 1 / SAME_LIGHT < light < SAME_LIGHT):
-            self.lights.clear()                                    # as bright as before. Or darker: then something is in front of the game
+        if known and seen == "question" and light < self.light:    # in a big window the end screen can be seen around it, but darkened
+            self.lights.clear()
+            return False
+        if light < (HDR / SAME_LIGHT if known else HDR):
+            light = 1.0
+        if 1 / SAME_LIGHT < light / self.light < SAME_LIGHT or screen == "match" and self._reads_better(img, evened(img, light)):
+            self.lights.clear()
             return False
         self.lights.append(light)
-        last = list(self.lights)[-(BRIGHTER if brighter else AS_BEFORE):]
-        if len(last) < (BRIGHTER if brighter else AS_BEFORE) or max(last) > SAME_LIGHT * min(last):
-            return brighter and len(self.lights) <= BRIGHTER       # what it says on such a picture may be wrong
-        self.light = float(np.median(last)) if brighter else 1.0
+        looks = BRIGHTER if light > self.light else DARKER
+        last = list(self.lights)[-looks:]
+        if len(last) < looks or max(last) > SAME_LIGHT * min(last):
+            return not known and len(self.lights) <= BRIGHTER      # what it says on such a picture may be wrong
+        return self._evens_out(float(np.median(last)))
+
+    def _light_of(self, img, screen, hits):
+        """How many times as strong as usual all light in this picture is, or None if there is nothing to tell that by."""
+        speed, swords = hits.get("speed"), hits.get("lobby_swords")
+        if screen in ("question", "end"):
+            return panel_light(img) if is_over(img) else None
+        if "popup" in hits or not speed and not swords or speed and not speed[1]:
+            return None
+        return self.T.light(img, *(("speed_" + speed[0].replace(".", ""), speed[1]) if speed else ("lobby_swords", swords)))
+
+    def _reads_better(self, img, other):
+        """Whether the money can be read in this picture and not in the other one. So the other is evened out by a wrong number: HDR has been
+        switched off, or it never was that, but something that only makes the dark parts brighter, such as a filter of the graphics card."""
+        return self.money.read(other) is None and self.money.read(img) is not None
+
+    def _evens_out(self, light):
+        self.light = light
         self.lights.clear()
-        self.log(self.name, f"all of the game is {self.light:.1f} times as bright as usual in its pictures, as on a screen with HDR on: it evens that out"
-                 if brighter else "the game isn't brighter than usual any more in its pictures")
+        self.say_once(f"light {light:.0f}", "the game isn't brighter than usual any more in its pictures" if light == 1 else
+                      f"all of the game is {light:.1f} times as bright as usual in its pictures, as on a screen with HDR on: it evens that out")
         return True
 
     def _may_be_over(self, now):
@@ -1080,6 +1136,9 @@ class Bot:
                 self._looks_again(now - self.looked_at)
         if self.match is not None:
             self.match.gap = max(self.match.gap, now - self.looked_at)
+        if before is None or now - self.looked_at > GONE_FOR_S or not np.array_equal(before[::8, ::8], img[::8, ::8]):
+            self.moved_at = now
+            self.said.discard("frozen")
         self.looked_at = now
         screen, hits = classify(img, self.T, self.games)
         if screen == "match" and is_dark(img):         # on its way to the next server. The speed button is still there
@@ -1088,6 +1147,11 @@ class Bot:
             return
         hidden = layout.now.touch and screen == "loading" and bool(layout.others_on(img))         # maybe the button by which it knows a match
         wave = self.waves.read(img) if screen == "match" or hidden else None
+        if wave:
+            self.counted, self.counted_at = wave, now
+        elif screen == "match":
+            wave = self._their_wave(now)
+            self.theirs_at = now if wave else self.theirs_at
         if hidden and wave:
             screen, hits["speed"] = "match", ("no", None)
         if self._is_bare(img, screen, hits, wave) and time.monotonic() - self.bare_at >= BARE_S:
@@ -1101,6 +1165,8 @@ class Bot:
             self.say_once("stuck", f"there has been nothing it knows {'on the screen' if layout.now.touch else 'in this window'} for 3 minutes, "
                                    "so it can't go on by itself. Have a look at it. It reads the game's words and numbers, so Roblox has to be "
                                    "in English" + ("" if layout.now.touch else " and have its own font (Bloxstrap can change that one)"))
+        elif self._is_frozen():
+            self.say_once("frozen", "the game's picture hasn't moved for 5 minutes, so Roblox is frozen here. Close Roblox and join again")
         self.fresh = True
         if screen not in ("error", "loading", "question") and time.monotonic() - self.reconnect_at >= RECONNECT_S:
             self.reconnects = RECONNECTS               # sooner it could be the old picture, before the message comes back
@@ -1116,12 +1182,18 @@ class Bot:
                 self._knows_nothing()
             self.last, self.match = self.match or self.last, None
         elif screen == "match":
+            if self.match is not None and self.match.wave_at and now - self.match_at > GONE_FOR_S:
+                self.match.wave_at = now               # else a wave has been standing still for as long as there was no connection
+            self.match_at = now
             if wave or self.played is None or self.match is not None and self.match.wave is None:
                 self.played = img                      # not the black ones after it, on which only the speed button is left
             if hits["speed"][0] == "1.5x" and self.speed_left < SPEED_TRIES:
                 self.speed_left, self.speed_at = SPEED_TRIES, 0.0
                 self.log(self.name, "speed set to 1.5x")
             self._see_wave(img, wave)
+            if not layout.now.touch and self.match is not None and self.match.wave is None and now - self.match.started > NO_COUNTER_S:
+                self.say_once("counter", "can't see the wave in this window, so it doesn't know whether this is Endless. If Roblox's list of players is "
+                                         "open there, the Tab key closes it")
             if not layout.now.touch:
                 self.dot_seen = min(self.dot_seen + 1, DOT_LOOKS) if aims_in_the_middle(img) else max(self.dot_seen - 1, 0)
                 self.controller = self.dot_seen == DOT_LOOKS or self.controller and self.dot_seen > 0
@@ -1380,6 +1452,17 @@ class Bot:
                 m.wave_at = time.monotonic()
             m.wave, m.total = got
 
+    match_at = -math.inf                       # when it has last seen a match in its window
+
+    def _their_wave(self, now):
+        """The wave of this match as another one of your accounts reads it, or None. For a window in which something lies over the counter all the
+        time, like Roblox's list of players. A lower one than the last isn't taken: that account can be in the next match already."""
+        m = self.match
+        if m is None or not self.server or now - m.started < THEIRS_S:
+            return None
+        found = [o.counted for o in self.others() if o.server == self.server and o.screen == "match" and now - o.counted_at < COUNTED_S]
+        return max((one for one in found if m.wave is None or one[0] >= m.wave and one[1] == m.total), key=lambda one: one[0], default=None)
+
     def _is_other_match(self, wave, total):
         """Whether this is another match than the one it knew before it saw nothing for a while. The waves tell: the same one would have
         come further by now, and another one could have come so far."""
@@ -1579,9 +1662,10 @@ class Bot:
         else:
             finger = (True,) if layout.now.touch and m.map is endless else ()        # maybe before it has seen the map for the first time
             there = m.heads if before and m.ring else None                           # another side of the ring can look just like that one
-            view = there and m.map.swiped(self.frame, *there)
-            if not view:
-                view = m.map.find(self.frame, there[0] if there else before, m.still, *finger) if before or m.map is endless else self._which_map()
+            if there:                                  # with units in front of it nothing may fit any more, and then it looks where it should
+                view = m.map.anywhere(self.frame, *there) or (there[0] if m.units and m.still else None)
+            else:
+                view = m.map.find(self.frame, before, m.still, *finger) if before or m.map is endless else self._which_map()
             if not view and not before and m.map is endless:
                 if now < self._stays_from():
                     m.view_at = min(now + MAP_AGAIN_S, self._stays_from())             # that look says nothing about Christmas Endless
@@ -1863,6 +1947,9 @@ class Bot:
         m, speed = self.match, self.bare_at is None and self.hits.get("speed")
         if self.unseen and self.counter:
             return None                                # in a moment it knows whether that is another match
+        if (m.wave or m.units) and not self.counter and self.same >= SURE and self.T.find(self.frame, "naughty_or_nice"):
+            self._start(self.frame)                    # only the first moments of a match have that question. So it hasn't seen the last one end
+            m = self.match
         if self.cfg.get("speed", True) and speed and speed[0] == "1x" and now >= self.speed_at and lit(self.frame, speed[1]):
             if self.speed_left:
                 return self._speed_up
@@ -1874,6 +1961,8 @@ class Bot:
             m.vote_at, m.ring, m.sought = now, None, 0             # and you stand somewhere else now
             return self._naughty_or_nice if m.votes < VOTES and now >= m.vote_from else None
         if not self._see_map(now):
+            if m.ring and m.view and m.heads and m.missed and not (m.units or m.stuck or m.fingered or layout.now.touch):
+                return lambda hands, now: self._turn(hands, ONWARD, now, SEEKS)        # it has turned to where nothing of the path is in sight
             return self._look_around if self._is_away() and (m.fingered or m.missed >= BESIDE_IT[1]) else None
         if m.home and m.view:
             return self._turn_back
@@ -2539,11 +2628,10 @@ class Bot:
         m, at = self.match, self.cfg.get("endless_end", 0)
         if not at or not m.endless or m.wave < at:
             return False
-        if self.plays_in() == "christmas endless":
-            self.say_once("goes on", "every tenth wave of Christmas Endless pays, so it goes on until that is lost")
-            return False
         if m.to_sell is None:
             self.log(self.name, f"Endless wave {m.wave}: selling every unit, so the run ends and a new one can start")
+            cash = [*m.cash][-6:]
+            m.earns = max(((then - had) / (t - s) for (s, had), (t, then) in zip(cash, cash[1:]) if t > s), default=0)
         if not m.to_sell and now >= m.sell_at:
             m.to_sell = self._sell_points()
         return True
@@ -2707,7 +2795,8 @@ class Bot:
             s[how] += 1
             s["lost_in_a_row"] = s["lost_in_a_row"] + 1 if how == "losses" else 0
             self.log(self.name, f"{'lost' if how == 'losses' else 'won'}{', playing again' * again} ({s['wins']} won, {s['losses']} lost)"
-                     + (f". {self._went(m)}" if m is not None else ""))
+                     + (f". {self._went(m)}" if m is not None else "")
+                     + (', and "Upgrade units" is off in Settings' if how == "losses" and not self.cfg.get("upgrade", True) else ""))
             if m is not None:
                 self._comes_nearer(m, how == "wins")
 
@@ -2921,8 +3010,15 @@ class Bot:
             slow = self.aside or m.searches and not self.cards         # then the next click would close it before it was seen
             seconds = CARD_S if last or slow else seconds
             card, img = self._card(True, seconds)
+            came = self._sells_unseen(hands, u, at, img) if card is None else ""
+            if came == "a card":                       # it has only opened late
+                card, img = self._card(True, CARD_S)
             m.saw = f"at {at[0] / w:.2f} {at[1] / h:.2f}, " + ("no card" if card is None else "")
             if card is None:
+                if came == "money":
+                    m.saw += ", sold with X all the same"
+                    if self._there(at):                # one that stood in front of that one, or stands behind it
+                        continue
                 place = m.to_sell.pop(0)
                 quick = [*quick, place][-3:] if seconds < CARD_S else []
                 continue
@@ -2953,6 +3049,51 @@ class Bot:
             if m.searches == 1 or m.sold != m.told:
                 self._tell_sold("If it goes on, units of other players hold it, and it looks again later")
         self.next_at = now + 0.2
+
+    def _sells_unseen(self, hands, u, at, img):
+        """X without a card. The one above a unit that stands far back opens behind the wave and what the base has left, so nothing shows whether the
+        click has opened it. X sells that unit all the same, and does nothing where none is open or where it belongs to somebody else. By touch there
+        is no such key. Returns "money" when that came in for a unit, "a card" when one is there by now, or "" when nothing tells anything."""
+        m, (h, w) = self.match, self.frame.shape[:2]
+        spot, place = (u.fx, u.fy) if u.slot else (at[0] / w, at[1] / h), (at[0] / w, at[1] / h)
+        beside, below = OUT_OF_SIGHT
+        hides = [(x0 - beside, 0, x1 + beside, y1 + below) for x0, _, x1, y1 in layout.now.hides]
+        if layout.now.touch or self.aside or not layout.inside(*spot, hides) or self.chat_open and self._by_the_chat(place):
+            return ""
+        had, last = self.money.read(img) if img is not None else None, [None]
+
+        def nothing():
+            last[0] = self._shot()
+            return last[0] is not None and self._read_card(last[0]) is None
+        if not hands.sell(nothing):
+            return "a card" if last[0] is not None else ""
+        m.blindly += 1
+        if self._by_the_chat(place) and self._typed(hands, last[0]):
+            return ""
+        came = self._comes_of_it(had, self._brings(u, at), CARD_S if u.slot else QUICK_S)
+        if came == "money":
+            m.brought += 1
+            self._sold(at)
+        return came
+
+    def _brings(self, u, at):
+        """How much has to come in at once, so that a unit there was surely sold, or 0 if it can't know that."""
+        prices = [s.price for s in self.match.slots.values() if s.price]
+        costs = [self._slot(o.slot).price + sum(o.paid) for o in (u, *self._there(at)) if o.slot] or [min(prices, default=0)]
+        return max(BRINGS * min(costs), RUSH_S * self.match.earns) if min(costs) else 0
+
+    def _comes_of_it(self, had, least, seconds):
+        """Whether there is so much more money than before within that time ("money"), or a card ("a card"), or neither ("")."""
+        knows = had is not None and least > 0
+        for _ in range(layout.now.looks_in(seconds if knows else QUICK_S)):
+            time.sleep(0.1)
+            img = self._shot()
+            money = self.money.read(img) if knows and img is not None else None
+            if money is not None and money - had >= least:
+                return "money"
+            if self._read_card(img) is not None:
+                return "a card"
+        return ""
 
     def _fixed(self, hands):
         """Where something looks like a card above a unit while none is open. With that in the picture no card would ever seem to close."""
@@ -3281,11 +3422,17 @@ class Bot:
         windows are on the same server. Two that begin the same night at the same second, each for itself, are not. On a map it
         doesn't know there are none: nobody could tell where their units are."""
         m, found = self.match, [o.match for o in self.others() if self.server and o.server == self.server and o.screen in IN_MATCH]
-        return [o for o in found if o and m.map and o.map is m.map]
+        return [o for o in found if o and m.map and (o.map is m.map or m.ring and o.ring and o.map and m.map is not endless is not o.map)]
 
     def _theirs(self):
-        """The units of those: (unit, where on the map it stands, its slot)."""
-        return [(u, u.stands, o.slots[u.slot]) for o in self._allies() for u in list(o.units) if u.stands and u.slot in o.slots]
+        """The units of those: (unit, where on the map it stands, its slot). On Christmas Endless each account has a map of its own, with the
+        middle where that one stands. The tree is the same for all of them."""
+        m, theirs = self.match, []
+        for o in self._allies():
+            one = o.map
+            x, z = (0.0, 0.0) if one is m.map or not one else (a - b for a, b in zip(m.map.tree[:2], one.tree[:2]))
+            theirs += [(u, (u.stands[0] + x, u.stands[1] + z), o.slots[u.slot]) for u in list(o.units) if u.stands and u.slot in o.slots]
+        return theirs
 
     def _theirs_here(self):
         """The same units where this window shows them, like its own ones."""
@@ -4499,6 +4646,12 @@ def lit(img, hit):
     return img[hit.y:hit.y + hit.h, hit.x:hit.x + hit.w].min(axis=2).max() > 200
 
 
+def _lobby_button(img):
+    """Where the button of the lobby can be in a window that isn't as wide as usual: how far down it is goes by the width. None for all others."""
+    top = 0.28 * img.shape[1] / img.shape[0]
+    return (0.8, top, 1, 0.85) if top < 0.45 and not layout.now.touch else None
+
+
 def classify(img, T, games=()):
     """(screen, hits): error / end / choose / votes / lobby / match / loading, plus the buttons found. The screens it sees
     the most of come first, so that a look at a match is a quick one. games: the boxes that are "games" in the hits of the
@@ -4535,7 +4688,7 @@ def classify(img, T, games=()):
     if enchant.is_open(img):                             # beside it there is still the button of the lobby, and from there it would walk off
         return "enchant", hits
     for name, screen in (("choose_game", "choose"), ("votes", "votes"), ("lobby_swords", "lobby")):
-        found, pair = T.find(img, name), ()
+        found, pair = T.find(img, name, region=_lobby_button(img) if screen == "lobby" else None), ()
         if found and screen == "choose" and not 0.85 < found.scale / min(img.shape[1] / 1280, img.shape[0] / 612) < 1.15:
             pair = two_games(img, games)                 # the title of another size is the one on the page of Endless
             if pair and layout.now.touch and found.scale > NIGHTS_TITLE * pair[0].w / 67:

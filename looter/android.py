@@ -264,6 +264,10 @@ def several_windows(on):
     return True
 
 
+def memory():
+    return 0, None
+
+
 def swapped() -> bool:
     return False
 

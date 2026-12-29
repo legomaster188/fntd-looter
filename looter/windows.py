@@ -390,10 +390,12 @@ def front():
 
 
 def front_program() -> str:
-    """The file name of the program whose window is in front, or "" where Windows doesn't tell, as on its lock screen."""
-    pid = wt.DWORD()
-    u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(pid))
-    return _exe(pid.value) if pid.value else ""
+    """The file name of the program whose window is in front. If Windows doesn't tell that, what kind of window it is, and "" if there is none,
+    as on its lock screen."""
+    hwnd, pid, kind = u32.GetForegroundWindow(), wt.DWORD(), ctypes.create_unicode_buffer(60)
+    u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    name = _exe(pid.value) if pid.value else ""
+    return name or (kind.value if u32.GetClassNameW(hwnd, kind, 60) else "")
 
 
 def zoom(win) -> float:
@@ -530,6 +532,14 @@ SCAN = {"1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06, "6": 0x07, "E": 0
         "W": 0x11, "A": 0x1E, "S": 0x1F, "D": 0x20}      # these are for walking in the lobby, see Hands.walk
 
 
+MENUS = {"searchhost.exe", "searchapp.exe", "searchui.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "shellhost.exe"}
+OVERVIEW = {"XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow", "MultitaskingViewFrame"}      # those of Explorer's that show all windows
+
+
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD),
                 ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
@@ -568,6 +578,12 @@ def cursor():
     return p.x, p.y
 
 
+def used() -> float:
+    """How many seconds ago somebody last used the mouse or the keyboard. What this app does with them counts as well."""
+    last = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO))
+    return ((k32.GetTickCount() - last.dwTime) & 0xFFFFFFFF) / 1000 if u32.GetLastInputInfo(ctypes.byref(last)) else 3600.0
+
+
 def on_screen(x, y) -> bool:
     """Whether that spot is on one of the screens. The cursor can't leave them."""
     return bool(u32.MonitorFromPoint(wt.POINT(int(x), int(y)), 0))
@@ -595,6 +611,17 @@ def clicked() -> bool:
     down, since = _state(2 if swapped() else 1)
     went_down, _was_down = since or down and not _was_down, down
     return went_down
+
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [("dwLength", wt.DWORD), ("dwMemoryLoad", wt.DWORD), ("ullTotalPhys", ctypes.c_uint64), ("ullAvailPhys", ctypes.c_uint64),
+                ("rest", ctypes.c_uint64 * 5)]
+
+
+def memory():
+    """How much memory this computer has, and how much of it is free, in GB. (0, None) if that can't be told."""
+    now = MEMORYSTATUSEX(dwLength=ctypes.sizeof(MEMORYSTATUSEX))
+    return (now.ullTotalPhys / 2 ** 30, now.ullAvailPhys / 2 ** 30) if k32.GlobalMemoryStatusEx(ctypes.byref(now)) else (0, None)
 
 
 def share_the_processor():
@@ -626,6 +653,36 @@ def focus(hwnd) -> bool:
             return True
         time.sleep(0.03)
     return False
+
+
+def closes_menu() -> bool:
+    """While the start menu, the search, quick settings, the notifications or the overview of all windows are open, Windows lets no program bring
+    a window to the front. Esc closes them. Pressed only if one of them is in front. Whether it has gone."""
+    hwnd, program, kind = u32.GetForegroundWindow(), front_program(), ctypes.create_unicode_buffer(60)
+    if program not in MENUS and not (program == "explorer.exe" and u32.GetClassNameW(hwnd, kind, 60) and kind.value in OVERVIEW):
+        return False
+    for up in 0, K_UP:
+        _send(INPUT(1, _U(ki=KEYBDINPUT(0, 0x01, K_SCAN | up, 0, 0))))
+        time.sleep(0.05)
+    for _ in range(25):
+        if u32.GetForegroundWindow() != hwnd:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def title(hwnd):
+    """A place on the title bar of this window that nothing covers, or None. In full screen it has none."""
+    inside, frame, part = wt.POINT(0, 0), wt.RECT(), ctypes.c_size_t()
+    if u32.IsIconic(hwnd) or not u32.GetClientRect(hwnd, ctypes.byref(frame)) or not u32.ClientToScreen(hwnd, ctypes.byref(inside)):
+        return None
+    y = inside.y - 8                                 # right above the game. A title bar is 23 pixels high and more
+    for share in 0.5, 0.35, 0.65, 0.2, 0.8:
+        x = inside.x + int(share * frame.right)
+        if (on_screen(x, y) and _on_top(hwnd, x, y) is None
+                and u32.SendMessageTimeoutW(hwnd, 0x84, 0, (y & 0xFFFF) << 16 | x & 0xFFFF, 2, 200, ctypes.byref(part)) and part.value == 2):
+            return x, y                              # WM_NCHITTEST says HTCAPTION: no button and no edge
+    return None
 
 
 def comes_back():

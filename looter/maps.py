@@ -34,6 +34,9 @@ TILTS, ALONE, APART_BY, SAME = 0.3, 1.5, (8, 4), 0.9    # on a phone a finger ti
 #                                         one: so much of it. Of 295 moves that found 238 again, 8 a little beside where it is, 2 wrong, and 44 not at all
 THERE, CHANCE = 0.15, 0.25              # late in a match hardly anything of the path is left to be seen. So where the camera has to look, because
 #                                         it did so before or has just been turned there, a view only has to fit so much. Others get that by chance
+CLEAR, AWAY = 1.2, 0.35                 # after it has turned the camera itself, and that looks somewhere else than it should: so many times better
+#                                         than every other direction, and so much of the path where it should be. On 110 real pictures the right
+#                                         direction was always the best, on 106 of them by that much, and with a wall in front it was 0.3 at most
 KEEPS, AGAIN, BETTER = 0.6, 0.4, 1.4    # the camera still stands like that if it is so much of what it was before. Else it has turned if
 #                                         another direction is that good, and so many times better than this one
 APART, BESIDE = 2.0, 1.1                # places for units are so many studs apart, and so far from the edge of the path
@@ -348,6 +351,24 @@ class Map:
         doesn't fit there. Half of what it was before is enough: from there less of the path can be in sight."""
         found = self._near(Seen(img), there, there, beside)
         return found if found.fits >= max(CHANCE, there.fits / 2) else None
+
+    def anywhere(self, img, there, beside):
+        """The view in this picture after it has turned the camera itself, so that this should look there, up to so many degrees beside it. On a
+        busy computer the key can come up late, and then it looks anywhere. You still stand where you did, so this tries every direction.
+        None if no one is clearly the best."""
+        seen, turns = Seen(img), np.radians(np.arange(0, 360, 3.0))
+        near = self._near(seen, there, there, beside)
+        found = [near]
+        for k in np.argsort(-self.fits(seen, WIDE, there.turned(turns))):
+            one = there.looking(float(turns[k]), there.down)
+            if len(found) <= 6 and all(abs(one.turn_to(other)) > 8 for other in found[1:]):
+                found.append(self._near(seen, one, one, 3.0))
+        best, enough = max(found, key=lambda one: one.fits), max(CHANCE, there.fits / 2)
+        if abs(best.turn_to(there)) > beside + 10 and best.fits < CLEAR * near.fits:
+            best = near                                # as good as any, and that is where it should look
+        if abs(best.turn_to(there)) > beside + 10:
+            enough = max(enough, AWAY, *(CLEAR * one.fits for one in found if abs(one.turn_to(best)) > 8))
+        return best if best.fits >= enough else None
 
     def _near(self, seen, before, view, wide=2.0):
         """That, when the camera looks up to so many degrees beside where it does in that view."""

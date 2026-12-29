@@ -217,8 +217,9 @@ DOLLAR = (16, 124, 208, 124, 22, 252, 16, 0)
 SLOT = 1.475                # from one unit's price box to the next one, in widths of it
 CARD, BLANK, SAME = (36, 24), 10, 0.55       # (w, h) the picture on a card is compared at, how bright one that hasn't come up yet
 #                                              is at most, and from where on two of them show the same unit: it's 0.76 and more, else up to 0.28
-UNSURE = 0.3                # from here on it may be one that came with the app all the same: half of it covered it's 0.3 to 0.46, and in a
-#                             window 640 wide 0.42 and more. Two units it learned about can be this much alike (up to 0.48), so not for those
+UNSURE = {"endo": 0.3, "endo_tree": 0.45}    # from here on it may be one that came with the app all the same: half of an Endo covered it's 0.3 to
+#                             0.46, and in a window 640 wide 0.42 and more. Two units it learned about can be this much alike (up to 0.48), so
+#                             not for those. And a Shadow Freddy or a Toy Freddy is up to 0.37 like the tree
 KEPT = 12                   # so many pictures of units that it has learned about are kept at most
 
 
@@ -229,7 +230,7 @@ class PriceReader:
 
     def __init__(self, folder=None):
         self.letters = {}                   # how blurred -> what $ and the digits look like then, a dot being 2 pixels wide
-        self.known = [self._plain(load(p).astype(np.float32)) for p in sorted((ASSETS / "boosters").glob("*.png"))]
+        self.known = [self._plain(load(ASSETS / "boosters" / f"{name}.png").astype(np.float32)) for name in UNSURE]
         self.folder, self.learned = folder, []                 # where it keeps the pictures it learns, and those: (as in known, its file)
         self.seen, self.past = {}, []       # the files as they were when it looked last, and what it had learned until another window forgot it
         self._look()
@@ -340,7 +341,7 @@ class PriceReader:
         plain = self._plain(picture)
         if self._alike(plain, [*self.known, *(it for it, _ in self.learned)]):
             return True
-        return None if self._alike(plain, self.known, UNSURE) else False
+        return None if any(self._alike(plain, [it], least) for it, least in zip(self.known, UNSURE.values())) else False
 
     def learn(self, img, slot):
         """The unit in that slot only makes others stronger, so its picture is one to know from now on, also after a restart. Whether it
@@ -549,6 +550,22 @@ class WaveReader:
                 return got
         return None
 
+    def nearest(self, img):
+        """For a report about a counter that it can't read: what comes closest to the word and to the /, how large that is and where. It also looks for
+        smaller and larger ones here."""
+        (h, w), said = img.shape[:2], []
+        top, low, left, right = round(layout.now.waves[0] * h), round(layout.now.waves[1] * h), round(0.2 * w), round(0.8 * w)
+        grey = img[top:low, left:right].min(axis=2)
+        for name, letter in ("Wave", self.word), ("/", self.slash):
+            tried = []
+            for size in np.arange(0.4, 1.6, 0.04):
+                s = size * h / REF_H
+                part = cv2.resize(grey, None, fx=1 / s, fy=1 / s, interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_LINEAR)
+                far, x, y = self._best(self._light(part), *letter)
+                tried.append((far, size, (left + x * s) / w, (top + y * s) / h))
+            said.append("{} fits {:.2f} at {:.2f}, {:.2f} {:.2f}".format(name, *min(tried)))
+        return "; ".join(said)
+
     def _read_at(self, grey, middles, s):
         """The same if the letters are s times as large as in a window 720 high. The text is in the middle of the window, so
         where it begins tells how long it is. middles: between which heights its own middle can be. What is above it is as high in
@@ -699,10 +716,11 @@ def _answers(img):
 
 def yes_state(img):
     """What was answered to "Play Again?": "pressed" once YES is lit up. After a night it is Back To Lobby that is lit up at
-    first: "waiting". On Endless neither ever is: "dim"."""
-    for name, (one, others) in zip(("pressed", "waiting"), _answers(img)):
-        if cv2.countNonZero(_mostly(one, others, 180, 255)) > 0.04 * one.size:
-            return name
+    first: "waiting". On Endless neither ever is: "dim". On a very bright screen in HDR mode both can seem to be, but the one that is lit up
+    is so in more places: at least 3.6 times as many for YES, 1.4 times for Back To Lobby."""
+    yes, lobby = (cv2.countNonZero(_mostly(one, others, 180, 255)) / one.size for one, others in _answers(img))
+    if max(yes, lobby) > 0.04:
+        return "pressed" if yes > 2 * lobby else "waiting" if lobby > 1.25 * yes else "dim"
     return "dim"
 
 
@@ -888,7 +906,10 @@ def _is_colon(line):
 
 _shade = np.arange(256) / 255
 LINEAR = np.where(_shade <= 0.04045, _shade / 12.92, ((_shade + 0.055) / 1.055) ** 2.4)      # how much light each shade stands for
+NEARLY_WHITE = 236                      # where one of the three colours is as strong as it can be, and the others at least this, it stays as it is.
+#                                         Else that one alone stays so strong: the thin line round Nightmare is grey, and was red then
 PANEL = 0.35, 0.29, 0.65, 0.61          # where the panel of the end screen is, as parts of the window
+MOST_LIGHT = 6.5                        # Windows makes it six times as strong at most. What seems to be more is something else
 PANEL_SHADE, UNLIT = 31, 124            # its colour, a grey, and how bright the button is that isn't lit up. On nearly 200 pictures of 40 testers
 #                                         the first is always the same, and the second gives 0.5 to 1.4 times the light of the first
 
@@ -905,7 +926,10 @@ def _evens(light):
 def evened(img, light):
     """The picture of a window on a screen in HDR mode, as it is on others. Windows gives all of it with several times the light: as much as
     white is brighter there, up to six times. On such a screen the panel of the end screen passed for one of Roblox's own boxes."""
-    return cv2.LUT(img, _evens(light))
+    b, g, r = cv2.split(img)
+    least, most = cv2.min(cv2.min(b, g), r), cv2.max(cv2.max(b, g), r)
+    white = cv2.bitwise_and(cv2.compare(least, NEARLY_WHITE, cv2.CMP_GE), cv2.compare(most, 255, cv2.CMP_EQ))
+    return cv2.copyTo(img, white, cv2.LUT(img, _evens(light)))
 
 
 def panel_light(img):
@@ -921,7 +945,7 @@ def panel_light(img):
     for one, others in _answers(img):
         lit = one[_mostly(one, others, 50, 255) > 0]
         unlit = min(unlit, LINEAR[int(np.percentile(lit, 75))] if lit.size > 0.02 * one.size else 0.0)
-    return light if many.max() > 0.2 * most.size and unlit / LINEAR[UNLIT] > 0.45 * light else None
+    return light if many.max() > 0.2 * most.size and unlit / LINEAR[UNLIT] > 0.45 * light and light < MOST_LIGHT else None
 
 
 AIM, AIM_AROUND = (0.5, 0.38), np.mgrid[:60, :60]
@@ -969,7 +993,7 @@ class Templates:
         gray = cv2.resize(cv2.cvtColor(part, cv2.COLOR_BGR2GRAY), tpl.shape[::-1], interpolation=cv2.INTER_AREA)
         darkest, others = (LINEAR[gray[even]] / LINEAR[tpl[even]] for even in self.even[name])
         low, light, high = np.percentile(others, (25, 50, 75))
-        return float(light) if high < 1.4 * low and 0.85 < np.median(darkest) / light < 1.11 else None
+        return float(light) if high < 1.4 * low and 0.85 < np.median(darkest) / light < 1.11 and light < MOST_LIGHT else None
 
     def _tpl(self, name):
         if name not in self.cache:

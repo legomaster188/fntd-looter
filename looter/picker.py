@@ -356,9 +356,10 @@ def _vote_button(img, games):
     return at
 
 
-def _level(img, top, left=0, right=None):
-    """(difficulty, (left arrow, right arrow)), by the colour all three have. (None, None) if there is none of it."""
-    part, s = _cut(img, left, top, img.shape[1] if right is None else right, img.shape[0]), img.shape[1] / 1280
+def _level(img, left, top, right, bottom):
+    """(difficulty, (left arrow, right arrow)), by the colour all three have in that part of the page. (None, None) if there is none of it: Nightmare
+    is black. Below its line is the button to vote, and on a screen in HDR mode a part of that has the colour of Easy."""
+    part, s = _cut(img, left, top, right, bottom), img.shape[1] / 1280
     best, found = 40 * s * s, (None, None)
     if not part.size:
         return found
@@ -378,11 +379,22 @@ def _level(img, top, left=0, right=None):
     return found
 
 
+def _white(part):
+    """What white looks like in that part of the page: blue, green, red. Where there is none, because all of it is red or green, that can't be told,
+    and all three are as strong as what is brightest there."""
+    dots = part.reshape(-1, 3)
+    bright = dots[dots.max(axis=1, initial=0) > 100]
+    plain = bright[2.0 * bright.min(axis=1, initial=255) > bright.max(axis=1, initial=0)]
+    if len(plain) > 20:
+        return np.percentile(plain, 90, axis=0)
+    return np.full(3, np.percentile(bright.max(axis=1), 90) if len(bright) else 255.0)
+
+
 def _by_hue(img, part, white):
     """The difficulty by the kind of colour in that part of the page. None if there is none: Nightmare is black in a white outline. "" for one
     that none of them has. With a filter on the screen that can be, and it must not be taken for Nightmare. white: a part with something white.
     Some screens show that a bit blue or yellow, and everything else with it."""
-    part = np.clip(part * (255 / np.percentile(white, 99, axis=(0, 1)).clip(100)), 0, 255).astype(np.uint8)
+    part = np.clip(part * (255 / _white(white).clip(100)), 0, 255).astype(np.uint8)
     strong = part[np.ptp(part, axis=2) > COLOURFUL] if part.size else part.reshape(-1, 3)
     if len(strong) <= 40 * (img.shape[1] / 1280) ** 2:
         return None
@@ -427,11 +439,13 @@ def read(img, title=None, known=()):
         first, last = page.nights[0], page.nights[-1]
         right, y, high = first.x + first.w, first.y + int(ARROWS_Y * first.w), 0.045 * first.w
         places = [(first.x + int(x * first.w), y) for x in ARROWS_X]
-        level, seen = _level(img, last.y + last.h, first.x, right)
+        level, seen = _level(img, first.x, int(y - 1.5 * high), right, int(y + 1.5 * high) + 1)
         there = [seen is not None and max(abs(at - to) for at, to in zip(seen[i], place)) < 0.1 * first.w for i, place in enumerate(places)]
         page.placed = all(there)
         page.arrows = tuple(seen[i] if there[i] else place for i, place in enumerate(places))        # else that is a letter of the word
-        kind = _by_hue(img, _cut(img, first.x, int(y - high), right, int(y + high) + 1), _cut(img, first.x, first.y, right, last.y + last.h))
+        beside = round(0.05 * first.w)                    # there the frame round the list is, and that is always white
+        list_ = _cut(img, first.x - beside, first.y, right + beside, last.y + last.h)
+        kind = _by_hue(img, _cut(img, first.x, int(y - high), right, int(y + high) + 1), list_)
         page.level, page.coloured = kind or level, kind == "" and level is None
         votes = [box.center for box in buttons if box.y > last.y + last.h and first.x < box.center[0] < first.x + first.w]
     page.vote = max(votes, key=lambda at: at[1], default=None)
@@ -519,8 +533,8 @@ def _card(img):
         night = _number([letter for letter in letters if abs(letter[1] + letter[2].shape[0] - line) < 0.5 * tall])
         if night is not None or game in CHRISTMAS:           # in some languages the number comes first
             (x, _), y = box.center, box.y + box.h
-            part = _cut(img, x - int(1.7 * box.w), y + int(0.7 * box.h), x + int(1.7 * box.w), y + int(2.2 * box.h))
-            return game, night, _by_hue(img, part, _cut(img, box.x, box.y, box.x + box.w, y)) or _level(img, y)[0]
+            line = x - int(1.7 * box.w), y + int(0.7 * box.h), x + int(1.7 * box.w), y + int(2.2 * box.h)
+            return game, night, _by_hue(img, _cut(img, *line), _cut(img, box.x, box.y, box.x + box.w, y)) or _level(img, *line)[0]
     return None
 
 

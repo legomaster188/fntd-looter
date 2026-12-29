@@ -135,7 +135,7 @@ def _moves(shape, but=None):
     """Where the map is in a picture, as a mask, and not something that stays in its place."""
     h, w = shape[:2]
     mask = np.full((h, w), 255, np.uint8)
-    for x0, y0, x1, y1 in but or layout.now.still:
+    for x0, y0, x1, y1 in but or layout.now.still_in(w, h):
         mask[round(y0 * h):round(y1 * h), round(x0 * w):round(x1 * w)] = 0
     return mask
 

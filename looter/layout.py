@@ -33,6 +33,15 @@ class Layout:
     looks: int = 1          # and so many it takes at least
     rest: float = 3.0       # after a look it rests so many times as long as that took. With 3 it uses a quarter of a processor core
     first: dict = field(default_factory=dict)            # where it looks for some of those pictures before it looks in all of `regions`
+    bar: tuple = ()         # on a PC the hotbar is further up the narrower a window is: from here to there across, and it begins at so
+    #                         much of the height, and so much further down for each time that the window is as wide as high
+
+    def still_in(self, w, h):
+        """What stays in its place when the camera turns, in a picture of this size."""
+        if not self.bar:
+            return self.still
+        x0, x1, begins, more = self.bar
+        return *self.still, (x0, begins + more * w / h, x1, 1)
 
     def chat_of(self, w, h):
         """That in pixels, for a picture of this size."""
@@ -45,7 +54,8 @@ class Layout:
 
 PC = Layout(waves=(0.04, 0.2), slash=(0.06, 0.16), health=(0.08, 0.27), base=(0.355, 0.395), regions={},
             play=(0.07, 0.19, 0.93, 0.805), hud=(),
-            still=((0, 0, 1, 0.08), (0.27, 0, 0.73, 0.27), (0, 0.73, 0.08, 1), (0.28, 0.79, 0.72, 1), (0.8, 0.9, 1, 1), (0.43, 0.3, 0.57, 0.8)),
+            still=((0, 0, 1, 0.08), (0.27, 0, 0.73, 0.27), (0, 0.73, 0.08, 1), (0.28, 0.79, 0.72, 1), (0.8, 0.88, 1, 1), (0.43, 0.3, 0.57, 0.8)),
+            bar=(0.28, 0.72, 0.68, 0.0714),
             others=((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.2), (0.42, 0.2, 0.58, 0.26), (0.29, 0.8, 0.71, 1), (0, 0.73, 0.07, 1),
                     (0.45, 0.42, 0.55, 0.72)),
             front=((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.21), (0.42, 0.2, 0.58, 0.26), (0.29, 0.79, 0.71, 1), (0, 0.73, 0.07, 1), (0.85, 0.9, 1, 1),
