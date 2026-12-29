@@ -358,6 +358,20 @@ def test_reads_the_difficulty_of_the_votes_on_a_screen_with_other_colours(screen
         assert picker.chosen(screen(votes(2, 3, level))) == {"game": 2, "night": 3, "level": None if level == "Nightmare" else level}
 
 
+@pytest.mark.parametrize("screen", [None, *SCREENS.values()], ids=["", *SCREENS])
+@pytest.mark.parametrize("size", [(1920, 1009), (1278, 664), (816, 638)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_picks_every_difficulty_while_only_the_first_night_is_open(size, screen):
+    """The others are red then and the first one is green, so none of them is white. It took the yellow of both together for the white of that
+    screen, and the white line round Nightmare had a colour that no difficulty has."""
+    for level, presses in PRESSES.items():
+        page = Night(size, locked=(2, 3, 4, 5, 6), red=True, outline=0.5)
+        draw = page.draw
+        page.draw = lambda: screen(draw()) if screen else draw()
+        p, did = pick(page, game=1, night=1, level=level)
+        assert page.voted == dict(game=1, night=1, level=level), (level, did, p.failed)
+        assert len(did) == 3 + presses, (level, did)
+
+
 LIGHTS = [1.6, 2.0, 2.6, 3.0, 3.4, 3.7, 4.0, 5.0, 6.0]
 RED_IS_FULL = 3.8                       # with more light the dark red of Impossible is as strong as the one of Hard, and it can't tell them apart
 

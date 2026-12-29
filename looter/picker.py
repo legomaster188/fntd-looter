@@ -379,11 +379,22 @@ def _level(img, left, top, right, bottom):
     return found
 
 
+def _white(part):
+    """What white looks like in that part of the page: blue, green, red. Where there is none, because all of it is red or green, that can't be told,
+    and all three are as strong as what is brightest there."""
+    dots = part.reshape(-1, 3)
+    bright = dots[dots.max(axis=1, initial=0) > 100]
+    plain = bright[2.0 * bright.min(axis=1, initial=255) > bright.max(axis=1, initial=0)]
+    if len(plain) > 20:
+        return np.percentile(plain, 90, axis=0)
+    return np.full(3, np.percentile(bright.max(axis=1), 90) if len(bright) else 255.0)
+
+
 def _by_hue(img, part, white):
     """The difficulty by the kind of colour in that part of the page. None if there is none: Nightmare is black in a white outline. "" for one
     that none of them has. With a filter on the screen that can be, and it must not be taken for Nightmare. white: a part with something white.
     Some screens show that a bit blue or yellow, and everything else with it."""
-    part = np.clip(part * (255 / np.percentile(white, 99, axis=(0, 1)).clip(100)), 0, 255).astype(np.uint8)
+    part = np.clip(part * (255 / _white(white).clip(100)), 0, 255).astype(np.uint8)
     strong = part[np.ptp(part, axis=2) > COLOURFUL] if part.size else part.reshape(-1, 3)
     if len(strong) <= 40 * (img.shape[1] / 1280) ** 2:
         return None
@@ -432,7 +443,9 @@ def read(img, title=None, known=()):
         there = [seen is not None and max(abs(at - to) for at, to in zip(seen[i], place)) < 0.1 * first.w for i, place in enumerate(places)]
         page.placed = all(there)
         page.arrows = tuple(seen[i] if there[i] else place for i, place in enumerate(places))        # else that is a letter of the word
-        kind = _by_hue(img, _cut(img, first.x, int(y - high), right, int(y + high) + 1), _cut(img, first.x, first.y, right, last.y + last.h))
+        beside = round(0.05 * first.w)                    # there the frame round the list is, and that is always white
+        list_ = _cut(img, first.x - beside, first.y, right + beside, last.y + last.h)
+        kind = _by_hue(img, _cut(img, first.x, int(y - high), right, int(y + high) + 1), list_)
         page.level, page.coloured = kind or level, kind == "" and level is None
         votes = [box.center for box in buttons if box.y > last.y + last.h and first.x < box.center[0] < first.x + first.w]
     page.vote = max(votes, key=lambda at: at[1], default=None)

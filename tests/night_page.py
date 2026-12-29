@@ -75,11 +75,12 @@ class Night:
     """The page, and what clicks on it do."""
 
     def __init__(self, size=(1280, 720), nights=6, locked=(), closed=(), lag=0.7, deaf=0, slow=0.0, skips=(), dim=False, mute=False, words=None,
-                 tint=None, outline=1.0):
+                 tint=None, outline=1.0, red=False):
         self.size, self.count = size, nights
         self.words, self.tint = words or {}, tint        # in another language; and what the colours of the difficulty are changed by
         self.outline = outline                           # how white the thin line round Nightmare is: in a small window it is less than a dot wide
         self.locked, self.closed, self.deaf = locked, closed, deaf          # nights, games; and clicks that get lost
+        self.red = red or bool(words)                    # nights that are locked are red, and not white with a padlock
         self.lag, self.slow = lag, slow                  # until a click on a night shows, and one on anything else
         self.skips, self.dim, self.mute = skips, dim, mute     # difficulties one can't get to; VOTE never lights, or does nothing
         self.game = self.night = None
@@ -154,10 +155,10 @@ class Night:
         if self.game:
             self.panel(img, 195, self.words.get("CHOOSE NIGHT", "CHOOSE NIGHT"))
             for n in range(1, self.count + 1):
-                colour, y = GREEN if self.night == n else RED if self.words and n in self.locked else WHITE, -113 + 28.8 * (n - 1)
+                colour, y = GREEN if self.night == n else RED if self.red and n in self.locked else WHITE, -113 + 28.8 * (n - 1)
                 middle = self.box(img, ("night", n), 202, y, 170, 24, colour, thick=1.6)
                 number(img, f"{self.words.get('NIGHT', 'NIGHT')} {n}", middle[0], middle[1] + 1.4 * self.s, 10.6 * self.s, colour)
-                if n in self.locked and not self.words:
+                if n in self.locked and not self.red:
                     self.padlock(img, middle, 19)
             colour, level = COLOURS[self.level], self.words.get(self.level, self.level)
             colour, px = self.tint(colour) if self.tint else colour, min(14.2, 128 / len(level))
