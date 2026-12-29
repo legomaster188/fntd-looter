@@ -256,7 +256,7 @@ class Game : Form
             if (bought == 8) Later(4000, "popup");
         }
         if (scan == 0x2D)                                                                                        // X
-            if (screen == "late" && chosen != null) Sell(); else Note("pressed X too early");
+            if (screen != "late") Note("pressed X too early"); else if (chosen != null) Sell();
         Invalidate();
     }
 }

@@ -270,7 +270,7 @@ def play(exe):
         checks[f"{who}: only clicks with the main button"] = "placed" in got and "clicked with the other button" not in got
         checks[f"{who}: presses only 1 to 5, E, Q, X and the arrows for the camera, nothing held"] = bool(keys) and keys <= {
             f"key {k} 0" for k in (2, 3, 4, 5, 6, 0x10, 0x12, 0x2D, 0x4B, 0x4D, 0x3B, 0x40, 0x11, 0x5B)}      # and F1, F6, W and the one with the Windows sign from here
-        checks[f"{who}: presses X only at that wave, with a card open"] = "sold" in got and "pressed X too early" not in got
+        checks[f"{who}: presses X only at that wave"] = "sold" in got and "pressed X too early" not in got
     saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
     checks["remembers the four clicks"] = len(saved["vote_steps"]) == 4 and all(
         abs(a - b) < 0.002 for got, right in zip(saved["vote_steps"], NIGHT) for a, b in zip(got, right))

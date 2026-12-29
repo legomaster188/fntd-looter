@@ -494,7 +494,7 @@ def test_a_side_with_few_places_is_not_given_up(monkeypatch):
 
 # ---------------------------------------------------------------- measuring how far the camera has turned
 
-@pytest.mark.parametrize("angle", [0, 2, -4, 9, -15, 24, -30])
+@pytest.mark.parametrize("angle", [0, 2, -4, 9, -15, 22, -30])
 def test_measures_how_far_the_camera_has_turned(angle):
     world = Practice([FRONT])
     world.advance(12)

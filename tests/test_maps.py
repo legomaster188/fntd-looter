@@ -574,8 +574,11 @@ def test_a_booster_goes_to_the_units_of_your_other_accounts(monkeypatch, one):
 
 
 class Behind(Party):
-    """E does nothing on the units of the other account."""
+    """E does nothing on the units of the other account. And all cards can be seen: without one nothing tells whose unit is open."""
     wasted = 0
+
+    def hides(self, x, y):
+        return False
 
     def on_key(self, k):
         if k != "E" or not self.selected or self.selected["slot"] != "their":
