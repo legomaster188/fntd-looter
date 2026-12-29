@@ -50,6 +50,7 @@ for fn, res, args in (
     (u32.MonitorFromPoint, _vp, [wt.POINT, wt.DWORD]),
     (u32.GetAncestor, wt.HWND, [wt.HWND, wt.UINT]),
     (u32.GetWindowRect, wt.BOOL, [wt.HWND, _vp]),
+    (u32.SetWindowPos, wt.BOOL, [wt.HWND, _vp, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]),
     (dwm.DwmGetWindowAttribute, ctypes.c_long, [wt.HWND, wt.DWORD, _vp, wt.DWORD]),
     (u32.SendMessageTimeoutW, _vp, [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT, _vp]),
     (g32.CreateCompatibleDC, _vp, [_vp]),
@@ -391,11 +392,11 @@ def front():
 
 def front_program() -> str:
     """The file name of the program whose window is in front. If Windows doesn't tell that, what kind of window it is, and "" if there is none,
-    as on its lock screen."""
+    as on its lock screen. Both for Explorer: the taskbar is one of its windows, and so is each folder."""
     hwnd, pid, kind = u32.GetForegroundWindow(), wt.DWORD(), ctypes.create_unicode_buffer(60)
     u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    name = _exe(pid.value) if pid.value else ""
-    return name or (kind.value if u32.GetClassNameW(hwnd, kind, 60) else "")
+    name, kind = _exe(pid.value) if pid.value else "", kind.value if u32.GetClassNameW(hwnd, kind, 60) else ""
+    return f"{name} ({kind})" if name == "explorer.exe" and kind else name or kind
 
 
 def zoom(win) -> float:
@@ -659,7 +660,7 @@ def closes_menu() -> bool:
     """While the start menu, the search, quick settings, the notifications or the overview of all windows are open, Windows lets no program bring
     a window to the front. Esc closes them. Pressed only if one of them is in front. Whether it has gone."""
     hwnd, program, kind = u32.GetForegroundWindow(), front_program(), ctypes.create_unicode_buffer(60)
-    if program not in MENUS and not (program == "explorer.exe" and u32.GetClassNameW(hwnd, kind, 60) and kind.value in OVERVIEW):
+    if program not in MENUS and not (program.startswith("explorer.exe") and u32.GetClassNameW(hwnd, kind, 60) and kind.value in OVERVIEW):
         return False
     for up in 0, K_UP:
         _send(INPUT(1, _U(ki=KEYBDINPUT(0, 0x01, K_SCAN | up, 0, 0))))
@@ -672,16 +673,25 @@ def closes_menu() -> bool:
 
 
 def title(hwnd):
-    """A place on the title bar of this window that nothing covers, or None. In full screen it has none."""
-    inside, frame, part = wt.POINT(0, 0), wt.RECT(), ctypes.c_size_t()
+    """A place on the title bar of this window to click, or None. In full screen it has none. If a large window hides all of it, this one goes above
+    that first. Windows lets a program do so at any time, only not take the front."""
+    inside, frame, part, places = wt.POINT(0, 0), wt.RECT(), ctypes.c_size_t(), []
     if u32.IsIconic(hwnd) or not u32.GetClientRect(hwnd, ctypes.byref(frame)) or not u32.ClientToScreen(hwnd, ctypes.byref(inside)):
         return None
     y = inside.y - 8                                 # right above the game. A title bar is 23 pixels high and more
     for share in 0.5, 0.35, 0.65, 0.2, 0.8:
         x = inside.x + int(share * frame.right)
-        if (on_screen(x, y) and _on_top(hwnd, x, y) is None
-                and u32.SendMessageTimeoutW(hwnd, 0x84, 0, (y & 0xFFFF) << 16 | x & 0xFFFF, 2, 200, ctypes.byref(part)) and part.value == 2):
-            return x, y                              # WM_NCHITTEST says HTCAPTION: no button and no edge
+        if (on_screen(x, y) and u32.SendMessageTimeoutW(hwnd, 0x84, 0, (y & 0xFFFF) << 16 | x & 0xFFFF, 2, 200, ctypes.byref(part))
+                and part.value == 2):                # WM_NCHITTEST says HTCAPTION: no button and no edge
+            places.append((x, y))
+    for look in range(25 * bool(places)):
+        for at in places:
+            if _on_top(hwnd, *at) is None:
+                return at
+        if look == 0:
+            for above in -1, -2:                     # HWND_TOPMOST, and HWND_NOTOPMOST right after it, or it would stay above all others
+                u32.SetWindowPos(hwnd, above, 0, 0, 0, 0, 0x4013)          # keeps its place, its size and who is in front, and doesn't wait for a game
+        time.sleep(0.02)                             # that hangs
     return None
 
 

@@ -80,12 +80,17 @@ def kind(hwnd):
     return name.value or "-"
 
 
-def main(low):
+def main(low, refused=False):
     if os.environ.get("GITHUB_ACTIONS") != "true" and "FRONT_TRY" not in os.environ:
         sys.exit("only on GitHub's computers")
     from looter import inputs, windows
     OUT.mkdir(parents=True, exist_ok=True)
     print("administrator:", ctypes.windll.shell32.IsUserAnAdmin(), sys.getwindowsversion(), flush=True)
+    levels = subprocess.run("whoami /groups", capture_output=True, text=True).stdout
+    asks = subprocess.run(r"reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v EnableLUA", capture_output=True, text=True).stdout
+    print("level:", [" ".join(line.split())[:60] for line in levels.splitlines() if "Mandatory Level" in line], asks.split()[-1:], "refused:", refused, flush=True)
+    if refused:                                         # as if Windows let no program take the front, whatever is there
+        inputs.system.focus = lambda hwnd: windows.front() == hwnd or bool(time.sleep(0.6))
     game, target = window("target", "800x560+420+60", "#206020")
     if low:
         other, there = None, u32.FindWindowW(None, "other")
@@ -226,4 +231,4 @@ def main(low):
 
 
 if __name__ == "__main__":
-    main("low" in sys.argv[1:])
+    main("low" in sys.argv[1:], "refused" in sys.argv[1:])
