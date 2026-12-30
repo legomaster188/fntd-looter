@@ -324,8 +324,8 @@ def test_levels_do_not_wait_for_a_dear_unit_when_the_others_hit_the_same_enemies
 
 
 def test_does_not_turn_there_only_to_wait_for_the_money(monkeypatch):
-    world = Practice([ROUND["from behind"]], money=900, income=40, caps=(3, 9), strong=False)
-    world.PRICES = {"1": 200, "2": 1000}
+    world = Practice([ROUND["from behind"]], money=900, income=30, caps=(3, 9), strong=False)
+    world.PRICES = {"1": 240, "2": 1000}             # so its levels are no cheap ones, which come before the next dear unit
     play(monkeypatch, world, 130)
     assert len(world.units) >= 6 and len(turned(world)) <= 8, (turned(world), world.said)
 
@@ -804,10 +804,11 @@ ALL = dict(slots=["1", "2", "3"])
 @pytest.mark.parametrize("path", [NIGHT_1, FRONT], ids=["night 1", "front"])
 def test_a_booster_goes_between_the_others(monkeypatch, path):
     """It went down first, as the dearest one there was money for, and then to the end of the path, where only one or two others were."""
-    world = play(monkeypatch, Boosted([path], money=1000, income=60, caps=(4, 4, 2)), 100, **ALL)
+    world = Boosted([path], money=1000, income=60, caps=(4, 4, 2))
+    play(monkeypatch, world, 130, until=lambda: [u["slot"] for u in world.units].count("3") == 2, **ALL)
     order = [u["slot"] for u in world.units]
     assert order.count("3") == 2 and "3" not in order[:3], (order, world.said)
-    assert world.between() > 0.7, ([(u["slot"], round(u["x"]), round(u["z"])) for u in world.units], world.said)
+    assert world.between() > 0.8, ([(u["slot"], round(u["x"]), round(u["z"])) for u in world.units], world.said)
 
 
 def test_a_booster_goes_where_most_of_the_others_are(monkeypatch):
