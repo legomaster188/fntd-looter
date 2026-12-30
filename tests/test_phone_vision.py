@@ -589,6 +589,20 @@ def test_a_unit_is_tapped_at_its_head_and_beside_that():
     assert near(head, 1091, 226) and near(left, head[0] - 3 * stud, head[1], 1) and near(right, x + 3 * stud, head[1], 1), (head, left, right)
 
 
+def test_reads_the_money_where_the_dollar_sign_is_narrow():
+    """On a phone with 1480 x 720 points it is 8 points wide, and from one letter to the next it's 11. By the $ alone the digit behind the comma
+    seemed to stand a place further on, so a tester's app could read no amount from $1,000 on."""
+    at = np.s_[222:252, 694:790]
+    img = np.full((720, 1480, 3), 60, np.uint8)
+    img[at] = cv2.imread(str(ROOT / "tests" / "prices" / "money_1480.png"))
+    money = V.MoneyReader()
+    assert money.read(img) == 1350
+    for x0, x1 in (14, 24), (27, 35), (47, 57), (58, 68), (69, 79):        # the $ and each digit in turn. Without it that is no other number
+        less = img.copy()
+        less[at][:, x0:x1] = 0
+        assert money.read(less) is None, (x0, x1)
+
+
 def test_more_money_is_not_the_limit():
     assert not V.no_more(shown("calm"), shown("no_money"))
 

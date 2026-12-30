@@ -161,15 +161,19 @@ class MoneyReader:
         """The number on a line that starts with $, with a comma in front of every three digits or without any. middle: where
         the middle of that text has to be. Then what doesn't look a lot like a digit doesn't matter: if it was one, the rest
         is too far left."""
-        x, _, w, _ = line[0]
-        step, end, place, digits, commas = w * 13 / 12, x + w, 0, {}, set()
+        x, _, w, high = line[0]
+        step, end, place, digits, commas, seen = w * 13 / 12, x + w, 0, {}, set(), []
         for box in self._after(mask, line[0], step, middle is not None):
-            if box[3] < 0.7 * line[0][3]:
+            c, d = ("", 0.0) if box[3] < 0.7 * high else self.classify(mask, box)              # "": a comma
+            if not c or middle is None or d <= 0.28 and c.isdigit():
+                seen.append((box[0] + box[2], c, d))
+        # a small $ can be too narrow by a quarter. So it goes by those that stand next to each other
+        ends = [end, *(right for right, c, _ in seen if c)]
+        near = [b - a for a, b in zip(ends, ends[1:]) if 0.8 * step < b - a < 1.4 * step]
+        step = sum(near) / len(near) if near else step
+        for right, c, d in seen:
+            if not c:
                 commas.add(place + 1)
-                continue
-            right = box[0] + box[2]
-            c, d = self.classify(mask, box)
-            if middle is not None and (d > 0.28 or not c.isdigit()):
                 continue
             place, end = place + round((right - end) / step), right
             if d > 0.35 or not c.isdigit() or place in digits:
