@@ -121,6 +121,10 @@ class Roblox:
     def count(self, line):
         return self.got().count(line)
 
+    def plays(self):
+        """Whether it shows a match now."""
+        return [line for line in self.got() if line.startswith("screen ")][-1:] in ([f"screen {name}"] for name in ("slow", "match", "early", "late"))
+
     def runs(self):
         return self.process.poll() is None
 
@@ -227,7 +231,7 @@ def play(exe):
     for name, until, seconds in (("2 night", lambda: any(r.count("upgraded") >= 3 for r in both), 90),
                                  ("3 endless", lambda: any(r.count("sold") for r in both), 240),
                                  ("4 connection lost", lambda: any(r.count("screen error") for r in both), 90),
-                                 ("5 again", lambda: all(r.count("screen slow") >= 2 for r in both), 90)):
+                                 ("5 again", lambda: all(r.count("screen slow") >= 2 and r.plays() for r in both), 150)):   # then F1 and F6
         there = wait(until, seconds)
         shot(name)
         if not there:                                 # it is stuck, so nothing after that will happen either
