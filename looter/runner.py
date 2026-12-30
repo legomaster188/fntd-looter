@@ -455,8 +455,11 @@ class Runner(threading.Thread):
         if b is not None and what in STUMBLES:
             self._begin_anew(b)
         full = isinstance(ex, MemoryError) or any(text in str(ex) for text in NO_ROOM)
+        memory, free = system.memory() if full else (0, None)          # Windows gives out as much as there is of it and of the page file together
         now, line = time.monotonic(), (b.name if b else "", f"{what} failed: {type(ex).__name__}: {ex}" if not full else
-                                       f"this {'phone' if layout.now.touch else 'computer'} is out of memory, so a {what} failed. Close what you don't need")
+                                       f"this {'phone' if layout.now.touch else 'computer'} is out of memory, so a {what} failed. " +
+                                       ("Close what you don't need" if free is None or free < FULL * memory else
+                                        "Windows' page file is too small: let Windows manage its size, or close what you don't need"))
         first = now - self.failures.get(line, -60) >= 60
         if first:
             self.failures[line] = now

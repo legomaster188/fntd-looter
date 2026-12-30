@@ -2745,8 +2745,8 @@ class Bot:
 
     def _list_in_front(self, screen, now):
         """Whether it closes Roblox's list of players now. That can lie over units and nights, and a click on a name there opens the page of that
-        player: the game is behind it then, and one of its buttons buys things."""
-        if layout.now.touch or screen not in ("match", "choose"):
+        player: the game is behind it then, and one of its buttons buys things. In the lobby it can be so long that the way isn't found."""
+        if layout.now.touch or screen not in ("match", "choose", "lobby"):
             return False
         self.listed = min(self.listed + 1, LISTED) if list_open(self.frame, system.zoom(self.win)) else max(self.listed - 1, 0)
         if now >= self.shut_at + (LATER_S if self.listed else REOPENS_S):
@@ -2754,7 +2754,8 @@ class Bot:
         if self.shuts >= SHUTS and self.listed == LISTED and now >= self.shut_at:
             self.say_once("list stays", "Roblox's list of players stays open at the top right, so it leaves alone what is behind it. The Tab key "
                                         "closes it")
-        acts = self.match is not None if screen == "match" else self.picks_itself() or self._knows_page() and self._both()
+        acts = (self.match is not None if screen == "match" else self.on_its_way() if screen == "lobby" else
+                self.picks_itself() or self._knows_page() and self._both())
         return bool(acts) and self.listed > 1 and self.shuts < SHUTS and now >= self.shut_at
 
     def _shut_list(self, hands, now):

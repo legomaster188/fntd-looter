@@ -4220,10 +4220,20 @@ def test_what_fails_in_a_window_that_does_not_play_is_reported_without_it(desk):
 def test_says_so_when_the_computer_is_out_of_memory(desk, ex):
     """Four testers had such lines in their logs, and nobody could tell from them what to do."""
     _, runner, told = _watched(desk, Idle("match_night_15x"))
-    runner.wrong = lambda what, bot=None, more="": told.append(what)
+    runner.wrong, desk.memory = (lambda what, bot=None, more="": told.append(what)), lambda: (16.0, 0.4)
     runner.failed("look", ex, runner.bots[1])
     assert runner.said[-1] == ("Account 1", "this computer is out of memory, so a look failed. Close what you don't need")
     assert told == [f"look failed: {type(ex).__name__}"]
+
+
+def test_says_so_when_it_is_the_page_file_that_is_too_small(desk):
+    """A tester had 3 of 16 GB free, and there was no memory for one more picture: Windows gives out no more than fits into both."""
+    _, runner, _ = _watched(desk, Idle("match_night_15x"))
+    runner.wrong = lambda *a, **k: None
+    for free, says in ((3.0, "Windows' page file is too small"), (None, "Close what you don't need"), (0.4, "Close what you don't need")):
+        desk.memory = lambda: (16.0, free)
+        runner.failures.clear(), runner.failed("look", MemoryError(), runner.bots[1])
+        assert says in runner.said[-1][1] and "out of memory, so a look failed" in runner.said[-1][1]
 
 
 def test_a_report_that_cannot_be_written_does_not_stop_the_others(desk, monkeypatch):

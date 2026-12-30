@@ -712,6 +712,15 @@ def test_closes_the_list_of_players_before_it_picks_a_night(monkeypatch, picks, 
         assert clicks == [(1280 - 313, 73)] and step == (bot._click_on_page if picks["night"] else bot._vote)
 
 
+@pytest.mark.parametrize("walks", [True, False], ids=["it walks", "you walk yourself"])
+def test_closes_the_list_of_players_before_it_walks_to_the_elevator(monkeypatch, walks):
+    """In the lobby it can go down to the end of the window. With so much of a small one hidden it never found its way."""
+    bot = B.Bot(FakeWin(), {**config.DEFAULTS, "elevator": walks}, lambda *a: None)
+    monkeypatch.setattr(B.system, "zoom", lambda win: 1.0)
+    bot.screen, bot.hits, bot.frame = "lobby", {}, shapes.people(np.full((600, 800, 3), 90, np.uint8), 12)
+    assert ([bot._next(now) for now in (100.0, 100.4)][1] == bot._shut_list) == walks
+
+
 def test_looks_anew_in_the_next_match_whether_the_chat_is_open(sim):
     """You may have closed it meanwhile, and what lies there is left alone for as long as it is thought to be open."""
     bot, _, _ = sim
