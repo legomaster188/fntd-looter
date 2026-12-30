@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from looter import bot, camera, endless, ring  # noqa: E402
+from looter import bot, camera, endless, maps, ring  # noqa: E402
 from practice import Christmas, Endless  # noqa: E402
 from test_sides import go_on, play, turned, you_turn  # noqa: E402
 
@@ -326,3 +326,34 @@ def test_knows_where_the_units_of_your_other_accounts_stand(monkeypatch, n, othe
     known = [there for _, there, _ in world.bot._theirs()]
     assert len(known) == len(theirs) >= 4
     assert all(min(math.dist(a, b) for b in theirs) < 1.5 for a in known), (known, theirs)
+
+
+@pytest.mark.parametrize("n", [3, 0], ids=["seen from the way out", "seen from the other side"])
+def test_in_the_middle_units_stand_beside_the_tree(monkeypatch, n):
+    """A tester chose Middle, and their units stood at the way out. That is where they reach most of the path, but nobody would call it the middle
+    of this map. Inside the ring they reach as much of it. Once some stand there, more would hide them from a click."""
+    inside = {}
+    for wish in "middle", "":
+        world = Christmas(ring.STARTS[n], LOOKS[n], money=3000, income=80, caps=(8, 4), begins=8, down=21, back=14)
+        play(monkeypatch, world, 60, place=wish, **SLOTS)
+        away = [math.dist((u["x"], -u["z"]), world.one.tree[:2]) for u in world.units]
+        inside[wish] = [one < 25 for one in away]
+    assert len(inside["middle"]) >= 8 and all(inside["middle"][:6]) and np.mean(inside["middle"]) > 0.6 and np.mean(inside[""]) < 0.4, inside
+
+
+def test_places_in_the_middle_reach_as_much_of_every_way():
+    """With as far as units in the game reach, which is 19 studs and more."""
+    x, z, _ = ring.MAP.places()
+    stand = {}
+    for near in maps.MIDDLE, 0:
+        units = []
+        for _ in range(12):
+            worth = ring.MAP.worth(units, 40, near)
+            for a, b, _ in units:
+                worth = np.where(np.hypot(x - a, z - b) < 3.4, 0, worth)
+            units.append((float(x[worth.argmax()]), float(z[worth.argmax()]), 2))
+        stand[near] = units
+    assert all(math.hypot(a, b) < 25 for a, b, _ in stand[maps.MIDDLE]), stand
+    for far, every, all_of_them in (23, 0.95, 1.05), (27, 1, 1.08):
+        much = {near: np.array([sum((np.hypot(a - u, b - v) < far).sum() for u, v, _ in units) for a, b, *_ in ring.MAP._steps]) for near, units in stand.items()}
+        assert much[maps.MIDDLE].min() >= every * much[0].min() and much[maps.MIDDLE].sum() >= all_of_them * much[0].sum(), (far, much)

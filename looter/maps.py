@@ -48,6 +48,8 @@ NEARER = None, (40.0, 0.45), (30.0, 0.35)      # once a night went well, units c
 STILL, FAIR = 0.5, 0.3                  # with units that are 1.9 times as strong. What a place is worth without that still counts so much then,
 #                                         and one that is worth so much without it doesn't get worse than that: else it would run out of good places
 EXIT = -1                               # and that is the first step from the other end: near to where the enemies go out
+MIDDLE = -2                             # the middle of the map, if the path goes round a tree there. Units inside that ring reach across it, so what
+INSIDE, ASIDE = (15.0, 27.0), 0.7       # counts is how much of the path is so near, see REACH, and any other place is only worth so much of that then
 PATIENCE = 5                            # after a night in which that went wrong it takes so many times as many good ones until the next try
 NOBODY = 0.05                           # and a way that nobody takes yet only counts so much
 WOOD = 0.4                              # until the lamps are on the path looks like the wood that it lies on where it is higher than the floor. So
@@ -224,10 +226,10 @@ class Map:
             out.append((np.interp(at, long, corners[:, 0]), np.interp(at, long, corners[:, 1]), at, long[-1]))
         return out
 
-    def _reached(self, x, z, counts=lambda at, long: 1 + LATER * at / long):
+    def _reached(self, x, z, counts=lambda at, long: 1 + LATER * at / long, reach=REACH):
         """How much of each way units at these places reach, one row for each way. counts: how much the pieces of it count that are so far
-        along a way that is so long."""
-        return np.stack([(np.clip((REACH[1] - np.hypot(x[:, None] - a, z[:, None] - b)) / (REACH[1] - REACH[0]), 0, 1) * counts(at, long)).sum(axis=1)
+        along a way that is so long. reach: how far units reach."""
+        return np.stack([(np.clip((reach[1] - np.hypot(x[:, None] - a, z[:, None] - b)) / (reach[1] - reach[0]), 0, 1) * counts(at, long)).sum(axis=1)
                          for a, b, at, long in self._steps])
 
     @cache
@@ -249,9 +251,11 @@ class Map:
     @cache
     def shares(self, near=0):
         """How much of each way a unit at each of those places reaches, one row for each way: 1 at the best place there is for it. near: the
-        step of NEARER, or EXIT."""
+        step of NEARER, or EXIT or MIDDLE."""
         x, z, _ = self.places()
-        if not near:
+        if near == MIDDLE:
+            out = self._reached(x, z, reach=INSIDE)
+        elif not near:
             out = self._reached(x, z)
         else:
             out = self._reached(x, z, lambda at, long: np.exp(-(at if near > 0 else long - at) / NEARER[abs(near)][0]))
@@ -260,7 +264,12 @@ class Map:
     def worth(self, units, wave=None, near=0):
         """What each of those places is worth when these units stand there already, as (x, z, level). They have to stop the enemies on every
         way, so the one that they reach least counts most. wave: the one that it is in. A way that nobody takes in this one or the next
-        counts for next to nothing then. near: the step of NEARER, or EXIT."""
+        counts for next to nothing then. near: the step of NEARER, or EXIT or MIDDLE."""
+        if near == MIDDLE:
+            if not self.tree:                          # there the middle is where they reach most
+                return self.worth(units, wave)
+            out = self._worth(units, wave, near) * np.where(self.inside, 1, ASIDE)
+            return out / out.max()
         if near:
             all_of_it = self.worth(units, wave)
             early = self._worth(units, wave, near) * (all_of_it >= NEARER[abs(near)][1])
@@ -279,6 +288,12 @@ class Map:
         have = self.shares(near)[:, there] @ level
         out = (self._comes(wave) / (1 + have)) @ self.shares(near)
         return out / out.max()
+
+    @cached_property
+    def inside(self):
+        """Which of those places are nearer to the tree than the path comes anywhere."""
+        away = lambda x, z: np.hypot(x - self.tree[0], z - self.tree[1])
+        return away(*self.places()[:2]) < min(away(*way[:2]).min() for way in self._steps)
 
     @cached_property
     def middle(self):

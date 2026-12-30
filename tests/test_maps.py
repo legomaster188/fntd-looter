@@ -444,7 +444,7 @@ def test_an_easy_night_begins_near_the_entrance(monkeypatch):
 
 def test_a_place_that_you_prefer_counts_from_the_first_unit_on(monkeypatch):
     bot = play(monkeypatch, Night(MAPS[0], money=600), 1).bot
-    for bot.cfg["place"], step, hurt in ("start", MAPS[0].nearer, 0), ("middle", 0, 0), ("end", maps.EXIT, maps.EXIT):
+    for bot.cfg["place"], step, hurt in ("start", MAPS[0].nearer, 0), ("middle", maps.MIDDLE, maps.MIDDLE), ("end", maps.EXIT, maps.EXIT):
         for bot.level in "Easy", "Nightmare":
             bot.match = B.Match(0.0, map=MAPS[0], units=[])
             assert bot._nearer() == step
@@ -452,6 +452,12 @@ def test_a_place_that_you_prefer_counts_from_the_first_unit_on(monkeypatch):
             assert bot._nearer() == hurt
     before = dict(bot.nears)
     assert _goes(bot, "wins") == maps.EXIT and bot.nears == before               # that says nothing about places further to the front
+
+
+@pytest.mark.parametrize("one", MAPS + LESS_SEEN, ids=lambda one: one.name)
+def test_the_middle_of_a_night_is_where_units_reach_most(one):
+    there = [(float(one.places()[0][7]), float(one.places()[1][7]), 2)]
+    assert np.array_equal(one.worth([], 3, maps.MIDDLE), one.worth([], 3)) and np.array_equal(one.worth(there, 3, maps.MIDDLE), one.worth(there, 3))
 
 
 def _along(one, units, far=12):

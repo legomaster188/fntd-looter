@@ -72,14 +72,18 @@ In every match it then:
 - makes the nights shorter once your units are strong enough: after a night without lost health on a map that it knows, it
   places units closer to where the enemies come in, because a wave is over when its last enemy is down. When the base gets
   hurt, it goes back again. An easy night begins like that right away. **Preferred placement** in Settings changes it: units
-  can always go close to the entrance, to the middle, where they reach most of the path, or close to the exit
+  can always go close to the entrance, to the middle, where they reach most of the path, or close to the exit. On Christmas
+  Endless the middle is inside the ring, beside the tree
 - turns the camera towards the path at the beginning, and later only when enemies get through: to look at the other sides
   if the base keeps losing health or no more units fit on this one. Where it finds enemies it places units as well, and in the
   next match it looks there early on. If it finds none on the two nearest sides, it first spends its money and then looks at
   the others
 - buys units first and upgrades them with what is left over: for the same money another unit does more than twice as much.
   With enough for both it takes turns, until the game allows no more units and all of them are at level 4. The cheapest
-  upgrade comes first while money is short, and the dearest one when there is plenty
+  upgrade comes first while money is short, and the dearest one when there is plenty. Once six units are down, an upgrade
+  that costs little next to the unit it saves for comes before that one
+- reads on a unit's card what its next level costs, and waits until there is enough for it. The others from the same slot
+  cost the same, so it doesn't have to open theirs to find out
 - puts units that only make others stronger, such as Endo, between your other units: once the first of those are down and
   it pays off, at the spot from which it reaches most of them. A second one goes to those that have none yet. It knows Endo
   by the picture on its card. Another one it learns the first time it opens that unit's card, if the window is big enough

@@ -207,11 +207,11 @@ def test_votes_page(name):
     assert picker.is_christmas(img) == (name == "votes_christmas")
 
 
-@pytest.mark.parametrize("name, price", [("card_1200", 1000), ("card_800", 100)])
+@pytest.mark.parametrize("name, price", [("card_1200", 1200), ("card_800", 800)])
 def test_card(name, price):
     img = shown(name)
     card = V.unit_card(img)
-    assert card.price == price and not card.most and card.aside
+    assert card.price == price and card.exact and not card.most and card.aside
     x, y, w, h = card.upgrade
     assert near(card.sell, 361, 535) and near((x + w / 2, y + h / 2), 139, 535)
     assert near(V.card_close(img, card).center, 389, 270)

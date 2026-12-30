@@ -524,7 +524,7 @@ def _upgrade_run(monkeypatch, bodies, plays, money=50000, world=None, levels=Non
     bot = B.Bot(FakeWin(), {"slots": [], "upgrade": True, "speed": True, "maps": []}, lambda *a: None)
     bot.money.read = lambda img: world.money
     bot.match = B.Match(started=-100.0, sig=np.zeros((24, 48)))
-    bot.match.units = [B.Unit(*(places[i] if places else (0.6 + 0.15 * i, 0.4)), "1", last_cost=paid) for i in range(len(bodies))]
+    bot.match.units = [B.Unit(*(places[i] if places else (0.6 + 0.15 * i, 0.4)), "1", last_cost=paid, costs=bot.match.costs) for i in range(len(bodies))]
     for unit, where in zip(bot.match.units, aims):
         unit.aims = where
     bot.screen, bot.frame, bot.hits = "match", world.frame(), {"speed": ("1.5x", None)}
@@ -1024,6 +1024,84 @@ def test_waits_for_the_money_an_upgrade_costs_at_least(monkeypatch):
     for i in range(20):
         turn(bot, hands, 300.0 + 2 * i)
     assert world.levels == [2] and _e(hands) == 1
+
+
+def _to_the_dollar(monkeypatch, money, bodies):
+    """Units whose cards can be read well enough to know what the next level costs."""
+    world, real = Carded(money, bodies), B.unit_card
+
+    def card(img, but=()):
+        got = real(img, but)
+        return got if got is None or got.most else replace(got, price=world.COSTS[world.levels[world.open] - 1], exact=True)
+    monkeypatch.setattr(B, "unit_card", card)
+    return lambda *_: world
+
+
+def test_waits_for_exactly_what_the_next_level_costs(monkeypatch):
+    """The first level of a tester's Endo 02 costs $1,200. The app only saw that this has four digits, so it pressed E as soon as there was
+    $1,000, and then again and again with 15% more."""
+    bodies = [(768, 288)]
+    world, bot, hands = _upgrade_run(monkeypatch, bodies, plays=30, world=_to_the_dollar(monkeypatch, 900, bodies))
+    assert _e(hands) == 0 and hands.focused == 1 and bot.match.units[0].next_cost == 1200
+    for i, world.money in enumerate((1000, 1150, 1199)):
+        for k in range(5):
+            turn(bot, hands, 100.0 + 20 * i + 2 * k)
+    assert _e(hands) == 0 and hands.focused == 1, "it knows the price, so it needn't look at the card again"
+    world.money = 2800
+    for i in range(3):
+        turn(bot, hands, 300.0 + 2 * i)
+    assert world.levels == [3] and _e(hands) == 2 and world.money == 0, "and the next one, for $1,600, comes at once"
+
+
+def test_a_price_read_wrong_does_not_stop_the_upgrades(monkeypatch):
+    """There is enough for it by what it has read, and E does nothing. Then it goes on as if it knew only how many digits that has."""
+    bodies = [(768, 288)]
+    world, bot, hands = _upgrade_run(monkeypatch, bodies, plays=0, world=_to_the_dollar(monkeypatch, 1200, bodies), costs=(1900, 2500, 3000))
+    say = B.unit_card
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): (got := say(img, but)) and (got if got.most else replace(got, price=1200)))
+    for i, world.money in enumerate(range(1200, 2500, 100)):
+        for k in range(3):
+            turn(bot, hands, 100.0 + 20 * i + 6 * k)
+    assert world.levels == [2] and _e(hands) <= 10
+
+
+def test_clicks_somewhere_else_when_only_a_dearer_unit_can_cost_that(monkeypatch):
+    """That one stands in front of it. It waited for more money then, and with that it opened the same card again."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 258)], plays=0, world=Hidden, money=1300)
+    real, (front, behind) = B.unit_card, bot.match.units
+    monkeypatch.setattr(B, "unit_card", lambda img, but=(): (got := real(img, but)) and replace(got, price=(12000, 1200)[world.open], exact=True))
+    front.last_cost = 7000
+    for i in range(4):
+        turn(bot, hands, 2.0 * i)
+    assert world.levels == [1, 2] and _e(hands) == 1 and bot.match.costs == {("1", 1): (True, 1200)}, (world.levels, hands.events, bot.match.costs)
+
+
+def test_the_others_from_that_slot_wait_for_the_same_price(monkeypatch):
+    """They cost the same, so it needn't open their cards to find out. But one with another level doesn't wait for that."""
+    bodies = [(768, 288), (960, 288)]
+    world, bot, hands = _upgrade_run(monkeypatch, bodies, plays=20, world=_to_the_dollar(monkeypatch, 1100, bodies))
+    assert _e(hands) == 0 and hands.focused == 1 and [u.next_cost for u in bot.match.units] == [1200, 1200]
+    second = bot.match.units[1]
+    second.level, second.last_cost, second.paid = 3, 1600, (1200, 1600)
+    assert second.next_cost == 2240
+    bot.match.costs["1", 3] = False, 2150
+    bot._slot("1").price = 600
+    assert "slot 1: $600, its levels: $1,200, ?, about $2,150" in bot.story()[0].split("\n")
+
+
+def test_what_a_level_has_cost_tells_what_it_costs_the_others(monkeypatch):
+    """In a small window the price is too small to be read. The first one is tried too early, the second one isn't any more."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288), (960, 288)], plays=1, money=1250)
+    assert sorted(world.levels) == [1, 2] and world.money == 50
+    before = _e(hands)
+    for i, world.money in enumerate((900, 1000, 1150)):
+        for k in range(5):
+            turn(bot, hands, 100.0 + 20 * i + 2 * k)
+    assert _e(hands) == before and sorted(world.levels) == [1, 2]
+    world.money = 1200
+    for i in range(5):
+        turn(bot, hands, 300.0 + 2 * i)
+    assert world.levels == [2, 2]
 
 
 class SaysTooMuch(AtTheSide):
@@ -3115,6 +3193,19 @@ def test_does_not_save_for_a_dear_unit_while_enemies_get_through(thinks, price, 
     m.got.append((90.0, .03 * price))                    # so there is enough for it in 13 seconds
     m.hurt = [] if ago is None else [(100.0 - ago, .8)]
     assert thinks.does(.45 * price) == does
+
+
+@pytest.mark.parametrize("paid, units, began, does", [(1570, 6, 95, "upgrade"), (1570, 5, 95, None), (2000, 6, 95, None), (1570, 6, 90, None)],
+                         ids=["a cheap one", "only five units", "a dear one", "the unit would wait for long"])
+def test_a_cheap_level_comes_before_a_dear_unit(thinks, paid, units, began, does):
+    """Three of a tester's four Endo 02 were left without their last level, for $2,200 each, while $84,000 went into other units, one after the
+    other. It always saved for the next one of those."""
+    m = thinks.match
+    m.slots["1"].capped, m.slots["2"], thinks.cfg["slots"] = True, B.Slot("2", price=7000), ["1", "2"]
+    m.cards.add("2")
+    m.units += [B.Unit(.2 + .12 * i, .5, "1", level=3, last_cost=paid) for i in range(units)]
+    m.got.append((began, 500))
+    assert thinks.does(2500) == does
 
 
 def test_saves_for_an_upgrade_when_only_poor_places_are_left(thinks):

@@ -1211,6 +1211,16 @@ class Card:
     buttons: tuple = field(default=(), compare=False)      # where the three begin on the left, and their top, width and height
     digits: int = field(default=0, compare=False)          # how many digits it read there, also when no price has so many
     green: object = field(default=None, compare=False, repr=False)       # the picture of the button to upgrade
+    exact: bool = field(default=False, compare=False)      # the price is that, to the dollar: all of it could be read
+
+    @property
+    def limit(self):
+        """The next one costs less than that, going by how many digits it has. 0 if that can't be told."""
+        return 10 ** len(str(self.price)) if self.price else 0
+
+    def pays(self, money):
+        """Whether that is surely enough for the next one."""
+        return 0 < (self.price if self.exact else self.limit) <= money
 
     @property
     def upgrade(self):
@@ -1312,9 +1322,10 @@ def unit_card(img, but=()):
     buttons, green = (upgrade, x, sell, y, w, h), img[y:y + h, upgrade:upgrade + w].copy() if upgrade >= 0 else None
     says = _says if not aside else _says_on_phone if layout.now.touch else _says_aside           # above a unit the letters are too small to be told apart
     most, digits = says(green) if green is not None else (False, 0)
+    price = exact_price(green) if green is not None and not most else 0
     sell = sell + w // 2, y + h // 2
-    return Card(sell if sell[0] + w // 4 < wide else None, most, 10 ** (digits - 1) if 0 < digits <= LONGEST else 0, aside,
-                buttons, digits, green)
+    return Card(sell if sell[0] + w // 4 < wide else None, most, price or (10 ** (digits - 1) if 0 < digits <= LONGEST else 0), aside,
+                buttons, digits, green, price > 0)
 
 
 def _shines(button):
@@ -1523,6 +1534,76 @@ def name_in(letters, sure=True):
         second, best = np.sort(letters, axis=1)[:, -2:].T
         if best.min() >= (CLEAR if sure else 0.5) and (best - second).min() >= (0.04 if sure else 0):
             return "".join(LETTERS[i] for i in letters.argmax(axis=1))
+
+
+# The digits on that button, in 5 rows of 4 dots. After each of them two more are free, and four between the $ and the first one
+ON_CARDS = ("0110 1001 1001 1001 0110", "0110 0010 0010 0010 0111", "1110 0001 0110 1000 1111", "1110 0001 0110 0001 1110",
+            "1010 1010 1111 0010 0010", "1111 1000 1110 0001 1110", "0110 1000 1110 1001 0110", "1111 0001 0010 0100 0100",
+            "0110 1001 0110 1001 0110", "0110 1001 0111 0001 0110")
+PIECES = 4                              # each dot is compared in so many pieces, both ways
+LIKELY, CLEARLY = 0.9, 0.05            # so much all digits together have to look like that, and so much less like the next best one each of them
+
+
+@functools.lru_cache(1)
+def _on_cards():
+    """What they look like with the free dots around them, sharp and blurred, each as one row of numbers with a length of 1."""
+    out = []
+    for blur in (1.2, 2.4):
+        for digit in ON_CARDS:
+            dots = np.pad(np.array([[int(dot) for dot in row] for row in digit.split()], np.float32), 1)
+            large = cv2.GaussianBlur(np.kron(dots, np.ones((PIECES, PIECES), np.float32)), (0, 0), blur)
+            out.append(((large - large.mean()) / np.linalg.norm(large - large.mean())).ravel())
+    return np.stack(out).reshape(2, 10, -1)
+
+
+def exact_price(button):
+    """What a green button on a unit's card says that the next level costs, or 0 if it can't be read for sure: that is so on small ones. A price
+    is always a multiple of 50."""
+    b, g, r = cv2.split(button.astype(np.float32))
+    light, high, cut = (g - cv2.max(b, r)).clip(0), len(button), []
+    if min(light.shape) < 10 or light.max() < 25:
+        return 0
+    lit, edge = light > 0.45 * np.percentile(light, 99), max(1, round(min(light.shape) / 25))
+    for _ in range(2):                                 # without its frame, first above and below, then on both sides
+        line, end = lit.mean(axis=1) > FRAMED, max(2, len(lit) // 4)
+        cut.append(slice(line[:end].cumsum().argmax() + edge, len(lit) - line[:-end - 1:-1].cumsum().argmax() - edge))
+        lit = lit[cut[-1]].T
+    light = light[tuple(cut)]
+    lines = _text_lines(light > 0.5 * np.percentile(light, 99.5), max(3, SPECK * high)) if light.size else ()
+    if not lines:
+        return 0
+    lit, alone = light > 0.5 * np.percentile(light, 99.5), len(lines) == 1           # else the $ has a line of its own
+    at, found = np.flatnonzero(lit[lines[-1][0]:lines[-1][-1] + 1].any(axis=0)), []
+    for many in range(3, LONGEST + 1):
+        for late in (0,) if alone else (0, 1):         # a 1 begins one dot further on
+            wide = (np.ptp(at) + 1) / (6 * many + 8 if alone else 6 * many - 2 - late)
+            left = at[0] + (10 if alone else -late) * wide
+            rows = lines[-1][0] + np.flatnonzero(lit[lines[-1][0]:lines[-1][-1] + 1, max(0, int(left)):].any(axis=1))
+            tall = (np.ptp(rows) + 1) / 5 if len(rows) else 0
+            if tall and 0.7 < wide / tall < 1.4:
+                found.append((_reads_as(light, left, rows[0], many, wide, tall), left, rows[0], many, wide, tall))
+    if not found:
+        return 0
+    _, left, top, many, wide, tall = max(found, key=lambda one: one[0])
+    third = (-1 / 3, 0, 1 / 3)
+    like, clear, price = max(_reads_as(light, left + aside * wide + (1 - size) * wide * (3 * many - 1), top + down * tall, many, wide * size, tall)
+                             for aside in third for down in third for size in (0.97, 1, 1.03))
+    return price if like >= LIKELY and clear >= CLEARLY else 0
+
+
+def _reads_as(light, left, top, many, wide, tall):
+    """(how much it looks like that, how much less the next best digit does, the number) if so many digits begin there, each dot of them that
+    wide and that high."""
+    likes = []
+    for x in left + 6 * wide * np.arange(many):
+        there = np.float32([[wide / PIECES, 0, x - wide + wide / PIECES / 2 - 0.5], [0, tall / PIECES, top - tall + tall / PIECES / 2 - 0.5]])
+        one = cv2.warpAffine(light, there, (6 * PIECES, 7 * PIECES), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP).ravel()
+        one = one - one.mean()
+        likes.append(max(_on_cards() @ (one / max(1e-3, np.linalg.norm(one))), key=np.max))
+    likes = np.array(likes)
+    likes[0, 0] = likes[-1, 1:] = likes[-2, 1:5] = likes[-2, 6:] = -1                   # it ends with 00 or 50
+    second, best = np.sort(likes, axis=1)[:, -2:].T
+    return best.mean(), (best - second).min(), int("".join(map(str, likes.argmax(axis=1))))
 
 
 SPACE = 0.6                             # the space on a card is wider than that, in heights of its letters. Between two of them it is 0.3

@@ -56,6 +56,8 @@ NEARLY_S, INCOME_S = 30.0, 15.0         # no upgrades while there will be enough
 THROUGH_S = 30.0                        # and not that long while the base has lost health within the last so many seconds. For the same money a
 LEVEL, DEARER = 0.25, 0.45              # level does so much of what another unit of that price does, and a dearer one (price / price) ** so much less
 FEW = 6                                 # and with fewer units than that, none unless there is enough for all that are missing
+CHEAP = 0.34                            # but with as many, a level that costs up to so much of what it saves for comes first, if that keeps the unit
+#                                         waiting for no longer than NEARLY_S: until then it has done as much as the unit would have
 LONGEST_S = 30.0                        # the first unit goes down after so long at the latest, even if nobody has come out
 CLEAR = 400                             # so much has moved around the best spot: that is where they walk, on the maps of Christmas. On
 #                                         the others there are lamps and screens that flicker
@@ -371,6 +373,7 @@ class Unit:
     theirs: bool = False                                # a tap for it has opened one of another player. That stands somewhere in front of it
     sure: bool = False         # nothing else can be opened there
     again_at: float = 0.0
+    costs: dict = field(default_factory=dict, compare=False, repr=False)       # what the levels cost, see Match.costs
 
     @property
     def maxed(self):
@@ -398,7 +401,7 @@ class Unit:
     @property
     def next_cost(self):
         """What its next level most likely costs at least."""
-        return max(self.needs, int(self.last_cost * 1.4))
+        return max(self.needs, self.costs.get((self.slot, self.level), (False, 0))[1] or int(self.last_cost * 1.4))
 
 
 @dataclass
@@ -567,6 +570,7 @@ class Match:
     odd: Counter = field(default_factory=Counter)          # how many digits the prices had that can't be right, and the green button
     odd_button: object = None  # of the last such card
     row: object = None         # the buttons of the last card that did nothing, as they were in the window
+    costs: dict = field(default_factory=dict)              # what a level costs, by its slot and the level before: (its card says so, that)
     spent: int = 0             # what it has paid,
     bought: tuple = None       # when it saw that change last, and to what, or when there was too little for a booster,
     idle: float = 0.0          # and how many seconds ago that was
@@ -881,8 +885,10 @@ class Bot:
         if m.odd_button is not None:                     # as it was, dot by dot: what is wrong with it can't be seen in a JPEG
             png = cv2.imencode(".png", m.odd_button)[1].tobytes()
             lines.append(f"the button of the last one, a PNG in hex: {png.hex()}" if len(png) < MOST_PNG else "its button is too large to send")
+        level = {(slot, n): ("" if exact else "about ") + f"${price:,}" for (slot, n), (exact, price) in m.costs.items()}
+        levels = {s: ", ".join(level.get((s, n), "?") for n in range(1, MAX_LEVEL)) for s in {slot for slot, _ in level}}
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
-                  for s in m.slots.values()]
+                  + (f", its levels: {levels[s.key]}" if s.key in levels else "") for s in m.slots.values()]
         if m.wave is not None:
             lines.append(f"the last wave it saw: {m.wave}" + (f", {time.monotonic() - m.wave_at:.0f} s ago" if m.wave_at else ""))
         if m.started - self.counted_at > 1 and self.played is not None:                  # not once in its own window
@@ -3640,9 +3646,11 @@ class Bot:
         if not left:
             return money
         slot = min(left, key=lambda s: (s.price > money, abs(s.price - money)))         # the dearest it can pay for, or the cheapest
-        if slot.price > self._soon(money, now, self._saves_for(slot, now)) or not (
-                good[slot.key] if slot.key in good else self._spots((), slot)[1]):
+        soon = self._soon(money, now, self._saves_for(slot, now))
+        if slot.price > soon or not (good[slot.key] if slot.key in good else self._spots((), slot)[1]):
             return money
+        if len(m.units) >= FEW and money < slot.price:
+            return max(0, min(money, CHEAP * slot.price, soon - slot.price))
         return max(0, money - slot.price * max(1, FEW - len(m.units)))
 
     def _soon(self, money, now, seconds=NEARLY_S):
@@ -3766,12 +3774,14 @@ class Bot:
         return (places if not m.view or m.map is endless else self._spread(places[:good]) + places[good:]), good
 
     def _nearer(self):
-        """How near to where the enemies come in the next unit goes: the step of maps.NEARER, or maps.EXIT. The first ones stand where they
+        """How near to where the enemies come in the next unit goes: the step of maps.NEARER, or maps.EXIT or MIDDLE. The first ones stand where they
         reach most, unless you prefer another place, and so do all others once the base has lost health in this night."""
         m, wish = self.match, self.cfg.get("place")
         if wish == "end":
             return maps.EXIT
-        if wish == "middle" or m.hurt or wish != "start" and len(m.units) < FIRST_ONES:
+        if wish == "middle":
+            return maps.MIDDLE
+        if m.hurt or wish != "start" and len(m.units) < FIRST_ONES:
             return 0
         return m.map.nearer if wish == "start" else self._known(m)[0]
 
@@ -4027,7 +4037,7 @@ class Bot:
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for
                 stud = float(m.eye.stud(p[1])) * h
-                m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at,
+                m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at, costs=m.costs,
                                     aims=_aims(body, x, y, w, h, stud), body=_on_body(body, x, y, w, h, stud),
                                     stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape))), under=m.view))
                 self.stats["placed"] += 1
@@ -4194,12 +4204,14 @@ class Bot:
         if layout.now.touch and card is not None and not self._slot(u.slot).booster:       # there its place doesn't tell. But what it says
             front = not self._is_surely_of(card, u, at, True) and bool(only_boosts(img, card))       # does, if it only makes others stronger
         dear, most = card is not None and not card.most and card.price > money, round(u.last_cost * NEXT_PRICE)
-        odd = dear and card.price > most                 # more than this unit can cost: read wrong, or another one's
+        odd = dear and card.price > most and not card.exact             # more than this unit can cost: read wrong, or another one's
         more = not (u.most if card is None else card.most and u.most or dear and not odd) and not (theirs and money < 2 * u.vain)
         more = more and not front and (card is not None or not layout.now.touch)          # by touch E is a button on the card
         self.match.fronts += front
         if card is not None and not card.most and not front and (odd or not card.price):
             self._note_odd(card, img)
+        if card is not None and card.exact and not (theirs or front):
+            self._costs(u, card.price)
         pressed, clicked, its = False, False, u
         while more:
             self._buy(hands, card)                       # at first also without a card: it may have come up late, or not be readable,
@@ -4225,7 +4237,7 @@ class Bot:
             more = (cost and card is not None and not front and card.price and money is not None
                     and its.next_cost <= self._spare(money, time.monotonic()) and not self._gives_way(now))
         plenty = (card is not None and money is not None and not card.most         # the money may be unreadable right after a level
-                  and (money >= 10 * card.price > 0 or money >= most > 0))
+                  and (card.pays(money) or money >= most > 0))
         if pressed and not ups and plenty and not (theirs or front) and self.match.pushed < PUSHES and not self._gives_way(now):
             clicked = self._buy(hands, card, True)       # there was enough by far, so the key may not be the one for it here
             cost = self._paid(money, 0.6) if clicked else 0
@@ -4259,13 +4271,13 @@ class Bot:
         if ups and its is not u:
             u.aim = (u.aim + 1) % len(AIMS)              # its own card opens somewhere else
             return
-        if cost or ups and money >= 10 * card.price:     # a key that got lost: it opens this unit once more
+        if cost or ups and (card.pays(money) or not card.price):         # a key that got lost: it opens this unit once more
             return
         if not ups:
             self._in_vain(opened, theirs, front, pressed, clicked, money >= most > 0)
-        other = theirs or front or hidden or card is not None and not card.most and money >= most > 0             # its own can't be so dear
-        if card is not None and money < 10 * card.price and not other:
-            u.needs = min(10 * card.price, round(money * MORE_MONEY))
+        other = theirs or front or hidden or card is not None and not card.most and (card.price if card.exact else money) >= most > 0
+        if card is not None and money < card.limit and not other:                 # its own one can't be so dear
+            u.needs = min(card.limit, round(money * MORE_MONEY))
             if money < card.price:                       # but it never waits for a price that this unit can't have
                 u.needs = card.price if card.price <= most else min(most or card.price, u.needs)
             u.most = 0
@@ -4280,7 +4292,7 @@ class Bot:
                 if not self._levels_went_there(u, [o for o in self.match.units if id(o) in u.ahead]):
                     self._levels_went_there(u, self.match.units)         # the first MAX was on another one's card then, and it got its levels later
                 u.sure = True
-        elif not (theirs or front or hidden) and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
+        elif not other and money < u.last_cost * NEXT_PRICE and (card or not self.cards):
             u.needs = round(money * MORE_MONEY)          # may just be too dear yet
         else:                                            # there is enough or no card, so the click missed or opened another one
             u.aim, u.blind = (u.aim + 1) % len(AIMS), not opens
@@ -4290,6 +4302,16 @@ class Bot:
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))
                 why = ", one of another player is in front of it" if theirs else ""
                 self.say_once(f"missed {u.fx} {u.fy}", f"can't open one of the slot {u.slot} units{why}, trying it again later")
+
+    def _costs(self, u, price, exact=True):
+        """Notes what the next level of a unit costs, for all units from its slot: they cost the same. exact: its card says so. Otherwise that
+        much money was gone, and it can have been more, because some came in meanwhile. A price that this level can't have is the one of another
+        unit, that has opened instead."""
+        if price > (u.last_cost if u.paid else 0) and (price <= u.last_cost * NEXT_PRICE or not u.last_cost):
+            level, costs = (u.slot, u.level), self.match.costs
+            sure, known = costs.get(level, (False, 0))
+            if not known or exact > sure or exact == sure and (price < known if exact else price > known):
+                costs[level] = exact, price
 
     def _by_its_cost(self, u, cost, card, at):
         """Which of its units got the level that a click there has bought. Only a card right above it tells. But each level costs more than the one
@@ -4434,7 +4456,7 @@ class Bot:
         that goes on and no unit got better in this match, though there is enough money, the log says it, too."""
         card, img, _ = opened
         saw = ("no card" if card is None else "a card that said MAX" if card.most else
-               f"a card that said ${card.price:,} or more" if card.price else "a card with a price it can't read")
+               f"a card that said ${card.price:,}{'' if card.exact else ' or more'}" if card.price else "a card with a price it can't read")
         saw += " of another player" if theirs else " of a unit in front" if front else ""
         key, more = ("Upgrade", "a second tap on it") if layout.now.touch else ("E", "a click on its button")
         self.match.vain[saw + (f", {key} and {more} took nothing" if clicked else f", {key} took nothing" if pressed
@@ -4498,6 +4520,8 @@ class Bot:
 
     def _went_up(self, u, cost, about=False):
         """Notes the new level of a unit. What its card says now, and the money that is left. about: it only knows about what that cost."""
+        if not about:
+            self._costs(u, cost, False)
         was, u.last_cost, u.level, u.needs, u.misses, u.vain, u.most = u.last_cost, cost, u.level + 1, 0, 0, 0, 0
         u.paid += cost,
         self.match.spent += cost
@@ -4519,6 +4543,8 @@ class Bot:
                 card = replace(card, price=0)
         if card is not None and (card.most or card.price) and not self._is_in_front(card, u):        # it knows better
             u.level, u.needs = MAX_LEVEL if card.most else min(u.level, MAX_LEVEL - 1), card.price
+            if card.exact:
+                self._costs(u, card.price)
             if card.most:
                 self._levels_went_there(u, self.match.units)
         return card, money

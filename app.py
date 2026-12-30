@@ -213,7 +213,8 @@ LIFTS = ((("Last played", "", "The elevator you played in last, or else the one 
 PLACES = ((("Automatic", "", "On Easy units stand close to where the enemies come in, so nights go faster. On harder nights they stand where they "
                              "reach most of the path, and come closer once a night went well."),
            ("Entrance", "start", "Close to where the enemies come in, until the base gets hurt. That makes nights faster.")),
-          (("Middle", "middle", "Where they reach most of the path."), ("Exit", "end", "Close to where the enemies go out.")))
+          (("Middle", "middle", "Where they reach most of the path. On Christmas Endless inside the ring, beside the tree."),
+           ("Exit", "end", "Close to where the enemies go out.")))
 SLOTS = "slots", "endless_slots"
 
 

@@ -146,7 +146,8 @@ def test_a_card_on_a_long_screen_is_at_the_side_as_well(longer):
     for name in "card_800", "card_1200":
         img = cv2.imread(str(ROOT / "tests" / "phone" / f"{name}.jpg"))
         card = V.unit_card(cv2.resize(img, (round(img.shape[1] * longer), img.shape[0]), interpolation=cv2.INTER_LINEAR))
-        assert card and card.aside and card.price in (100, 1000), (name, longer, card)
+        price = int(name[5:])
+        assert card and card.aside and card.price == (price if card.exact else 10 ** (len(name) - 6)), (name, longer, card)
 
 
 @pytest.mark.parametrize("near", [1.5, 2, 3])
@@ -255,7 +256,7 @@ def test_a_price_whose_dollar_can_not_be_seen_is_not_the_highest_level():
             piece = cv2.resize(piece, None, fx=size, fy=size, interpolation=cv2.INTER_LINEAR)
             img[500:500 + piece.shape[0], 850:850 + piece.shape[1]] = piece
             found = V.unit_card(img)
-            assert found and not found.most and found.price == 1000, (size, gone, found)
+            assert found and not found.most and found.price == (2200 if found.exact else 1000), (size, gone, found)
 
 
 @pytest.mark.parametrize("name", ["card_800", "card_1200"])

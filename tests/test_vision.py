@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import shapes  # noqa: E402
 from looter import camera, vision  # noqa: E402
 from practice import Practice, at  # noqa: E402
-from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, green_text,  # noqa: E402
+from looter.vision import (MoneyReader, PathHeat, PriceReader, WaveReader, _glyph_boxes, _lines, _runs, exact_price, green_text,  # noqa: E402
                            in_hand, is_there, no_more, preview_verdict, says_else, ui_scale, unit_card)
 
 MONEY = sorted((ROOT / "tests" / "money").glob("*.png"))
@@ -658,8 +658,39 @@ def test_tells_from_a_unit_card_whether_there_is_an_upgrade_and_how_long_its_pri
         scene = np.full((720, 1280, 3), 70, np.uint8)
         scene[200:200 + h, 400:400 + w] = picture
         got = unit_card(scene)
-        assert (got.most, got.price) == (price == "max", least)
+        assert (got.most, got.price) == (price == "max", int(price) if got.exact else least)
+        assert not (got.exact and least == 100), "a digit is gone there"
+        assert got.exact or (size, least) != (1, 1000) or price not in ("1200", "2200"), "that is clear enough to read all of it"
         assert got.sell[0] == pytest.approx(400 + 0.79 * w, abs=0.05 * w) and got.sell[1] == pytest.approx(200 + 0.58 * h, abs=0.1 * h)
+
+
+UPGRADES = (40000, 20000, 16000, 10000, 100000, 2200, 100000, 14000, 13500, 12000, 1250, 1400, 1200, 30000, 1400, 1600, 29000, 17500, 45000, 1700,
+          7000, 70000, 2200, 22000, 40000, 25000, 5000, 1750, 1400, 800, 30000)
+BLURRED = 2000, 2000, 11000, 31000, 800, 1700, 10000, 1400, 1400              # these are too small or too blurred to be sure
+
+
+def test_reads_to_the_dollar_what_the_next_level_costs():
+    """The buttons of real cards on PCs and phones, side by side: 31 clear ones, 9 that are small or blurred, and 12 that say MAX. A tester's
+    app only counted the digits. So $1,200 was "$1,000 or more", and it tried that again and again without the money for it."""
+    strip = cv2.imread(str(ROOT / "tests" / "prices" / "upgrades.png"))
+    gone = (strip == (255, 0, 255)).all(axis=2)
+    buttons = [strip[:np.count_nonzero(~gone[:, x0]), x0:x1] for x0, x1 in _runs(~gone.all(axis=0))]
+    assert len(buttons) == len(UPGRADES) + len(BLURRED) + 12
+    read = [exact_price(button) for button in buttons]
+    assert read[:len(UPGRADES)] == list(UPGRADES)
+    assert all(got in (0, price) for got, price in zip(read[len(UPGRADES):], BLURRED)), read[len(UPGRADES):]
+    assert not any(read[len(UPGRADES) + len(BLURRED):])
+
+
+def test_a_price_with_something_in_front_of_it_is_not_read():
+    """A digit less, or another one, would be a price it doesn't have."""
+    strip = cv2.imread(str(ROOT / "tests" / "prices" / "upgrades.png"))
+    button = strip[:94, :133]
+    assert exact_price(button) == 40000
+    for x in range(20, 112, 4):
+        behind = button.copy()
+        behind[45:75, x:x + 12] = 0                      # as wide as a digit
+        assert exact_price(behind) in (0, 40000), x
 
 
 @pytest.mark.parametrize("high", range(4, 12))
@@ -712,7 +743,7 @@ def test_reads_a_unit_card_that_the_picture_cuts_off(name):
     scene = np.full((720, 1280, 3), 70, np.uint8)
     scene[200:200 + card.shape[0], 1280 - w:] = card[:, :w]
     got = unit_card(scene)
-    assert (got.sell, got.most, got.price) == (None, name == "max", 0 if name == "max" else 10 ** (len(name) - 1))
+    assert (got.sell, got.most, got.price) == (None, name == "max", 0 if name == "max" else int(name) if got.exact else 10 ** (len(name) - 1))
 
 
 def test_specks_of_the_three_colours_are_no_card():
