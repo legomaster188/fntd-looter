@@ -51,5 +51,9 @@ class Names:
         self.of(win)
         return self.known[win.hwnd][4] if win.hwnd in self.known else ""
 
+    def log(self, hwnd):
+        """The log file of a window, or None. Also once that window is gone, until it is forgotten."""
+        return self.known[hwnd][0] if hwnd in self.known else None
+
     def forget(self, hwnd):
         self.known.pop(hwnd, None)

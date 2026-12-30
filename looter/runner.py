@@ -7,7 +7,7 @@ import math
 import threading
 import time
 import traceback
-from collections import ChainMap
+from collections import ChainMap, deque
 
 from . import config, layout, system
 from .accounts import Names
@@ -33,6 +33,7 @@ VISIT_S = 3.0                          # so long a window in a match may keep th
 STOOD_S, STOOD_AGAIN_S = 20.0, 600.0   # a look, a step or a break never takes so long, so the computer has stood still. That gets said again
 #                                        after so long
 FULL = 0.08                            # with less of its memory free than this, that is why
+ENDED_S = 8.0                          # so long after its window is gone Roblox has written the last lines of its log
 NO_ROOM = "Insufficient memory", "bad allocation", "bad_alloc", "can't start new thread"         # how OpenCV and the system say that there is none left
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
@@ -91,6 +92,8 @@ class Runner(threading.Thread):
         self.stopped = 0.0                     # when you have pressed Stop
         self.beat = math.inf                   # when a look, a step or a break was last over
         self.stood, self.stood_at = [], -math.inf        # how long the computer has stood still each time since that was last said, and when it was
+        self.room = deque(maxlen=4)            # how many GB of memory all programs together could still get, each time it looked which windows are open
+        self.ended = []                        # the windows that are gone and have played: since when, whose, their log, and the least of that before
 
     # ---- windows
     def refresh(self):
@@ -104,6 +107,7 @@ class Runner(threading.Thread):
                     self.log(gone.name, "window closed")
                     if self.running and hwnd in self.chosen:
                         self._tell(self.alert, gone, "its Roblox window is closed")
+                        self.ended.append((time.monotonic(), gone, self.names.log(hwnd), min(self.room, default=None)))
                     self.chosen.discard(hwnd)
                     self.names.forget(hwnd)
             for hwnd, w in wins.items():
@@ -129,6 +133,22 @@ class Runner(threading.Thread):
                     b.own.setdefault("plays", True)    # it was the only one. The next time it may not be
                     self._save()
         self.found_at = time.monotonic()
+        if (room := system.own_memory()[1]) is not None:
+            self.room.append(room)
+        self._how_it_ended()
+
+    def _how_it_ended(self):
+        """Writes down whether a Roblox that is gone has crashed. That tends to happen when the computer runs out of memory, and what that Roblox
+        had is free again by the time anybody looks."""
+        now, waits = time.monotonic(), []
+        for one in self.ended:
+            since, gone, path, room = one
+            if now - since < ENDED_S:
+                waits.append(one)
+            elif (crashed := system.crashed(gone.win, path)) is not None:
+                self.log(gone.name, "Roblox was closed there, that was no crash" if not crashed else "Roblox has crashed there: its own log just breaks off"
+                         + (f". This computer had {room:.1f} GB of memory left right before" if room is not None else ""))
+        self.ended = waits
 
     def _sign_in(self, b):
         """Gives a window the name of its account, and what you chose for that account."""

@@ -52,6 +52,7 @@ class Desk:
         self.switches, self.lock, self.logs, self.pressed, self.awake, self.flashing = [], [], {}, False, [], False
         self.late = False           # whether your clicks are noticed late
         self.fonts = set()          # the windows of a Roblox that has another font
+        self.room, self.crashes = 9.0, {}                  # how many GB all programs together can still get, and which Robloxes that are gone have crashed
         self.light, self.bright = 1, {}                    # how many times as strong all light is in its pictures, as on a screen in HDR mode
 
     def open(self, hwnd, game):
@@ -78,6 +79,12 @@ class Desk:
 
     def memory(self):
         return 16.0, 8.0
+
+    def own_memory(self):
+        return 0.1, self.room
+
+    def crashed(self, win, path):
+        return self.crashes.get((win.hwnd, path))
 
     def log_of(self, win):
         return self.logs.get(win.hwnd)
@@ -537,6 +544,43 @@ def test_windows_are_numbered_and_a_closed_one_gives_its_number_back(desk):
     desk.open(24, Idle("lobby_1"))
     runner.refresh()
     assert {h: b.name for h, b in runner.bots.items()} == {21: "Account 1", 23: "Account 3", 24: "Account 2"}
+
+
+@pytest.mark.parametrize("crashes, text", [
+    (True, "Roblox has crashed there: its own log just breaks off. This computer had 0.3 GB of memory left right before"),
+    (False, "Roblox was closed there, that was no crash"), (None, None)])
+def test_says_how_a_roblox_that_is_gone_has_ended(desk, crashes, text):
+    """A tester with four accounts: the window of the first one was gone after a few runs of Endless, always during the change to the next
+    server, and nobody could tell whether something had closed it."""
+    for hwnd, name in ((21, "Kiki_77"), (22, "Momo88")):
+        desk.open(hwnd, Idle("lobby_1")), desk.sign_in(hwnd, name)
+    runner = _runner(all_windows=True)
+    runner.refresh(), runner.toggle()
+    desk.crashes = {(21, desk.logs[21]): crashes, (22, desk.logs[22]): True}
+    for desk.room in 0.3, 0.8:                           # while all of them load the next match
+        desk.clock.sleep(5), runner.refresh()
+    desk.room = 3.1                                      # what it had is free again
+    del desk.games[21]
+    desk.clock.sleep(5), runner.refresh()
+    assert runner.said[-1] == ("Kiki_77", "window closed")                      # Roblox may still be writing there
+    for _ in range(4):
+        desk.clock.sleep(5), runner.refresh()
+    assert runner.said[-1] == ("Kiki_77", text or "window closed") and len([1 for who, _ in runner.said if who == "Kiki_77"]) == 1 + bool(text)
+
+
+@pytest.mark.parametrize("plays, runs", [(False, True), (True, False)])
+def test_a_window_you_close_yourself_gets_no_such_line(desk, plays, runs):
+    """One that doesn't play, or while it is stopped."""
+    for hwnd, name in ((21, "Kiki_77"), (22, "Momo88")):
+        desk.open(hwnd, Idle("lobby_1")), desk.sign_in(hwnd, name)
+    runner = _runner(all_windows=True)
+    runner.refresh(), runner.play(21, plays)
+    runner.toggle() if runs else None
+    desk.crashes = {(21, desk.logs[21]): True}
+    del desk.games[21]
+    for _ in range(4):
+        desk.clock.sleep(5), runner.refresh()
+    assert runner.said[-1] == ("Kiki_77", "window closed")
 
 
 # ---------------------------------------------------------------- names, and settings for each account

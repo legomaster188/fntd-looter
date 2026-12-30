@@ -941,6 +941,19 @@ def test_tells_how_much_memory_the_app_has_and_how_much_there_is_for_all():
     assert 0.01 < before < 8 and 0.25 < after - before < 0.4 and 0 < less < room and len(much)
 
 
+@pytest.mark.parametrize("ends, running, is_crash", [
+    ("SingleSurfaceApp] shutDown: (stage:UGCGame).\n" + "destroy controllers\n" * 60, "", False), ("onSessionHeartbeat sc_count 302\n" * 9, "", True),
+    ("onSessionHeartbeat sc_count 302\n" * 9, "robloxplayerbeta.exe", False), (None, "", None)])
+def test_knows_a_crash_of_roblox_by_its_log(tmp_path, monkeypatch, ends, running, is_crash):
+    """A closed window can also mean that Roblox goes on next to the clock."""
+    monkeypatch.setattr(windows, "_exe", lambda pid: running)
+    path = tmp_path / "x_Player_1_last.log"
+    if ends is not None:
+        path.write_text("Joining game\n" * 20000 + ends)
+    assert windows.crashed(windows.Window(1, 2, "Roblox"), path) is is_crash
+    assert windows.crashed(windows.Window(1, 2, "Roblox"), None) is (False if running else None)
+
+
 def test_tells_how_much_memory_the_computer_has():
     memory, free = windows.memory()
     assert 1 < memory < 4096 and 0 <= free < memory

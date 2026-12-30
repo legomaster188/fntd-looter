@@ -373,6 +373,21 @@ def log_of(win):
     return found
 
 
+CLOSED = b"shutDown: (stage"                         # Roblox writes that when its window gets closed, by whoever. After a crash its log just breaks off
+
+
+def crashed(win, path):
+    """Whether the Roblox that this window belonged to has crashed, or something has ended it from outside. path: its log. None if that can't be told."""
+    if _exe(win.pid) == ROBLOX:                      # it goes on without a window, next to the clock
+        return False
+    try:
+        with open(path or "", "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 65536))
+            return CLOSED not in f.read()
+    except OSError:
+        return None
+
+
 def work_area():
     """(left, top, right, bottom) of the main screen without the taskbar."""
     r = wt.RECT()
