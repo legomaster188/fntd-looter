@@ -426,7 +426,7 @@ def test_finds_a_free_place_on_a_title_bar():
         u32.ShowWindow(game, 6)
         assert windows.title(game) is None
     finally:
-        over and over.kill()
+        over and (over.kill(), over.wait())              # its window is only gone with it, and could be in front of the next test's
         u32.DestroyWindow(game), u32.DestroyWindow(bare)
 
 
@@ -447,7 +447,7 @@ def test_goes_above_a_large_window_that_hides_its_title_bar():
         assert at is not None and TOP < at[1] < TOP + 40 and windows._on_top(game, *at) is None
         assert not u32.GetWindowLongW(game, -20) & 8                                # and it doesn't stay above all others for good
     finally:
-        over.kill()
+        over.kill(), over.wait()
         u32.DestroyWindow(game), u32.DestroyWindow(bare)
 
 
