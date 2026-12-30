@@ -3736,7 +3736,7 @@ class Bot:
         m, side = self.match, self.match.side
         tried, path, far = side.tries[slot.key].spots, path or side.path(), ()
         if m.view:
-            (x, y, away, which), wish = self._in_sight(), self._nearer()
+            (x, y, away, which), wish = self._in_sight(), 0 if m.map is endless else self._nearer()
             best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in self._hitters() if u.stands],
                                                                           m.wave, wish)
             # As good ones: the nearest first. But on a night those come before that meet the enemies sooner
