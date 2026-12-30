@@ -165,6 +165,11 @@ went wrong.
   window tells you when there is one: **Update now** puts it in, with **Later** that happens the next time you open the app.
   The switch is in Settings. On a Mac you have to download it yourself, from the table above, and the app also tells you
   about versions that are only for Windows.
+- It can post to a Discord channel of yours how it goes: every match with its result and a picture, or only lost nights and when an
+  account may need you. Choose that under **Post to Discord** in Settings. It needs the link of a webhook: in Discord open the settings
+  of your channel, then Integrations, Webhooks, New Webhook, and press Copy Webhook URL. Then press **Paste link** in the app.
+  Whoever has that link can post in your channel, so don't give it to anybody. It stays in the settings on your computer, and is
+  neither in the log nor in a problem report. In the pictures the corners with the chat and the list of players are blurred.
 - It asks once whether it may report problems by itself. A report has the end of the log, your settings, one or
   two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, how much
   memory your computer has, and a random number that tells your copy from others. A lost night counts as a problem, too.

@@ -37,8 +37,8 @@ CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top r
 #                                         Windows shows everything larger
 MIDDLE, LONGEST = 0.75, 0.8             # so far to the right there is something of the game to see at the top. And so far down a list of players can go
 SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "place", "elevator", "lift", "played", "reconnect", "endless_end", "naughty", "several", "all_windows",
-            "from_screen", "night", "vote_steps", "steps_before", "endless_steps")
-PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
+            "discord", "from_screen", "night", "vote_steps", "steps_before", "endless_steps")
+PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+|\S*/webhooks/\S+""")        # and the link of a webhook is a secret
 
 
 def smear(part, small=1.0):
@@ -85,11 +85,14 @@ def picture(frame, sides=(), row=None, wide=WIDE, zoom=1.0):
     return done
 
 
-def _pack(parts):
-    """What a browser makes of a form: its body, and the line that names its type."""
+FILES = {"log": "log", "picture": "picture", "before": "before"}
+
+
+def _pack(parts, files=FILES):
+    """What a browser makes of a form: its body, and the line that names its type. files: the names of those parts that are files."""
     edge, body = uuid.uuid4().hex, b""
     for name, content in parts.items():
-        file = f'; filename="{name}"' if name in ("log", "picture", "before") else ""
+        file = f'; filename="{files[name]}"' if name in files else ""
         body += f'--{edge}\r\nContent-Disposition: form-data; name="{name}"{file}\r\n\r\n'.encode() + content + b"\r\n"
     return body + f"--{edge}--\r\n".encode(), f"multipart/form-data; boundary={edge}"
 

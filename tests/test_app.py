@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, lobby, picker, reports, runner as runmod, ui, updates  # noqa: E402
+from looter import bot as botmod, config, lobby, picker, reports, runner as runmod, ui, updates, webhook  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -1271,6 +1271,92 @@ def test_closes_even_if_it_cannot_save(newer, monkeypatch, how):
     else:
         w.tk.call(w.protocol("WM_DELETE_WINDOW"))
     assert app.tk._default_root is None and w.closed
+
+
+# ---------------------------------------------------------------- posts to Discord
+
+LINK = "https://discord.com/api/webhooks/123456789012345678/" + "aB3-x_9" * 9
+
+
+@pytest.fixture
+def channel(desk, monkeypatch):
+    """channel.got: the titles of what was posted. channel.copied: what is in the clipboard, never that of this computer."""
+    c = SimpleNamespace(window=desk.window, got=[], copied=None, says=None)
+
+    def paste():
+        if c.copied is None:
+            raise app.tk.TclError("CLIPBOARD selection doesn't exist or form \"STRING\" not defined")
+        return c.copied
+    monkeypatch.setattr(desk.window, "clipboard_get", paste)
+    monkeypatch.setattr(webhook.Webhook, "_send", lambda self, embed, shot, pauses: c.got.append(embed["title"]) or c.says)
+    return c
+
+
+def all_texts(widget):
+    """Every text that is in that part of the window, also what can't be seen right now."""
+    texts = [str(widget.cget("text"))] if "text" in widget.keys() else []
+    if isinstance(widget, app.tk.Canvas):
+        texts += [widget.itemcget(i, "text") for i in widget.find_all() if widget.type(i) == "text"]
+    if isinstance(widget, app.tk.Text):
+        texts.append(widget.get("1.0", "end"))
+    if isinstance(widget, app.tk.Entry):
+        texts.append(widget.get())
+    return texts + [text for one in widget.winfo_children() for text in all_texts(one)]
+
+
+def until(done):
+    for _ in range(200):
+        if done():
+            return
+        app.time.sleep(0.02)
+    assert done()
+
+
+def test_posts_nothing_to_discord_until_you_want_that(channel):
+    w = channel.window
+    assert w.cfg["discord"] == "" and w.controls["discord "].on and not w.hook.winfo_manager()
+    w.controls["discord all"].press()
+    assert w.hook.winfo_manager() and "Copy Webhook URL" in w.about_hook["text"], "says where the link is"
+    assert not w.controls["webhook test"].winfo_manager(), "there is nothing to try out yet"
+    assert w.controls["discord all"].on and not w.controls["discord "].on
+    assert json.loads(config.FILE.read_text())["discord"] == "all"
+    w.controls["discord "].press()
+    assert not w.hook.winfo_manager() and not channel.got
+
+
+@pytest.mark.parametrize("says, line", [(None, webhook.WORKS), ("error 500", webhook.FAILS)])
+def test_takes_the_link_from_the_clipboard_and_tries_it_out(channel, says, line):
+    """It is never in the window: people send pictures of that around, and whoever has the link can post there."""
+    w = channel.window
+    channel.copied, channel.says = f" {LINK}\n", says
+    w.controls["discord problems"].press(), w.controls["webhook"].press()
+    until(lambda: w.posts.says not in ("", webhook.SENDING))
+    w.refresh()
+    assert channel.got == [webhook.HELLO] and w.about_hook["text"] == line
+    assert w.cfg["webhook"] == LINK == json.loads(config.FILE.read_text())["webhook"]
+    w.controls["webhook test"].press()
+    until(lambda: len(channel.got) == 2)
+    w.log("", "something"), w.refresh()
+    everything = " ".join(all_texts(w))
+    assert "Paste link" in everything and "something" in everything and "123456789012345678" not in everything and "aB3-x_9" not in everything
+
+
+@pytest.mark.parametrize("copied", [None, "hello", "https://discord.gg/abc"], ids=["nothing", "something else", "an invitation"])
+def test_says_so_when_there_is_no_webhook_in_the_clipboard(channel, copied):
+    w = channel.window
+    w.cfg["webhook"], channel.copied = LINK, copied
+    w.controls["discord all"].press(), w.controls["webhook"].press()
+    assert w.about_hook["text"].startswith("That is no webhook link") and "Copy Webhook URL" in w.about_hook["text"]
+    assert w.cfg["webhook"] == LINK and not channel.got, "the one from before stays"
+
+
+def test_what_happens_in_the_game_gets_posted(channel):
+    w = channel.window
+    w.cfg.update(discord="all", webhook=LINK)
+    b = botmod.Bot(Win(7), w.cfg, w.log)
+    w.runner.over(b, "won", "Wave 15 of 15"), w.runner.alert(b, "the game is frozen")
+    until(lambda: len(channel.got) == 2)
+    assert channel.got == ["Won", "The game is frozen"]
 
 
 # ---------------------------------------------------------------- problem reports
