@@ -425,7 +425,7 @@ def test_only_goes_nearer_when_it_knows_that_it_went_well(monkeypatch):
     assert _goes(bot, "wins", None) == 0                # the health couldn't be read
     assert _goes(bot, "wins", joined=True) == 0         # somebody else had begun that night
     bot.cfg["place"] = "middle"
-    assert _goes(bot, "wins") == 0
+    assert _goes(bot, "wins") == maps.MIDDLE            # you have chosen that
     bot.cfg["place"] = ""
     assert _goes(bot, "wins") == 2                      # it has kept count all the same
     bot.level = "Hard"
