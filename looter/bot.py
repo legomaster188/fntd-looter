@@ -4217,9 +4217,10 @@ class Bot:
         self.match.fronts += front
         if card is not None and not card.most and not front and (odd or not card.price):
             self._note_odd(card, img)
+        its = u if theirs or front else self._by_its_price(u, card, at)
         if card is not None and card.exact and not (theirs or front):
-            self._costs(u, card.price)
-        pressed, clicked, its = False, False, u
+            self._costs(its, card.price)
+        pressed, clicked = False, False
         while more:
             self._buy(hands, card)                       # at first also without a card: it may have come up late, or not be readable,
             cost, pressed = self._paid(money, 0.6), True                     # and once when it says MAX: that may be read wrong
@@ -4235,7 +4236,7 @@ class Bot:
             if cost:
                 if not about:                            # else another player may have bought that one, for a unit of their own
                     self._is_own(letters)
-                    its = its if ups else self._by_its_cost(u, cost, card, at)
+                    its = its if ups or its is not u else self._by_its_cost(u, cost, card, at)
                 card, money = self._went_up(its, cost, about)
                 front = self._is_in_front(card, u)
                 letters, theirs, ups, odd = None, False, ups + 1, False
@@ -4257,7 +4258,7 @@ class Bot:
                                         "E bought no level for a unit, but a click on the button of its card did")
                 if not about:
                     self._is_own(letters)
-                    its = self._by_its_cost(u, cost, card, at)
+                    its = its if its is not u else self._by_its_cost(u, cost, card, at)
                 card, money = self._went_up(its, cost, about)
                 front, ups = self._is_in_front(card, u), ups + 1
         if pressed and not ups and card is None and not layout.now.touch and self._by_the_chat((at[0] / w, at[1] / h)) and self._typed(hands, img):
@@ -4270,9 +4271,9 @@ class Bot:
         if card is not None:
             self._card(False)                            # the next step may come right away, and has to see the map without it
             self.shown = its.slot, its.level
-        front = front or its is not u
         if (opens or ups) and not (theirs or front):
-            u.unsure = 0
+            its.unsure = 0
+        front = front or its is not u
         if not front:
             self._learn(u, *opened, at)
         self.next_at = now + 0.4
@@ -4327,6 +4328,29 @@ class Bot:
             sure, known = costs.get(level, (False, 0))
             if not known or exact > sure or exact == sure and (price < known if exact else price > known):
                 costs[level] = exact, price
+
+    def _by_its_price(self, u, card, at):
+        """Whose card a click for that unit has opened, as far as the price on it tells. A level costs the same for all units from one slot. So when
+        that is known for this one to the dollar, and the card says something else, it is the one of another unit that stands in front of it."""
+        if card is None or card.most or not card.price or self._is_above(card, u):
+            return u
+        (h, w), low, top = self.frame.shape[:2], card.price, card.price if card.exact else card.limit - 1    # else only how many digits it has
+
+        def says(o):
+            exact, price = self.match.costs.get((o.slot, o.level), (False, 0))
+            return price if exact else 0
+
+        def can(o):
+            """None if its next level can't cost that, else whether it is known to."""
+            if says(o):
+                return True if low <= says(o) <= top else None
+            return False if (o.last_cost if o.paid else 0) < top and low <= (o.last_cost or low) * NEXT_PRICE else None
+        if not says(u) or can(u):
+            return u
+        others = [(can(o), float(self._meets(at[0] / w, at[1] / h, o.fx, o.fy)[0]), i) for i, o in enumerate(self.match.units)
+                  if o is not u and o.side == u.side and not o.maxed and can(o) is not None]
+        _, _, i = max((one for one in others if one[1] >= MISSES), default=(False, 0.0, None))
+        return u if i is None else self.match.units[i]
 
     def _by_its_cost(self, u, cost, card, at):
         """Which of its units got the level that a click there has bought. Only a card right above it tells. But each level costs more than the one

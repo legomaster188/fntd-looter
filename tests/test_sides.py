@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from looter import bot as B, camera  # noqa: E402
+from looter import bot as B, camera, vision  # noqa: E402
 from practice import Practice, at  # noqa: E402
 from test_bot import FakeHands, FakeWin, turn  # noqa: E402
 
@@ -863,6 +863,30 @@ def test_what_a_level_has_cost_tells_whose_it_was():
     assert whose(750) is far                             # that one had its first level long ago, and the other one is far away
     beside.fx, beside.fy = 0.51, 0.49
     assert whose(750) is beside and whose(1200) is far   # the first level of another one from slot 3 did cost that much, and not more
+
+
+def test_an_exact_price_tells_whose_card_it_is():
+    """A tap for one unit bought three levels for the one in front of it, and the first got the credit: its next level was known to cost $1,200, and
+    the card said $800."""
+    bot = _in_a_match({"2": (800, False), "3": (500, False), "5": (1000, True)}, 9000,
+                      units=[("3", 0.5, 0.45, 0, 2), ("5", 0.5, 0.49, 0, 1), ("2", 0.1, 0.8, 0, 2)])
+    far, near, beside = bot.match.units
+    far.paid, far.last_cost, beside.paid, beside.last_cost = (700,), 700, (1000,), 1000
+    card = vision.Card((100, 500), False, 800, aside=True, exact=True)
+    whose = lambda price=800, at=(0.5, 0.45), **more: bot._by_its_price(far, replace(card, price=price, **more), (at[0] * 1280, at[1] * 720))
+    assert whose() is far                                # nobody knows yet what that level costs
+    bot.match.costs["3", 2] = False, 1200
+    assert whose() is far                                # nor when only the money that was gone has told it
+    bot.match.costs["3", 2] = True, 1200
+    assert whose() is near and whose(1200) is far
+    assert whose(100, exact=False) is near and whose(1000, exact=False) is far           # only how many digits it has could be read
+    assert whose(0, exact=False) is far and whose(0, most=True, exact=False) is far
+    assert whose(at=(0.8, 0.2)) is far                   # there is no other one anywhere near that tap
+    assert whose(2600) is far                            # no first level of one for $1,000 costs that much
+    bot.match.costs["5", 1] = True, 900
+    assert whose() is far and whose(900) is near         # it isn't that one's either
+    near.level = 4
+    assert whose(900) is far                             # and this one has all of them
 
 
 def test_a_second_booster_goes_to_those_without_one(monkeypatch):
