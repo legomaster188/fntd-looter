@@ -791,6 +791,37 @@ def _error(box, x, y):
     return "error", None, number
 
 
+LIST = 330, 350                 # Roblox's own list of players, when it is open: so many pixels from the right, and from the top for six of them
+LIST_X, LIST_LIKE = (313, 73), 0.46                      # the middle of the X that closes it, from the right and from the top, and how much it has to
+#                                 look like one. In 1200 pictures from reports, most of them made smaller, 88 with an open list have 0.52 to 0.9.
+#                                 Where the four squares of a chequered wall meet there is an X, too, but much of that is light, and those lines are
+#                                 thin. Everything else with so little light has 0.39 at most
+
+
+def list_open(img, zoom=1.0):
+    """Whether Roblox's list of players is open at the top right, by the X in its corner: that one is at the same place in every window and every
+    language. zoom: how much larger than usual the system shows everything."""
+    w, half, (right, down) = img.shape[1], 11 * zoom + 2, LIST_X
+    x, y = w - right * zoom, down * zoom
+    part, like = img[max(0, round(y - half)):round(y + half), max(0, round(x - half)):round(x + half)], _list_x(round(22 * zoom))
+    if x < half or min(part.shape[:2]) < len(like):
+        return False
+    part = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)
+    _, best, _, (a, b) = cv2.minMaxLoc(cv2.matchTemplate(part, like, cv2.TM_CCOEFF_NORMED))
+    here = part[b:b + len(like), a:a + len(like)]
+    top, dark = int(here.max()), float(np.median(here))
+    return best >= LIST_LIKE and dark <= 110 and top - dark >= 60 and (here > (top + dark) / 2).mean() <= 0.14
+
+
+@functools.lru_cache(16)
+def _list_x(size):
+    """That X as a grey picture of so many pixels, with what is around it."""
+    img = np.zeros((440, 440), np.uint8)
+    for a, b in ((140, 300), (300, 140)):
+        cv2.line(img, (140, a), (300, b), 255, 28, cv2.LINE_AA)
+    return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
+
+
 CROSS = np.abs(np.subtract.outer(np.arange(15), np.arange(15))) < 2
 CROSS = (CROSS | CROSS[::-1]).astype(np.float32)         # two lines from corner to corner
 

@@ -4215,8 +4215,8 @@ def test_what_fails_in_a_window_that_does_not_play_is_reported_without_it(desk):
 
 @pytest.mark.parametrize("ex", [
     MemoryError("Unable to allocate 5.93 MiB for an array with shape (1080, 1920, 3) and data type uint8"), RuntimeError("can't start new thread"),
-    cv2.error("OpenCV(5.1.0) alloc.cpp:73: error: (-4:Insufficient memory) Failed to allocate 8294400 bytes in function 'OutOfMemoryError'")],
-    ids=["numpy", "a thread", "OpenCV"])
+    cv2.error("OpenCV(5.1.0) alloc.cpp:73: error: (-4:Insufficient memory) Failed to allocate 8294400 bytes in function 'OutOfMemoryError'"),
+    cv2.error("bad allocation"), cv2.error("std::bad_alloc")], ids=["numpy", "a thread", "OpenCV", "C++ on Windows", "C++ elsewhere"])
 def test_says_so_when_the_computer_is_out_of_memory(desk, ex):
     """Four testers had such lines in their logs, and nobody could tell from them what to do."""
     _, runner, told = _watched(desk, Idle("match_night_15x"))

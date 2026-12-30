@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import shapes  # noqa: E402
-from looter import bot as B, camera, inputs, vision  # noqa: E402
+from looter import bot as B, camera, config, inputs, vision  # noqa: E402
 from looter.vision import Card, Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
@@ -613,6 +613,103 @@ def test_a_sign_on_a_door_of_endless_is_not_the_button_of_the_chat(name, x, y):
     b, g, r = img[y + 15, x + 12].tolist()
     assert b > 200 and b - r > 90 and b - g > 70                                 # the sign is there
     assert not B.typed_in_chat(before, img) and not B.typed_in_chat(None, img)
+
+
+class BehindTheList(Placed):
+    """Roblox's list of players lies open over the top right corner, as a tester had it. A click on a name in it opens a menu, the next one
+    the page of that player. Then there is a button on the screen that buys things, and nobody can read the money. stays: how many clicks
+    on its X do nothing."""
+    stays, size, w = 0, 1.0, 1280
+
+    def __init__(self, money, bodies):
+        super().__init__(money, bodies)
+        self.open_list, self.names, self.closes = True, 0, 0
+
+    def on_click(self):
+        right, down = (self.w - self.cursor[0]) / self.size, self.cursor[1] / self.size
+        if not self.open_list or right > 324 or not 62 <= down < 269:
+            return super().on_click()
+        if abs(right - 313) < 7 and abs(down - 73) < 7:
+            self.closes += 1
+            self.open_list = self.closes <= self.stays
+        elif down > 100:
+            self.names += 1
+
+    def frame(self):
+        return shapes.people(super().frame(), size=self.size) if self.open_list else super().frame()
+
+
+@pytest.mark.parametrize("size", [1.0, 1.25, 1.5])
+def test_closes_the_list_of_players_and_reaches_the_units_behind_it(monkeypatch, size):
+    monkeypatch.setattr(B.system, "zoom", lambda win: size)
+    monkeypatch.setattr(BehindTheList, "size", size)
+    spots = [(1160, 168), (600, 400), (1010, 230)]
+    world, bot, hands = _upgrade_run(monkeypatch, spots, plays=60, world=BehindTheList, places=[(x / 1280, y / 720) for x, y in spots])
+    assert world.closes == 1 and not world.open_list and world.names == 0
+    assert world.levels == [4, 4, 4] and "list" in bot.said and "list stays" not in bot.said
+
+
+def test_clicks_on_no_name_in_the_list_of_players_when_that_stays_open(monkeypatch):
+    monkeypatch.setattr(B.system, "zoom", lambda win: 1.0)
+    monkeypatch.setattr(BehindTheList, "stays", 99)
+    spots = [(1160, 168), (600, 400), (1010, 230)]
+    world, bot, hands = _upgrade_run(monkeypatch, spots, plays=60, world=BehindTheList, places=[(x / 1280, y / 720) for x, y in spots])
+    assert world.names == 0 and world.levels == [1, 4, 1]
+    assert world.closes == B.SHUTS and "list stays" in bot.said          # and then it lets it be, for a while
+    assert bot._covered((0.8, 0.2)) and not bot._covered((0.5, 0.2))     # no unit goes behind it either
+    turn(bot, hands, 120 + B.LATER_S)
+    assert world.closes == B.SHUTS + 1
+
+
+def test_a_list_of_players_that_closes_late_is_not_clicked_again_at_once(monkeypatch):
+    """A slow computer shows it for a while after the click."""
+    world, now = BehindTheList(50000, []), 0.0
+    monkeypatch.setattr(B.system, "zoom", lambda win: 1.0)
+    monkeypatch.setattr(BehindTheList, "stays", 99)
+    monkeypatch.setattr(B.system, "grab", lambda win: world.frame())
+    bot = B.Bot(FakeWin(), {"slots": [], "upgrade": True, "speed": True, "maps": []}, lambda *a: None)
+    bot.money.read, bot.match = (lambda img: world.money), B.Match(started=-100.0, sig=np.zeros((24, 48)))
+    bot.screen, bot.hits, hands = "match", {"speed": ("1.5x", None)}, FakeHands(world)
+    while now < B.SHUT_S:
+        bot.frame, now = world.frame(), now + 0.3
+        turn(bot, hands, now)
+    assert world.closes == 1
+
+
+def test_clicks_on_no_night_behind_the_list_of_players(monkeypatch):
+    """In a small window it can lie over the nights, and they shine through."""
+    bot = B.Bot(FakeWin(), {**config.DEFAULTS, "night": {"game": 1, "night": 1}}, lambda *a: None)
+    monkeypatch.setattr(B.system, "zoom", lambda win: 1.0)
+    bot.screen, bot.frame, bot.hits = "choose", shapes.people(np.full((720, 1280, 3), 20, np.uint8)), {"choose_game": None}
+    places = [(1000, 200)]
+    monkeypatch.setattr(B, "Picker", lambda *a: SimpleNamespace(want=dict(bot.wanted()), failed=None, games={}, page=SimpleNamespace(nights=[]), clicks={},
+                                                               next=lambda *a: places[0], clicked=lambda now: None))
+    bot.listed = 1
+    assert bot._pick(0.0) is None
+    places[0] = 600, 300
+    assert bot._pick(0.0) == bot._click_on_page
+    places[0], bot.listed = (1000, 200), 0
+    assert bot._pick(0.0) == bot._click_on_page
+
+
+@pytest.mark.parametrize("picks, closes", [({"night": {"game": 1, "night": 1}}, True), ({"night": False, "vote_steps": [[0.8, 0.2], [0.5, 0.9]]}, True),
+                                           ({"night": False}, False)], ids=["a chosen night", "your last clicks", "you pick yourself"])
+def test_closes_the_list_of_players_before_it_picks_a_night(monkeypatch, picks, closes):
+    bot, clicks = B.Bot(FakeWin(), {**config.DEFAULTS, **picks}, lambda *a: None), []
+    monkeypatch.setattr(B.system, "zoom", lambda win: 1.0)
+    monkeypatch.setattr(bot, "_pick", lambda now: bot._click_on_page)
+    monkeypatch.setattr(bot, "_click", lambda hands, x, y: clicks.append((x, y)))
+    page, hands = np.full((720, 1280, 3), 20, np.uint8), FakeHands(None)
+    bot.screen, bot.frame, bot.hits = "choose", shapes.people(page), {"choose_game": None}
+    for now in (100.0, 100.4):
+        step = bot._next(now)
+    assert (step == bot._shut_list) == closes
+    if closes:
+        step(hands, now)
+        bot.frame = page
+        for now in (100.8, 101.2, 101.6):
+            step = bot._next(now)
+        assert clicks == [(1280 - 313, 73)] and step == (bot._click_on_page if picks["night"] else bot._vote)
 
 
 def test_looks_anew_in_the_next_match_whether_the_chat_is_open(sim):

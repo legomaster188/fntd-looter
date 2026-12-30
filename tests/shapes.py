@@ -358,6 +358,20 @@ def popup(img, size=1.0):
     return out
 
 
+def people(img, rows=4, size=1.0):
+    """Roblox's own list of players, open at the top right: 320 pixels wide in a window of any size, with the real head of it. What is
+    behind it shines through."""
+    out, w = img.copy(), img.shape[1]
+    head, (left, top) = cv2.imread(str(SCREENS / "list_of_players.png")), (w - round(324 * size), round(62 * size))
+    part = out[top:top + round((43 + 41 * rows) * size), left:w - round(4 * size)]
+    part[:] = part * 0.3 + 11
+    head = head if size == 1 else cv2.resize(head, None, fx=size, fy=size, interpolation=cv2.INTER_CUBIC)
+    part[:head.shape[0], :head.shape[1]] = np.maximum(part[:head.shape[0], :head.shape[1]], np.where(head > 60, head, 0))
+    for i in range(rows):
+        cv2.putText(out, f"Somebody_{i + 1}", (left + round(56 * size), top + round((64 + 41 * i) * size)), 0, 0.5 * size, (235,) * 3, 1, cv2.LINE_AA)
+    return out
+
+
 # ---- the card of a unit at the side of the screen: the game's settings can put it there. Seen in one window of 958 x 599
 DOTS = {"M": (198, 238, 254, 254, 214, 198, 198, 0), "A": (56, 108, 198, 198, 254, 198, 198, 0), "X": (198, 238, 124, 56, 124, 238, 198, 0),
         "F": (254, 192, 192, 252, 192, 192, 192, 0), "I": (126, 24, 24, 24, 24, 24, 126, 0), "R": (252, 198, 198, 206, 248, 220, 206, 0),

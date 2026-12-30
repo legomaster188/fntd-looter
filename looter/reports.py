@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from . import __version__, config, layout, system
+from .vision import LIST, list_open
 
 if layout.now.touch:
     from .android import trusted        # updates.py isn't there
@@ -34,6 +35,7 @@ PART = 400_000                          # so many bytes one of them may have, if
 FAR = 3                                 # so many times smaller is one of a page it doesn't know: that can be Roblox's own, with your friends
 CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top right corner, in a window of any size. More where
 #                                         Windows shows everything larger
+MIDDLE, LONGEST = 0.75, 0.8             # so far to the right there is something of the game to see at the top. And so far down a list of players can go
 SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "place", "elevator", "lift", "played", "reconnect", "endless_end", "naughty", "several", "all_windows",
             "from_screen", "night", "vote_steps", "steps_before", "endless_steps")
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
@@ -46,13 +48,17 @@ def smear(part, small=1.0):
     part[:] = cv2.resize(few, (w, h))
 
 
-def _private(frame, wide, small=1.0):
+def _private(frame, wide, small=1.0, listed=False):
     """The game that wide, without what other people say in it. small: how large things are in this picture, 1 for one of the window
-    itself on a screen at 100%."""
+    itself on a screen at 100%. listed: whether the list of players is known to be open."""
     img = frame.copy()
-    (x0, y0), (x1, y1) = ((round(x * small), round(y * small)) for x, y in (CHAT, PLAYERS))
-    smear(img[:y0, :x0], small), smear(img[:y1, -x1:], small)
     h, w = img.shape[:2]
+    (x0, y0), (x1, y1) = ((round(x * small), round(y * small)) for x, y in (CHAT, PLAYERS))
+    if not layout.now.touch:
+        wider, listed = round(LIST[0] * small), listed or list_open(img, small)
+        x1 = wider if listed or w - wider > MIDDLE * w else x1         # it is that wide when it is open, and longer in the lobby
+        y1 = max(y1, round(LONGEST * h)) if listed else y1
+    smear(img[:y0, :x0], small), smear(img[:y1, -x1:], small)
     return cv2.resize(img, (wide, h * wide // w), interpolation=cv2.INTER_AREA) if w > wide else img
 
 
@@ -60,10 +66,11 @@ def picture(frame, sides=(), row=None, wide=WIDE, zoom=1.0):
     """The game as a JPEG, and below it what it looked like in other directions, three in a row. row: the buttons of a unit's card as
     they were in the window, which go below all that, twice as large: made smaller with the rest, nobody could read them. zoom: how
     much larger than usual Windows shows everything there."""
-    img = _private(frame, wide, zoom)
+    listed = not layout.now.touch and list_open(frame, zoom)
+    img = _private(frame, wide, zoom, listed)
     wide = img.shape[1] // 3
     for i in range(0, len(sides), 3):
-        some = [_private(side, wide, zoom * side.shape[1] / frame.shape[1]) for side in sides[i:i + 3]]
+        some = [_private(side, wide, zoom * side.shape[1] / frame.shape[1], listed) for side in sides[i:i + 3]]
         strip = np.zeros((max(one.shape[0] for one in some), img.shape[1], 3), np.uint8)
         for j, one in enumerate(some):
             strip[:one.shape[0], j * wide:j * wide + one.shape[1]] = one
@@ -176,8 +183,9 @@ class Reports:
         return parts
 
     def _computer(self):
-        memory, free = system.memory()
+        (memory, free), (mine, room) = system.memory(), system.own_memory()
         return (platform.platform() + (f", {memory:.0f} GB of memory" if memory else "") + (f", {free:.1f} free" if free is not None else "")
+                + (f", the app has {mine:.1f} and {room:.1f} are left with the page file" if mine is not None else "")
                 + (", mouse buttons swapped" if system.swapped() else ""))
 
     def _heard(self):

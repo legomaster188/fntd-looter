@@ -33,7 +33,7 @@ VISIT_S = 3.0                          # so long a window in a match may keep th
 STOOD_S, STOOD_AGAIN_S = 20.0, 600.0   # a look, a step or a break never takes so long, so the computer has stood still. That gets said again
 #                                        after so long
 FULL = 0.08                            # with less of its memory free than this, that is why
-NO_ROOM = "Insufficient memory", "can't start new thread"              # how OpenCV and Windows say that there is none left at all
+NO_ROOM = "Insufficient memory", "bad allocation", "bad_alloc", "can't start new thread"         # how OpenCV and the system say that there is none left
 FLASHES = "Roblox flashes white here when a picture is taken of it, so from now on that is copied from the screen"
 LOCKED = "Roblox is still held to one window: close every Roblox window and its icon near the clock, then open them again"
 # How the lines begin that need you. Something is wrong when it lasts for so long, or that many nights in a row are lost

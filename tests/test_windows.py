@@ -934,6 +934,13 @@ def test_a_window_of_the_app_that_stays_open_does_not_leave_the_game_black(monke
     assert windows._on_the_screen(game, 0, 0, 640, 480) is None
 
 
+def test_tells_how_much_memory_the_app_has_and_how_much_there_is_for_all():
+    before, room = windows.own_memory()
+    much = np.ones(300 * 2 ** 20, np.uint8)
+    after, less = windows.own_memory()
+    assert 0.01 < before < 8 and 0.25 < after - before < 0.4 and 0 < less < room and len(much)
+
+
 def test_tells_how_much_memory_the_computer_has():
     memory, free = windows.memory()
     assert 1 < memory < 4096 and 0 <= free < memory

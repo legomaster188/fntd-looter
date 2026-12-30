@@ -625,6 +625,18 @@ def memory():
     return (now.ullTotalPhys / 2 ** 30, now.ullAvailPhys / 2 ** 30) if k32.GlobalMemoryStatusEx(ctypes.byref(now)) else (0, None)
 
 
+class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+    _fields_ = [("cb", wt.DWORD), ("faults", wt.DWORD), ("rest", ctypes.c_size_t * 8), ("private", ctypes.c_size_t)]
+
+
+def own_memory():
+    """How much memory this app itself has, and how much all programs together can still get, with the page file, in GB. That can be at its end
+    while some of the computer's own memory is free. (None, None) if it can't be told."""
+    now, mine = MEMORYSTATUSEX(dwLength=ctypes.sizeof(MEMORYSTATUSEX)), PROCESS_MEMORY_COUNTERS_EX(cb=ctypes.sizeof(PROCESS_MEMORY_COUNTERS_EX))
+    told = k32.GlobalMemoryStatusEx(ctypes.byref(now)) and k32.K32GetProcessMemoryInfo(wt.HANDLE(-1), ctypes.byref(mine), mine.cb)
+    return (mine.private / 2 ** 30, now.rest[1] / 2 ** 30) if told else (None, None)
+
+
 def share_the_processor():
     """It gets as much of it as a game does. With a lower priority it only got what they left, and when they left nothing its window went
     white. It has to say so, because it has the priority of whatever started it."""

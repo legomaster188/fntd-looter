@@ -40,10 +40,10 @@ from .picker import BARE, CLICKS, COLOUR, NIGHTS_HERE, UNREAD, Page, Picker, cho
 from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
-from .vision import (LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, aims_in_the_middle, carpet,
-                     confirm_button, drawn_path, evened, enemies, has_lobby_button, health, in_hand, in_the_game, is_name, is_over, is_there,
-                     name_in, no_more, only_boosts, owner, panel_light, phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place,
-                     yes_state)
+from .vision import (LIST, LIST_X, LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, aims_in_the_middle,
+                     carpet, confirm_button, drawn_path, evened, enemies, has_lobby_button, health, in_hand, in_the_game, is_name, is_over, is_there,
+                     list_open, name_in, no_more, only_boosts, owner, panel_light, phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button,
+                     yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -305,6 +305,9 @@ RECONNECTS = 3                          # times it presses Reconnect in a row, b
 RECONNECT_S = 20.0                      # between them
 FADES_S = 2.0                           # so long the message can be on its way in or, after that click, out: without its button
 CLOSES = 4                              # clicks on the X of a pop-up in a row
+LISTED = 3                              # looks without Roblox's list of players until it is surely closed. It takes two with it to close it
+SHUTS, SHUT_S = 2, 3.0                  # clicks on the X of that list and the seconds between them, before it only tries again every LATER_S,
+REOPENS_S = 30.0                        # or once it is open again, so long after it was closed: in the next match
 ASKED_S = 60.0                          # a question of Roblox's that nobody answers for so long is a problem
 LEFT = "votes", "match", "lobby", "enchant", "end", "error"        # on these, the page for picking a night is gone
 RECALLS_S = 600.0                       # Android may close the app at any time: so long after the votes it still goes by those
@@ -710,6 +713,7 @@ class Bot:
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
+        self.listed, self.shuts, self.shut_at = 0, 0, 0.0        # the same for Roblox's list of players, and in how many looks it has just been open
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.plays = None                          # (game, night) that gets played, by the page with the votes,
         self.level = None                          # and how hard it is
@@ -1926,6 +1930,8 @@ class Bot:
             elif not self.reconnects and waited >= RECONNECT_S:
                 self.say_once("later", "couldn't reconnect, so from now on it tries again every 5 minutes")
             return self._reconnect if not why and self.hits.get("button") and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
+        if self._list_in_front(s, now):
+            return self._shut_list
         if s == "end" and not self.hits.get("yes"):
             if self.hits.get("covered"):
                 self.say_once("strange window", "another app is in front of Play Again, so it waits until that is gone")
@@ -2080,7 +2086,10 @@ class Bot:
         word = img is not None and self.T.find(img, "naughty_or_nice")
         if word:
             x, y = CARDS[not naughty]
-            self._click(hands, round(word.x + x * word.w), round(word.y + y * word.w))
+            at = round(word.x + x * word.w), round(word.y + y * word.w)
+            if self._by_the_list(*at):
+                return
+            self._click(hands, *at)
             self.say_once("naughty", f"votes for {'naughty' if naughty else 'nice'}")
         m.votes, m.vote_from = m.votes + 1, time.monotonic() + AGAIN_VOTES_S
 
@@ -2701,10 +2710,10 @@ class Bot:
         return [hands.covered(cx + x, cy + y) for x, y in places]
 
     def _in_the_way(self, hands, x, y):
-        """Whether something small of another program is on top of that place. It can stay there for hours, so what a click there is
-        for has to wait, and the rest goes on. When all of the window is covered, everything waits."""
+        """Whether something small of another program is on top of that place, or Roblox's list of players. It can stay there for hours, so what a
+        click there is for has to wait, and the rest goes on. When all of the window is covered, everything waits."""
         h, w = self.frame.shape[:2]
-        return self._hidden(hands, [(x, y)])[0] and not all(self._hidden(hands, [(int(a * w), int(b * h)) for a, b in _grid(0.5, 0.5)]))
+        return self._by_the_list(x, y) or self._hidden(hands, [(x, y)])[0] and not all(self._hidden(hands, [(int(a * w), int(b * h)) for a, b in _grid(0.5, 0.5)]))
 
     def _open(self, hands, now):
         """The window was minimized, and act() just brought it back."""
@@ -2733,6 +2742,35 @@ class Bot:
         self.closes += 1
         self.next_at = now + 1.0
         self.close_at = now + LATER_S if self.closes >= CLOSES else 0.0
+
+    def _list_in_front(self, screen, now):
+        """Whether it closes Roblox's list of players now. That can lie over units and nights, and a click on a name there opens the page of that
+        player: the game is behind it then, and one of its buttons buys things."""
+        if layout.now.touch or screen not in ("match", "choose"):
+            return False
+        self.listed = min(self.listed + 1, LISTED) if list_open(self.frame, system.zoom(self.win)) else max(self.listed - 1, 0)
+        if now >= self.shut_at + (LATER_S if self.listed else REOPENS_S):
+            self.shuts = 0
+        if self.shuts >= SHUTS and self.listed == LISTED and now >= self.shut_at:
+            self.say_once("list stays", "Roblox's list of players stays open at the top right, so it leaves alone what is behind it. The Tab key "
+                                        "closes it")
+        acts = self.match is not None if screen == "match" else self.picks_itself() or self._knows_page() and self._both()
+        return bool(acts) and self.listed > 1 and self.shuts < SHUTS and now >= self.shut_at
+
+    def _shut_list(self, hands, now):
+        at = tuple(round(v * system.zoom(self.win)) for v in LIST_X)
+        at = self.frame.shape[1] - at[0], at[1]
+        if not self._hidden(hands, [at])[0]:
+            self._click(hands, *at)
+            self.say_once("list", "closes Roblox's list of players when it is open, so that no click can go to a name in it")
+        self.shuts, self.shut_at, self.next_at = self.shuts + 1, now + SHUT_S, now + 0.4
+
+    def _by_the_list(self, x, y):
+        """Whether a click there can hit a name in Roblox's list of players."""
+        if not self.listed:
+            return False
+        wide, high = (v * system.zoom(self.win) for v in LIST)
+        return x >= self.frame.shape[1] - wide and y < high
 
     def _stays_out(self):
         """Why it doesn't press Reconnect on Roblox's error message, or None."""
@@ -2856,7 +2894,7 @@ class Bot:
                     " Close Roblox and open it again" if self.picker.failed == BARE else
                     " Pick a night yourself: it remembers that one, difficulty too" if not layout.now.touch else
                     " Choose another night in the app" if other else " Pick it in the game yourself, then it goes on. It tries again in 5 minutes, too"))
-        return self._click_on_page if at else None
+        return self._click_on_page if at and not self._by_the_list(*at) else None
 
     def _came_late(self):
         """Whether the page it couldn't read has its games now. They can come up long after the title, or something was in front of them. Not
@@ -2938,7 +2976,11 @@ class Bot:
         while left and self._is_picked(step):
             self.clicks.append(step)
             step, *left = left
-        self._click(hands, int(step[0] * w), int(step[1] * h))
+        at = int(step[0] * w), int(step[1] * h)
+        if self._by_the_list(*at):
+            self.next_at = now + 1
+            return
+        self._click(hands, *at)
         self.clicks.append(step)                       # what you click next is added to them
         self.clicked_at, self.who, self.row = time.monotonic(), "it", self.row + 1
         pause = min(3, max([0.9, *left[0][2:]])) if left else 20
@@ -3638,7 +3680,8 @@ class Bot:
 
     def _covered(self, p, chat=None):
         """Whether it is known to be, or so close below it that a click higher up on a unit there is."""
-        if self.chat_open and self._by_the_chat((p[0], p[1] + AIMS[-1][1])):
+        (h, w), above = self.frame.shape[:2], p[1] + AIMS[-1][1]
+        if self.chat_open and self._by_the_chat((p[0], above)) or self._by_the_list(p[0] * w, above * h):
             return True
         x, y = chat or self.match.chat
         if len(self.match.silent) >= SILENT:
@@ -3649,7 +3692,7 @@ class Bot:
         """A click at the top between the chat and the list of players, where nothing is: after it the keys go to the game again.
         Not in a window so narrow that the two leave no room there."""
         (h, w), zoom = self.frame.shape[:2], system.zoom(self.win)
-        left, right = layout.now.chat[0] * zoom, w - layout.now.players * zoom
+        left, right = layout.now.chat[0] * zoom, w - (LIST[0] if self.listed else layout.now.players) * zoom
         if left < right:
             self._click(hands, int(left + right) // 2, h // 10)
 

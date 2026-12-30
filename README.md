@@ -86,6 +86,8 @@ In every match it then:
   to read what the card says. With several accounts in one match the units of the others count as well
 - clicks a unit near its head to upgrade it, because a click opens whoever stands in front at that place. If the card of
   another one of its units opens, it presses nothing and clicks beside the head next
+- closes Roblox's own list of players when that is open: it lies over a part of the map, and a click on a name in it opens the
+  page of that player
 - presses **Play Again? YES** at the end, wins or losses
 - presses **Reconnect** when the connection was lost, unless you opened the account somewhere else or the game threw it out.
   If that doesn't help, it tries again every 5 minutes. **Reconnect** in Settings switches that off

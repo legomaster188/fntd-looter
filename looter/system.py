@@ -12,7 +12,7 @@ elif sys.platform == "darwin":
 else:
     from .windows import (already_running, apart, button, clicked, closes_menu, comes_back, covered, cursor, flashes, focus,  # noqa: F401
                           from_screen, front,
-                          front_program, grab, hotkeys, key, log_of, memory, move, on_screen, other_font, press,
+                          front_program, grab, hotkeys, key, log_of, memory, move, on_screen, other_font, own_memory, press,
                           roblox_windows, sell, several_windows, share_the_processor, stay_awake, swapped, title, to_allow, under, undisturbed,
                           used, work_area, zoom)
 
@@ -20,6 +20,10 @@ if sys.platform != "win32":                      # only Windows can refuse to br
     def closes_menu():
         """Whether one of the system's own menus was in front, and has gone now."""
         return False
+
+    def own_memory():
+        """How much memory the app has, and how much all programs can still get."""
+        return None, None
 
     def title(hwnd):
         """Where to click to bring a window to the front."""

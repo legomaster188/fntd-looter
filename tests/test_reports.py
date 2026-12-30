@@ -13,6 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import shapes  # noqa: E402
 from looter import config, reports as R  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # 1280x720
@@ -79,6 +80,7 @@ def test_a_report_has_the_log_the_versions_and_a_picture(receiver):
     assert got["what"] == b"back in the lobby after a match"
     assert R.__version__.encode() in got["about"] and b"1280 x 720" in got["about"] and b"Wave 4 of 15" in got["about"]
     assert re.search(rb", \d+ GB of memory", got["about"]) or R.system.memory()[0] == 0
+    assert re.search(rb", the app has \d+\.\d and [\d.]+ are left with the page file", got["about"]) or R.system.own_memory() == (None, None)
     assert re.search(rb"\d\d:\d\d:\d\d  started\n\d\d:\d\d:\d\d  Account 1: match started, window 816 x 638", got["log"])
     picture = cv2.imdecode(np.frombuffer(got["picture"], np.uint8), 1)
     assert picture.shape[1] == R.WIDE and len(got["picture"]) < 200_000
@@ -279,6 +281,35 @@ def test_nobody_can_read_the_chat_or_the_list_of_players(receiver):
     assert sharp(picture, 690, 0, 816, 330) < 0.15 * sharp(frame, 690, 0, 816, 330)
     assert sharp(picture, 320, 510, 400, 550) > 0.7 * sharp(frame, 320, 510, 400, 550)
     assert np.array_equal(frame, before)                                        # the bot still looks at this one
+
+
+@pytest.mark.parametrize("w, h, zoom", [(1920, 1080, 1.0), (1366, 768, 1.0), (958, 599, 1.0), (1920, 1080, 1.25)])
+def test_nobody_can_read_a_long_list_of_players(w, h, zoom):
+    """In the lobby it goes far down, and it is wider than what is hidden while it is closed."""
+    rows = int((0.8 * h / zoom - 110) // 41)
+    frame = shapes.people(cv2.resize(FRAME, (w, h)), rows, zoom)
+    picture = cv2.resize(cv2.imdecode(np.frombuffer(R.picture(frame, zoom=zoom), np.uint8), 1), (w, h))
+    sharp = lambda img, x0, y0, x1, y1: cv2.Laplacian(img[y0:y1, x0:x1], cv2.CV_64F).std()
+    names = w - round(322 * zoom), round(100 * zoom), w - 4, round((105 + 41 * rows) * zoom)
+    assert sharp(picture, *names) < 0.15 * sharp(frame, *names)
+    assert sharp(picture, int(0.35 * w), int(0.6 * h), int(0.6 * w), h) > 0.1 * sharp(frame, int(0.35 * w), int(0.6 * h), int(0.6 * w), h)
+
+
+def test_nobody_can_read_the_list_of_players_in_the_small_pictures_either():
+    """Those are what it looked like in other directions, and its X is only a few pixels large in them."""
+    frame = shapes.people(cv2.resize(FRAME, (1920, 1080)), 18)
+    side = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+    got = cv2.imdecode(np.frombuffer(R.picture(frame, [side], wide=1920), np.uint8), 1)
+    small, was = got[-360:, :640], cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+    sharp = lambda img: cv2.Laplacian(img[34:280, 640 - 107:638], cv2.CV_64F).std()
+    assert got.shape[0] == 1080 + 360 and sharp(small) < 0.15 * sharp(was)
+
+
+def test_a_phones_pictures_stay_as_they_were(monkeypatch):
+    """There is no such list on a phone, but the wave is where it would be."""
+    monkeypatch.setattr(R.layout, "now", R.layout.PHONE)
+    noise = np.random.default_rng(1).integers(0, 255, (720, 1560, 3), np.uint8)
+    assert np.array_equal(R._private(noise, 1560)[:350, 1560 - 330:1560 - 200], noise[:350, 1560 - 330:1560 - 200])
 
 
 def test_a_report_has_the_buttons_of_the_card_that_kept_it_from_an_upgrade(receiver):

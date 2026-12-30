@@ -294,6 +294,23 @@ def test_never_takes_one_for_another_in_the_smallest_window():
             assert yes in (True, None) if price == 1000 else yes is False, (name, slot)
 
 
+@pytest.mark.parametrize("behind", ["match_night_15x.jpg", "loading_grey.jpg", 20, 128, 235])
+@pytest.mark.parametrize("w, h, size", [(800, 599, 1.0), (1280, 720, 1.0), (1366, 697, 1.0), (1920, 1080, 1.0), (1920, 991, 1.25), (2560, 1369, 1.5), (3440, 1369, 1.0),
+                                        (3840, 2160, 2.0)])
+def test_sees_that_the_list_of_players_is_open(w, h, size, behind):
+    img = np.full((h, w, 3), behind, np.uint8) if isinstance(behind, int) else cv2.resize(cv2.imread(str(SCREENS / behind)), (w, h))
+    assert not vision.list_open(img, size)
+    for rows in 1, 4, 12:
+        assert vision.list_open(shapes.people(img, rows, size), size)
+
+
+def test_sees_no_open_list_of_players_where_there_is_none():
+    folders = "boxes", "frames", "nights", "path", "screens"
+    pictures = [p for folder in folders for p in sorted((ROOT / "tests" / folder).glob("*.*g")) if p.name != "list_of_players.png"]
+    seen = [(p.name, size) for p in pictures for size in (1.0, 1.25, 1.5, 2.0) if vision.list_open(cv2.imread(str(p)), size)]
+    assert len(pictures) > 50 and seen == []
+
+
 def test_a_green_box_without_a_picture_on_its_card():
     """It is right below where the part of the picture with the hotbar begins."""
     for down in range(5):
