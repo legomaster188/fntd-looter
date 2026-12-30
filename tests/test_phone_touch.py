@@ -765,7 +765,9 @@ def test_the_night_ends_in_the_middle_of_a_step(app, monkeypatch, comes):
         world.bot._placed(240, phone.shot("calm"), calm, (), 200)
         hands.key("Q")
     unit = app.bot.Unit(0.6, 0.55, "2", last_cost=50)
-    step_in(world, monkeypatch, places if comes == "Confirm" else lambda hands, now: world.bot._upgrade(hands, unit, 240, now))
+    if comes == "Upgrade":                               # as much money as that level costs
+        monkeypatch.setattr(world.bot.money, "read", lambda img: 1000)
+    step_in(world, monkeypatch, places if comes == "Confirm" else lambda hands, now: world.bot._upgrade(hands, unit, 1000, now))
     phone.play(app, monkeypatch, world, 25, lambda: len(taps_of(world.bridge)) > 2)
     (fell, what), (yes, _) = list(world.runner.hands.diary)[-2:]
     assert what.startswith(comes) and near(taps_of(world.bridge)[-1:], (672, 614)) and yes - fell < 5, (round(yes - fell, 1), world.runner.hands.diary)

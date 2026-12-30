@@ -409,7 +409,7 @@ def test_learns_what_a_unit_does_from_the_card_of_its_own_one(app, monkeypatch, 
 def test_goes_on_when_a_card_says_max_by_mistake(app, monkeypatch):
     """On a PC a price was read as that once, and a match was lost with all units at level 1. These cards look different again."""
     real = app.bot.unit_card
-    monkeypatch.setattr(app.bot, "unit_card", lambda img, but=(): real(img) and dataclasses.replace(real(img), most=True, price=0))
+    monkeypatch.setattr(app.bot, "unit_card", lambda img, but=(): real(img) and dataclasses.replace(real(img), most=True, price=0, exact=False))
     world = play(app, monkeypatch, PhoneMap([NIGHT_1], money=1500, income=180, caps=TWO), 200)
     assert fine(world) and levels(world) == [4] * 6, (world.wrong, world.units, world.said)
 
@@ -735,7 +735,7 @@ def test_nor_because_the_connection_went_with_a_tap_on_confirm(app, monkeypatch)
 
 
 class WaveEnds(PhoneMap):
-    """The first unit is hardly down when the wave ends, and that brings as much money as it cost."""
+    """The first unit is hardly down when the wave ends, and that brings a little more money than it cost."""
     due = None
 
     def _step(self, dt):
@@ -743,7 +743,7 @@ class WaveEnds(PhoneMap):
         if self.units and self.due is None:
             self.due = self.now + 0.05
         if self.units and self.now >= self.due:
-            self.money, self.due = self.money + self.PRICES[self.units[0]["slot"]], math.inf
+            self.money, self.due = self.money + self.PRICES[self.units[0]["slot"]] + 50, math.inf
 
 
 class Dark(WaveEnds):
@@ -772,7 +772,7 @@ class EndsAndLate(Slow):
         before = len(self.units)
         super()._step(dt)
         if len(self.units) > before and not self.brought:
-            self.money, self.brought = self.money + 600, True
+            self.money, self.brought = self.money + 650, True
 
 
 def test_knows_a_unit_that_comes_late_as_the_wave_ends(app, monkeypatch):

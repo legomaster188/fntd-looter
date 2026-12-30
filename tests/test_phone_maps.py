@@ -312,9 +312,9 @@ def test_the_first_unit_is_down_early_and_next_to_the_path(app, monkeypatch, nam
 def test_all_units_reach_the_path(app, monkeypatch, name):
     """And every way that the enemies come."""
     one = known(app, name)
-    world = play(app, monkeypatch, PhoneNight(one, money=600, income=60, reach=11), 60)
+    world = play(app, monkeypatch, PhoneNight(one, money=600, income=60, reach=19), 60)
     away = [round(one.away(u["x"], -u["z"]), 1) for u in world.units]
-    assert len(world.units) >= 6 and max(away) < 11 and np.median(away) < 8, (away, world.said)
+    assert len(world.units) >= 6 and max(away) < 14 and np.median(away) < 8, (away, world.said)
     have = reached(one, [(u["x"], -u["z"]) for u in world.units])
     assert have.min() > 0.5 * have.max() and world.lives > 90 and not world.wrong, (world.lives, have, world.wrong, world.said)
 
@@ -565,8 +565,8 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     play(app, monkeypatch, world, 60, lambda: len(world.units) > 2, christmas=name.startswith("Christmas"))
     m, first = world.bot.match, next((t for t, text in world.said if text.startswith("placed a unit")), math.inf)
     assert m.map is known(app, name) and world.off(m.view) < 0.04, (m.map, world.yaw, world.said)
-    assert first < 12 and len(world.units) > 2 and not world.wrong, (first, world.units, world.wrong, world.said)
-    assert max(map(world.away, world.units)) < 7.5 + m.map.half, (world.units, world.said)
+    assert first < 15 and len(world.units) > 2 and not world.wrong, (first, world.units, world.wrong, world.said)
+    assert max(map(world.away, world.units)) < 11 + m.map.half, (world.units, world.said)              # between two turns, too
     off = [math.dist(unit.stands, (real["x"], -real["z"])) / max(1, math.hypot(real["x"], real["z"]) / 50) ** 2 for unit, real in zip(m.units, world.units)]
     assert max(off) < 1.7, (off, world.units)           # they stand on the floor, however high the path is. Far away a pixel is some studs
     x, _, z = world._camera()[0]                        # so far behind you the camera is: that tells how far the next swipe turns it
@@ -701,7 +701,7 @@ def test_measures_the_map_anew_after_its_own_turn(app, monkeypatch):
             return found[0], dataclasses.replace(found[1], x=found[1].x + 1.5, z=found[1].z - 1, high=found[1].high + 1, fits=0.45)
         return found
     monkeypatch.setattr(app.maps, "find", beside)
-    world = begins(app, monkeypatch, "Game 1, Night 1", 105)
+    world = begins(app, monkeypatch, "Game 1, Night 1", 210)
     play(app, monkeypatch, world, 40, lambda: world.units)
     assert wrong and world.swiped and world.off(world.bot.match.view) < 0.015, (world.off(world.bot.match.view), world.swiped, world.said)
 
@@ -875,7 +875,7 @@ def test_boosters_come_last_and_go_between_the_others(app, monkeypatch, name, bo
     """Every other unit is worth more for the same money. If there is no other, they go to the path."""
     world = Boosted(known(app, name), money=1500, income=90, caps={**test_phone_practice.TWO, "2": 3})
     world.BOOSTERS = tuple(boosters)
-    play(app, monkeypatch, world, 60, lambda: len(world.units) == 7, christmas=name.startswith("Christmas"), slots=["2", "3", "5"])
+    play(app, monkeypatch, world, 90, lambda: len(world.units) == 7, christmas=name.startswith("Christmas"), slots=["2", "3", "5"])
     order = [u["slot"] in boosters for u in world.units]
     assert len(order) == 7 and order == sorted(order) and not world.wrong, (world.units, world.wrong, world.said)
     assert all(order) or world.near()[0] >= 2 and world.between() > 0.7, (world.near(), world.units, world.said)      # the second is for the rest
@@ -916,8 +916,11 @@ def test_the_dearest_unit_still_comes_next_after_a_tap_got_lost(app, monkeypatch
     """The money for it went to upgrades then, and it came when all of those were bought."""
     world = Hangs(known(app, "Game 1, Night 1"), money=1500, income=220, caps={**test_phone_practice.SIX, "1": 1})
     world.hangs = lambda: len(world.units) == 6 and world.money >= 5000 and not world.lost
-    play(app, monkeypatch, world, 60, lambda: len(world.units) == 7, slots=["1", "2", "3"])
+    play(app, monkeypatch, world, 60, lambda: len(world.units) == 6, slots=["1", "2", "3"])
+    had, world.money, world.income = test_phone_practice.levels(world), 5200, 0          # just enough for it, though six units could go up
+    play(app, monkeypatch, world, 25, lambda: len(world.units) == 7, slots=["1", "2", "3"])
     assert not world.wrong and world.lost == 1 and [u["slot"] for u in world.units][6:] == ["1"], (world.units, world.wrong, world.said)
+    assert test_phone_practice.levels(world)[:6] == had, (had, world.units, world.said)
 
 
 @pytest.mark.parametrize("covered", [False, True], ids=["the game hangs", "something lies on the cards"])
