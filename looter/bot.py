@@ -372,6 +372,8 @@ class Unit:
     paid: tuple = ()           # what the levels bought by clicks for it have cost. Some of them may have gone to another one
     theirs: bool = False                                # a tap for it has opened one of another player. That stands somewhere in front of it
     sure: bool = False         # nothing else can be opened there
+    unsure: int = 0            # no money has gone for it, so it may have been somebody who walked by. After so many clicks that open nothing
+    #                            it is forgotten, unless its card opens before
     again_at: float = 0.0
     costs: dict = field(default_factory=dict, compare=False, repr=False)       # what the levels cost, see Match.costs
 
@@ -3356,7 +3358,7 @@ class Bot:
     def _read_card(self, img):
         """The open card of a unit, or None. What is written on it doesn't count any more once that was wrong."""
         card = unit_card(img, self.match and self.match.fixed or ()) if img is not None else None
-        return replace(card, most=False, price=0) if card is not None and self.misread else card
+        return replace(card, most=False, price=0) if card is not None and self.misread and not card.exact else card
 
     def _is_in_front(self, card, u):
         """Whether that is the card of another one of its units, that stands in front of this one. A card at the side of the screen can't
@@ -3734,12 +3736,15 @@ class Bot:
         m, side = self.match, self.match.side
         tried, path, far = side.tries[slot.key].spots, path or side.path(), ()
         if m.view:
-            x, y, away, which = self._in_sight()
+            (x, y, away, which), wish = self._in_sight(), self._nearer()
             best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in self._hitters() if u.stands],
-                                                                          m.wave, self._nearer())
-            near = [one for one in zip(x.tolist(), y.tolist(), away.tolist(), best[which].tolist()) if one[2] < m.within]
+                                                                          m.wave, wish)
+            # As good ones: the nearest first. But on a night those come before that meet the enemies sooner
+            late = 0 if m.map is endless or m.map.tree or wish == maps.EXIT else m.map.begins[which]
+            fine = away < m.within
+            near = list(zip(x[fine].tolist(), y[fine].tolist(), (away + late)[fine].tolist(), best[which][fine].tolist()))
             most = max((best for *_, best in near), default=1)
-            worth = {(x, y): (round(5 * best / most), -away, 0) for x, y, away, best in near}     # as good ones: the nearest first
+            worth = {(x, y): (round(5 * best / most), -late, 0) for x, y, late, best in near}
             worth, path = {p: worth[p] for p in _free(worth)}, [None] * TRAIL
         else:
             worth = self._worth(_free(m.eye.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path)
@@ -4036,12 +4041,12 @@ class Bot:
                     m.chat = tuple(max(at) for at in zip(m.chat, *m.silent, *([] if layout.now.touch else [chat])))
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for
-                stud = float(m.eye.stud(p[1])) * h
-                m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at, costs=m.costs,
+                stud, unsure = float(m.eye.stud(p[1])) * h, not cost and fresh is not None
+                m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at, costs=m.costs, unsure=len(AIMS) * unsure,
                                     aims=_aims(body, x, y, w, h, stud), body=_on_body(body, x, y, w, h, stud),
                                     stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape))), under=m.view))
                 self.stats["placed"] += 1
-                m.spent += cost or slot.price
+                m.spent += cost or slot.price * (not unsure)
                 self.log(self.name, f"placed a unit from slot {slot.key}{f' for ${slot.price:,}' if slot.price else ''}, {len(m.units)} down now"
                          + (f". It is close to {self._near(self._floor(*p))} of the others" if slot.booster else ""))
                 self.next_at = now + 0.4
@@ -4147,6 +4152,7 @@ class Bot:
 
         def stays(img, left):
             shots.append(img)
+            had.append(left)
             full.append(no_more(held, img))
             return full[-1] or not is_there(before, img, body)
 
@@ -4158,7 +4164,8 @@ class Bot:
         down = bool(cost) or not any(full) and stands()
         if down and not cost and price and None not in had:          # it hasn't cost anything. So it may be somebody who walks by: a unit stays
             cost = self._paid(money, STAYS_S, stays, price)
-            down = bool(cost) or not shots or not any(full) and is_there(before, shots[-1], body) and not is_there(shots[0], shots[-1], body)
+            came = any(left is not None and left > money for left in had)        # only that can hide what it has cost
+            down = bool(cost) or not shots or came and not any(full) and is_there(before, shots[-1], body) and not is_there(shots[0], shots[-1], body)
         return cost, down, any(full) and not cost
 
     def _is_over(self, img):
@@ -4264,6 +4271,8 @@ class Bot:
             self._card(False)                            # the next step may come right away, and has to see the map without it
             self.shown = its.slot, its.level
         front = front or its is not u
+        if (opens or ups) and not (theirs or front):
+            u.unsure = 0
         if not front:
             self._learn(u, *opened, at)
         self.next_at = now + 0.4
@@ -4297,6 +4306,12 @@ class Bot:
         else:                                            # there is enough or no card, so the click missed or opened another one
             u.aim, u.blind = (u.aim + 1) % len(AIMS), not opens
             u.misses += 1
+            if u.unsure and not opens:
+                u.unsure -= 1
+                if not u.unsure:
+                    self.match.units = [other for other in self.match.units if other is not u]
+                    self.log(self.name, f"there is no unit where it had counted one from slot {u.slot}: that was somebody who walked by")
+                    return
             if u.misses % len(AIMS) == 0:                # with another one in front of it, it tries all the other places first
                 rounds = u.misses // len(AIMS) - (len(u.ways) if theirs or front else 2 if hidden else 1)
                 u.again_at = now + min(MISSED_COOL_MAX_S, MISSED_COOL_S * 2 ** min(9, max(0, rounds)))

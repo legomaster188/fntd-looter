@@ -501,6 +501,16 @@ def test_the_first_units_of_a_night_stand_where_they_reach_most(monkeypatch):
     assert bot._nearer() == 0
 
 
+@pytest.mark.parametrize("beside", [-25, 7, 40])
+def test_the_first_units_stand_where_they_come_by_first(monkeypatch, beside):
+    """Units reach further than it thought. So on Christmas 1-1 a place by the exit was as good as the one in the middle of all the turns, and
+    nearer to the camera. Nothing stopped the first enemies before the very end then: a player with two cheap units lost 102 nights out of 168."""
+    one = next(one for one in MAPS if one.name == "Christmas 1-1")
+    world = play(monkeypatch, Night(one, beside, money=600), 9)
+    first = [_meets(one, [(u["x"], -u["z"])])[0] for u in world.units][:2]
+    assert len(first) == 2 and max(first) < 40, (first, world.units, world.said)
+
+
 @EACH
 @pytest.mark.parametrize("beside", [-12, 5])
 def test_all_units_reach_the_path(monkeypatch, one, beside):

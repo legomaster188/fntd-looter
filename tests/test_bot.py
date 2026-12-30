@@ -225,16 +225,17 @@ def test_a_unit_whose_price_is_covered_all_the_time_stays_one(sim):
 
 
 @pytest.mark.parametrize("price", [0, 800], ids=["no price", "a price"])
-@pytest.mark.parametrize("money", [1000, None], ids=["the money stays", "it can't read the money"])
+@pytest.mark.parametrize("money", [1000, 1200, None], ids=["the money stays", "some comes in", "it can't read the money"])
 def test_an_enemy_that_walks_by_is_no_unit_as_long_as_the_money_stays(sim, monkeypatch, price, money):
-    """Without a price it was down as soon as something stood there. So it had placed a unit from an empty slot, "for $0"."""
+    """Without a price it was down as soon as something stood there. So it had placed a unit from an empty slot, "for $0". And with one, too, when
+    enemies that all look the same came in there one behind the other. Only new money can hide what a unit has cost."""
     bot, world, hands = sim
     before, body = world.frame(), np.argwhere(np.ones((80, 40))) + (300, 700)
     after = before.copy()
     after[300:380, 700:740] = 200, 120, 210
     monkeypatch.setattr(B.system, "grab", lambda win: after)
     bot.money.read = lambda img: money
-    assert bot._placed(1000, before, before, body, price) == (0, bool(price) or money is None, False)
+    assert bot._placed(1000, before, before, body, price) == (0, money is None or bool(price) and money > 1000, False)
 
 
 @pytest.mark.parametrize("money, down", [(1000, False), (1200, False), (None, True)], ids=["the money stays", "some comes in", "it can't read the money"])
@@ -1074,6 +1075,32 @@ def test_clicks_somewhere_else_when_only_a_dearer_unit_can_cost_that(monkeypatch
     for i in range(4):
         turn(bot, hands, 2.0 * i)
     assert world.levels == [1, 2] and _e(hands) == 1 and bot.match.costs == {("1", 1): (True, 1200)}, (world.levels, hands.events, bot.match.costs)
+
+
+def test_exact_prices_count_after_a_card_was_misread(monkeypatch):
+    """An enemy's health bar lay over a price once. For the rest of that match it went by no card any more, and tried again and again."""
+    bodies = [(768, 288)]
+    world, bot, hands = _upgrade_run(monkeypatch, bodies, plays=0, world=_to_the_dollar(monkeypatch, 1200, bodies), costs=(1200, 1600, 2200))
+    bot.misread, world.money = True, 1100
+    for i in range(6):
+        turn(bot, hands, 100.0 * i)
+    assert world.levels == [1] and _e(hands) == 0
+    world.money = 1250
+    turn(bot, hands, 1000.0)
+    assert world.levels == [2] and _e(hands) == 1
+
+
+@pytest.mark.parametrize("unsure", [True, False], ids=["no money went for it", "it was paid"])
+def test_forgets_a_unit_that_was_somebody_who_walked_by(monkeypatch, unsure):
+    """It had counted three, and the game had taken only two. No card ever opened for the third one, but it kept its place and its turns."""
+    world, bot, hands = _upgrade_run(monkeypatch, [(768, 288)], plays=0, money=5000)
+    there, nobody, said = bot.match.units[0], B.Unit(0.75, 0.7, "1", last_cost=200, unsure=3 * unsure), []
+    there.unsure, bot.log = 3, lambda name, text: said.append(text)
+    bot.match.units.append(nobody)
+    for i in range(12):
+        turn(bot, hands, 30.0 * i)
+    assert there in bot.match.units and (nobody in bot.match.units) == (not unsure)
+    assert not there.unsure and any("walked by" in line for line in said) == unsure
 
 
 def test_the_others_from_that_slot_wait_for_the_same_price(monkeypatch):

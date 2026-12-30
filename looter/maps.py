@@ -52,6 +52,7 @@ MIDDLE = -2                             # the middle of the map, if the path goe
 INSIDE, ASIDE = (15.0, 27.0), 0.7       # counts is how much of the path is so near, see REACH, and any other place is only worth so much of that then
 PATIENCE = 5                            # after a night in which that went wrong it takes so many times as many good ones until the next try
 NOBODY = 0.05                           # and a way that nobody takes yet only counts so much
+RANGE = 20.0                            # studs: so far units reach on a night, as their cards say. The first ones meet the first enemies there
 WOOD = 0.4                              # until the lamps are on the path looks like the wood that it lies on where it is higher than the floor. So
 #                                         edges there can also count so much less. On 20 pictures of such nights 0.25 and 0.6 did worse
 PARTS, TOGETHER = 18, 80                # a picture is worked out in so many parts, and so many views are laid over it at once: what doesn't
@@ -226,9 +227,10 @@ class Map:
             out.append((np.interp(at, long, corners[:, 0]), np.interp(at, long, corners[:, 1]), at, long[-1]))
         return out
 
-    def _reached(self, x, z, counts=lambda at, long: 1 + LATER * at / long, reach=REACH):
+    def _reached(self, x, z, counts=lambda at, long: 1 + LATER * at / long, reach=None):
         """How much of each way units at these places reach, one row for each way. counts: how much the pieces of it count that are so far
         along a way that is so long. reach: how far units reach."""
+        reach = reach or (REACH if self.tree else (REACH[0], RANGE))
         return np.stack([(np.clip((reach[1] - np.hypot(x[:, None] - a, z[:, None] - b)) / (reach[1] - reach[0]), 0, 1) * counts(at, long)).sum(axis=1)
                          for a, b, at, long in self._steps])
 
@@ -288,6 +290,13 @@ class Map:
         have = self.shares(near)[:, there] @ level
         out = (self._comes(wave) / (1 + have)) @ self.shares(near)
         return out / out.max()
+
+    @cached_property
+    def begins(self):
+        """How far the enemies have come before a unit at each of those places reaches them, in studs: the mean of all ways."""
+        x, z, _ = self.places()
+        near = [(np.hypot(x[:, None] - a, z[:, None] - b) <= RANGE, at, long) for a, b, at, long in self._steps]
+        return np.mean([np.where(one.any(axis=1), at[one.argmax(axis=1)], long) for one, at, long in near], axis=0)
 
     @cached_property
     def inside(self):
