@@ -60,6 +60,8 @@ def on_android(home):
     sys.modules.update({"looter." + name: None for name in LEFT_OUT})          # so nothing can import them
     try:
         with mock.patch.multiple(cv2, **OLDER):
+            with mock.patch.object(sys, "platform", "linux"):          # as on a phone. This part goes by it, also when the tests run on Windows
+                importlib.import_module("looter.system")
             app = SimpleNamespace(**{name: importlib.import_module("looter." + name) for name in PARTS})
             app.reports.ADDRESS = ""                    # no test ever reaches the real receiver,
             app.phone.Mail.TRIES = 0,                   # or leaves one behind that tries it again later: by then another test runs, with its own clock
