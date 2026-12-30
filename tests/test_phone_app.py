@@ -430,7 +430,7 @@ def test_there_is_advice_for_all_that_needs_you(app):
             "Can't reconnect", "Can't see it", "Lost the last 5 nights", "No unit slot is on")
     advice = lambda line: next(what for begins, what in app.phone.TO_DO.items() if line.startswith(begins))
     assert "open it again" in advice("Roblox needs a restart") and "Answer it" in advice("Roblox asks something")
-    assert "5 minutes" in advice("Roblox is frozen")
+    assert "5 minutes" in advice("Roblox is frozen") and "Play Store" in advice("Roblox has an update")
     for begins in app.runner.NEEDS_YOU:
         if begins == "Controller":                               # only on a PC: a finger goes where it is put, whatever is connected
             continue

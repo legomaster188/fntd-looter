@@ -184,6 +184,18 @@ def test_goes_by_what_is_switched_on(discord):
         "Lost the connection (error 277). Reconnect is switched off in Settings, so it stays out.", "It walks back to the elevator by itself."]
 
 
+def test_says_what_an_update_of_roblox_needs(discord):
+    """Then every account stands still until somebody comes, so that is worth a post in the middle of the night."""
+    hook, bot = _hook("problems"), _bot()
+    bot.hits, bot.screen = {"number": 280}, "error"
+    hook.alert(bot, bot.problem())
+    _wait(lambda: discord.got)
+    embed = discord.got[0].embeds[0]
+    assert embed["title"] == "Lost the connection, error 280"
+    assert embed["description"] == ("Roblox has an update, and the game only lets the new version in (error 280). Close this window and join the game "
+                                    "again, Roblox updates itself then.")
+
+
 def test_a_lost_night_is_posted_once(discord):
     """It is a result, and a problem as well."""
     hook = _hook()

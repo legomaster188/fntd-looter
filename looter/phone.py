@@ -41,6 +41,7 @@ TO_DO = {"A mistake": "This app does something wrong again and again. Press STOP
          "Waits for money": "A cheaper unit in one of the slots would help.",
          "Can't reconnect": "Check your internet, then join the game again.",
          "Disconnected": "The game says why. Most often you can just join again.",
+         "Roblox has": "The game only lets the new version in. Update Roblox in the Play Store, then join the game again.",
          "Roblox needs": "It doesn't draw the frames of the game's buttons. Close Roblox completely and open it again.",
          "Roblox is": "Nothing has moved in it for 5 minutes. Close Roblox completely, open it again and join.",
          "Roblox": "Answer it in the game, then it goes on.",

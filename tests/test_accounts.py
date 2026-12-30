@@ -3586,6 +3586,40 @@ def test_a_message_on_its_way_in_is_not_a_kick(desk):
     assert [what for what, *_ in wrong] == ["lost the connection, error 1025"]
 
 
+def test_reconnecting_takes_a_while_on_a_slow_computer(desk):
+    """The message stays there for so long, with a grey button. The log said that the game had thrown the account out, and 14 seconds
+    later it was in the lobby."""
+    game, runner, _ = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 5)
+    full, note = shapes.error(_shot("match_night_15x"), 1025), game.on_click
+    grey, (_, button, _) = full.copy(), B.roblox_box(full)
+    grey[button.y - 2:button.y + button.h + 2, button.x - 2:button.x + button.w + 2] = (61, 59, 58)
+    assert B.roblox_box(grey) == ("error", None, 1025)
+    game.image = full
+    game.on_click = lambda x, y: (note(x, y), setattr(game, "image", grey))
+    _until(desk, runner, lambda: _clicks(game))
+    _play(desk, runner, 20)
+    b = runner.bots[1]
+    assert len(_clicks(game)) == 1 and b.state() == "Reconnecting" and b._stays_out() is None
+    assert not [text for _, text in runner.said if "thrown this account out" in text], runner.said
+    _play(desk, runner, 60)                              # by then nothing comes of it any more
+    assert b.state() == "Disconnected" and "thrown this account out" in runner.said[-1][1], runner.said
+
+
+def test_says_that_roblox_has_an_update(desk):
+    """The game's new servers take only the new version then. Within an hour six testers were thrown out, and all of them read that
+    they could just join again."""
+    game, runner, wrong = _watched(desk, Idle("match_night_15x"), slots=[])
+    _play(desk, runner, 2)
+    game.image = _only_ok(280)
+    _play(desk, runner, 60)
+    assert _clicks(game) == [] and runner.bots[1].state() == "Roblox has an update"
+    assert [text for _, text in runner.said if "error 280" in text] == [
+        "Roblox has an update, and the game only lets the new version in (error 280). Close this window and join the game again, "
+        "Roblox updates itself then"]
+    assert [what for what, *_ in wrong] == ["lost the connection, error 280"]
+
+
 def _only_ok(number, behind="match_teleport_hud"):
     return shapes.error(_shot(behind), number, words="(Error Code: #)", base=267)
 

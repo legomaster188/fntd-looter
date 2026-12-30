@@ -614,10 +614,14 @@ def test_it_waits_until_you_have_answered_roblox(app, holds):
 
 @pytest.mark.parametrize("comes, state, says", [
     ("thrown out", "Disconnected", "the game has thrown this account out (error 267). It says why, and most often you can just join again"),
+    ("an update", "Roblox has an update", "Roblox has an update, and the game only lets the new version in (error 280). Update it in the Play Store, then "
+                                          "join the game again"),
     ("a pop-up", "Roblox asks something", "one of Roblox's pop-ups doesn't close, have a look at it")])
 def test_what_it_leaves_to_you(app, holds, comes, state, says):
     calm = phone.shot("calm")
-    bot, hands, bridge, said = bot_with(app, holds, shapes.error(calm, 267, phone.POINT) if comes == "thrown out" else phone.event(calm, phone.POINT)[0])
+    shown = {"thrown out": lambda: shapes.error(calm, 267, phone.POINT), "a pop-up": lambda: phone.event(calm, phone.POINT)[0],
+             "an update": lambda: shapes.error(calm, 280, phone.POINT)}
+    bot, hands, bridge, said = bot_with(app, holds, shown[comes]())
     looks(bot, hands, bridge, 20)
     assert says in said and bot.state() == state, (said, bot.state())
 

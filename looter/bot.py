@@ -316,7 +316,8 @@ ELSEWHERE_S = 3.0                       # when it was somewhere else for so long
 FRONT_S = 60.0                          # and so is a window that can't be brought to the front for so long
 SHUT = 523, 524                         # error numbers: Roblox doesn't let the account onto that server, most often after Reconnect,
 ELSEWHERE, OUT = (264, 273), (267, 268)  # you opened it on another device, the game threw it out,
-MOVING = range(769, 774)                # and it couldn't get from one of the game's servers to the next one
+MOVING = range(769, 774)                # it couldn't get from one of the game's servers to the next one,
+OLD = 280                               # and Roblox has an update: new servers of the game take only that
 MAP_MATCH = 22.0                        # mean grey difference under which two maps count as the same
 
 
@@ -713,6 +714,7 @@ class Bot:
         self.opened = 0                            # how often it has opened a minimized window at the end of a night
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
+        self.pressed = None                        # the number of the message on which it pressed Reconnect last
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.listed, self.shuts, self.shut_at = 0, 0, 0.0        # the same for Roblox's list of players, and in how many looks it has just been open
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
@@ -833,7 +835,8 @@ class Bot:
         if self.screen == "lobby" and self.way:
             return self.way.state()
         if self.screen == "error":
-            return "Reconnecting" if self._stays_out() is None else "Disconnected"
+            return ("Roblox has an update" if self.hits.get("number") == OLD else
+                    "Reconnecting" if self._stays_out() is None else "Disconnected")
         return {"hidden": "Minimized", "lobby": "In the lobby", "choose": "Picking a night", "votes": "About to start",
                 "end": "Match over", "none": "Looking"}.get(self.screen, "Loading")
 
@@ -2779,8 +2782,12 @@ class Bot:
         number = self.hits.get("number")
         if number in ELSEWHERE:
             return "this account was opened somewhere else, so it stays out. To let it play again, press Reconnect yourself"
-        if (layout.now.touch and number not in (*OUT, MOVING[0]) and not self.hits.get("button")             # that one only has an OK
-                and time.monotonic() - self.reconnect_at < ASKED_S):
+        if number == OLD:
+            return ("Roblox has an update, and the game only lets the new version in (error 280). " +
+                    ("Update it in the Play Store, then join the game again" if layout.now.touch else
+                     "Close this window and join the game again, Roblox updates itself then"))
+        if (not self.hits.get("button") and time.monotonic() - self.reconnect_at < ASKED_S
+                and (number == self.pressed or layout.now.touch and number not in (*OUT, MOVING[0]))):      # by touch, that one only has an OK
             return None                                # Roblox is at it. Until that is over its box stays there, with a grey button
         if number in MOVING and self.hits.get("button") is None:
             return f"Roblox couldn't move this account to its next server (error {number}). That's no ban, just join again"
@@ -2798,7 +2805,7 @@ class Bot:
             low = layout.now.touch and self.hits["number"] == LOW_MEMORY         # only there it presses the other button then
             self.log(self.name, "Roblox says that this phone is low on memory, pressed Keep Playing" if low else
                      f"lost the connection (error {self.hits['number']}), pressed Reconnect")
-        self.reconnects, self.reconnect_at = max(0, self.reconnects - 1), now
+        self.reconnects, self.reconnect_at, self.pressed = max(0, self.reconnects - 1), now, self.hits["number"]
 
     def _needs_yes(self, img, now):
         state = yes_state(img)
