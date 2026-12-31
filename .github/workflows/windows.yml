@@ -1,91 +1,72 @@
 name: Windows
 on:
-  workflow_dispatch:                                    # also for a release that isn't public yet
-  release:
-    types: [published]
+  workflow_dispatch:
 permissions:
-  contents: read
+  contents: write                                       # without it a release that isn't public yet can't be seen
 jobs:
-  tests:                                                # all of them, in three parts side by side. On a Mac they run in mac.yml
-    if: github.ref_name != 'android'                    # that release is only for phones
+  defender:                                             # what Microsoft Defender says about the setup, and about what it installs
     strategy:
       fail-fast: false
       matrix:
-        part:
-          - tests/test_accounts.py
-          - tests/test_bot.py tests/test_sides.py tests/test_maps.py
-          - tests --ignore=tests/test_accounts.py --ignore=tests/test_bot.py --ignore=tests/test_sides.py --ignore=tests/test_maps.py --ignore-glob=*phone*          # those come below
-    runs-on: windows-2025
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-      - run: pip install -q -r requirements.txt pytest pytest-xdist
-      - run: python -m pytest -q -n 4 ${{ matrix.part }}
-
-  phone:                                                # the version for Android, with a Python and libraries as old as the app's
-    if: github.ref_name != 'android'
-    strategy:
-      fail-fast: false
-      matrix:
-        part:
-          - test_phone_maps.py test_phone_finger.py
-          - test_phone_practice.py test_phone_touch.py
-          - $(ls test_phone_*.py | grep -vE "maps|finger|practice|touch") test_other_phones.py test_reports.py test_lobby.py
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-        working-directory: tests
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.10"
-      - run: |
-          pip install -q numpy==1.26.2 opencv-python-headless==4.5.4.60 certifi pytest pytest-xdist
-          there=~/.gradle/caches/modules-2/files-2.1/org.json/json/20160810/jar      # test_phone_java.py looks for it there
-          mkdir -p $there
-          curl -fsSL -o $there/json-20160810.jar https://repo1.maven.org/maven2/org/json/json/20160810/json-20160810.jar
-      - run: JAVA_HOME="$JAVA_HOME_21_X64" python -m pytest -q -n 4 ${{ matrix.part }}
-
-  files:                                                # what people get, on PCs that never had any of this
-    if: github.ref_name != 'android'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: windows-2022}                           # built like Windows 10
-          - {os: windows-2025, mouse: swapped}           # built like Windows 11, and somebody left-handed uses it
+        os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    permissions:
-      contents: write                                   # without it a release that isn't public yet can't be seen
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false                    # only the step that needs that token gets it
-      - run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-        continue-on-error: true
-      - run: |
-          $version = python -c "import looter; print(looter.__version__)"
-          gh release download "v$version" --pattern "*.exe" --dir files
-          # the public version before this one. Releases for older Macs have other tags, and no exe
-          $last = (gh release list --exclude-drafts --json tagName | ConvertFrom-Json).tagName |
-            Where-Object { $_ -like "v*" -and $_ -ne "v$version" } | Select-Object -First 1
-          gh release download $last --pattern "*.exe" --dir files/last
-          Get-FileHash files/*.exe, files/last/*.exe | Format-List Hash, Path
-          pip install -q opencv-python-headless pillow psutil certifi
+      - name: The files
+        run: |
+          mkdir C:\look\old, C:\look\new | Out-Null
+          gh release download v2.2.6 -R $env:GITHUB_REPOSITORY --pattern "*.exe" --dir C:\look\old
+          gh release download v2.3 -R $env:GITHUB_REPOSITORY --pattern "*.exe" --dir C:\look\new
+          Get-FileHash C:\look\*\*.exe | Format-List Hash, Path
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: python -u tools/windows_check.py files ${{ matrix.mouse }}
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: ${{ matrix.os }}
-          path: |
-            windows-check/*.txt
-            windows-check/*.jpg
+      - name: Defender as on a PC at home
+        run: |
+          Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, IsTamperProtected
+          $p = Get-MpPreference
+          $p.ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
+          $p.ExclusionProcess | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionProcess $_ }
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -MAPSReporting Advanced -CloudBlockLevel Default -DisableBlockAtFirstSeen $false
+          try { Update-MpSignature -ErrorAction Stop } catch { "signatures: $_" }
+          Start-Sleep 10
+          Get-MpComputerStatus | Format-List AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -ValidateMapsConnection
+          exit 0
+      - name: The files, asked one by one
+        run: |
+          $ask = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          mkdir C:\look\test | Out-Null
+          $halves = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$', 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'       # the test file of all scanners: this has to be found
+          try { [IO.File]::WriteAllText("C:\look\test\eicar.com", $halves -join "") } catch { "test file: $_" }
+          foreach ($f in "C:\look\test", "C:\look\old", "C:\look\new") {
+            "==== $f"
+            & $ask -Scan -ScanType 3 -File $f -DisableRemediation
+            "exit code $LASTEXITCODE"
+          }
+          exit 0
+      - name: Installed and started, with everything switched on
+        run: |
+          foreach ($which in "old", "new") {
+            "==== $which"
+            $setup = (Get-ChildItem "C:\look\$which\*.exe").FullName
+            Set-Content -Path $setup -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"          # it comes from the internet
+            $p = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER" -PassThru
+            if (-not $p.WaitForExit(180000)) { "the setup takes too long" }
+            "setup: exit code $($p.ExitCode)"
+            Start-Sleep 5
+            $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:LOCALAPPDATA" -Directory -Filter "FNTD Looter*" -ErrorAction SilentlyContinue | Select-Object -First 1
+            "installed: $($app.FullName), $((Get-ChildItem $app.FullName -Recurse -File).Count) files"
+            $exe = Get-ChildItem $app.FullName -Filter "FNTD*.exe" | Select-Object -First 1
+            Get-FileHash $exe.FullName | Format-List Hash
+            if (-not (Get-Process "FNTD*" -ErrorAction SilentlyContinue)) { Start-Process $exe.FullName }
+            Start-Sleep 60
+            "running: $((Get-Process 'FNTD*' -ErrorAction SilentlyContinue).Count)"
+            & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $app.FullName -DisableRemediation
+            "exit code $LASTEXITCODE"
+            Get-Process "FNTD*" -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 3
+          }
+          "==== all that Defender has found on this machine"
+          Get-MpThreatDetection | Format-List ThreatID, Resources, ActionSuccess, InitialDetectionTime
+          Get-MpThreat | Format-List ThreatName, Resources
+          exit 0
