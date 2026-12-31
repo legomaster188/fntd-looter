@@ -2752,12 +2752,16 @@ def test_finds_those_put_down_by_hand_there(monkeypatch, once):
 
 
 class Counted(PaysBack):
-    """How many clicks it takes until all of its units are gone."""
-    clicks = 0
+    """How many clicks it takes until all of its units are gone, and how many pictures."""
+    clicks = pictures_taken = 0
 
     def on_click(self):
         self.clicks += bool(self.units)
         super().on_click()
+
+    def frame(self):
+        self.pictures_taken += bool(self.units)
+        return super().frame()
 
 
 class CountedAtTheSide(Counted, Sideways):
@@ -2778,6 +2782,27 @@ def test_the_money_that_comes_back_shows_that_a_unit_is_sold(monkeypatch, once, 
             break
         turn(bot, hands, float(t))
     assert world.units == [] and bot.stats["sold"] == 4 and bot.match.units == [] and world.clicks == 4, (world.clicks, said)
+
+
+@pytest.mark.parametrize("kind", [Counted, CountedAtTheSide], ids=["above the unit", "at the side"])
+def test_waits_for_no_money_that_cannot_tell(monkeypatch, once, kind):
+    """What comes back for a cheap unit is less than what comes in anyway in that time. On a slow phone it looked for that money after each sale, and
+    then clicked there all the same."""
+    def takes(rate, reads=True):
+        apart = [(300, 300), (520, 430), (740, 300), (960, 430)]
+        world = kind(apart)
+        bot, hands, said = _endless(monkeypatch, once, world, apart)
+        bot.match.slots["1"] = B.Slot("1", 6000)
+        bot.match.cash.extend((10 * i, 1000 + rate * 10 * i) for i in range(9))
+        bot.money.read = lambda img: world.money if reads else None
+        for t in range(40):
+            if _told(said):
+                break
+            turn(bot, hands, float(t))
+        assert world.units == [] and bot.stats["sold"] == 4, said
+        return world.pictures_taken
+    unread = takes(0, reads=False)
+    assert takes(4000) == unread and takes(0) < unread, (takes(4000), takes(0), unread)
 
 
 @pytest.mark.parametrize("world", [Counted, CountedAtTheSide], ids=["above the unit", "at the side"])

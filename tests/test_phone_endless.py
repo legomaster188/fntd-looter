@@ -134,10 +134,9 @@ def test_sells_every_unit_at_the_wave_you_chose(app, monkeypatch):
     world.bot.cfg["endless_end"], began = 1, world.now
     play(app, monkeypatch, world, 150, lambda: not world.units)
     assert not world.units and len(world.sold) == many and fine(world), (world.units, world.wrong, world.said)
-    assert world.now - began < 8 * many, (world.now - began, many, world.said)
+    assert world.now - began < 4 * many, (world.now - began, many, world.said)
     play(app, monkeypatch, world, 15)
-    assert not world.units and world.bot.stats["sold"] >= many / 2 and fine(world), (world.units, world.wrong, world.said)      # one isn't counted if a tap
-    # at the same place then opens the unit behind it: that one could also be the same as before
+    assert not world.units and world.bot.stats["sold"] >= many - 1 and fine(world), (world.units, world.wrong, world.said)      # the money tells of each
 
 
 class Named(PhoneEndless):

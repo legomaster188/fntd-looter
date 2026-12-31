@@ -3154,11 +3154,13 @@ class Bot:
             self._sold(at)
         return came
 
-    def _brings(self, u, at):
-        """How much has to come in at once, so that a unit there was surely sold, or 0 if it can't know that."""
+    def _brings(self, u, at, sure=False):
+        """How much has to come in at once, so that a unit there was surely sold, or 0 if it can't know that. sure: also 0 when the half that the
+        game gives back for that unit is less than this."""
         prices = [s.price for s in self.match.slots.values() if s.price]
         costs = [self._slot(o.slot).price + sum(o.paid) for o in (u, *self._there(at)) if o.slot] or [min(prices, default=0)]
-        return max(BRINGS * min(costs), RUSH_S * self.match.earns) if min(costs) else 0
+        cost, rush = min(costs), RUSH_S * self.match.earns
+        return max(BRINGS * cost, rush) if cost and not (sure and rush >= cost / 2) else 0
 
     def _comes_of_it(self, had, least, seconds):
         """Whether there is so much more money than before within that time ("money"), or a card ("a card"), or neither ("")."""
@@ -3206,7 +3208,7 @@ class Bot:
             if not closed:
                 break
             by.append(closed)
-            brings = self._brings(u, at) if had is not None else 0
+            brings = self._brings(u, at, sure=True) if had is not None else 0
             paid = brings and self._comes_of_it(had, brings, VANISH_S) == "money"
             if not brings:
                 time.sleep(VANISH_S)

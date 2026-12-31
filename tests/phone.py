@@ -401,10 +401,12 @@ class PhoneMap(Practice):
 
     def _sell(self):
         """Only on Endless anything is ever sold. The card closes at once, also when the game then refuses: somebody else's unit stays."""
-        u, self.selected = self.selected, None
+        u = self.selected
         self.asked.append(u)
-        if not u.get("theirs"):
-            self.units.remove(u)
+        if u.get("theirs"):
+            self.selected = None
+        else:
+            self._sells()
             self.sold.append(u["slot"])
 
     def on_click(self):

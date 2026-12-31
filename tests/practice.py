@@ -380,7 +380,8 @@ class Practice:
     def _sells(self):
         """The unit that is open is gone, and half of what it has cost comes back."""
         if self.selected in self.units:
-            self.money += (self.PRICES.get(self.selected["slot"], 0) + sum(self.UPGRADES[:self.selected["level"] - 1])) / 2
+            levels = sum(self.costs({**self.selected, "level": level}) for level in range(1, self.selected["level"]))
+            self.money += (self.PRICES.get(self.selected["slot"], 0) + levels) // 2
             self.units.remove(self.selected)
         self.selected = None
 
