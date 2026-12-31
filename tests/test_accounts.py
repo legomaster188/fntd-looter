@@ -4396,6 +4396,15 @@ def test_a_report_says_how_long_looking_takes(desk, monkeypatch):
     assert "a look takes 0.70 s" in runner.bots[1].story()[0]
 
 
+def test_a_report_says_how_much_of_that_the_picture_takes(desk, monkeypatch):
+    """On a weak computer a look can take a second, and what makes it slow there can't be seen from here."""
+    _, runner, _ = _watched(desk, Idle("match_night_15x"))
+    grab = desk.grab
+    monkeypatch.setattr(desk, "grab", lambda win: desk.clock.sleep(0.3) or grab(win))
+    _play(desk, runner, 10)
+    assert "a look takes 0.30 s, 0.30 of that for the picture, the longest" in runner.bots[1].story()[0]
+
+
 @pytest.mark.parametrize("shot, most", [("lobby_1", 9), ("loading_waiting", 13), ("end_lost_1", 16)])
 def test_takes_your_window_away_less_and_less_often_for_nothing(desk, shot, most):
     """You type in your own window. The game under it gives no picture there, and has nothing for the app to do. For an account that stood

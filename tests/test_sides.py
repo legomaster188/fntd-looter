@@ -886,7 +886,7 @@ def test_an_exact_price_tells_whose_card_it_is():
     bot.match.costs["5", 1] = True, 900
     assert whose() is far and whose(900) is near         # it isn't that one's either
     near.level = 4
-    assert whose(900) is far                             # and this one has all of them
+    assert whose(900) is near and near.level == 1        # it was thought to have all of them, but its card says that it has none yet
 
 
 def test_a_second_booster_goes_to_those_without_one(monkeypatch):
@@ -898,6 +898,104 @@ def test_a_second_booster_goes_to_those_without_one(monkeypatch):
     assert len(near) == 2 and min(len(near[0] - near[1]), len(near[1] - near[0])) >= 2, (near, world.units, world.said)
 
 
+def test_the_price_on_a_card_tells_whose_it_is_also_when_nothing_stands_in_front():
+    """In a tester's matches a slot 3 unit got all levels of one from slot 4, and that one got none: a unit that isn't there, or isn't where it is
+    thought to be. What their levels cost was known by then."""
+    bot = _in_a_match({"2": (800, False), "3": (500, False), "5": (1000, True)}, 9000,
+                      units=[("3", 0.5, 0.45, 0, 1), ("5", 0.5, 0.49, 0, 1), ("2", 0.1, 0.8, 0, 2), ("2", 0.3, 0.6, 0, 2)])
+    far, near, beside, closer = bot.match.units
+    card = vision.Card((100, 500), False, 800, aside=True, exact=True)
+    whose = lambda price, **more: bot._by_its_price(far, replace(card, price=price, **more), (0.5 * 1280, 0.45 * 720))
+    bot.match.costs.update({("5", 1): (True, 1700), ("2", 2): (True, 1400)})
+    assert whose(1700) is near                           # nobody knows yet what its own next level costs, but that is what the one in front costs
+    assert whose(1400) is far                            # that is far away, and two units can cost the same
+    bot._costs(far, 1200)
+    assert whose(1400) is closer and whose(1200) is far  # now it can't be its own one
+    assert whose(1000, exact=False) is far
+    bot.match.costs["3", 2] = True, 1500
+    assert whose(1500) is far and far.level == 2         # it has one more than was counted
+    far.level, far.paid, far.last_cost = 3, (1200, 1500), 1500
+    assert whose(1200) is far and (far.level, far.paid) == (1, ())         # and these two went somewhere else
+    near.level, near.fx, near.fy = 2, 0.9, 0.9
+    assert whose(1700) is near and near.level == 1       # that one doesn't have the level either that was counted for it
+    assert bot.match.recounts == 3 and "3 times one told another level than it had counted" in bot.story()[0]
+
+
+@pytest.fixture
+def opens(monkeypatch):
+    """Upgrades a unit from slot 1 whose first level costs $1,000, as everybody knows by now, while a click there opens a card with this price."""
+    bot = _in_a_match({"1": (500, False), "2": (800, False)}, 5000, units=[("1", 0.5, 0.45, 0, 1), ("2", 0.5, 0.49, 0, 1), ("1", 0.1, 0.8, 0, 2)])
+    unit, front, other = bot.match.units
+    other.paid, other.last_cost, bot.money.read = (1000,), 1000, lambda img: 5000
+    bot._costs(unit, 1000)
+
+    def play(price, cost, spare=5000):
+        got, card = [], vision.Card((100, 500), False, price, aside=True, exact=True)
+        monkeypatch.setattr(B.system, "grab", lambda win: bot.frame)
+        monkeypatch.setattr(bot, "_opened", lambda hands, u: (card, bot.frame))
+        monkeypatch.setattr(bot, "_buy", lambda *_: True)
+        monkeypatch.setattr(bot, "_paid", lambda *_: cost)
+        monkeypatch.setattr(bot, "_spare", lambda *_: spare)
+        monkeypatch.setattr(bot, "_went_up", lambda u, *_: got.append(u) or (None, 4000))
+        bot._upgrade(FakeHands(SimpleNamespace(cursor=(0, 0), on_click=lambda: None, on_key=lambda k: None)), unit, 5000, 10.0)
+        return got
+    return bot, play
+
+
+def test_money_that_comes_in_meanwhile_gives_no_level_to_another_unit(opens):
+    """On a slow Mac only $780 were gone after a level for $1,000. That is what a level of the unit in front could have cost."""
+    bot, play = opens
+    assert play(1000, 780) == bot.match.units[:1]
+
+
+def test_a_unit_that_opened_by_mistake_only_gets_what_can_be_spared(opens):
+    """A tester's app bought three levels for a booster that stood in front, for $10,000, while it needed the money for a unit."""
+    bot, play = opens
+    bot.match.costs["2", 1] = True, 1750
+    unit, front, _ = bot.match.units
+    assert not play(1750, 1750, spare=1200) and unit.misses == 1 and unit.level == front.level == 1
+    assert play(1750, 1750, spare=2000) == [front]
+
+
+def test_what_a_level_costs_is_what_most_cards_say():
+    """One of them can be the card of a unit that stands in front, and that costs less or more."""
+    bot = _in_a_match({"1": (500, False)}, 9000, units=[("1", 0.1 * i, 0.5, 0, 1) for i in range(1, 5)])
+    a, b, c, d = bot.match.units
+    knows = lambda: bot.match.costs["1", 1]
+    bot._costs(a, 800)
+    bot._costs(b, 1000)
+    assert knows() == (True, 800)
+    bot._costs(c, 1000)
+    assert knows() == (True, 1000)
+    bot._costs(a, 1000)                                  # its own card is open now
+    bot._costs(d, 800)
+    assert knows() == (True, 1000)
+    bot._costs(d, 900, False)                            # as much was gone, but that tells less
+    assert knows() == (True, 1000)
+
+
+def test_knows_what_the_levels_cost_from_the_match_before():
+    """So a click that opens another unit is noticed from the first one on, and none is made before there is enough money."""
+    slots = {"1": (500, False), "2": (3000, False)}
+    bot = _in_a_match(slots, 9000, units=[("1", 0.4, 0.5, 0, 1), ("2", 0.6, 0.5, 0, 1)])
+    one, two = bot.match.units
+    bot._costs(one, 1000)
+    bot._costs(two, 4000)
+    before, slots = bot.match, bot.match.slots
+    bot.match = replace(before, costs={}, on_cards={}, units=[])
+    unit = lambda key: B.Unit(0.5, 0.45, key, last_cost=slots[key].price, costs=bot._costs_before(slots[key]))
+    first, second = bot.match.units = [unit("1"), unit("2")]
+    assert (first.next_cost, second.next_cost) == (1000, 4000)
+    second.fy = 0.49
+    card = vision.Card((100, 500), False, 4000, aside=True, exact=True)
+    assert bot._by_its_price(first, card, (0.5 * 1280, 0.45 * 720)) is second
+    assert bot._by_its_price(first, replace(card, price=1100), (0.5 * 1280, 0.45 * 720)) is first
+    bot._costs(first, 1100)                              # so there is another unit in that slot now, for the same price
+    assert first.next_cost == 1100
+    slots["2"].price, bot.match = 3500, replace(before, costs={}, on_cards={}, units=[])
+    assert not bot._costs_before(slots["2"]) and bot._costs_before(slots["1"]) == {("1", 1): (True, 1100)}
+
+
 def _in_a_match(slots, money, units=(), sides=(), at=0, **match):
     """A bot in the middle of a match. slots: {key: (price, whether it is a booster)}, units: (slot, x, y, side, level)."""
     bot = B.Bot(FakeWin(), {"slots": list(slots), "maps": [], "upgrade": True}, lambda who, text: None)
@@ -905,7 +1003,7 @@ def _in_a_match(slots, money, units=(), sides=(), at=0, **match):
     bot.screen, bot.frame = "match", np.zeros((720, 1280, 3), np.uint8)
     m.slots = {key: B.Slot(key, price, booster) for key, (price, booster) in slots.items()}
     m.sides.update(sides)
-    m.units = [B.Unit(x, y, key, level, slots[key][0], side=side) for key, x, y, side, level in units]
+    m.units = [B.Unit(x, y, key, level, slots[key][0], side=side, costs=m.costs) for key, x, y, side, level in units]
     return bot
 
 

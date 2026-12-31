@@ -55,6 +55,7 @@ GAP, SMALLER = (0.055, 0.088), (25, 45) # fractions of the width and the height 
 NEARLY_S, INCOME_S = 30.0, 15.0         # no upgrades while there will be enough for one this soon, going by what came in within so long
 THROUGH_S = 30.0                        # and not that long while the base has lost health within the last so many seconds. For the same money a
 LEVEL, DEARER = 0.25, 0.45              # level does so much of what another unit of that price does, and a dearer one (price / price) ** so much less
+AS_GOOD = 0.8                           # when it is more than that of what that one does, it doesn't save for it at all: the level helps right now
 FEW = 6                                 # and with fewer units than that, none unless there is enough for all that are missing
 CHEAP = 0.34                            # but with as many, a level that costs up to so much of what it saves for comes first, if that keeps the unit
 #                                         waiting for no longer than NEARLY_S: until then it has done as much as the unit would have
@@ -564,7 +565,8 @@ class Match:
     tried: object = None       # with the last picture of that
     fits: set = field(default_factory=set)                 # the slots of which a card was where it has to be for the unit it clicked,
     backs: list = field(default_factory=list)              # so many studs behind you the camera was, by how large those cards were,
-    fronts: int = 0            # and how often the card of another one of its units opened instead
+    fronts: int = 0            # and how often the card of another one of its units opened instead,
+    recounts: int = 0          # or told that it is at another level
     vain: Counter = field(default_factory=Counter)         # what it saw when it tried to upgrade a unit and nothing came of it
     pushed: int = 0            # how often a click on the button of a card bought nothing either,
     ups: int = 0               # how many upgrades it has bought, and how often there was enough for one, but it got none
@@ -572,7 +574,8 @@ class Match:
     odd: Counter = field(default_factory=Counter)          # how many digits the prices had that can't be right, and the green button
     odd_button: object = None  # of the last such card
     row: object = None         # the buttons of the last card that did nothing, as they were in the window
-    costs: dict = field(default_factory=dict)              # what a level costs, by its slot and the level before: (its card says so, that)
+    costs: dict = field(default_factory=dict)              # what a level costs, by its slot and the level before: (its card says so, that),
+    on_cards: dict = field(default_factory=dict)           # and what the cards of its units have said there in this match: {id of the unit: that}
     spent: int = 0             # what it has paid,
     bought: tuple = None       # when it saw that change last, and to what, or when there was too little for a booster,
     idle: float = 0.0          # and how many seconds ago that was
@@ -665,7 +668,8 @@ class Bot:
         self.at_once = False                       # all of a unit's price was gone on the first picture that showed less money
         self.misread = False                       # one of them said MAX, and there was another level all the same
         self.told = {}                             # what the open cards said that a slot's units do: (its picture, that, how often read)
-        self.limits = {}                           # how many units of a slot, at that price, the game has let it place
+        self.limits = {}                           # how many units of a slot, at that price, the game has let it place,
+        self.level_costs = {}                      # and what their levels cost: {the level before: that}
         self.known = {}                            # and for the same night and loadout: [that number, how many matches in a row the game
         #                                            itself has said so, and how many have gone by it since]
         self.forgot = False                        # it has dropped what it knew of a match that still goes on: the next one is that one
@@ -675,6 +679,7 @@ class Bot:
         self.match = self.last = None              # the match being played, and the one before
         self.counter, self.same = None, 0          # what the wave counter said, and for how many looks
         self.took = deque(maxlen=40)               # how many seconds the last looks took
+        self.grabs = deque(maxlen=40)              # and on a computer the last pictures alone
         self.dark = None                           # since when the window has given no new picture
         self.got, self.got_at = None, time.monotonic()       # the last one, until something is done there, and when that was
         self.old = self.decided = False            # whether there was no new one at the last look, and whether it knows what the last one is for:
@@ -879,7 +884,8 @@ class Bot:
             lines.append(f"the camera looks down {m.eye.down:.3g} degrees" + ("" if sure else ", but that is a guess"))
         lines.append("cards of units: " + ("none seen" if not self.cards else "at the side of the screen" if self.aside else "above the unit")
                      + (", one said MAX by mistake" if self.misread else "")
-                     + (f", {m.fronts} times the one of a unit in front opened" if m.fronts else ""))
+                     + (f", {m.fronts} times the one of a unit in front opened" if m.fronts else "")
+                     + (f", {m.recounts} times one told another level than it had counted" if m.recounts else ""))
         if m.vain:
             lines.append("upgrades in vain: " + ", ".join(f"{n} x {what}" for what, n in m.vain.most_common()))
         if m.odd:
@@ -887,7 +893,8 @@ class Bot:
         if m.odd_button is not None:                     # as it was, dot by dot: what is wrong with it can't be seen in a JPEG
             png = cv2.imencode(".png", m.odd_button)[1].tobytes()
             lines.append(f"the button of the last one, a PNG in hex: {png.hex()}" if len(png) < MOST_PNG else "its button is too large to send")
-        level = {(slot, n): ("" if exact else "about ") + f"${price:,}" for (slot, n), (exact, price) in m.costs.items()}
+        level = {at: ("" if exact else "about ") + f"${price:,}" + (" in a match before" if exact and at not in m.on_cards else "")
+                 for at, (exact, price) in m.costs.items()}
         levels = {s: ", ".join(level.get((s, n), "?") for n in range(1, MAX_LEVEL)) for s in {slot for slot, _ in level}}
         lines += [f"slot {s.key}: ${s.price:,}" + (", at its limit" if s.capped else f", refused {s.refused}" if s.refused else "")
                   + (f", its levels: {levels[s.key]}" if s.key in levels else "") for s in m.slots.values()]
@@ -910,7 +917,8 @@ class Bot:
         if self.light > 1:
             lines.append(f"all of the game is {self.light:.2f} times as bright as usual in its pictures, as on a screen with HDR on")
         if self.took:
-            lines.append(f"a look takes {np.median(self.took):.2f} s, the longest time between two was {m.gap:.0f} s")
+            alone = f", {np.median(self.grabs):.2f} of that for the picture" if self.grabs else ""
+            lines.append(f"a look takes {np.median(self.took):.2f} s{alone}, the longest time between two was {m.gap:.0f} s")
         if self.match is None:
             late = f", the first after {m.late:.0f} s" if m.asked else ""
             lines.append(f"YES: {m.asked} clicks{late}, the last look at it: {m.yes}" + (f". {m.held}" if m.held else "") if m.yes else
@@ -1034,7 +1042,9 @@ class Bot:
 
     def _grab(self):
         """A new picture of its window. One from a screen in HDR mode is made as it would be on others."""
+        began = time.monotonic()
         self.raw = system.grab(self.win)
+        self.grabs.append(time.monotonic() - began)
         return self.raw if self.raw is None or self.light == 1 else evened(self.raw, self.light)
 
     def _is_brighter(self, img, screen, hits):
@@ -3663,13 +3673,16 @@ class Bot:
 
     def _saves_for(self, slot, now):
         """For how many seconds it may save for a unit from there. While enemies get through, a level for one that is down helps right now, and
-        a dear unit doesn't do much more for its money. So then no longer than until both would have done as much in NEARLY_S."""
+        a dear unit doesn't do much more for its money. So then no longer than until both would have done as much in NEARLY_S. And a boss is
+        through before anybody has seen that: so it never saves for one that does hardly more than a level."""
         m = self.match
         cheap = min((self._slot(u.slot).price or slot.price for u in self._hitters() if not u.maxed), default=0)
-        if not cheap or not m.hurt or now - m.started - m.hurt[-1][0] > THROUGH_S:
+        level = LEVEL * (slot.price / cheap) ** DEARER if cheap else 0.0          # compared with the unit it could save for
+        if level > AS_GOOD:
+            return 0.0
+        if not level or not m.hurt or now - m.started - m.hurt[-1][0] > THROUGH_S:
             return NEARLY_S
-        level = LEVEL * (slot.price / cheap) ** DEARER             # compared with the unit it could save for
-        return NEARLY_S * (1 - level) / (1 - level / 2) if level < 1 else 0.0
+        return NEARLY_S * (1 - level) / (1 - level / 2)
 
     def _pick_upgrade(self, money, now, everywhere=False):
         """The unit that gets the next level: the one that was clicked everywhere in vain the least often, and of those the cheapest,
@@ -4042,7 +4055,7 @@ class Bot:
                 if not any(u.side == m.at for u in m.units):
                     m.purse = None                       # that was the one it has saved for
                 stud, unsure = float(m.eye.stud(p[1])) * h, not cost and fresh is not None
-                m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at, costs=m.costs, unsure=len(AIMS) * unsure,
+                m.units.append(Unit(p[0], p[1], slot.key, last_cost=slot.price, side=m.at, costs=self._costs_before(slot), unsure=len(AIMS) * unsure,
                                     aims=_aims(body, x, y, w, h, stud), body=_on_body(body, x, y, w, h, stud),
                                     stands=m.view and tuple(map(float, m.view.on_map(*p, img.shape))), under=m.view))
                 self.stats["placed"] += 1
@@ -4220,6 +4233,7 @@ class Bot:
         its = u if theirs or front else self._by_its_price(u, card, at)
         if card is not None and card.exact and not (theirs or front):
             self._costs(its, card.price)
+        more = more and (its is u or its.next_cost <= self._spare(money, now))           # that one wasn't chosen, and the rest is for a new unit
         pressed, clicked = False, False
         while more:
             self._buy(hands, card)                       # at first also without a card: it may have come up late, or not be readable,
@@ -4326,31 +4340,67 @@ class Bot:
         if price > (u.last_cost if u.paid else 0) and (price <= u.last_cost * NEXT_PRICE or not u.last_cost):
             level, costs = (u.slot, u.level), self.match.costs
             sure, known = costs.get(level, (False, 0))
-            if not known or exact > sure or exact == sure and (price < known if exact else price > known):
-                costs[level] = exact, price
+            if exact:                                    # one of these cards can have been another one's. So it goes by what most of them say
+                on_cards = self.match.on_cards.setdefault(level, {})
+                on_cards[id(u)] = price
+                many = Counter(on_cards.values())
+                costs[level] = True, min(many, key=lambda price: (-many[price], price))
+                self.level_costs.setdefault((u.slot, self._slot(u.slot).price), {})[u.level] = costs[level][1]
+            elif not sure and price > known:
+                costs[level] = False, price
+
+    def _costs_before(self, slot):
+        """Match.costs, with what the levels of a unit from that slot cost in the matches before, if it was as dear there."""
+        for level, price in self.level_costs.get((slot.key, slot.price), {}).items():
+            self.match.costs.setdefault((slot.key, level), (True, price))
+        return self.match.costs
 
     def _by_its_price(self, u, card, at):
         """Whose card a click for that unit has opened, as far as the price on it tells. A level costs the same for all units from one slot. So when
-        that is known for this one to the dollar, and the card says something else, it is the one of another unit that stands in front of it."""
+        that is known for this one to the dollar, and the card says something else, it is the one of another unit that stands in front of it. Or
+        fewer or more levels were counted for this one than it has."""
         if card is None or card.most or not card.price or self._is_above(card, u):
             return u
-        (h, w), low, top = self.frame.shape[:2], card.price, card.price if card.exact else card.limit - 1    # else only how many digits it has
+        m, (h, w), low, top = self.match, self.frame.shape[:2], card.price, card.price if card.exact else card.limit - 1    # or so many digits
+        x, y = at[0] / w, at[1] / h
 
-        def says(o):
-            exact, price = self.match.costs.get((o.slot, o.level), (False, 0))
+        def says(slot, level):
+            exact, price = m.costs.get((slot, level), (False, 0))
             return price if exact else 0
 
         def can(o):
             """None if its next level can't cost that, else whether it is known to."""
-            if says(o):
-                return True if low <= says(o) <= top else None
+            if known := says(o.slot, o.level):
+                return True if low <= known <= top else None
             return False if (o.last_cost if o.paid else 0) < top and low <= (o.last_cost or low) * NEXT_PRICE else None
-        if not says(u) or can(u):
+
+        def near(o):
+            return -math.hypot(o.fx - x, (o.fy - y) * h / w)
+        own, others = says(u.slot, u.level), [o for o in m.units if o is not u and o.side == u.side]
+        if low <= own <= top:
             return u
-        others = [(can(o), float(self._meets(at[0] / w, at[1] / h, o.fx, o.fy)[0]), i) for i, o in enumerate(self.match.units)
-                  if o is not u and o.side == u.side and not o.maxed and can(o) is not None]
-        _, _, i = max((one for one in others if one[1] >= MISSES), default=(False, 0.0, None))
-        return u if i is None else self.match.units[i]
+        fits = [(can(o), float(self._meets(x, y, o.fx, o.fy)[0]), i) for i, o in enumerate(others) if not o.maxed and can(o) is not None]
+        sure, likely, i = max((one for one in fits if one[1] >= MISSES), default=(False, 0.0, None))
+        if card.exact and not sure:
+            levels = {slot: level for (slot, level), (exact, price) in m.costs.items() if exact and price == card.price}
+            if u.slot in levels:
+                return self._recount(u, levels[u.slot])
+            if own and levels:                           # it can't be this one's. So it stands somewhere else than it seems to
+                right = [others[i] for sure, _, i in fits if sure]
+                o = max(right or [o for o in others if o.slot in levels], key=near, default=u)
+                return o if right or o is u else self._recount(o, levels[o.slot])
+            if own and (u.slot, u.level) not in m.on_cards and likely < 0.5:           # that was in another match, and maybe with another unit
+                return u
+        return others[i] if i is not None and (own or card.exact and sure) else u
+
+    def _recount(self, u, level):
+        """A card tells what the next level of that unit costs, and so which one that is. Clicks for it have bought levels of others, or the
+        other way round."""
+        exact, price = self.match.costs.get((u.slot, level - 1), (False, 0))
+        u.level, u.paid, u.last_cost = level, u.paid[:level - 1], price or self._slot(u.slot).price or u.last_cost
+        u.needs = u.most = 0
+        self.match.recounts += 1
+        return u
 
     def _by_its_cost(self, u, cost, card, at):
         """Which of its units got the level that a click there has bought. Only a card right above it tells. But each level costs more than the one

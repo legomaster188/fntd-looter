@@ -1114,6 +1114,8 @@ def test_the_others_from_that_slot_wait_for_the_same_price(monkeypatch):
     bot.match.costs["1", 3] = False, 2150
     bot._slot("1").price = 600
     assert "slot 1: $600, its levels: $1,200, ?, about $2,150" in bot.story()[0].split("\n")
+    bot.match.costs["1", 2] = True, 1700
+    assert "slot 1: $600, its levels: $1,200, $1,700 in a match before, about $2,150" in bot.story()[0].split("\n")
 
 
 def test_what_a_level_has_cost_tells_what_it_costs_the_others(monkeypatch):
@@ -3207,11 +3209,13 @@ def test_the_first_units_come_before_upgrades_unless_there_is_money_for_all_of_t
 
 
 @pytest.mark.parametrize("price, ago, does", [
-    (9000, None, None), (9000, 5, "upgrade"), (9000, 60, None),              # nothing gets through, something just did, long ago
-    (1000, 5, None)])                                                        # a unit that is soon there and does more for the money
+    (3900, None, None), (3900, 5, "upgrade"), (3900, 60, None),              # nothing gets through, something just did, long ago
+    (1000, 5, None),                                                         # a unit that is soon there and does more for the money
+    (9000, None, "upgrade"), (9000, 60, "upgrade")])                         # and one that is so dear that it doesn't
 def test_does_not_save_for_a_dear_unit_while_enemies_get_through(thinks, price, ago, does):
     """In five of a tester's nights $6,800 to $9,800 lay there when the base died. It was for a unit that costs $9,000, and all the others
-    were still at their first level."""
+    were still at their first level. Another one lost 38 times to the first boss, with four units for $600 and $5,000 to $9,700 for one for $13,000:
+    until he was through nothing had got through."""
     m = thinks.match
     m.slots["1"].capped, m.slots["2"], thinks.cfg["slots"] = True, B.Slot("2", price=price), ["1", "2"]
     m.cards.add("2")
@@ -3228,7 +3232,7 @@ def test_a_cheap_level_comes_before_a_dear_unit(thinks, paid, units, began, does
     """Three of a tester's four Endo 02 were left without their last level, for $2,200 each, while $84,000 went into other units, one after the
     other. It always saved for the next one of those."""
     m = thinks.match
-    m.slots["1"].capped, m.slots["2"], thinks.cfg["slots"] = True, B.Slot("2", price=7000), ["1", "2"]
+    m.slots["1"].capped, m.slots["1"].price, m.slots["2"], thinks.cfg["slots"] = True, 900, B.Slot("2", price=7000), ["1", "2"]
     m.cards.add("2")
     m.units += [B.Unit(.2 + .12 * i, .5, "1", level=3, last_cost=paid) for i in range(units)]
     m.got.append((began, 500))
