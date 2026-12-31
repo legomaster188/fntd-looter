@@ -218,9 +218,6 @@ class Idle:
         self.events.append(("key", k))
 
 
-NO_MORE = cv2.imread(str(ROOT / "assets" / "no_more.png"), cv2.IMREAD_GRAYSCALE)
-
-
 class Game(Idle):
     """A night or an Endless run: units to place, upgrade and sell, waves that go by, the end screen, the vote."""
     PRICES = {"1": 600, "2": 1000}
@@ -315,7 +312,7 @@ class Game(Idle):
                 x, y = self.cursor
                 cv2.rectangle(img, (x - 14, y - 22), (x + 14, y + 22), (40, 225, 30) if ok else (25, 20, 235), -1)
             if said:
-                img[177:177 + NO_MORE.shape[0], 349:349 + NO_MORE.shape[1]][NO_MORE > 127] = 0, 0, 255
+                shapes.in_red(img, "You can t place any more of this unit", 640, 191, 9.8)
             self.cache[key] = img
         img = self.cache[key]
         img[0, :3] = np.frombuffer(int(self.money).to_bytes(9, "little"), np.uint8).reshape(3, 3)

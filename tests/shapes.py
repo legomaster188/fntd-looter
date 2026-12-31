@@ -419,6 +419,16 @@ def side_card(w, h, price="$ 2200", left=False, many=None):
     return out, (x0, y0), (x0 + round(0.671 * wide) + bw // 2, y0 + top + bh // 2)
 
 
+def in_red(img, says, middle, y, size):
+    """Writes what is wrong the way the game does, in red letters `size` pixels wide with a dark edge, its middle at (middle, y)."""
+    dots = np.hstack([vision.DOTS[(vision.LETTERS + ":@ ").index(letter)] for letter in says])
+    shape = round(size * len(says)), round(size)
+    red = np.pad(cv2.resize(np.kron(dots, np.ones((8, 8), np.float32)), shape, interpolation=cv2.INTER_AREA), 2)
+    dark, x0, y0 = cv2.dilate(red, np.ones((3, 3), np.uint8)), round(middle - shape[0] / 2) - 2, round(y - size / 2) - 2
+    place = img[y0:y0 + red.shape[0], x0:x0 + red.shape[1]]
+    place[:] = place * (1 - dark[..., None]) + red[..., None] * (0, 0, 255)
+
+
 def owner(img, name, x, y, size):
     """Writes whose unit it is above its card, with the middle of that line at (x, y): in white with a dark edge, `size` pixels a letter."""
     dots = np.hstack([vision.DOTS[(vision.LETTERS + ":@ ").index(letter)] for letter in f"Owner: @{name}"])

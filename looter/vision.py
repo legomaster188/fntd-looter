@@ -1135,28 +1135,34 @@ def is_there(before, after, body):
     return float((new & (10 * a[:, 1] < 17 * a[:, (0, 2)].max(axis=1))).mean()) >= 0.3
 
 
-SAYS = 0.15, 0.17, 0.85, 0.42           # where the game writes what is wrong, in red letters
+SAYS = 0.15, 0.17, 0.85, 0.42           # where the game writes what is wrong, in red letters,
+NO_MORE, MORE_MONEY = "place any more of this unit", "need more money to upgrade this unit"      # and what most of that is
+RED_WIDE = 9.8                          # pixels: so wide is one of these letters in a window 720 high, once it has stopped growing
 
 
-@functools.lru_cache(100)
-def _no_more(size):
-    """These letters, white on black. At 1 they are as large as in a window 720 high."""
-    return cv2.resize(load(ASSETS / "no_more.png", cv2.IMREAD_GRAYSCALE), None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
+@functools.lru_cache(200)
+def _in_red(says, wide):
+    """That text in the game's font, white on black, with letters so many pixels wide."""
+    dots = np.hstack([DOTS[(LETTERS + ":@ ").index(letter)] for letter in says])
+    return cv2.resize(np.kron(dots, np.full((8, 8), 255, np.uint8)).astype(np.uint8), (round(len(says) * wide), round(wide)), interpolation=cv2.INTER_AREA)
 
 
 def _says_no_more(img):
     h, w = img.shape[:2]
     part = img[round(SAYS[1] * h):round(SAYS[3] * h), round(SAYS[0] * w):round(SAYS[2] * w)]
-    red, size = ((part[..., 2] > 180) & (part[..., :2].max(axis=2) < 90)).astype(np.uint8), ui_scale(img)
-    if red.sum() < 1200 * size ** 2:
+    red, size = ((part[..., 2] > 180) & (part[..., :2].max(axis=2) < 90)).astype(np.uint8), REF_H / h
+    rows = np.flatnonzero(np.count_nonzero(np.diff(red, axis=1), axis=1) >= 24)        # so often only letters begin and end in one row
+    if not len(rows):
         return False
-    red = cv2.resize(red * 255, None, fx=0.5 / size, fy=0.5 / size, interpolation=cv2.INTER_AREA)
-    sizes = np.arange(0.6, 1.1 * max(1.15, stretch(img)), 0.015)       # how large a text is can't be told from the window
-    for size in sorted(sizes.tolist(), key=lambda size: abs(size - 1)):
-        text = _no_more(size / 2)
-        if text.shape[1] < red.shape[1] and cv2.matchTemplate(red, text, cv2.TM_CCOEFF_NORMED).max() >= 0.65:
-            return True
-    return False
+    red = red[max(0, rows[0] - h // 90):rows[-1] + h // 90]
+    red = cv2.resize(red * 255, None, fx=size, fy=size, interpolation=cv2.INTER_AREA if size < 1 else cv2.INTER_LINEAR)
+
+    def like(says, wide):
+        text = _in_red(says, wide)
+        fits = text.shape[0] <= red.shape[0] and text.shape[1] < red.shape[1]
+        return float(cv2.matchTemplate(red, text, cv2.TM_CCOEFF_NORMED).max()) if fits else 0.0
+    likes = max((like(NO_MORE, wide), wide) for wide in (RED_WIDE * np.geomspace(0.65, 1.2, 40)).round(2).tolist())
+    return likes[0] >= 0.42 and likes[0] > like(MORE_MONEY, likes[1])
 
 
 def no_more(before, after):

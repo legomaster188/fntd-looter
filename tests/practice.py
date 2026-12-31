@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import cv2
 import numpy as np
+import shapes
 
 from looter import ring
 from looter.maps import Stands
@@ -335,9 +336,7 @@ class Practice:
         cv2.rectangle(img, (x - 4, y - 4), (self.w - x + 3, bottom + 4), (10, 10, 10), -1)
         cv2.rectangle(img, (x, y), (round(x - 1 + wide * self.lives / 100), bottom), (70, 235, 90), -1)
         if self.told and self.now - self.told[-1] < 1:
-            text = cv2.resize(load(ASSETS / "no_more.png", 0), None, fx=self.k, fy=self.k)
-            x, y = self._hud(349, 177)
-            img[y:y + text.shape[0], x:x + text.shape[1]][text > 127] = 0, 0, 255
+            shapes.in_red(img, "You can t place any more of this unit", *self._hud(640, 191), 9.8 * self.k)
         return img
 
     # ---- what the keys and the mouse do
