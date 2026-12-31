@@ -45,28 +45,35 @@ jobs:
           }
           exit 0
       - name: Installed and started, with everything switched on
+        timeout-minutes: 14
         run: |
+          function Open-It($file, $what) {
+            $how = New-Object Diagnostics.ProcessStartInfo -Property @{ FileName = $file; Arguments = $what; UseShellExecute = $false; WorkingDirectory = (Split-Path $file) }
+            [Diagnostics.Process]::Start($how)
+          }
           foreach ($which in "old", "new") {
             "==== $which"
             $setup = (Get-ChildItem "C:\look\$which\*.exe").FullName
-            Set-Content -Path $setup -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"          # it comes from the internet
-            $p = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER" -PassThru
-            if (-not $p.WaitForExit(180000)) { "the setup takes too long" }
+            $p = Open-It $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER"
+            if (-not $p.WaitForExit(150000)) { "the setup takes too long"; Stop-Process -Id $p.Id -Force }
             "setup: exit code $($p.ExitCode)"
             Start-Sleep 5
-            $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:LOCALAPPDATA" -Directory -Filter "FNTD Looter*" -ErrorAction SilentlyContinue | Select-Object -First 1
-            "installed: $($app.FullName), $((Get-ChildItem $app.FullName -Recurse -File).Count) files"
-            $exe = Get-ChildItem $app.FullName -Filter "FNTD*.exe" | Select-Object -First 1
+            $exe = Get-ChildItem "$env:LOCALAPPDATA", "$env:ProgramFiles" -Recurse -Filter "FNTD Looter*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            "installed: $($exe.FullName), $((Get-ChildItem $exe.DirectoryName -Recurse -File).Count) files"
             Get-FileHash $exe.FullName | Format-List Hash
-            if (-not (Get-Process "FNTD*" -ErrorAction SilentlyContinue)) { Start-Process $exe.FullName }
+            if (-not (Get-Process "FNTD*" -ErrorAction SilentlyContinue)) { Open-It $exe.FullName "" | Out-Null }
             Start-Sleep 60
-            "running: $((Get-Process 'FNTD*' -ErrorAction SilentlyContinue).Count)"
-            & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $app.FullName -DisableRemediation
+            "running: $(@(Get-Process 'FNTD*' -ErrorAction SilentlyContinue).Count)"
+            & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $exe.DirectoryName -DisableRemediation
             "exit code $LASTEXITCODE"
             Get-Process "FNTD*" -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep 3
           }
-          "==== all that Defender has found on this machine"
+          exit 0
+      - name: All that Defender has found on this machine
+        if: always()
+        run: |
           Get-MpThreatDetection | Format-List ThreatID, Resources, ActionSuccess, InitialDetectionTime
           Get-MpThreat | Format-List ThreatName, Resources
+          Get-MpComputerStatus | Format-List RealTimeProtectionEnabled, BehaviorMonitorEnabled
           exit 0
