@@ -384,10 +384,11 @@ def _lie(wood, can, side, about, least):
     return float(much[i, j]), float(many[i, j]) / 4, Spot(x * cos + z * sin, z * cos - x * sin, about.turn)
 
 
-def on_snow(img, high, side=None, about=(), wide=20):
+def on_snow(img, high, side=None, about=(), wide=20, follows=False):
     """(at which of the two spots in the snow, where you are from there) by the planks on the ground. None if it can't see them, or isn't sure.
     high: that high the camera is above the ground. side, about: there you should be, about at one of these places, and the camera looks at most so
-    `wide` beside that. Else it has to look about where LOOKS is, because the planks are there."""
+    `wide` beside that. Else it has to look about where LOOKS is, because the planks are there. follows: by touch the camera turns along while you walk,
+    so it says nothing there where it has looked before."""
     grounds = [_wood(img, high + more) for more in (0, -0.25, 0.25)]                          # for some it is a little lower or higher there
 
     def best(side, about, wide, least, beside=0.0):
@@ -400,7 +401,7 @@ def on_snow(img, high, side=None, about=(), wide=20):
         fit = lie(max(grounds, key=lambda ground: worth(lie(ground, spot))), spot, range(-3, 4))
         return worth(fit), *fit[1:]
     if about:
-        much, _, spot = best(side, about, wide, STILL[1], TURNED)
+        much, _, spot = best(side, about, wide, STILL[1], 0.0 if follows else TURNED)
         return (side, spot) if much >= STILL[0] else None
     about = [Spot(*at, LOOKS) for at in QUICK]
     (much, _, spot, side), other = sorted(((*best(one, about, 36, KNOWN[1]), one) for one in PLANKS), key=lambda fit: -fit[0])
@@ -838,7 +839,7 @@ class Way:
         if self.side == ROOM:
             found = in_room(img, self.high - STEP, about, wide, not hands.eight)
         else:
-            found = (on_snow(img if hands.eight else _middle(img), self.high - STEP, self.side, about, wide) or (0, None))[1]
+            found = (on_snow(img if hands.eight else _middle(img), self.high - STEP, self.side, about, wide, not hands.eight) or (0, None))[1]
         self.diary.append(f"at {found.x:.1f} {found.z:.1f} {found.turn:.0f}" if found else f"sees no {'bear' if self.side == ROOM else 'planks'}")
         if not found:
             if self.refused and self.side != ROOM and (found := in_room(img, self.high - STEP, [Spot(*at) for at in STRAYED], middle=not hands.eight)):
