@@ -2751,6 +2751,67 @@ def test_finds_those_put_down_by_hand_there(monkeypatch, once):
     assert world.units == [] and bot.stats["sold"] == 5, (world.units, said)
 
 
+class Counted(PaysBack):
+    """How many clicks it takes until all of its units are gone."""
+    clicks = 0
+
+    def on_click(self):
+        self.clicks += bool(self.units)
+        super().on_click()
+
+
+class CountedAtTheSide(Counted, Sideways):
+    pass
+
+
+@pytest.mark.parametrize("name", ["TestFox_12", "Account 1"], ids=["with its name", "without"])
+@pytest.mark.parametrize("world", [Counted, CountedAtTheSide], ids=["above the unit", "at the side"])
+def test_the_money_that_comes_back_shows_that_a_unit_is_sold(monkeypatch, once, world, name):
+    """It clicked there up to twice more, and each time waited for a card that couldn't come. That made more than six seconds for one unit on a
+    tester's computer, and with four accounts more than three minutes for all of them."""
+    apart = [(300, 300), (520, 430), (740, 300), (960, 430)]
+    world = world(apart)
+    bot, hands, said = _endless(monkeypatch, once, world, apart)
+    bot.name, bot.match.slots["1"] = name, B.Slot("1", 6000)
+    for t in range(40):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and bot.stats["sold"] == 4 and bot.match.units == [] and world.clicks == 4, (world.clicks, said)
+
+
+@pytest.mark.parametrize("world", [Counted, CountedAtTheSide], ids=["above the unit", "at the side"])
+def test_none_that_stands_behind_a_sold_one_is_forgotten(monkeypatch, once, world):
+    """A click can open the one in front, and then that one is gone and not the one it was for."""
+    behind = [(400, 300), (404, 286), (396, 272), (900, 400), (900, 386)]
+    world = world(behind)
+    bot, hands, said = _endless(monkeypatch, once, world, behind)
+    bot.match.slots["1"] = B.Slot("1", 6000)
+    for t in range(60):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and bot.stats["sold"] == 5 and bot.match.units == [], (world.units, said)
+
+
+@pytest.mark.parametrize("comes, rate", [(900, 0), (5000, 4000)], ids=["a little", "as much as always"])
+def test_money_that_comes_in_anyway_sells_nothing(monkeypatch, once, comes, rate):
+    """Somebody else's unit stands where one of its own seemed to be. The card closes, and at the same moment some money comes in."""
+    class Wave(Counted):
+        def sell(self, how):
+            self.money += comes * bool(self.open)
+            super().sell(how)
+    world = Wave([(740, 300)], theirs=[(300, 300)])
+    bot, hands, said = _endless(monkeypatch, once, world, [(300, 300), (740, 300)])
+    bot.match.slots["1"] = B.Slot("1", 6000)
+    bot.match.cash.extend((10 * i, 1000 + rate * 10 * i) for i in range(9))
+    for t in range(40):
+        if _told(said):
+            break
+        turn(bot, hands, float(t))
+    assert world.units == [] and bot.stats["sold"] == 1 and [round(u.fx * 1280) for u in bot.match.units] == [300], (bot.stats, said)
+
+
 class OpensLate(PaysBack):
     """On a slow computer a card comes up so many pictures after the click, and until then X does nothing."""
     late, since = 0, 0

@@ -3197,22 +3197,26 @@ class Bot:
 
     def _sell_it(self, hands, card, img, mine, at):
         """Sells the unit whose card is open. The card closes at once, also when the game then refuses, so that proves nothing: the unit
-        is gone when a click there doesn't open the same card again. mine: whether it surely is its own. One that it has placed
-        itself gets both ways once also where no name says so: X first, and then a click on Sell."""
+        is gone when the money for it comes back, or else when a click there doesn't open the same card again. mine: whether it surely is
+        its own. One that it has placed itself gets both ways once also where no name says so: X first, and then a click on Sell."""
         m, u, by = self.match, self.match.to_sell[0][1], []
         for tried in range(SELL_TRIES if mine else 2 if u.slot and card.sell else 1):
+            had = self.money.read(img) if img is not None and not tried else None
             closed = self._closes(hands, card, button=bool(card.sell) and (tried % 2 == 1) != m.button)
             if not closed:
                 break
             by.append(closed)
-            time.sleep(VANISH_S)
-            again, gone = self._opens_again(hands, card, img, mine, at)
+            brings = self._brings(u, at) if had is not None else 0
+            paid = brings and self._comes_of_it(had, brings, VANISH_S) == "money"
+            if not brings:
+                time.sleep(VANISH_S)
+            again, gone = (None, True) if paid else self._opens_again(hands, card, img, mine, at)
             if not again:
                 m.button = closed == "Sell"            # what has worked comes first from now on
                 name, here = self.mine or self.name, (m.at, at)
                 m.sales[here] += 1
-                often = m.sales[here] >= (SELL_TRIES if mine else SEEMS_SOLD)
-                if gone:
+                often = m.sales[here] >= (SELL_TRIES if mine or paid else SEEMS_SOLD)
+                if gone and (not paid or self._whose(owner(img, card), False)):      # a wave can pay at the same moment, so that teaches no new name
                     self._is_own(owner(img, card))
                 if gone or not card.aside:
                     self._sold(at)
@@ -3220,8 +3224,8 @@ class Bot:
                     m.theirs += 1
                 if (self.mine or self.name) != name:   # so what is left of its own may have seemed to be somebody else's
                     m.to_sell = self._sell_points()
-                elif again is None or often:           # else the place is the next one again, because units stand behind each other
-                    m.to_sell.pop(0)
+                elif often or again is None and not (paid and (self._there(at) or not u.slot)):
+                    m.to_sell.pop(0)                   # else the place is the next one again, because units stand behind each other
                 return
         m.theirs, m.deaf = m.theirs + (bool(closed) and not mine), m.deaf + (not closed or bool(mine))
         if not closed or mine:
