@@ -121,6 +121,8 @@ KNOWN = 0.45, 80, 0.15                  # they have to fit so well, 1 is all of 
 #                                         those at the other spot
 STILL = 0.34, 40                        # as well and as many are enough when it knows about where it is,
 SLIPS = 5.0                             # so far from that it can be then, to each side
+QUICK = (0, 0), (2, -5)                 # and round these places when it has just come out: a fast computer lets you through at once, and then the rest of
+#                                         that step goes on behind the door
 OUT_S, THROUGH_S = 2.5, 6.0             # so long it takes until you are there. When you still stand in front of the door after so long, it has let nobody
 SHUT, AT_DOOR = 5, (59.1, -39.4)        # through. So often that may be, and there you stand then,
 AT_SECOND, DARK = -69.0, 16             # or so far to the side at the second one. DARK: while it takes you there, no more light than that is in the picture
@@ -395,8 +397,10 @@ def on_snow(img, high, side=None, about=(), wide=20):
     if about:
         much, _, spot = best(side, about, wide, STILL[1])
         return (side, spot) if much >= STILL[0] else None
-    (much, _, spot, side), other = sorted(((*best(one, (Spot(0, 0, LOOKS),), 36, KNOWN[1]), one) for one in PLANKS), key=lambda fit: -fit[0])
-    sure = much >= KNOWN[0] and much - other[0] >= KNOWN[2] and max(abs(spot.x), abs(spot.z)) < SLIPS + 1 and abs(spot.turn - LOOKS) <= ROUGH
+    about = [Spot(*at, LOOKS) for at in QUICK]
+    (much, _, spot, side), other = sorted(((*best(one, about, 36, KNOWN[1]), one) for one in PLANKS), key=lambda fit: -fit[0])
+    away = min(max(abs(spot.x - x), abs(spot.z - z)) for x, z in QUICK)
+    sure = much >= KNOWN[0] and much - other[0] >= KNOWN[2] and away < SLIPS + 1 and abs(spot.turn - LOOKS) <= ROUGH
     return (side, spot) if sure else None
 
 

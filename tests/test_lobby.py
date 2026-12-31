@@ -683,6 +683,14 @@ def test_knows_there_where_you_are_when_that_is_some_steps_from_it(side, x, z, t
 
 
 @pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("x, z, turn", [(1.7, -6.1, 7), (1.7, -6.1, 32), (2.6, -7.4, 4), (3.5, -9, 12)])
+def test_knows_there_where_you_are_when_the_door_was_quick(side, x, z, turn):
+    """On a fast computer that lets you through at once, and then the rest of that step goes on behind it."""
+    found = lobby.on_snow(comes_out(side, x, z, turn).frame(), 7.69)
+    assert found and found[0] == side and near(found[1], x, z, turn, far=1.6, much=2.1), found
+
+
+@pytest.mark.parametrize("side", SIDES)
 def test_never_takes_it_for_another_place_there(side):
     """You come out with the camera looking ahead. When you have turned it to the side it says nothing. Only right behind you the one looks like the
     other: there it can be wrong until its first step."""
