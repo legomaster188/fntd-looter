@@ -120,6 +120,7 @@ WOOD = 0.345, 0.38, 0.475               # so much blue, green and red the planks
 KNOWN = 0.45, 80, 0.15                  # they have to fit so well, 1 is all of them, with so many square studs of them in sight, and so much better than
 #                                         those at the other spot
 STILL = 0.34, 40                        # as well and as many are enough when it knows about where it is,
+TURNED = 0.08                           # and where the camera looks as far as it can beside where it should, they have to fit that much better,
 SLIPS = 5.0                             # so far from that it can be then, to each side
 QUICK = (0, 0), (2, -5)                 # and round these places when it has just come out: a fast computer lets you through at once, and then the rest of
 #                                         that step goes on behind the door
@@ -389,13 +390,17 @@ def on_snow(img, high, side=None, about=(), wide=20):
     `wide` beside that. Else it has to look about where LOOKS is, because the planks are there."""
     grounds = [_wood(img, high + more) for more in (0, -0.25, 0.25)]                          # for some it is a little lower or higher there
 
-    def best(side, about, wide, least):
+    def best(side, about, wide, least, beside=0.0):
+        def worth(fit):
+            return fit[0] - beside * abs(fit[2].turn - about[0].turn) / wide
+
         def lie(ground, spots, turns=(0,)):
-            return max((_lie(*ground, side, dataclasses.replace(spot, turn=spot.turn + turn), least) for spot in spots for turn in turns), key=lambda fit: fit[0])
+            return max((_lie(*ground, side, dataclasses.replace(spot, turn=spot.turn + turn), least) for spot in spots for turn in turns), key=worth)
         spot = lie(grounds[0], about, range(-wide, wide + 1, 4))[2:]
-        return lie(max(grounds, key=lambda ground: lie(ground, spot)[0]), spot, range(-3, 4))
+        fit = lie(max(grounds, key=lambda ground: worth(lie(ground, spot))), spot, range(-3, 4))
+        return worth(fit), *fit[1:]
     if about:
-        much, _, spot = best(side, about, wide, STILL[1])
+        much, _, spot = best(side, about, wide, STILL[1], TURNED)
         return (side, spot) if much >= STILL[0] else None
     about = [Spot(*at, LOOKS) for at in QUICK]
     (much, _, spot, side), other = sorted(((*best(one, about, 36, KNOWN[1]), one) for one in PLANKS), key=lambda fit: -fit[0])

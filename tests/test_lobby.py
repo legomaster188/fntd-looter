@@ -666,6 +666,15 @@ def test_the_planks_tell_how_far_you_have_got(side):
         assert found and near(found[1], *at, far=0.8, much=2.1), (at, found)
 
 
+@pytest.mark.parametrize("side, x, z, turn, from_", [("north", -38.7, -41.9, -9, (-28.4, -29)), ("north", -38.7, -41.9, -10, (-28.4, -28)),
+                                                     ("north", -38.7, -41.9, -8, (-29.5, -28.8)), ("south", -55.5, 43, 2, (-48, 39))])
+def test_where_few_planks_are_in_sight_it_goes_by_where_it_has_looked(side, x, z, turn, from_):
+    """Some of them fit almost as well from beside it, with the camera turned a little."""
+    way = [lobby.Spot(from_[0] + i / 3 * (x - from_[0]), from_[1] + i / 3 * (z - 1 - from_[1]), turn) for i in range(4)]
+    found = lobby.on_snow(comes_out(side, x, z, turn, size=SMALL).frame(), 7.64, side, way, 8)
+    assert not found or near(found[1], x, z, turn, far=2, much=4), found
+
+
 @pytest.mark.parametrize("side", SIDES)
 @pytest.mark.parametrize("turn", [0, *(lobby.LOOKS + half for half in (-23, 0, 23))])       # it turns the camera in steps of 45 degrees
 def test_knows_there_where_you_have_come_out(side, turn):
