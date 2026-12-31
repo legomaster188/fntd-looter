@@ -14,7 +14,7 @@ import webbrowser
 
 import cv2
 
-from looter import __version__, config, lobby, reports, system, ui, updates, watch, webhook
+from looter import __version__, config, lobby, reports, system, ui, updates, watch
 from looter.bot import Bot, classify
 from looter.picker import LEVELS, NIGHTS, name_of
 from looter.runner import LOCKED, NEEDS_YOU, Runner, trouble
@@ -41,10 +41,6 @@ YOU_PICK = "Pick a night in the game once. After every match it picks the same o
 SEND_IT = f"If that doesn't help, open Log and press {SEND}." if reports.ADDRESS else ""
 REPORTS = ("When something goes wrong, the log, without your account names, and pictures of the game go to the maker of this. "
            "A name above a player can be in a picture.")
-GET_LINK = "In Discord open the settings of your channel, then Integrations, Webhooks, New Webhook, and press Copy Webhook URL."
-DISCORD = ((("Off", "", "Nothing gets posted to Discord."),
-            ("Problems", "problems", "Posts to a Discord channel of yours when a night was lost, and when an account may need you."),
-            ("All", "all", "Posts to a Discord channel of yours how every match went, and when an account may need you.")),)
 MENU = "Settings", "Log", "Help"
 GUIDE = "Night guide"                                    # it is at the end of the settings
 NOBODY = "No account is switched on. Click on the switch beside its name."
@@ -112,12 +108,6 @@ HELP = (
      "cover each other, but don't minimize them.",
      "Names come from the log file Roblox keeps for each window, and stay on this computer. A window without one is "
      "called Account 1, 2 and so on."),
-    ("Posts to Discord",
-     "It can post to a Discord channel of yours how it goes, with a picture of the game. Under Settings choose Problems for lost nights and when an "
-     "account may need you, or All for every match as well.",
-     f"For that it needs the link of a webhook. {GET_LINK} Then press Paste link here.",
-     "Whoever has that link can post in your channel, so don't give it to anybody. It stays on this computer. In the pictures the chat and the list "
-     "of players are blurred."),
     ("If something goes wrong",
      "What is in amber below the name of an account needs you, and the line below the accounts says what to do.",
      *([f"Log says what it did and why. {SEND} at the bottom of that page sends it to the maker of this. The end of it is "
@@ -479,11 +469,9 @@ class App(tk.Tk):
         self.said, self.last, self.last_at, self.note = queue.Queue(), "", -100.0, None
         self.logged = self.account = None                # who and when the log's last heading says; the page's window
         self.reports, self.mail = reports.Reports(self.cfg, self.log), ""           # and how sending the log yourself is going
-        self.posts = webhook.Webhook(self.cfg, self.log)
         self.runner = Runner(self.cfg, self.log)
         self.updates = updates.Updates(self.cfg, self.log, lambda: self.runner.running)
         self.runner.wrong = self.updates.wrong = self.reports.wrong
-        self.runner.over, self.runner.alert = self.posts.over, self.posts.alert
         self.news, self.later, self.wanted = None, None, False       # the small window, the version it is quiet about, and
         self.opened, self.closed = time.monotonic(), False           # whether one goes in as soon as it is here
         self.controls, self.accounts, self.menu, self.columns = {}, {}, {}, {}
@@ -717,60 +705,12 @@ class App(tk.Tk):
                   if reports.ADDRESS else [])):
             self.controls[name] = ui.Switch(side, text, command, WIDE, h=36, note=note, tell=self.tell)
             self.controls[name].pack(anchor="w")
-        self._discord(side)
         self.menu[GUIDE] = ui.Link(side, GUIDE, lambda: self.show(GUIDE, before="Settings"), WIDE, 36, tell=self.tell)
         self.controls["watch"] = ui.Link(side, watch.NAME, self._watch, WIDE, 36, tell=self.tell, note="Opens a window with the game and what this makes out of it.")
         for link in (self.menu[GUIDE], self.controls["watch"]):
             link.pack(anchor="w")
         ui.label(side, f"Version {__version__}", colour=ui.DIM).pack(anchor="w", pady=px(10))
         return page
-
-    def _discord(self, side):
-        """What gets posted there, and below that where to, as long as something is."""
-        ui.label(side, "Post to Discord", colour=ui.DIM).pack(anchor="w", pady=(px(4), px(6)))
-        self.discord = tk.Frame(side, bg=ui.BG)
-        self.discord.pack(anchor="w")
-        self.options._one_of(self.discord, "discord", DISCORD)
-        self.controls.update(self.options.controls)
-        self.hook = tk.Frame(side, bg=ui.BG)
-        row = tk.Frame(self.hook, bg=ui.BG)
-        row.pack(anchor="w", pady=(0, px(6)))
-        for name, text, command, note in (
-                ("webhook", "Paste link", self._paste_link, "Takes the link of a webhook that you have copied in Discord. Whoever has it can post in your "
-                                                            "channel, so it is never shown here."),
-                ("webhook test", "Send a test", lambda: self.posts.greet() or self.refresh(), "Posts something, so that you see whether it works.")):
-            self.controls[name] = ui.Button(row, text, command, (WIDE - 8) // 2, 30, tell=self.tell, note=note)
-        self.controls["webhook"].pack(side="left", padx=(0, px(8)))
-        self.about_hook = ui.label(self.hook, size=12, colour=ui.DIM, wraplength=px(WIDE), justify="left")
-        self.about_hook.pack(anchor="w", pady=(0, px(6)))
-
-    def _paste_link(self):
-        try:
-            link = webhook.link_in(self.clipboard_get())
-        except tk.TclError:                              # nothing is in there, or a picture
-            link = ""
-        if link:
-            self.options._set("webhook", link)
-            self.posts.greet()
-        else:
-            self.posts.says = f"That is no webhook link. {GET_LINK}"
-        self.refresh()
-
-    def _show_discord(self):
-        """What gets posted, whether it knows where to, and how the last try went."""
-        for value in webhook.POSTS:
-            self.controls[f"discord {value}"].set(look="picked" if self.cfg["discord"] == value else "plain")
-        self._put(self.hook, self.cfg["discord"] in webhook.POSTS[1:], anchor="w", after=self.discord)
-        self._put(self.controls["webhook test"], bool(self.cfg["webhook"]), side="left")
-        text = self.posts.says or ("" if self.cfg["webhook"] else GET_LINK)
-        if self.about_hook["text"] != text:
-            self.about_hook.configure(text=text)
-
-    @staticmethod
-    def _put(what, there, **where):
-        """What only matters now and then is only there then."""
-        if there != bool(what.winfo_manager()):
-            what.pack(**where) if there else what.pack_forget()
 
     def _night(self):
         page, side = self._column(NIGHT)
@@ -907,7 +847,6 @@ class App(tk.Tk):
         if "send" in on:
             on["send"].set(text=self.mail or SEND)
         on["several"].set(alarm=r.several is False)
-        self._show_discord()
         with r.lock:
             bots = dict(r.bots)
         own = {hwnd: b for hwnd, b in bots.items() if b.own.get("own")}
