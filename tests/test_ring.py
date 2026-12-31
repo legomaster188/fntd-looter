@@ -77,14 +77,26 @@ def test_knows_the_places_where_a_match_begins(n, light):
     assert view and looks <= 4 and beside(view, world)[0] < 2 and beside(view, world)[1] < 2, (looks, view and beside(view, world))
 
 
-@pytest.mark.parametrize("n", [n for n in range(len(ring.STARTS)) if n != 3])
+@pytest.mark.parametrize("n", range(len(ring.STARTS)))
 def test_looks_for_you_where_a_match_begins_before_it_does_so_anywhere(monkeypatch, n):
     """To go through all places of the map takes a slow computer some seconds, and it did so after every turn of the camera. With four accounts
-    there the waves were at the exit before the last one had placed anything. Only at one of these places too little is in sight to be so sure."""
+    there the waves were at the exit before the last one had placed anything."""
     world, tried, stands = Christmas(ring.STARTS[n], LOOKS[n], "dark", glows=True), [], ring._stand
     monkeypatch.setattr(ring, "_stand", lambda many: tried.append(len(many)) or stands(many))
     view, looks = looks_round(world, begins=True)
     assert view and beside(view, world)[0] < 1.5 and sum(tried) < 12000 * looks, (looks, sum(tried))
+
+
+def test_looks_for_you_anywhere_else_only_when_you_can_have_walked(monkeypatch):
+    """That takes a slow phone some seconds, and right after the game has put you there it can't find anything better."""
+    world, anywhere, spots = Christmas(ring.STARTS[3], LOOKS[3], "dark"), [], ring._spots
+    img = world.frame()
+    tilt = camera.tilt(camera.upright(img))
+    monkeypatch.setattr(ring, "_spots", lambda: anywhere.append(1) or spots())
+    one = ring.Ring()
+    view = one.look(img, tilt, 0.0, True)
+    assert view and beside(view, world)[0] < 2 and ring.CERTAIN <= one.worth < ring.SURE and not anywhere, (one.worth, anywhere)
+    assert ring.Ring().look(img, tilt, 0.0) and anywhere
 
 
 @pytest.mark.parametrize("down", [21, 24])

@@ -1971,9 +1971,10 @@ class Bot:
             todo = self._next_in_match(now)
         elif s == "lobby":
             todo = self._to_elevator(now)
-        if todo is None and now - self.touched >= (BY_TOUCH_S if layout.now.touch else KEEP_AWAKE_S) and (s == "match" or not layout.now.touch):
-            todo = self._stay_connected                # with a finger that is only safe there: elsewhere a shop could be open
-        return todo
+        if todo is None and now - self.touched >= (BY_TOUCH_S if layout.now.touch else KEEP_AWAKE_S):
+            if not layout.now.touch or s == "match" and self.match is not None and now >= self._stays_from():
+                todo = self._stay_connected            # with a finger that is only safe there: elsewhere a shop could be open, and when a match
+        return todo                                    # begins that swipe can be a vote
 
     def _next_in_match(self, now):
         m, speed = self.match, self.bare_at is None and self.hits.get("speed")
@@ -2699,6 +2700,7 @@ class Bot:
         if self.cut_short and not over:
             hands.key("Q")                             # a unit may still be in hand, or a card open
         self.cut_short, left = True, over and self.cut_short       # behind a box of Roblox's that is still there when the box is gone
+        hands.asked = bool(self.match) and not (self.match.wave or self.match.units)
         self.todo(hands, now)
         self.cut_short = left
         if layout.now.touch and not (hands.diary and hands.diary[-1][0] >= now):

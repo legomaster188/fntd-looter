@@ -22,7 +22,19 @@ WHERE_A_MATCH_BEGINS, WHERE_A_PHONE_STOOD = ((-52.2, 18.5), 60), ((-28.8, -26.5)
 
 class Asks(PhoneChristmas):
     """The question is in front of everything else there, and nothing gets darker."""
-    spoiled = 0                                         # how many swipes began while the game asked: on a card they don't turn the camera
+    spoiled = 0                                         # how many swipes began while the game asked: on a card they are a vote for that one
+    opens = 0.0                                         # when it asks: a phone that takes long to load shows it late
+
+    def asking(self):
+        return self.opens <= self.now < self.asks
+
+    TITLE = 0.342                                       # of the height. That and the cards are where the votes of two phones were: at 0.41 and 0.59
+
+    @property
+    def CARDS(self):
+        """On a phone they are as far from the middle as the letters are large, and not as the picture is wide."""
+        at = lambda x, y: (0.5 + (x - 640) * self.tall / self.w, self.TITLE + (y - 200) * self.tall / self.h)
+        return tuple((*at(x0, 254), *at(x1, 497)) for x0, x1 in ((349, 616), (662, 932)))
 
     def _step(self, dt):
         """Until the first wave there is only the money you begin with."""
@@ -37,12 +49,15 @@ class Asks(PhoneChristmas):
             for x0, y0, x1, y1 in self.CARDS:
                 cv2.rectangle(img, (round(x0 * self.w), round(y0 * self.h)), (round(x1 * self.w), round(y1 * self.h)), (8, 8, 8), -1)
             title = cv2.resize(load(ASSETS / "templates" / "naughty_or_nice.png"), None, fx=self.tall, fy=self.tall)
-            x, y = round(self.w / 2 - 177 * self.tall), round(0.278 * self.h)      # that is only the first word
+            x, y = round(self.w / 2 - 177 * self.tall), round(self.TITLE * self.h)      # that is only the first word
             img[y:y + title.shape[0], x:x + title.shape[1]] = title
         return img
 
     def on_swipe(self, x0, y0, x1, y1):
-        self.spoiled += self.asking()
+        if self.asking():
+            self.spoiled += 1
+            self.cursor = x0, y0
+            return self.on_click()
         super().on_swipe(x0, y0, x1, y1)
 
 
@@ -99,6 +114,27 @@ def test_a_run_on_other_phones(app, monkeypatch, screen):
 
 def test_votes_naughty_by_touch_when_you_want_that(app, monkeypatch):
     world = play(app, monkeypatch, start(*BETWEEN_TWO_HOUSES), 25, naughty=True)
+    assert fine(world) and world.votes == [0], (world.wrong, world.votes, world.said)
+
+
+@pytest.mark.parametrize("opens", [0.0, 0.6, 1.5])
+def test_a_sign_of_life_is_no_vote(app, monkeypatch, opens):
+    """You walked into the elevator yourself, so it hadn't touched the game for minutes when the match began. That swipe to and fro began on the
+    card for nice, and most of the time that was the vote."""
+    world = start(*BETWEEN_TWO_HOUSES)
+    world.opens = opens
+    play(app, monkeypatch, world, 0, naughty=True)
+    world.bot.touched -= 200
+    play(app, monkeypatch, world, 25)
+    assert fine(world) and world.votes == [0] and not world.spoiled, (world.wrong, world.votes, world.said)
+
+
+@pytest.mark.parametrize("opens", [5.0, 6.4, 6.8, 7.2])
+def test_a_question_that_comes_late_gets_no_vote_by_a_swipe(app, monkeypatch, opens):
+    """By then it looks round for where it stands. A picture is always a bit old, so the cards can be there although it doesn't know that yet."""
+    world = start(*BETWEEN_TWO_HOUSES, asks=opens + 20, begins=opens + 27)
+    world.opens = opens
+    play(app, monkeypatch, world, opens + 12, naughty=True)
     assert fine(world) and world.votes == [0], (world.wrong, world.votes, world.said)
 
 

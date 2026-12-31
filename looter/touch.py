@@ -26,6 +26,9 @@ CHATS = 4                               # so many taps in a row may find the cha
 CARD = 0.25, 4.6, 1.25, 1.45            # how far a card goes to the left of its first button and up, and from the last one's left to the right and
 #                                         down, in widths and heights of a button
 BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from every unit if it can, as a part of the height
+CARDS = 0.43                            # so far from the middle the cards for naughty and nice reach at most, in heights. A swipe that begins on
+#                                         one of them is a vote for it, also one of a few points
+SMALL = 0.06                            # of the height. On all phones so far a button on the card of a unit is twice as wide
 
 
 class TouchHands(Hands):
@@ -40,6 +43,7 @@ class TouchHands(Hands):
         self.unsure = True                       # a unit of yours may be in hand, or a card open
         self.over = False                        # the end screen or a box of Roblox's is there: nothing that shows behind it reacts
         self.units = []                          # where units are in the picture
+        self.asked = False                       # Christmas Endless may be asking whether you are naughty or nice, or ask it any moment
         self.eye = None                          # how the camera stands, if that is known
         self.tried_at = -AGAIN_S                 # when it last tried to measure one
         self.points = 0.0                        # how far it has swiped to the right for the last turn, in points of the screen
@@ -69,7 +73,7 @@ class TouchHands(Hands):
             self._put_away()
             self.unsure = False
             time.sleep(SHOWN_S)                          # what comes next looks once more, and has to see what came of that
-        if self.stays and not self._sees(unit_card):
+        if self.stays and not self._sees(open_card):
             self.stays = ()
         return True
 
@@ -145,7 +149,7 @@ class TouchHands(Hands):
         elif name == "Q":
             self._put_away()
         elif name == "E":
-            card = self._sees(unit_card)
+            card = self._sees(open_card)
             if card and card.upgrade:
                 x, y, w, h = card.upgrade
                 self._tap(x + w // 2, y + h // 2, "Upgrade")
@@ -154,7 +158,7 @@ class TouchHands(Hands):
 
     def sell(self, is_open, hold=0.05):
         """A tap on Sell, on the card of a unit. Not through click(): that closes the card first."""
-        card = unit_card(android.last) if is_open() else None
+        card = open_card(android.last) if is_open() else None
         if card is None or not card.sell or super().covered(*card.sell):
             return False
         self._tap(*card.sell, "Sell")
@@ -187,18 +191,18 @@ class TouchHands(Hands):
         if chat and self.chats:
             self._tap(*chat.center)
             time.sleep(SETTLES_S)
-        card = self._sees(unit_card)
+        card = self._sees(open_card)
         if card and not (self.stays and time.monotonic() - self.stays_at < AGAIN_S):
             self.stays, self.stays_at = (), time.monotonic()
             self._put_away()
             time.sleep(SETTLES_S)
-            card = self._sees(unit_card)
+            card = self._sees(open_card)
             if card:
                 self.stays = _outline(card)              # so no place on it counts as floor: on a folding phone it can reach that far
                 floor = [part * size for part, size in zip(STICK, android.GAME.size)]
                 self._tap(*map(round, self._begins(0) if self.covered(*floor) else floor), "the floor beside a card")
                 time.sleep(SHOWN_S)
-                card = self._sees(unit_card)
+                card = self._sees(open_card)
         self.stays = _outline(card) if card else ()
 
     def _put_away(self):
@@ -220,7 +224,7 @@ class TouchHands(Hands):
             self.slot = slot
             time.sleep(SHOWN_S)                          # one look too early, and the next tap takes it again
         self.holds = False
-        card = self._sees(unit_card)
+        card = self._sees(open_card)
         cross = card and card_close(android.last, card)
         if cross and not super().covered(*cross.center):         # else the floor beside the card closes it
             self._tap(*cross.center, "the X of a card" if cross.score else "where the X of a card has to be")
@@ -263,7 +267,7 @@ class TouchHands(Hands):
     def _swipes(self, angle, part=0.8):
         """Each of them takes at most that part of the room there is."""
         points = angle / (self.cfg.get("turn") or 1.0)
-        most = (FREE[1] - FREE[0]) * part * android.GAME.size[0] / android.point()
+        most = min((FREE[1] - FREE[0]) * part, (FREE[1] - self._left()) * 0.8) * android.GAME.size[0] / android.point()
         for _ in range(math.ceil(abs(points) / most)):
             self._swipe(points / math.ceil(abs(points) / most))
 
@@ -301,15 +305,26 @@ class TouchHands(Hands):
         self._did(f"a swipe by {points:.0f} points", x, y, android.swipe(x, y, x + dx, y, 150 + 2.2 * abs(points)))
         self.points += points
 
+    def _left(self):
+        """How far to the left a swipe may begin, as a part of the width: beside the cards of that question while it may be there."""
+        w, h = android.GAME.size
+        return max(FREE[0], 0.5 + CARDS * h / w) if self.asked else FREE[0]
+
     def _begins(self, dx):
         """Where a swipe begins that goes so far to the right: on no button, on nothing that is in front of the game, and as far from
         the units as there is room for. One that begins on a unit opens its card."""
         (w, h), (left, right, top, low) = android.GAME.size, FREE
-        places = [(x * w, y * h) for x in _spread(left, right, 14) for y in _spread(top, low, 9)
+        places = [(x * w, y * h) for x in _spread(self._left(), right, 14) for y in _spread(top, low, 9)
                   if left * w <= x * w + dx <= right * w and not layout.inside(x, y, layout.now.hud)]
         room = lambda p: min([ROOM * h, *(math.dist(p, one) for one in self.units)])
         places.sort(key=lambda p: (-round(room(p) / h, 2), math.dist(p, (BEST[0] * w - dx / 2, BEST[1] * h))))
         return next((p for p in places if not self.covered(*p)), places[0])
+
+
+def open_card(img):
+    """The open card of a unit, when it is large enough to be one. On Christmas Endless something tiny among the gifts can look like it."""
+    card = unit_card(img)
+    return card if card and card.buttons[4] >= SMALL * img.shape[0] else None
 
 
 def _outline(card):

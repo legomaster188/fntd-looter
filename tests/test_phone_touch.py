@@ -164,6 +164,19 @@ def test_never_taps_a_card_that_does_not_close(app, holds):
     assert not hands.covered(361, 535)
 
 
+@pytest.mark.parametrize("part", [0.16, 0.2, 0.25])
+def test_leaves_alone_what_only_looks_like_a_tiny_card(app, holds, part):
+    """Among the gifts of Christmas Endless. The taps to close that went on the card for naughty, when a match began."""
+    img, card = phone.shot("calm").copy(), phone.shot("card_1200")[230:600, 60:430]
+    small = cv2.resize(card, None, fx=part, fy=part, interpolation=cv2.INTER_AREA)
+    img[480:480 + small.shape[0], 420:420 + small.shape[1]] = small
+    assert app.vision.unit_card(img)                     # that is what it is taken for
+    hands, bridge = holds(phone.Shown(img))
+    hands.click(700, 400)
+    hands.click(440, 500)
+    assert near(taps(bridge), (700, 400), (440, 500)), bridge.done
+
+
 def test_tries_again_to_close_a_card_that_does_not_close(app, holds):
     """Whatever was in the way there can be gone by now. But not before every single tap: that would take a second each time."""
     hands, bridge = holds(phone.Shown("calm"))

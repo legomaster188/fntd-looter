@@ -238,7 +238,9 @@ class Ring:
     def look(self, img, tilt=None, facing=0.0, begins=False, ahead=TELLS):
         """The view in this picture, or None as long as it isn't sure of it, or nothing of the path is in sight there. tilt: how far down the
         camera looks, in degrees, if that is known. begins: the match has just begun, so you still stand where the game has put you. ahead: how
-        far the right side has to be ahead of all others. When there is nothing left to find out it takes the likeliest one."""
+        far the right side has to be ahead of all others. When there is nothing left to find out it takes the likeliest one.
+        To look for you anywhere else takes a slow phone some seconds more, so when a match begins it doesn't as long as one of the places
+        where the game puts you fits."""
         seen, spots, best, self.shape, new = Seen(img), _shining(img), (ALL_SAY,), img.shape, self._is_new(facing)
         self.begins |= begins
         self.seen += [facing] * new
@@ -248,7 +250,7 @@ class Ring:
             if there:
                 views.append(_closely(seen, _numbers(there), tilt))
             best = max([best, *(self._worth(img, spots, view) for view in views)], key=lambda one: one[0])
-            if max(best[0], self.worth) >= SURE:
+            if max(best[0], self.worth) >= (CERTAIN if begins else SURE):
                 break
         if len(best) > 1 and (best[3] or best[0] > self.worth):
             worth, view, dots, same = best
