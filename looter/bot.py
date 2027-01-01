@@ -2126,6 +2126,11 @@ class Bot:
         m = self.match
         return m.vote_at + LANDED_S if m.vote_at else m.started + (LANDED_S if m.wave or m.units else ASKS_S)
 
+    def _can_ask(self):
+        """Whether Christmas Endless may be asking that question, or can still do so. A slow phone shows it later than the rest."""
+        m = self.match
+        return bool(m and m.endless and not (m.wave or m.units or m.map is endless and m.view))          # with that view it is the other one
+
     def _watch(self, now):
         """How many degrees to turn the camera (less than 0: to the left) so that it shows where the enemies walk. 0 when the
         first unit can go down, None to go on watching."""
@@ -2700,7 +2705,7 @@ class Bot:
         if self.cut_short and not over:
             hands.key("Q")                             # a unit may still be in hand, or a card open
         self.cut_short, left = True, over and self.cut_short       # behind a box of Roblox's that is still there when the box is gone
-        hands.asked = bool(self.match) and not (self.match.wave or self.match.units)
+        hands.asked = self._can_ask()
         self.todo(hands, now)
         self.cut_short = left
         if layout.now.touch and not (hands.diary and hands.diary[-1][0] >= now):

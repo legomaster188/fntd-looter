@@ -164,7 +164,7 @@ def test_never_taps_a_card_that_does_not_close(app, holds):
     assert not hands.covered(361, 535)
 
 
-@pytest.mark.parametrize("part", [0.16, 0.2, 0.25])
+@pytest.mark.parametrize("part", [0.13, 0.16, 0.19])
 def test_leaves_alone_what_only_looks_like_a_tiny_card(app, holds, part):
     """Among the gifts of Christmas Endless. The taps to close that went on the card for naughty, when a match began."""
     img, card = phone.shot("calm").copy(), phone.shot("card_1200")[230:600, 60:430]
@@ -253,6 +253,19 @@ def test_a_long_way_takes_several_swipes(app, holds):
     hands.key("LEFT", app.camera.hold(180))
     assert len(bridge.done) > 1 and sum(x1 - x0 for _, x0, _, x1, _ in bridge.done) == pytest.approx(-180 * 5, abs=3)
     assert all(0.4 * 1561 < x < 0.98 * 1561 for _, x0, _, x1, _ in bridge.done for x in (x0, x1))
+
+
+@pytest.mark.parametrize("turn", [None, 1.0])
+@pytest.mark.parametrize("wide", [2.4, 2.17, 1.78, 1.6, 1.33, 1.2, 1.14, 1.13, 1.1, 1.04])
+def test_a_swipe_begins_beside_naughty_and_nice_where_it_can(app, holds, wide, turn):
+    """On a tablet and an open folding phone the cards take up most of the screen. On an almost square one nothing is left beside them."""
+    hands, bridge = holds(phone.Shown(cv2.resize(phone.shot("calm"), (round(720 * wide), 720))), turn=turn)
+    hands.asked = True
+    for key in "RIGHT", "LEFT":
+        hands.key(key, app.camera.hold(72))
+    assert {x1 > x0 for _, x0, _, x1, _ in bridge.done} == {True, False}, bridge.done
+    assert all(0.4 * 720 * wide < x < 0.98 * 720 * wide for _, x0, _, x1, _ in bridge.done for x in (x0, x1)), bridge.done
+    assert wide < 1.14 or all(x0 - 360 * wide > app.touch.CARDS * 720 - 1 for _, x0, _, _, _ in bridge.done), bridge.done
 
 
 @pytest.mark.parametrize("far", [0.98, 1.3, 0.7, 2.2, 0.45, -1.0])

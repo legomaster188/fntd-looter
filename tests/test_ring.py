@@ -89,14 +89,15 @@ def test_looks_for_you_where_a_match_begins_before_it_does_so_anywhere(monkeypat
 
 def test_looks_for_you_anywhere_else_only_when_you_can_have_walked(monkeypatch):
     """That takes a slow phone some seconds, and right after the game has put you there it can't find anything better."""
-    world, anywhere, spots = Christmas(ring.STARTS[3], LOOKS[3], "dark"), [], ring._spots
+    world, places, views = Christmas(ring.STARTS[3], LOOKS[3], "dark"), [], ring._views
     img = world.frame()
     tilt = camera.tilt(camera.upright(img))
-    monkeypatch.setattr(ring, "_spots", lambda: anywhere.append(1) or spots())
+    monkeypatch.setattr(ring, "_views", lambda img, seen, tilt, spots: places.append(len(spots)) or views(img, seen, tilt, spots))
     one = ring.Ring()
     view = one.look(img, tilt, 0.0, True)
-    assert view and beside(view, world)[0] < 2 and ring.CERTAIN <= one.worth < ring.SURE and not anywhere, (one.worth, anywhere)
-    assert ring.Ring().look(img, tilt, 0.0) and anywhere
+    assert view and beside(view, world)[0] < 2 and ring.CERTAIN <= one.worth < ring.SURE and len(places) == 1, (one.worth, places)
+    ring.Ring().look(img, tilt, 0.0)
+    assert len(places) == 3 and places[2] > 10 * places[1], places
 
 
 @pytest.mark.parametrize("down", [21, 24])

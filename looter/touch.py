@@ -28,7 +28,9 @@ CARD = 0.25, 4.6, 1.25, 1.45            # how far a card goes to the left of its
 BEST, ROOM = (0.62, 0.5), 0.2           # it begins about there, and so far from every unit if it can, as a part of the height
 CARDS = 0.43                            # so far from the middle the cards for naughty and nice reach at most, in heights. A swipe that begins on
 #                                         one of them is a vote for it, also one of a few points
-SMALL = 0.06                            # of the height. On all phones so far a button on the card of a unit is twice as wide
+EDGE = 0.88                             # a swipe has to begin left of that, further right are buttons
+SMALL = 0.03                            # of the height. On all phones so far a button on the card of a unit is 0.12 to 0.15 wide, and on a card right
+#                                         above a unit that is 60 studs away it would be 0.034
 
 
 class TouchHands(Hands):
@@ -306,9 +308,11 @@ class TouchHands(Hands):
         self.points += points
 
     def _left(self):
-        """How far to the left a swipe may begin, as a part of the width: beside the cards of that question while it may be there."""
+        """How far to the left a swipe may begin, as a part of the width: beside the cards of that question while it may be there. On an
+        open folding phone that is almost square there is no room beside them."""
         w, h = android.GAME.size
-        return max(FREE[0], 0.5 + CARDS * h / w) if self.asked else FREE[0]
+        beside = 0.5 + CARDS * h / w
+        return beside if self.asked and beside < EDGE else FREE[0]
 
     def _begins(self, dx):
         """Where a swipe begins that goes so far to the right: on no button, on nothing that is in front of the game, and as far from
