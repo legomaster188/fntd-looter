@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import phone
+import shapes
 import test_phone_practice
 from test_phone_touch import step_in
 
@@ -82,6 +83,61 @@ def test_a_yes_that_stays_away_is_told_all_the_same(app, monkeypatch):
     phone.play(app, monkeypatch, world, 30)
     assert [text for _, text in world.said if "can't see Play Again" in text], world.said
     assert world.bot.problem() == "an end screen it doesn't know"
+
+
+# ---- the end screen since January 2, 2027
+def buttons(won):
+    """The same phone with the end screen of today: a button for each answer and no question, and after a won night Play Next stands left of Play
+    Again. Returns it, and where Play Again is."""
+    img, real = ended(won), shapes.ended(1280, 720, True)
+    boxes = {"next": img[590:638, 583:761].copy(), "again": img[590:638, 583:761].copy(), "lobby": img[590:638, 799:977].copy()}
+    img[510:560, 660:900], img[545:645, 560:1000] = img[650, 560], img[650, 560]
+    places = {"next": 591, "again": 780, "lobby": 970} if won else {"again": 672, "lobby": 888}
+    for name, x in places.items():
+        middle = round(shapes.ENDS["next"][("next", "again", "lobby").index(name)] * 1280)
+        boxes[name][10:38, 14:164] = cv2.resize(real[590:614, middle - 64:middle + 64], (150, 28))
+        img[590:638, x - 89:x + 89] = boxes[name]
+    return img, places["again"]
+
+
+def test_knows_the_real_buttons_of_today(app, monkeypatch):
+    """Those of a tester's phone, after a night that two had won together: above Play Next and Play Again stands how many have chosen it, 0/2."""
+    img = np.full((720, 1594, 3), 20, np.uint8)
+    img[556:644, 505:1089] = phone.shot("end_buttons")
+    world = phone.play(app, monkeypatch, Tapped(img), 8)
+    assert world.taps and all(abs(x - 797) < 83 and abs(y - 613) < 20 for x, y in world.taps), world.taps
+
+
+class Tapped(phone.Shown):
+    """It remembers where it was tapped, and nothing changes."""
+    def __init__(self, img):
+        super().__init__(img)
+        self.taps = []
+
+    def on_tap(self, x, y):
+        self.taps.append((x, y))
+
+
+@pytest.mark.parametrize("won", [False, True], ids=["lost", "won"])
+def test_taps_play_again_and_never_play_next(app, monkeypatch, won):
+    img, again = buttons(won)
+    world = phone.play(app, monkeypatch, Tapped(img), 8)
+    assert world.taps and all(abs(x - again) < 83 and abs(y - 614) < 18 for x, y in world.taps), world.taps
+    assert (world.bot.stats["wins"], world.bot.stats["losses"]) == ((1, 0) if won else (0, 1)), world.said
+
+
+@pytest.mark.parametrize("left, right", [(-80, 100), (-60, 300), (20, 300), (-300, 60)],
+                         ids=["over that one only", "over all to its right", "from its middle on", "over all to its left"])
+@pytest.mark.parametrize("won", [False, True], ids=["lost", "won"])
+def test_waits_while_another_app_lies_over_play_again(app, monkeypatch, won, left, right):
+    """A tap there would go to the other app. It isn't a question of Roblox's either."""
+    img, again = buttons(won)
+    at = again + left, 560, again + right, 660
+    img[at[1]:at[3], at[0]:at[2]] = (120, 90, 40)
+    world = phone.play(app, monkeypatch, phone.Shown(img), 0)
+    world.bridge.above = [at]
+    phone.play(app, monkeypatch, world, 8)
+    assert world.bot.screen == "end" and world.bot.hits.get("covered"), (world.bot.screen, world.bot.hits)
 
 
 # ---- ten seconds for YES

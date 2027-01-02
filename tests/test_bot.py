@@ -1752,12 +1752,12 @@ def test_no_click_on_a_unit_hits_the_speed_button(size):
         assert B.Unit(x, y, "1").aimed(0, 3, 0.02) == pytest.approx((-0.02 * B.HALF, 0))
 
 
-@pytest.mark.parametrize("size", shapes.WINDOWS, ids=str)
+@pytest.mark.parametrize("size", [*shapes.WINDOWS, (1916, 547)], ids=str)
 def test_no_unit_goes_under_the_button_of_the_unit_manager(size):
     """That one is at the right edge, halfway down, since January 2, 2027. A click on it opens a list that covers a third of the map, with a button that
     sells every unit."""
-    (w, h), half = size, 0.034 * size[0]
-    left, top, right, low = 0.938 * w - half, h / 2 + 23 - half, 0.938 * w + half, h / 2 + 23 + half + 0.014 * w
+    (w, h), half = size, 0.033 * size[0]
+    left, top, right, low = 0.9375 * w - half, h / 2 + 18 - half, 0.9375 * w + half, h / 2 + 29 + half + 0.013 * w
     for x, y in itertools.product(np.linspace(left, right, 9) / w, np.linspace(top, low, 9) / h):
         x, y = float(x), float(y)
         assert not B._free([(x, y)]) and not B._in_reach(B.Unit(x, y, "1")), (x, y)

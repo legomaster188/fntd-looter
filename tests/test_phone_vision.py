@@ -615,8 +615,20 @@ def test_a_tap_never_goes_on_a_button():
         assert layout.inside(x, y, layout.PHONE.hud)
 
 
+@pytest.mark.parametrize("w, h, strip", [(1594, 720, 82), (1561, 720, 59), (1600, 720, 0), (1680, 720, 90), (1280, 720, 0), (1080, 720, 0), (960, 720, 0)])
+def test_no_unit_goes_under_the_button_of_the_unit_manager(monkeypatch, w, h, strip):
+    """It is as far to the right as the camera of the phone lets it be, and a bit below the middle. Measured on a picture of a tester's, the first of these."""
+    monkeypatch.setattr(layout, "now", layout.PHONE)
+    layout.fit(np.zeros((h, w, 3), np.uint8))
+    wide = w - 2 * strip
+    x, y, half = strip + 0.9375 * wide, 411 if strip else 395, 0.033 * wide
+    for right, down in itertools.product(np.linspace(-half, half, 9), repeat=2):
+        at = float((x + right) / w), float((y + down) / h)
+        assert not B._free([at]) and not B._in_reach(B.Unit(*at, "1")), at
+
+
 def test_the_pc_is_as_it_was():
-    assert not layout.PC.touch and layout.PC.hud == () and layout.PC.rest == 3
+    assert not layout.PC.touch and layout.PC.hud == ((0.895, 0.41, 1, 0.72),) and layout.PC.rest == 3
     assert layout.PC.play == (0.07, 0.19, 0.93, 0.805) and layout.PC.chat_of(1920, 1080) == (500, 350)
     assert [layout.PC.looks_in(s) for s in (0.1, 0.5, 0.6, 0.8, 1.0)] == [1, 5, 6, 8, 10]
     assert layout.PC.front == ((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.21), (0.42, 0.2, 0.58, 0.26), (0.29, 0.79, 0.71, 1), (0, 0.73, 0.07, 1),

@@ -43,7 +43,7 @@ from .vision import SAME as SAME_UNIT
 from .vision import (LIST, LIST_X, LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, aims_in_the_middle,
                      carpet, confirm_button, drawn_path, evened, enemies, has_lobby_button, has_next, health, in_hand, in_the_game, is_name, is_over, is_there,
                      list_open, manager, manager_place, name_in, no_more, only_boosts, owner, panel_light, phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button,
-                     yes_place, yes_state)
+                     yes_place, yes_places, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -4954,7 +4954,7 @@ def classify(img, T, games=()):
         if lost:
             hits["you_lost"] = lost
         return "end", hits
-    if layout.now.touch and not kind and _is_under_another(img, yes_place(img)):
+    if layout.now.touch and not kind and any(_is_under_another(img, at) for at in ([yes_place(img)] if has_next(img) else yes_places(img))):
         lost = _lost(img, T)                             # it is the end screen all the same, with something of another app over YES
         if has_lobby_button(img) or _has_title(img):
             return "end", {"strange": True, "covered": True, **({"you_lost": lost} if lost else {})}

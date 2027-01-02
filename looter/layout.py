@@ -53,7 +53,7 @@ class Layout:
 
 
 PC = Layout(waves=(0.04, 0.2), slash=(0.06, 0.16), health=(0.08, 0.27), base=(0.355, 0.395), regions={},
-            play=(0.07, 0.19, 0.93, 0.805), hud=((0.895, 0.42, 1, 0.645),),                   # the round button of the Unit Manager
+            play=(0.07, 0.19, 0.93, 0.805), hud=((0.895, 0.41, 1, 0.72),),                    # the round button of the Unit Manager
             still=((0, 0, 1, 0.08), (0.27, 0, 0.73, 0.27), (0, 0.73, 0.08, 1), (0.28, 0.79, 0.72, 1), (0.8, 0.88, 1, 1), (0.43, 0.3, 0.57, 0.8)),
             bar=(0.28, 0.72, 0.68, 0.0714),
             others=((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.2), (0.42, 0.2, 0.58, 0.26), (0.29, 0.8, 0.71, 1), (0, 0.73, 0.07, 1),
@@ -68,8 +68,9 @@ PHONE = Layout(waves=(0.06, 0.28), slash=(0.08, 0.26), health=(0.10, 0.33), base
                regions={"votes": (0.12, 0.09, 0.88, 0.32), "lobby_swords": (0, 0.1, 1, 1), "naughty_or_nice": (0.1, 0.08, 0.9, 0.5)},
                first={"lobby_swords": (0.8, 0.45, 1, 0.85)},             # there it is on a PC and on every phone so far, and that is a tenth of the work
                play=(0.05, 0.16, 0.93, 0.805),
-               #    Roblox's buttons, waves and money, FEEDBACK, this app's own bar, Sprint and jump, the speed button
-               hud=((0, 0, 0.29, 0.2), (0.29, 0, 0.71, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.70, 1, 1), (0, 0.72, 0.13, 1)),
+               #    Roblox's buttons, waves and money, FEEDBACK, this app's own bar, Sprint and jump, the speed button, the one of the Unit Manager
+               hud=((0, 0, 0.29, 0.2), (0.29, 0, 0.71, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.70, 1, 1), (0, 0.72, 0.13, 1),
+                    (0.85, 0.48, 1, 0.67)),
                still=((0, 0, 0.26, 0.18), (0.27, 0, 0.73, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.72, 1, 1), (0, 0.72, 0.3, 1),
                       (0.28, 0.79, 0.72, 1), (0.43, 0.33, 0.57, 0.8)),
                others=((0, 0, 0.26, 0.18), (0.29, 0, 0.71, 0.29), (0.42, 0.29, 0.58, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8),
