@@ -898,6 +898,36 @@ def test_a_second_booster_goes_to_those_without_one(monkeypatch):
     assert len(near) == 2 and min(len(near[0] - near[1]), len(near[1] - near[0])) >= 2, (near, world.units, world.said)
 
 
+def test_two_boosters_of_a_kind_stand_apart_and_two_kinds_together():
+    """One for $1,000 was always placed next to another one like it. What one for $1,500 does adds to that: it lets them reach further."""
+    left, right = [(0.2, 0.5), (0.25, 0.55), (0.22, 0.6)], [(0.8, 0.5), (0.78, 0.55)]
+    bot = _in_a_match({"1": (600, False), "3": (1000, True), "4": (1500, True)}, 9000,
+                      units=[*(("1", x, y, 0, 1) for x, y in left + right), ("3", 0.23, 0.56, 0, 1)])
+    worth = {(x / 40, y / 40): (5, 0, 5) for x in range(4, 37) for y in range(16, 30)}
+
+    def goes(key):
+        between = bot._between(worth, bot._slot(key))
+        return max(between, key=between.get)[0]
+    like_it, other = goes("3"), goes("4")
+    bot.match.units = [u for u in bot.match.units if u.slot == "1"]                      # none of them has one yet
+    assert goes("3") < 0.4 < 0.6 < like_it and goes("4") == other, (goes("3"), like_it, goes("4"), other)
+
+
+@pytest.mark.parametrize("path, look", [(FRONT, {}), CORNERS["carpet"], ([at(60, 50), at(10, 22), at(-50, 30)], CORNERS["carpet"][1])],
+                         ids=["front", "corner", "on a carpet"])
+def test_the_place_that_you_prefer_counts_without_a_map_too(monkeypatch, path, look):
+    """A tester had walked on 1-1 before the first unit was down. Then it doesn't know where on the map that is. They wanted their units at the entrance,
+    and these stood at the exit."""
+    monkeypatch.setattr(B, "MAPS", ())
+    along = {}
+    for wish in "start", "", "end":
+        world = Practice([path], money=600, income=60, caps=(5, 0), reach=12, **look)
+        play(monkeypatch, world, 70, place=wish)
+        way, long = world.paths[0], world.length(world.paths[0])
+        along[wish] = np.mean([min(np.arange(0, long), key=lambda s: math.dist(world.along(way, s), (u["x"], u["z"]))) / long for u in world.units])
+    assert along["start"] < along[""] - 0.1 and along["end"] > along[""] - 0.05, along
+
+
 def test_the_price_on_a_card_tells_whose_it_is_also_when_nothing_stands_in_front():
     """In a tester's matches a slot 3 unit got all levels of one from slot 4, and that one got none: a unit that isn't there, or isn't where it is
     thought to be. What their levels cost was known by then."""

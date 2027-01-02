@@ -44,6 +44,8 @@ REPORTS = ("When something goes wrong, the log, without your account names, and 
 MENU = "Settings", "Log", "Help"
 GUIDE = "Night guide"                                    # it is at the end of the settings
 NOBODY = "No account is switched on. Click on the switch beside its name."
+BLOCKED = ("Your virus scanner blocks this app, so it may not open again once you close it. What it has found is in Windows Security under "
+           "Protection history")
 # What to do about such a line, by how it begins
 ADVICE = {"Walk": "Once you are in one, it does the rest. For Endless take the Endless elevator.",
           "Stuck": f"Have a look at the game: is something in the way? {SEND_IT}",
@@ -474,6 +476,7 @@ class App(tk.Tk):
         self.runner.wrong = self.updates.wrong = self.reports.wrong
         self.news, self.later, self.wanted = None, None, False       # the small window, the version it is quiet about, and
         self.opened, self.closed = time.monotonic(), False           # whether one goes in as soon as it is here
+        self.blocked, self.tried_at = False, time.monotonic()        # whether a virus scanner does that, and when it tried to open its own file
         self.controls, self.accounts, self.menu, self.columns = {}, {}, {}, {}
         missing = system.to_allow(anew=looks)
         self.trouble = allow_line(missing) if missing else ""
@@ -744,7 +747,7 @@ class App(tk.Tk):
     def _say(self):
         """The text at the bottom: that, or what needs you, or why it waits, or for a few seconds what just happened."""
         r, news = self.runner, self.last if time.monotonic() - self.last_at < 10 else ""
-        trouble = (self.trouble or (LOCKED if r.several is False else "")
+        trouble = (self.trouble or (BLOCKED if self.blocked else "") or (LOCKED if r.several is False else "")
                    or (NOBODY if r.running and r.bots and not r.chosen else ""))
         waits = r.running and r.hands.waits()
         text, colour = ((self.note, ui.TEXT) if self.note else (trouble, ui.AMBER) if trouble else
@@ -950,10 +953,19 @@ class App(tk.Tk):
         if self.updates.there:                           # it waits for this one to close
             return self._close()
         try:
+            self._watch_file()
             self.refresh()
         except Exception as ex:                          # otherwise the window would stand still from now on
             self.runner.failed("window", ex)
         self.after(300, self._tick)
+
+    def _watch_file(self):
+        """Once a minute. Some minutes can pass until a virus scanner has made up its mind, and all that is already open goes on."""
+        if not self.blocked and time.monotonic() - self.tried_at >= 60:
+            self.tried_at, self.blocked = time.monotonic(), updates.blocked()
+            if self.blocked:
+                self.log("", BLOCKED)
+                self.runner.wrong("a virus scanner blocks the app")
 
     def report_callback_exception(self, kind, ex, where):
         """A mistake in what a button does. Tk would only print it, and nobody sees that."""

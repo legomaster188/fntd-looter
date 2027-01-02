@@ -271,6 +271,34 @@ def test_turns_back_when_you_have_turned_the_camera_with_the_mouse(monkeypatch, 
     assert abs((world.yaw - yaw + 180) % 360 - 180) <= 5
 
 
+@pytest.mark.parametrize("x, z, by", [(4, 3, 0), (-14, 10, 60), (22, 20, 150)])
+def test_finds_itself_again_when_you_have_walked_on(monkeypatch, x, z, by):
+    """It was lost for the rest of the run then, and bought no more levels."""
+    world = play(monkeypatch, Christmas(ring.STARTS[2], LOOKS[2], "dark", money=1050, income=60, caps=(4, 2)), 40, **SLOTS)
+    there, world.income = list(world.units), 200
+    world.walk(x, z)
+    you_turn(world, by)
+    go_on(world, 60)
+    assert len(there) >= 4 and max(world.off(world.bot.match.units)) < 20, (world.off(world.bot.match.units), world.said)
+    assert min(u["level"] for u in there) >= 2, (there, world.said)
+
+
+def test_knows_the_units_as_well_that_it_has_placed_while_it_was_lost(monkeypatch):
+    """Something was in front of the map for a while, when you had walked on."""
+    world = play(monkeypatch, Christmas(ring.STARTS[2], LOOKS[2], "dark", money=1050, income=60, caps=(5, 4)), 30, **SLOTS)
+    look, began, many = ring.Ring.look, world.now, len(world.units)
+    monkeypatch.setattr(ring.Ring, "look", lambda self, *how: None if self.was and world.now < began + 70 else look(self, *how))
+    world.income = 200
+    world.walk(-14, 10)
+    you_turn(world, 60)
+    go_on(world, 69)
+    assert len(world.units) > many and not world.bot.match.view, (many, len(world.units), world.said)
+    go_on(world, 40)
+    you_turn(world, 90)
+    go_on(world, 30)
+    assert max(world.off(world.bot.match.units)) < 20 and min(u["level"] for u in world.units) >= 2, (world.off(world.bot.match.units), world.units, world.said)
+
+
 def test_the_camera_stays_when_you_have_only_used_the_mouse(monkeypatch):
     world = play(monkeypatch, Christmas(ring.STARTS[2], LOOKS[2], "dark", money=1050, income=60, caps=(4, 2)), 40, **SLOTS)
     yaw = world.yaw

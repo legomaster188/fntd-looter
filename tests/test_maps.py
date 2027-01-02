@@ -542,6 +542,49 @@ def test_a_booster_goes_between_the_others(monkeypatch, one):
     assert world.between() > 0.6, ([(u["slot"], round(u["x"]), round(u["z"])) for u in world.units], world.said)
 
 
+class FiveSlots(Night):
+    """Somebody who plays with five units. The one for $1,000 only makes the others stronger."""
+    PRICES, BOOSTERS = {"1": 500, "2": 2500, "3": 1000, "4": 4000, "5": 7000}, ("3",)
+    CAPS = {"1": 4, "2": 3, "3": 2, "4": 3, "5": 2}
+
+    def __init__(self, name, beside):
+        super().__init__(next(one for one in MAPS if one.name == name), beside, money=900, income=400)
+        self.cap = self.CAPS
+
+    def all_down(self):
+        return len(self.units) >= sum(self.CAPS.values())
+
+    def to_exit(self):
+        """How far those that hit somebody are from where the enemies go out, in studs on average."""
+        return np.mean([min(math.dist((u["x"], -u["z"]), way[-1]) for way in self.one.ways) for u in self.units if u["slot"] != "3"])
+
+
+@pytest.mark.parametrize("name, beside", [("Game 1, Night 3", 7), ("Christmas 2-3", -12), ("Christmas 1-1", 7)])
+def test_units_that_come_later_stand_close_to_a_booster_as_well(monkeypatch, name, beside):
+    """In testers' matches only half of all units had one close to them. It came after the first five, and those after it went anywhere."""
+    world = FiveSlots(name, beside)
+    play(monkeypatch, world, 130, until=world.all_down, slots=list("12345"))
+    assert world.all_down() and world.between() > 0.8 and world.lives > 90, (world.between(), world.lives, world.said)
+
+
+@pytest.mark.parametrize("name, beside", [("Game 1, Night 3", 7), ("Game 2, Night 1", 7), ("Game 1, Night 1", 7), ("Christmas 2-3", -12)])
+def test_all_units_stand_at_the_exit_when_you_want_them_there(monkeypatch, name, beside):
+    """Only the first ones did. Any place where nothing hides another unit came before those, however far away it was. And from where you begin
+    the exit can be out of sight."""
+    world = FiveSlots(name, beside)
+    play(monkeypatch, world, 130, until=world.all_down, slots=list("12345"), place="end")
+    assert world.all_down() and world.to_exit() < 31, (world.to_exit(), world.said)
+
+
+@pytest.mark.parametrize("price, surely, never", [(1000, 12, 15), (1500, 18, 25), (2000, 18, 20), (15000, 16, 22)])
+def test_every_booster_reaches_as_far_as_its_kind_does(monkeypatch, price, surely, never):
+    bot = play(monkeypatch, Night(MAPS[0], money=600), 1).bot
+    bot.match.slots = {"1": B.Slot("1", 500, False), "3": B.Slot("3", price, True)}
+    bot.match.units = [B.Unit(0.5, 0.5, "1", stands=(0.0, 50.0)), B.Unit(0.5, 0.5, "3", stands=(0.0, 0.0))]
+    near, far = bot._stronger(np.array([(0.0, surely - 0.1), (never + 0.1, 0.0)]))
+    assert near > 1.1 and far == 1
+
+
 class Party(Boosted):
     """Another account of yours is in this match as well: its window is on the same server. It has five units, all at one end of the
     path, from so many seconds on."""

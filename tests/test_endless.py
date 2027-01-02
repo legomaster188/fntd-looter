@@ -393,6 +393,16 @@ def test_turns_back_when_you_have_turned_the_camera_with_the_mouse(monkeypatch, 
     assert abs((world.yaw - yaw + 180) % 360 - 180) <= 5
 
 
+@pytest.mark.parametrize("x, z, by", [(6, 4, 0), (-15, 12, 120)])
+def test_goes_on_with_its_units_when_you_have_walked_on(monkeypatch, x, z, by):
+    world = play(monkeypatch, Endless(-20, money=1050, income=60, caps=(4, 2)), 40, **SLOTS)
+    world.income = 200
+    world.walk(x, z)
+    you_turn(world, by)
+    go_on(world, 60)
+    assert max(world.off(world.bot.match.units)) < 20 and sum(u["level"] for u in world.units) >= 20, (world.off(world.bot.match.units), world.said)
+
+
 def test_the_camera_stays_when_you_have_only_used_the_mouse(monkeypatch):
     world = play(monkeypatch, Endless(-20, money=1050, income=60, caps=(4, 2)), 40, **SLOTS)
     yaw = world.yaw

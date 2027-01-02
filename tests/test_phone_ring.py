@@ -87,6 +87,20 @@ def test_a_run_by_touch(app, monkeypatch, you, looks):
     assert world.lives > 95 and sum(level > 1 for level in levels(world)) >= 3, (world.lives, world.units, world.said)
 
 
+@pytest.mark.parametrize("x, z, turn, tilt", [(-6, 3, 40, 4), (14, -10, 60, 4), (-6, 25, 150, 0)], ids=[
+    "a few steps", "along the path", "past the houses"])
+def test_units_get_their_levels_after_you_have_walked_on(app, monkeypatch, x, z, turn, tilt):
+    """A finger on the left half of a phone walks. It took all of that for a turn, and when none fitted it was lost for the rest of the run: of 29 such
+    matches there were 18 without one more level, for 8 minutes and more. At the end it couldn't sell them either."""
+    world = play(app, monkeypatch, start(*WHERE_A_MATCH_BEGINS, income=40), 55)
+    there, world.income = list(world.units), 300
+    world.bridge.yours, world.yaw, world.down = world.now, world.yaw + turn, world.down + math.radians(tilt)
+    world.walk(x, z)
+    play(app, monkeypatch, world, 60)
+    assert len(there) >= 5 and max(world.off(world.bot.match.units)) < 20, (world.off(world.bot.match.units), world.said)
+    assert fine(world) and min(u["level"] for u in there) >= 2, (there, world.wrong, world.said)
+
+
 @pytest.mark.parametrize("you, looks, turns", [(*WHERE_A_MATCH_BEGINS, 2), (*WHERE_A_PHONE_STOOD, 5)], ids=["where a match begins", "where a phone stood"])
 def test_a_run_by_touch_when_the_dots_glow(app, monkeypatch, you, looks, turns):
     """They do on all but the lowest graphics. There it went on turning round, and could take the wrong door for the way out."""

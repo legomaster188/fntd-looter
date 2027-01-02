@@ -3,6 +3,7 @@ is downloaded, compared with the checksum GitHub lists for it and tried out. It 
 app opens, or at the press of a button, and this one closes only when the new one says that it is there. A Mac only says that
 there is a newer one: an app without a signature from Apple loses its permissions there with every new version."""
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -81,6 +82,18 @@ def mine():
     if Path(sys._MEIPASS).parent != folder:             # the single exe unpacks its parts somewhere else
         return SINGLE
     return SETUP if (folder / "unins000.exe").exists() else None
+
+
+def blocked():
+    """Whether a virus scanner keeps everybody from opening the file of this app. To Python that is an invalid argument."""
+    if not getattr(sys, "frozen", False) or sys.platform != "win32":
+        return False
+    try:
+        with open(sys.executable, "rb") as file:
+            file.read(1)
+    except OSError as ex:
+        return ex.errno == errno.EINVAL
+    return False
 
 
 def same(path, checksum):
