@@ -1,5 +1,6 @@
 """Windows of every shape: the end screen, the night picker and Roblox's own pop-up have to be recognized in all of them, and
 nothing else may be taken for them. The first tester played in a small window, where Play Again was never pressed."""
+import itertools
 import sys
 from pathlib import Path
 
@@ -129,6 +130,17 @@ def test_what_it_presses_when_it_sees_none_of_them_is_play_again_in_any_case(siz
     for won in False, True:
         assert _on_again(vision.yes_place(shapes.ended(*size, won=won, shown=["title"])), size), won
     assert _on_again(vision.yes_place(np.zeros((*size[::-1], 3), np.uint8)), size)
+
+
+@pytest.mark.parametrize("won", [True, False], ids=["won", "lost"])
+@pytest.mark.parametrize("size", shapes.WINDOWS, ids=str)
+def test_sees_that_one_more_has_chosen_play_again(size, won):
+    """Above the button stands how many of the players have. After its own click it has to be one more."""
+    assert vision.again_count(shapes.ended(*size, won)) is None
+    seen = [vision.again_count(shapes.ended(*size, won, votes=votes)) for votes in ("0/4", "1/4", "2/4", "3/4", "4/4")]
+    for i, j in itertools.product(range(5), repeat=2):
+        assert vision.is_same_count(seen[i], seen[j]) == (i == j), (i, j)
+    assert not vision.is_same_count(seen[0], None) and not vision.is_same_count(None, seen[0])
 
 
 @pytest.mark.parametrize("name, won", [("end_won_next", True), ("end_lost_again", False)])

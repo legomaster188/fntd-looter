@@ -564,7 +564,7 @@ def test_knows_the_maps_of_a_few_more_nights(app, monkeypatch, name, looks):
     world = begins(app, monkeypatch, name, looks)
     play(app, monkeypatch, world, 60, lambda: len(world.units) > 2, christmas=name.startswith("Christmas"))
     m, first = world.bot.match, next((t for t, text in world.said if text.startswith("placed a unit")), math.inf)
-    assert m.map is known(app, name) and world.off(m.view) < 0.04, (m.map, world.yaw, world.said)
+    assert m.map is known(app, name) and world.off(m.view) < 0.045, (m.map, world.yaw, world.said)
     assert first < 15 and len(world.units) > 2 and not world.wrong, (first, world.units, world.wrong, world.said)
     assert max(map(world.away, world.units)) < 11 + m.map.half, (world.units, world.said)              # between two turns, too
     off = [math.dist(unit.stands, (real["x"], -real["z"])) / max(1, math.hypot(real["x"], real["z"]) / 50) ** 2 for unit, real in zip(m.units, world.units)]

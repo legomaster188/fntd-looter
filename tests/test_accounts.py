@@ -3457,8 +3457,10 @@ def test_presses_yes_again_on_a_screen_in_hdr_mode_when_a_click_got_lost(desk, m
     assert game.runs >= 2 and game.missed == 0 and wrong == [], runner.said[-4:]
 
 
+@pytest.mark.parametrize("end, middle", [(shapes.end(1280, 720, pressed=None), 0.425), (shapes.ended(1280, 720), 0.5),
+                                         (shapes.ended(1280, 720, won=False), 0.425)], ids=["a question", "won", "lost"])
 @pytest.mark.parametrize("gamma", [0.6, 0.7, 0.75])
-def test_a_filter_of_the_graphics_card_is_no_hdr(desk, monkeypatch, gamma):
+def test_a_filter_of_the_graphics_card_is_no_hdr(desk, monkeypatch, gamma, end, middle):
     """It makes the dark parts of the game brighter and leaves the bright ones. The speed button, all dark, can't tell the one from the other,
     but nothing could be read any more once that was evened out. The end screen looks like a question with it, and there it helps."""
     table = np.round(255 * (np.arange(256) / 255) ** gamma).astype(np.uint8)
@@ -3472,10 +3474,10 @@ def test_a_filter_of_the_graphics_card_is_no_hdr(desk, monkeypatch, gamma):
         game.image, clicks = match, len(_clicks(game))
         _play(desk, runner, 60)
         assert bot.match.money and bot.light == 1 and len(_clicks(game)) > clicks and wrong == [], runner.said[-4:]
-        game.image, clicks = shapes.end(1280, 720, pressed=None), len(_clicks(game))
+        game.image, clicks = end, len(_clicks(game))
         _play(desk, runner, 20)
-        yes = B.yes_place(match)
-        assert any(yes.x < x < yes.x + yes.w and yes.y < y < yes.y + yes.h for x, y in _clicks(game)[clicks:]), runner.said[-4:]
+        pressed = [abs(x / 1280 - middle) < 0.055 and abs(y / 720 - 0.84) < 0.027 for x, y in _clicks(game)[clicks:]]
+        assert pressed and all(pressed), (runner.said[-4:], _clicks(game)[clicks:])
 
 
 def test_a_game_that_gets_dark_or_hazy_is_no_other_screen(desk):

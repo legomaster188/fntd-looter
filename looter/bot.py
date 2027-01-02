@@ -41,9 +41,9 @@ from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LIST, LIST_X, LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, aims_in_the_middle,
-                     carpet, confirm_button, drawn_path, evened, enemies, has_lobby_button, has_next, health, in_hand, in_the_game, is_name, is_over, is_there,
-                     list_open, manager, manager_place, name_in, no_more, only_boosts, owner, panel_light, phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button,
-                     yes_place, yes_places, yes_state)
+                     again_count, carpet, confirm_button, drawn_path, evened, enemies, has_lobby_button, has_next, health, in_hand, in_the_game, is_name,
+                     is_over, is_same_count, is_there, list_open, manager, manager_place, name_in, no_more, only_boosts, owner, panel_light, phone_box,
+                     roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place, yes_places, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -218,7 +218,7 @@ HALF = 0.8                              # and then the same places turned round,
 #                                         right: that may stick out behind another one
 MISSED_COOL_S = 20.0                    # a unit that wouldn't open is left alone this long, then longer each time
 MISSED_COOL_MAX_S = 300.0
-YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0}     # between clicks on YES. After a night it counts for 10 s only
+YES_AGAIN_S = {"waiting": 1.5, "dim": 6.0, "pressed": 30.0, "counted": 60.0}     # between clicks on Play Again, by how that looks
 HDR, SAME_LIGHT = 1.4, 1.15             # from so many times the usual light on, a picture is from a screen in HDR mode. It is as much as before if it isn't
 #                                         further off than that
 BRIGHTER, DARKER = 2, 4                 # so many looks in a row have to say that it has got brighter, and that it has got darker
@@ -738,6 +738,7 @@ class Bot:
         self.speed_at = self.vote_at = self.open_at = 0.0
         self.opened = 0                            # how often it has opened a minimized window at the end of a night
         self.yes_at, self.asks = -100.0, 0         # the last click on YES, and how many there were on this end screen
+        self.count = None                          # how many had chosen Play Again there before the first one, see vision.again_count
         self.reconnects, self.reconnect_at = RECONNECTS, -LATER_S
         self.pressed = None                        # the number of the message on which it pressed Reconnect last
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
@@ -2913,7 +2914,9 @@ class Bot:
         self.reconnects, self.reconnect_at, self.pressed = max(0, self.reconnects - 1), now, self.hits["number"]
 
     def _needs_yes(self, img, now):
-        state = yes_state(img)
+        count = again_count(img) if self.asks and self.count is not None else None
+        # one more than before: the game waits for the others now, and a second click could take it back
+        state = "counted" if count is not None and not is_same_count(count, self.count) else yes_state(img)
         if self.last is not None:
             self.last.yes = state
         return now - self.yes_at >= YES_AGAIN_S[state]
@@ -2931,6 +2934,7 @@ class Bot:
                 self.log(self.name, "the match is over, but its end screen looks different: pressing where Play Again always is")
             else:
                 self._counts(self.hits.get("you_lost") or layout.now.touch and self.ended)
+        self.count = self.count if self.asks else again_count(self.frame)
         self._click(hands, *self.hits["yes"].center)
         self.yes_at, self.asks, self.waits = now, self.asks + 1, now
         if self.last is not None:
@@ -4799,7 +4803,7 @@ def typed_in_chat(before, img, zoom=1.0):
 
 def _is_shown(at):
     """Whether a place is to be seen there. On a phone some of the map is behind the buttons and the base's bar."""
-    return at is not None and 0.05 < at[0] < 0.95 and not layout.inside(*at, layout.now.hud)
+    return at is not None and 0.05 < at[0] < 0.95 and not layout.inside(*at, [area for area in layout.now.hud if area not in layout.now.passes])
 
 
 def has_turned(before, after, eye=None):

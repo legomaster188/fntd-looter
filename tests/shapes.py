@@ -124,9 +124,10 @@ def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=
 ENDS = {"next": (0.3684, 0.5, 0.6316), "again": (0.425, 0.575)}         # the middles of its buttons: after a won night Play Next is the first one
 
 
-def ended(w, h, won=True, shown=("title", "next", "again", "lobby")):
+def ended(w, h, won=True, shown=("title", "next", "again", "lobby"), votes=None):
     """The end screen since the update of January 2, 2027: a button for each answer and no question, all of them lit up. After a night that was won
-    there is Play Next as well, to the left of Play Again, and that leads to another night. shown: what of it isn't covered."""
+    there is Play Next as well, to the left of Play Again, and that leads to another night. shown: what of it isn't covered. votes: how many of
+    the players have chosen Play Again, like "1/4". That stands above it unless you are alone."""
     src = cv2.imread(str(SCREENS / ("end_won_next.jpg" if won else "end_lost_again.jpg")))
     (high, wide), sx, sy = src.shape[:2], w / W, h / src.shape[0]
     out = np.full((h, w, 3), 24, np.uint8)
@@ -140,6 +141,10 @@ def ended(w, h, won=True, shown=("title", "next", "again", "lobby")):
             _outlined(out, [(x - 0.0578) * W, 0.809 * H, (x + 0.0578) * W, 0.8645 * H], (35, 31, 238) if name == "lobby" else (19, 250, 20))
             words = src[round(0.8215 * high):round(0.852 * high), round((x - 0.05) * wide):round((x + 0.05) * wide)]
             _put(out, _bigger(words, min(sx, sy)), x, 0.8366)
+        if votes and name in ("next", "again"):
+            text = np.hstack([[[(DOTS | WAVE)[c][y] >> (7 - i) & 1 for i in range(8)] for y in range(8)] for c in (votes if name == "again" else "0" + votes[1:])])
+            lines = cv2.resize(text.astype(np.float32), None, fx=sx, fy=sx, interpolation=cv2.INTER_AREA if sx < 1 else cv2.INTER_LINEAR)
+            _put(out, np.round(24 + lines[..., None] * (np.array([12, 224, 12]) - 24)).astype(np.uint8), x, 0.786)
     return out
 
 

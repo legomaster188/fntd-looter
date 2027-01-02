@@ -706,6 +706,24 @@ def yes_button(img):
     return _outlined(img, _answer(img, AGAIN[has_next(img)][0]), 1)
 
 
+def again_count(img):
+    """How many of the players have chosen Play Again: the small green 1/4 above that button, as a mask. None when nothing stands there, as when you
+    are alone."""
+    yes = yes_button(img)
+    if yes is None:
+        return None
+    b, g, r = cv2.split(img[max(0, yes.y - yes.h):yes.y - yes.h // 6, yes.x:yes.x + yes.w])
+    mask = _mostly(g, (b, r), 60, 255)
+    return mask if cv2.countNonZero(mask) > 0.2 * yes.h else None
+
+
+def is_same_count(a, b):
+    """Whether the same stands there on both. One digit is a quarter of it at least."""
+    if a is None or b is None or a.shape != b.shape:
+        return False
+    return cv2.countNonZero(a ^ b) < 0.06 * cv2.countNonZero(a | b)
+
+
 def is_over(img):
     """Whether the end screen is there for sure: Play Again in its green outline, and Back To Lobby in a red one beside it."""
     return bool(yes_button(img) and has_lobby_button(img))

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import night_page  # noqa: E402
 import shapes  # noqa: E402
-from looter import bot as B, camera, config, inputs, vision  # noqa: E402
+from looter import bot as B, camera, config, inputs, layout, vision  # noqa: E402
 from looter.vision import Card, Hit, Templates, unit_card  # noqa: E402
 
 SCREENS = sorted((ROOT / "tests" / "screens").glob("*.jpg"))
@@ -30,7 +30,7 @@ def test_classify_screens(path):
     got, hits = B.classify(cv2.imread(str(path)), T)
     assert got == want
     if want == "end":
-        assert "yes" in hits and "you_lost" in hits
+        assert "yes" in hits and ("you_lost" in hits) is ("won" not in path.stem)
 
 
 @pytest.mark.parametrize("path", FRAMES, ids=lambda p: p.stem)
@@ -1784,6 +1784,14 @@ def test_no_unit_goes_under_the_button_of_the_unit_manager(size):
     assert len(B._free([(0.88, 0.5), (0.92, 0.3), (0.92, 0.75)])) == 3                    # around it there is still room
 
 
+@pytest.mark.parametrize("which, at, gone", [("PC", (0.93, 0.53), False), ("PHONE", (0.87, 0.57), False), ("OPEN", (0.87, 0.55), False),
+                                             ("PHONE", (0.92, 0.57), True), ("PHONE", (0.5, 0.2), True)])
+def test_an_enemy_that_walks_past_behind_that_button_is_not_out_of_sight(monkeypatch, which, at, gone):
+    """It is a small one. Enemies there counted as some that nobody sees from where the units are, and so it went to another side for them."""
+    monkeypatch.setattr(layout, "now", getattr(layout, which))
+    assert B._is_shown(at) is not gone and not B._free([at])
+
+
 @pytest.mark.parametrize("seen", [True, False], ids=["cards can be seen", "cards can't be seen"])
 def test_a_click_beside_a_unit_is_not_taken_for_too_little_money(monkeypatch, seen):
     """There is enough for the upgrade, but not so much that this is certain. No card opened, so the click missed."""
@@ -2475,6 +2483,19 @@ def test_an_endless_run_is_counted_with_its_wave(watch):
     watch("match_21d051a", "end_lost_2")
     assert turn(bot, hands, 80.0)
     assert (bot.stats["runs"], bot.stats["best_wave"]) == (2, 150)
+
+
+@pytest.mark.parametrize("counts", [True, False], ids=["its vote counts", "its click gets lost"])
+def test_does_not_take_its_vote_for_play_again_back(sim, counts):
+    """With others in the match the next night waits for them. Whoever has chosen it already would press it a second time."""
+    bot, _, hands = sim
+    bot.screen, clicks = "end", []
+    for now in range(0, 50, 2):
+        bot.frame = shapes.ended(1280, 720, votes="1/4" if counts and clicks else "0/4")
+        bot.hits = B.classify(bot.frame, bot.T)[1]
+        if turn(bot, hands, float(now)):
+            clicks.append(now)
+    assert clicks == ([0] if counts else [0, 6, 12, 18, 24, 30, 36, 42, 48])
 
 
 @pytest.mark.parametrize("names, words", [

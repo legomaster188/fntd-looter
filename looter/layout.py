@@ -33,6 +33,7 @@ class Layout:
     looks: int = 1          # and so many it takes at least
     rest: float = 3.0       # after a look it rests so many times as long as that took. With 3 it uses a quarter of a processor core
     first: dict = field(default_factory=dict)            # where it looks for some of those pictures before it looks in all of `regions`
+    passes: tuple = ()      # the one of `hud` that is only a small button: what goes past behind it isn't out of sight
     bar: tuple = ()         # on a PC the hotbar is further up the narrower a window is: from here to there across, and it begins at so
     #                         much of the height, and so much further down for each time that the window is as wide as high
 
@@ -52,8 +53,10 @@ class Layout:
         return max(self.looks, round(seconds / self.look_s))
 
 
+MANAGER, MANAGER_BY_TOUCH = (0.895, 0.41, 1, 0.72), (0.85, 0.48, 1, 0.67)          # around the round button of the Unit Manager
+
 PC = Layout(waves=(0.04, 0.2), slash=(0.06, 0.16), health=(0.08, 0.27), base=(0.355, 0.395), regions={},
-            play=(0.07, 0.19, 0.93, 0.805), hud=((0.895, 0.41, 1, 0.72),),                    # the round button of the Unit Manager
+            play=(0.07, 0.19, 0.93, 0.805), hud=(MANAGER,), passes=(MANAGER,),
             still=((0, 0, 1, 0.08), (0.27, 0, 0.73, 0.27), (0, 0.73, 0.08, 1), (0.28, 0.79, 0.72, 1), (0.8, 0.88, 1, 1), (0.43, 0.3, 0.57, 0.8)),
             bar=(0.28, 0.72, 0.68, 0.0714),
             others=((0, 0, 1, 0.08), (0.29, 0, 0.71, 0.2), (0.42, 0.2, 0.58, 0.26), (0.29, 0.8, 0.71, 1), (0, 0.73, 0.07, 1),
@@ -70,7 +73,7 @@ PHONE = Layout(waves=(0.06, 0.28), slash=(0.08, 0.26), health=(0.10, 0.33), base
                play=(0.05, 0.16, 0.93, 0.805),
                #    Roblox's buttons, waves and money, FEEDBACK, this app's own bar, Sprint and jump, the speed button, the one of the Unit Manager
                hud=((0, 0, 0.29, 0.2), (0.29, 0, 0.71, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.70, 1, 1), (0, 0.72, 0.13, 1),
-                    (0.85, 0.48, 1, 0.67)),
+                    MANAGER_BY_TOUCH), passes=(MANAGER_BY_TOUCH,),
                still=((0, 0, 0.26, 0.18), (0.27, 0, 0.73, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8), (0.72, 0.72, 1, 1), (0, 0.72, 0.3, 1),
                       (0.28, 0.79, 0.72, 1), (0.43, 0.33, 0.57, 0.8)),
                others=((0, 0, 0.26, 0.18), (0.29, 0, 0.71, 0.29), (0.42, 0.29, 0.58, 0.33), (0.76, 0, 1, 0.13), (0.89, 0, 1, 0.8),

@@ -59,6 +59,11 @@ u32 = ctypes.windll.user32
 checks = {}
 
 
+def again(won):
+    """Where the middle of Play Again is, as a part of the width. After a won night Play Next is to the left of it."""
+    return shapes.ENDS["next"][1] if won else shapes.ENDS["again"][0]
+
+
 def pictures(folder, w, h, won, chosen):
     """The game's screens as they are in a window of that size, from saved pictures. The amounts of money are cut from other
     real ones. chosen: the night that will be picked, None for the one that the person here picks by hand."""
@@ -73,7 +78,8 @@ def pictures(folder, w, h, won, chosen):
         if amount is not None:
             shot[140:140 + amount.shape[0], 510:510 + amount.shape[1]] = amount
         save(name, shapes.match(shot, w, h, (slice(72, 100), slice(500, 780)), (slice(140, 190), slice(510, 770))))
-    end, places = shapes.end(w, h, won=won), {}
+    end, middle = shapes.ended(w, h, won=won), again(won)
+    places = {"again": (middle - 0.05, 0.815, middle + 0.05, 0.865)}
     save("end", end), save("popup", shapes.popup(end)), save("card", cv2.imread(str(frames / "match_17609d4.png"))[174:216, 850:930])
     save("price", cv2.imread(str(ROOT / "tests" / "unit_cards" / "1200.png")))
     if chosen:
@@ -266,8 +272,8 @@ def play(exe):
         checks[f"{who}: upgrades both to level 4"] = night.count("upgraded") == 6
         checks[f"{who}: closes the pop-up and plays again"] = got.count("screen end") >= 1 and got.count("screen choose") >= 2
         pressed = [line.split()[1:3] for line in got if line.startswith("click") and line.endswith(" end")]
-        checks[f"{who}: presses nothing but YES on the end screen"] = bool(pressed) and all(
-            abs(float(x) - 0.425) < 0.02 and abs(float(y) - 0.84) < 0.02 for x, y in pressed)
+        checks[f"{who}: presses nothing but Play Again on the end screen"] = bool(pressed) and all(
+            abs(float(x) - again(who == "window")) < 0.02 and abs(float(y) - 0.84) < 0.02 for x, y in pressed)
         checks[f"{who}: Endless, sells both units at the wave"] = endless.count("placed") == 2 and endless.count("sold") == 2
         checks[f"{who}: starts the next night"] = got.count("screen slow") >= 2
         checks[f"{who}: never clicks on red"] = "placed" in got and "clicked on red" not in got

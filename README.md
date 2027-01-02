@@ -92,7 +92,8 @@ In every match it then:
   another one of its units opens, it presses nothing and clicks beside the head next
 - closes Roblox's own list of players when that is open: it lies over a part of the map, and a click on a name in it opens the
   page of that player
-- presses **Play Again? YES** at the end, wins or losses
+- closes the game's **Unit Manager** when that is open: it covers a third of the map, and its Sell All is where units stand
+- presses **Play Again** at the end, wins or losses, and never **Play Next**, so it stays on your night
 - presses **Reconnect** when the connection was lost, unless you opened the account somewhere else or the game threw it out.
   If that doesn't help, it tries again every 5 minutes. **Reconnect** in Settings switches that off
 - waits when Roblox itself asks something, such as whether you want to buy an item, until you have answered
@@ -111,7 +112,7 @@ or Notify Me. On **Christmas Endless** every tenth wave pays, the later ones mor
 play on until the run is lost.
 
 It plays with your mouse and brings Roblox to the front for that. Your mouse wins: move it, and the macro waits until you have
-left it alone for 5 seconds. Only **Play Again?** can't wait, because that is gone after 10. So it presses YES as soon as you rest
+left it alone for 5 seconds. Only **Play Again** doesn't wait that long: it presses that as soon as you rest
 for a second, or else after about 3, and right after that your mouse and your window are back where you had them.
 It only clicks and types while Roblox is in front, never into another window. **F1** stops it.
 

@@ -198,7 +198,7 @@ class Game : Form
         else if (screen == "error") { if (On("reconnect", x, y)) { match--; Go("choose"); } }
         else if (screen == "slow") { if (Near(x, 0.035, 0.02) && Near(y, 0.80, 0.04)) Go("match"); }
         else if (screen == "popup") { if (Near(e.X, ClientSize.Width / 2 - 158, 14) && Near(e.Y, ClientSize.Height / 2 - 157, 14)) Go("end"); }
-        else if (screen == "end") { if (Near(x, 0.425, 0.05) && Near(y, 0.84, 0.025)) Go("choose"); }
+        else if (screen == "end") { if (On("again", x, y)) Go("choose"); }
         else if (holding) Place();
         else if (screen == "late" && chosen != null && OnSell()) Sell();
         else chosen = Under(mouse);
