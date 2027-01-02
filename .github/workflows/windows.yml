@@ -12,6 +12,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
+      - name: The files
+        run: |
+          mkdir C:\look\old, C:\look\new | Out-Null
+          gh release download v2.2.6 -R $env:GITHUB_REPOSITORY --pattern "*.exe" --dir C:\look\old
+          gh release download v2.3 -R $env:GITHUB_REPOSITORY --pattern "*.exe" --dir C:\look\new
+          Get-FileHash C:\look\*\*.exe | Format-List Hash, Path
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Defender as on a PC at home
         run: |
           Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, IsTamperProtected
@@ -24,24 +32,48 @@ jobs:
           Get-MpComputerStatus | Format-List AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated
           & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -ValidateMapsConnection
           exit 0
-      - name: What a program is told that opens a file which Defender blocks
+      - name: The files, asked one by one
         run: |
-          New-Item -ItemType Directory -Force C:\look\test | Out-Null
-          $halves = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$', 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
-          @"
-          import ctypes, os, sys, time
-          p = r"C:\look\test\eicar.com"
-          for n in range(12):
-              try:
-                  with open(p, "rb") as f:
-                      print(n, "opened,", len(f.read()), "bytes")
-              except OSError as ex:
-                  print(n, type(ex).__name__, "errno", ex.errno, "winerror", ex.winerror, ex.strerror)
-              k = ctypes.WinDLL("kernel32", use_last_error=True)
-              h = k.CreateFileW(p, 0x80000000, 7, None, 3, 0, None)
-              print("   CreateFile:", h, "last error", ctypes.get_last_error(), "exists", os.path.exists(p))
-              time.sleep(0.5)
-          "@ | Set-Content C:\look\ask.py
+          $ask = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          mkdir C:\look\test | Out-Null
+          $halves = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$', 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'       # the test file of all scanners: this has to be found
           try { [IO.File]::WriteAllText("C:\look\test\eicar.com", $halves -join "") } catch { "test file: $_" }
-          python C:\look\ask.py
+          foreach ($f in "C:\look\test", "C:\look\old", "C:\look\new") {
+            "==== $f"
+            & $ask -Scan -ScanType 3 -File $f -DisableRemediation
+            "exit code $LASTEXITCODE"
+          }
+          exit 0
+      - name: Installed and started, with everything switched on
+        timeout-minutes: 14
+        run: |
+          function Open-It($file, $what) {
+            $how = New-Object Diagnostics.ProcessStartInfo -Property @{ FileName = $file; Arguments = $what; UseShellExecute = $false; WorkingDirectory = (Split-Path $file) }
+            [Diagnostics.Process]::Start($how)
+          }
+          foreach ($which in "old", "new") {
+            "==== $which"
+            $setup = (Get-ChildItem "C:\look\$which\*.exe").FullName
+            $p = Open-It $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER"
+            if (-not $p.WaitForExit(150000)) { "the setup takes too long"; Stop-Process -Id $p.Id -Force }
+            "setup: exit code $($p.ExitCode)"
+            Start-Sleep 5
+            $exe = Get-ChildItem "$env:LOCALAPPDATA", "$env:ProgramFiles" -Recurse -Filter "FNTD Looter*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            "installed: $($exe.FullName), $((Get-ChildItem $exe.DirectoryName -Recurse -File).Count) files"
+            Get-FileHash $exe.FullName | Format-List Hash
+            if (-not (Get-Process "FNTD*" -ErrorAction SilentlyContinue)) { Open-It $exe.FullName "" | Out-Null }
+            Start-Sleep 60
+            "running: $(@(Get-Process 'FNTD*' -ErrorAction SilentlyContinue).Count)"
+            & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $exe.DirectoryName -DisableRemediation
+            "exit code $LASTEXITCODE"
+            Get-Process "FNTD*" -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 3
+          }
+          exit 0
+      - name: All that Defender has found on this machine
+        if: always()
+        run: |
+          Get-MpThreatDetection | Format-List ThreatID, Resources, ActionSuccess, InitialDetectionTime
+          Get-MpThreat | Format-List ThreatName, Resources
+          Get-MpComputerStatus | Format-List RealTimeProtectionEnabled, BehaviorMonitorEnabled
           exit 0
