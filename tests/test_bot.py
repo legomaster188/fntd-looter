@@ -2312,6 +2312,7 @@ def test_aims_higher_by_the_height_of_the_window(sim):
     """How big things in the 3D world look depends on that alone."""
     bot, world, hands = sim
     bot.frame = np.full((638, 816, 3), 70, np.uint8)
+    bot._grab = lambda: bot.frame                       # its window has that size all the time
     unit = B.Unit(0.5, 0.5, "1", last_cost=600, aim=2)
     bot._upgrade(hands, unit, 1000, 0.0)
     assert hands.events[0] == ("click", (408, int(319 - 48 * 638 / 720)))
