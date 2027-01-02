@@ -2774,9 +2774,10 @@ class Bot:
 
     def _shot(self):
         """A picture of its window in the middle of a step, or None. When the night is over in it, the step ends right there: Play Again is
-        gone after ten seconds, and with a card open a slow computer was still busy with that one for nine of them."""
+        gone after ten seconds, and with a card open a slow computer was still busy with that one for nine of them. It also ends when the picture has
+        another shape than the one it goes by: the window was made larger or smaller, or the phone was turned."""
         img = self._grab()
-        if img is not None and self.screen == "match" and is_over(img):
+        if img is not None and (img.shape != self.frame.shape or self.screen == "match" and is_over(img)):
             raise HandsOff
         return img
 

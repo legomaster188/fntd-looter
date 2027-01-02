@@ -181,6 +181,25 @@ def test_places_only_on_green_and_learns_prices(sim):
     assert ("key", "X") not in hands.events
 
 
+@pytest.mark.parametrize("nth", range(1, 7))
+def test_a_step_ends_when_the_window_gets_another_shape_meanwhile(sim, monkeypatch, nth):
+    """A phone was turned upright while it placed a unit, and that ended in an error: it looked for what was at a place that is no longer there."""
+    bot, world, hands = sim
+    seen, turned = [], []
+
+    def grab(win):
+        seen.append(world.frame())
+        turned.append(len(seen) >= nth)
+        return cv2.resize(seen[-1], (331, 720)) if turned[-1] else seen[-1]
+    monkeypatch.setattr(B.system, "grab", grab)
+    try:
+        turn(bot, hands, 0.0)
+        stopped = False
+    except inputs.HandsOff:
+        stopped = True
+    assert stopped == any(turned) and sum(turned) < 3, turned
+
+
 @pytest.mark.parametrize("cost, price", [(0, ""), (1200, " for $1,200")], ids=["it couldn't be read", "it could"])
 def test_says_what_a_unit_cost_only_when_it_knows_that(sim, monkeypatch, cost, price):
     """"For $0" stood in the reports, and that looks as if it had gone wrong."""
