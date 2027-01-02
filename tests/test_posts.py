@@ -26,7 +26,7 @@ CODE = json.dumps({"key": KEY, "code": "K7QM-X2PD", "minutes": 15})
 @pytest.fixture
 def server(monkeypatch):
     """server.got: what came, each with its path, key, post, accounts and picture. server.answers: (status, text, how long to wait) for each of
-    them, the last one stays."""
+    them, the last one stays. Or what gives that for a path and a key."""
     class Answer(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             body, parts = self.rfile.read(int(self.headers["Content-Length"])), {}
@@ -37,9 +37,9 @@ def server(monkeypatch):
                     head, content = part[2:-2].split(b"\r\n\r\n", 1)
                     parts[re.search(rb'name="([\w\[\]]+)"', head)[1].decode()] = content
             about = json.loads(parts.get("about", b'{"post": null, "accounts": null}'))
-            server.got.append(SimpleNamespace(path=self.path, key=(self.headers["Authorization"] or "").removeprefix("Bearer "), **about,
-                                              all=body, picture=parts.get("picture")))
-            status, text, *wait = server.answers.pop(0) if len(server.answers) > 1 else server.answers[0]
+            key, answers = (self.headers["Authorization"] or "").removeprefix("Bearer "), server.answers
+            server.got.append(SimpleNamespace(path=self.path, key=key, **about, all=body, picture=parts.get("picture")))
+            status, text, *wait = answers(self.path, key) if callable(answers) else answers.pop(0) if len(answers) > 1 else answers[0]
             self.send_response(status)
             self.send_header("Content-Length", str(len(text)))
             for seconds in wait:
@@ -121,17 +121,19 @@ def test_says_so_when_it_gets_no_code(server, answer):
 
 def test_only_the_last_code_counts(server):
     """You have pressed the button twice. Whoever types the first code then doesn't link anything."""
-    server.answers = [(200, CODE), (202, ""), (202, "")]
+    codes, typed = iter((CODE, CODE.replace(KEY, OTHER))), set()
+    server.answers = lambda path, key: (200, next(codes)) if path == "/begin" else (204 if key in typed else 202, "")
     posts = _posts(key="")
     posts.link()
-    _wait(lambda: len(server.got) > 2)
-    first = posts.trying
-    server.answers[:] = [(200, CODE.replace(KEY, OTHER)), (204, "")]
+    _wait(lambda: any(one.key == KEY for one in server.got))
     posts.link()
-    assert posts.trying is not first
-    _wait(lambda: posts.cfg["bot_key"])
+    _wait(lambda: any(one.key == OTHER for one in server.got))
+    typed.add(KEY)
     time.sleep(0.1)
-    assert posts.trying is None and posts.says() == P.LINKED
+    assert posts.cfg["bot_key"] == "" and posts.trying
+    typed.add(OTHER)
+    _wait(lambda: posts.trying is None)
+    assert posts.cfg["bot_key"] == OTHER and posts.says() == P.LINKED
 
 
 def test_ends_the_link(server):
