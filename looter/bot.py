@@ -42,7 +42,7 @@ from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LIST, LIST_X, LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, aims_in_the_middle,
                      carpet, confirm_button, drawn_path, evened, enemies, has_lobby_button, has_next, health, in_hand, in_the_game, is_name, is_over, is_there,
-                     list_open, name_in, no_more, only_boosts, owner, panel_light, phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button,
+                     list_open, manager, manager_place, name_in, no_more, only_boosts, owner, panel_light, phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button,
                      yes_place, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
@@ -742,6 +742,7 @@ class Bot:
         self.pressed = None                        # the number of the message on which it pressed Reconnect last
         self.closes, self.close_at = 0, 0.0        # clicks on the X of the pop-up that is there, and when the next one may come
         self.listed, self.shuts, self.shut_at = 0, 0, 0.0        # the same for Roblox's list of players, and in how many looks it has just been open
+        self.managed, self.manages, self.manage_at = None, 0, 0.0         # and for the Unit Manager: where its SELL ALL is, None while it is closed
         self.picker = self.asked = None            # the one that is picking a night, and which it has voted for
         self.plays = None                          # (game, night) that gets played, by the page with the votes,
         self.level = None                          # and how hard it is
@@ -1997,6 +1998,8 @@ class Bot:
             return self._reconnect if not why and self.hits.get("button") and waited >= (RECONNECT_S if self.reconnects else LATER_S) else None
         if self._list_in_front(s, now):
             return self._shut_list
+        if self._manager_in_front(s, now):
+            return self._shut_manager
         if s == "end" and not self.hits.get("yes"):
             if self.hits.get("covered"):
                 self.say_once("strange window", "another app is in front of Play Again, so it waits until that is gone")
@@ -2792,10 +2795,10 @@ class Bot:
         return [hands.covered(cx + x, cy + y) for x, y in places]
 
     def _in_the_way(self, hands, x, y):
-        """Whether something small of another program is on top of that place, or Roblox's list of players. It can stay there for hours, so what a
-        click there is for has to wait, and the rest goes on. When all of the window is covered, everything waits."""
+        """Whether something small of another program is on top of that place, or Roblox's list of players, or the Unit Manager. It can stay there for
+        hours, so what a click there is for has to wait, and the rest goes on. When all of the window is covered, everything waits."""
         h, w = self.frame.shape[:2]
-        return self._by_the_list(x, y) or self._hidden(hands, [(x, y)])[0] and not all(self._hidden(hands, [(int(a * w), int(b * h)) for a, b in _grid(0.5, 0.5)]))
+        return self._by_the_list(x, y) or self._by_the_manager(x, y) or self._hidden(hands, [(x, y)])[0] and not all(self._hidden(hands, [(int(a * w), int(b * h)) for a, b in _grid(0.5, 0.5)]))
 
     def _open(self, hands, now):
         """The window was minimized, and act() just brought it back."""
@@ -2847,6 +2850,29 @@ class Bot:
             self._click(hands, *at)
             self.say_once("list", "closes Roblox's list of players when it is open, so that no click can go to a name in it")
         self.shuts, self.shut_at, self.next_at = self.shuts + 1, now + SHUT_S, now + 0.4
+
+    def _manager_in_front(self, screen, now):
+        """Whether it closes the Unit Manager now. That covers a third of the map, and a click meant for a unit could sell all of them there."""
+        self.managed = manager(self.frame) if screen == "match" and self.match is not None else None
+        if now >= self.manage_at + (LATER_S if self.managed else REOPENS_S):
+            self.manages = 0
+        if not self.managed or layout.now.touch or now < self.manage_at:
+            return False
+        if self.manages >= SHUTS:
+            self.say_once("manager stays", "the Unit Manager stays open at the right, so it leaves alone what is behind it. The F key closes it")
+        return self.manages < SHUTS
+
+    def _shut_manager(self, hands, now):
+        hands.key("F")
+        self.say_once("manager", "closes the Unit Manager when it is open: it covers a part of the map, and a click could hit Sell All there")
+        self.manages, self.manage_at, self.next_at = self.manages + 1, now + SHUT_S, now + 0.4
+
+    def _by_the_manager(self, x, y):
+        """Whether a click there would hit the Unit Manager."""
+        if not self.managed:
+            return False
+        x0, y0, x1, y1 = manager_place(self.managed, self.frame.shape)
+        return x0 <= x <= x1 and y0 <= y <= y1
 
     def _by_the_list(self, x, y):
         """Whether a click there can hit a name in Roblox's list of players."""

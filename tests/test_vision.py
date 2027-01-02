@@ -311,6 +311,23 @@ def test_sees_no_open_list_of_players_where_there_is_none():
     assert len(pictures) > 50 and seen == []
 
 
+@pytest.mark.parametrize("size", shapes.WINDOWS, ids=str)
+def test_sees_that_the_unit_manager_is_open(size):
+    """By its SELL ALL, which is the last thing that may be clicked by accident."""
+    match = shapes.match(cv2.imread(str(SCREENS / "match_night_15x.jpg")), *size, None)
+    assert vision.manager(match) is None
+    for light in 1, 2, 3.8:
+        img = shapes.manager(match)
+        found = vision.manager(img if light == 1 else shapes.brighter(img, light))
+        assert found and abs(found.center[0] / size[0] - 0.906) < 0.06 and 0.6 < found.center[1] / size[1] < 0.9, light
+
+
+def test_sees_no_open_unit_manager_where_there_is_none():
+    folders = "boxes", "frames", "nights", "path", "screens", "phone", "open_cards", "unit_cards"
+    pictures = [p for folder in folders for p in sorted((ROOT / "tests" / folder).glob("*.*g")) if p.name != "unit_manager.png"]
+    assert len(pictures) > 50 and [p.name for p in pictures if vision.manager(cv2.imread(str(p)))] == []
+
+
 def test_a_green_box_without_a_picture_on_its_card():
     """It is right below where the part of the picture with the hotbar begins."""
     for down in range(5):

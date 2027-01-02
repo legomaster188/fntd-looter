@@ -380,6 +380,13 @@ def popup(img, size=1.0):
     return out
 
 
+def manager(img):
+    """The same picture with the Unit Manager open: the list of all your units at the right, as it is since January 2, 2027."""
+    out, (h, w) = img.copy(), img.shape[:2]
+    _put(out, _bigger(cv2.imread(str(BOXES / "unit_manager.png")), min(w / 1280, h / 600)), 1078 / 1280, 356 / 672)
+    return out
+
+
 def people(img, rows=4, size=1.0):
     """Roblox's own list of players, open at the top right: 320 pixels wide in a window of any size, with the real head of it. What is
     behind it shines through."""

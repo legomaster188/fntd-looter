@@ -846,6 +846,25 @@ def _list_x(size):
     return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
 
 
+def manager(img):
+    """Where SELL ALL of the Unit Manager is, or None while that isn't open: the list of all your units that the key F opens at the right, since
+    January 2, 2027. Nothing else in the game has a pink frame that is so much wider than high."""
+    h, w = img.shape[:2]
+    left, top = w // 2, h // 2
+    b, g, r = cv2.split(img[top:, left:])
+    pink = (cv2.inRange(r, 120, 255) & cv2.compare(r, cv2.convertScaleAbs(b, alpha=1.1), cv2.CMP_GT)
+            & cv2.compare(b, cv2.convertScaleAbs(g, alpha=1.25), cv2.CMP_GT))
+    for x, y, wide, high, much in cv2.connectedComponentsWithStats(pink, connectivity=8)[2][1:].tolist():
+        if wide > 0.05 * w and 3.4 < wide / high < 5.4 and much < 0.5 * wide * high and _framed(pink, x, y, wide, high) > 0.9:
+            return Hit(left + x, top + y, wide, high, 1.0)
+    return None
+
+
+def manager_place(sell, shape):
+    """What the Unit Manager covers, by where its SELL ALL is: x0, y0, x1, y1."""
+    return sell.x - 1.35 * sell.w, sell.y - 12 * sell.h, shape[1], sell.y + 2.6 * sell.h
+
+
 CROSS = np.abs(np.subtract.outer(np.arange(15), np.arange(15))) < 2
 CROSS = (CROSS | CROSS[::-1]).astype(np.float32)         # two lines from corner to corner
 

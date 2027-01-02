@@ -723,6 +723,51 @@ def test_closes_the_list_of_players_before_it_walks_to_the_elevator(monkeypatch,
     assert ([bot._next(now) for now in (100.0, 100.4)][1] == bot._shut_list) == walks
 
 
+def _with_manager(sim, closes):
+    """A match with the Unit Manager open. closes: whether the key F closes it. Returns (bot, hands, what is said)."""
+    bot, world, hands = sim
+    said, bare, key = [], world.frame(), hands.key
+    bot.log = lambda name, text: said.append(text)
+    bot.frame = shapes.manager(bare)
+
+    def press(name, *hold):
+        key(name, *hold)
+        if name == "F":
+            bot.frame = bare if closes else bot.frame
+    hands.key = press
+    return bot, hands, said
+
+
+def test_closes_the_unit_manager(sim):
+    """SELL ALL is in it, and it covers a third of the map."""
+    bot, hands, said = _with_manager(sim, True)
+    for i in range(12):
+        step = bot._next(100.0 + i)
+        if step:
+            step(hands, 100.0 + i)
+        assert hands.events.count(("key", "F")) == 1 and (i or not [e for e in hands.events if e[0] == "click"]), i
+    assert len([text for text in said if "Unit Manager" in text]) == 1
+
+
+def test_clicks_on_nothing_behind_a_unit_manager_that_stays_open(sim):
+    bot, hands, said = _with_manager(sim, False)
+    for i in range(60):
+        step = bot._next(100.0 + i)
+        if step:
+            step(hands, 100.0 + i)
+    assert hands.events.count(("key", "F")) == B.SHUTS and any("F key" in text for text in said)
+    assert bot._in_the_way(hands, 1160, 560) and bot._in_the_way(hands, 950, 300) and not bot._in_the_way(hands, 600, 300)
+    clicks = [e[1] for e in hands.events if e[0] == "click"]
+    assert clicks and not [x for x, y in clicks if x > 895 and 140 < y < 640]
+
+
+def test_leaves_the_unit_manager_alone_while_no_match_is_played(sim):
+    bot, hands, _ = _with_manager(sim, True)
+    for screen in "loading", "end", "votes":
+        bot.screen = screen
+        assert not bot._manager_in_front(screen, 100.0), screen
+
+
 def test_looks_anew_in_the_next_match_whether_the_chat_is_open(sim):
     """You may have closed it meanwhile, and what lies there is left alone for as long as it is thought to be open."""
     bot, _, _ = sim
