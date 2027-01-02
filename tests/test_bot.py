@@ -1,5 +1,6 @@
 """Screen classification on real frames, and the match logic against a fake window and fake hands."""
 import ast
+import itertools
 import math
 import sys
 import time
@@ -1704,6 +1705,19 @@ def test_no_click_on_a_unit_hits_the_speed_button(size):
                 assert away > 34 / 1280 * w, (tilt, x, y, aims, way, i)
     for x, y in (0.3, 0.8), (0.09, 0.6):
         assert B.Unit(x, y, "1").aimed(0, 3, 0.02) == pytest.approx((-0.02 * B.HALF, 0))
+
+
+@pytest.mark.parametrize("size", shapes.WINDOWS, ids=str)
+def test_no_unit_goes_under_the_button_of_the_unit_manager(size):
+    """That one is at the right edge, halfway down, since January 2, 2027. A click on it opens a list that covers a third of the map, with a button that
+    sells every unit."""
+    (w, h), half = size, 0.034 * size[0]
+    left, top, right, low = 0.938 * w - half, h / 2 + 23 - half, 0.938 * w + half, h / 2 + 23 + half + 0.014 * w
+    for x, y in itertools.product(np.linspace(left, right, 9) / w, np.linspace(top, low, 9) / h):
+        x, y = float(x), float(y)
+        assert not B._free([(x, y)]) and not B._in_reach(B.Unit(x, y, "1")), (x, y)
+        assert not B._clickable(np.array([x]), np.array([y]), x, y)[0], (x, y)
+    assert len(B._free([(0.88, 0.5), (0.92, 0.3), (0.92, 0.75)])) == 3                    # around it there is still room
 
 
 @pytest.mark.parametrize("seen", [True, False], ids=["cards can be seen", "cards can't be seen"])
