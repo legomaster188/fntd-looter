@@ -95,51 +95,54 @@ def test_knows_for_sure_that_a_night_is_over(size):
         assert vision.yes_button(img) and not vision.is_over(img), pressed
 
 
-WHEN = pytest.mark.parametrize("won, morning", [(True, False), (False, False), (True, True), (False, True)],
-                               ids=["won", "lost", "won that morning", "lost that morning"])
+WHEN = pytest.mark.parametrize("when", [{"won": True}, {"won": False}, {"won": False, "two": True}, {"won": True, "morning": True}, {"won": False, "morning": True}],
+                               ids=["won", "lost", "Christmas Endless", "won in the first hours", "lost in the first hours"])
 
 
-def _on_again(hit, size, won, morning):
+def _on_again(hit, size, **when):
     """Whether a click in the middle of that is on Play Again, and well inside of it."""
     x, y = (v / size[i] for i, v in enumerate(hit.center))
-    return abs(x - shapes.ENDS[shapes.layout_of(won, morning)]["again"]) < 0.05 and abs(y - 0.837) < 0.018
+    return abs(x - shapes.ENDS[shapes.layout_of(**when)]["again"]) < 0.05 and abs(y - 0.837) < 0.018
 
 
 @SHAPES
 @WHEN
-def test_presses_play_again_and_nothing_beside_it(size, won, morning):
+def test_presses_play_again_and_nothing_beside_it(size, when):
     """What is beside it is as green and leads to another night. It pressed that one, and everybody who played one night over and over was sent on to
-    the next. A few hours later the game put Play Again at a third place, so now that is read."""
+    the next. A few hours later the game moved all of them, so now the button is read."""
     for light in (1, 2.5):
-        img = shapes.ended(*size, won=won, morning=morning)
+        img = shapes.ended(*size, **when)
         screen, hits = B.classify(img if light == 1 else shapes.brighter(img, light), T)
-        assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], size, won, morning), light
-        assert ("you_lost" in hits) is not won, light
+        assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], size, **when), light
+        assert ("you_lost" in hits) is not when["won"], light
         assert vision.is_over(img), light
 
 
 @SHAPES
 @WHEN
-def test_presses_play_again_in_a_game_in_another_language(size, won, morning):
+def test_presses_play_again_in_a_game_in_another_language(size, when):
     """Then it can't read the button, and goes by where that is."""
-    screen, hits = B.classify(shapes.ended(*size, won=won, morning=morning, foreign=True), T)
-    assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], size, won, morning)
+    screen, hits = B.classify(shapes.ended(*size, foreign=True, **when), T)
+    assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], size, **when)
 
 
 @SHAPES
 @WHEN
-def test_presses_play_again_when_one_of_them_is_covered(size, won, morning):
-    there = shapes.ENDS[shapes.layout_of(won, morning)]
-    for missing, foreign in itertools.product(("title", *there), (False,) if morning else (False, True)):
-        img = shapes.ended(*size, won=won, morning=morning, foreign=foreign, shown=[one for one in ("title", *there) if one != missing])
+def test_presses_play_again_when_one_of_them_is_covered(size, when):
+    there = shapes.ENDS[shapes.layout_of(**when)]
+    for missing, foreign in itertools.product(("title", *there), (False,) if when.get("morning") else (False, True)):
+        img = shapes.ended(*size, foreign=foreign, shown=[one for one in ("title", *there) if one != missing], **when)
         screen, hits = B.classify(img, T)
-        assert screen == "end" and _on_again(hits["yes"], size, won, morning), (missing, foreign)
+        assert screen == "end" and _on_again(hits["yes"], size, **when), (missing, foreign)
 
 
 @SHAPES
-def test_what_it_presses_when_it_sees_none_of_them_is_where_play_again_is_today(size):
+def test_what_it_presses_when_it_sees_none_of_them_is_on_play_again_in_all_of_todays_cases(size):
+    """After a match that can be one of three or one of two, and the question from before is still there, for when the game can't go on on the same
+    server. YES is as wide as the buttons were in the first hours."""
     for img in shapes.ended(*size, shown=["title"]), np.zeros((*size[::-1], 3), np.uint8):
-        assert _on_again(vision.yes_place(img), size, True, False)
+        x, y = (v / size[i] for i, v in enumerate(vision.yes_place(img).center))
+        assert all(abs(x - middle) < wide / 2 - 0.015 for middle, wide in ((0.3443, 0.1391), (0.425, 0.1391), (0.425, 0.1156))) and abs(y - 0.837) < 0.018
 
 
 @SHAPES
@@ -159,36 +162,35 @@ def test_two_boxes_beside_each_other_in_a_match_are_no_end_screen(size):
                 assert not seen.again and not seen.lobby and not vision.is_over(img), (x, morning)
 
 
-@pytest.mark.parametrize("won", [True, False], ids=["won", "lost"])
-@pytest.mark.parametrize("morning", [False, True], ids=["today", "that morning"])
+@WHEN
 @pytest.mark.parametrize("size", shapes.WINDOWS, ids=str)
-def test_sees_that_one_more_has_chosen_play_again(size, won, morning):
+def test_sees_that_one_more_has_chosen_play_again(size, when):
     """Above the button stands how many of the players have. After its own click it has to be one more."""
-    assert vision.again_count(shapes.ended(*size, won, morning=morning)) is None
-    seen = [vision.again_count(shapes.ended(*size, won, votes=votes, morning=morning)) for votes in ("0/4", "1/4", "2/4", "3/4", "4/4")]
+    assert vision.again_count(shapes.ended(*size, **when)) is None
+    seen = [vision.again_count(shapes.ended(*size, votes=votes, **when)) for votes in ("0/4", "1/4", "2/4", "3/4", "4/4")]
     for i, j in itertools.product(range(5), repeat=2):
         assert vision.is_same_count(seen[i], seen[j]) == (i == j), (i, j)
     assert not vision.is_same_count(seen[0], None) and not vision.is_same_count(None, seen[0])
 
 
-@pytest.mark.parametrize("name, won, morning", [("end_won_different", True, False), ("end_lost_different", False, False), ("end_won_next", True, True),
-                                                ("end_lost_again", False, True)])
-def test_the_real_end_screens_of_2027(name, won, morning):
+@pytest.mark.parametrize("name, when", [("end_won_different", {"won": True}), ("end_lost_different", {"won": False}), ("end_won_next", {"won": True, "morning": True}),
+                                        ("end_lost_again", {"won": False, "morning": True})])
+def test_the_real_end_screens_of_2027(name, when):
     real = cv2.imread(str(ROOT / "tests/screens" / f"{name}.jpg"))
     for wide in 800, 1280, 1920, 2560:
         img = cv2.resize(real, (wide, round(wide * real.shape[0] / real.shape[1])), interpolation=cv2.INTER_AREA if wide < 1280 else cv2.INTER_CUBIC)
         screen, hits = B.classify(img, T)
-        assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], img.shape[1::-1], won, morning), wide
-        assert ("you_lost" in hits) is not won and vision.is_over(img), wide
+        assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], img.shape[1::-1], **when), wide
+        assert ("you_lost" in hits) is not when["won"] and vision.is_over(img), wide
 
 
 @pytest.mark.parametrize("missing", ["title", "again", "yes"])
 def test_the_end_screen_with_a_part_that_looks_different(missing):
-    """That's the one from before 2027, with a question. Any two of the three have to do."""
+    """That's the one with a question. Any two of the three have to do."""
     shown = [p for p in ("title", "again", "yes") if p != missing]
     for size in shapes.WINDOWS[::3]:
         screen, hits = B.classify(shapes.end(*size, shown=shown), T)
-        assert screen == "end" and (missing == "yes" or _on_again(hits["yes"], size, False, True)), size
+        assert screen == "end" and _on_again(hits["yes"], size, won=False, morning=True), size
 
 
 @SHAPES

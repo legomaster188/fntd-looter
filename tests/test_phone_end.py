@@ -86,15 +86,15 @@ def test_a_yes_that_stays_away_is_told_all_the_same(app, monkeypatch):
 
 
 # ---- the end screen since January 2, 2027
-def buttons(won, morning=False):
-    """The same phone with that one: a button for each answer and no question. Play Again is the first of three. In the morning of that day it was
-    the second one after a won night, where Play Next was the first, and there were only two after a lost one. Returns it, and where Play Again is."""
-    img, which, real = ended(won), shapes.layout_of(won, morning), shapes.ended(1280, 720, won, morning=morning)
+def buttons(won, **when):
+    """The same phone with that one: a button for each answer and no question. Play Again is the first of three, or on Christmas Endless of two. In the
+    first hours it was the second one after a won night, where Play Next was the first. Returns it, and where Play Again is."""
+    img, which, morning, real = ended(won), shapes.layout_of(won, **when), when.get("morning"), shapes.ended(1280, 720, won, **when)
     green, red = img[590:638, 583:761].copy(), img[590:638, 799:977].copy()
     img[510:560, 660:900], img[545:645, 560:1000] = img[650, 560], img[650, 560]
     wide, high = (168, 40) if morning else (198, 47)
     places = {"next": {"next": 591, "again": 780, "lobby": 970}, "again": {"again": 672, "lobby": 888},
-              "different": {"again": 558, "different": 780, "lobby": 1002}}[which]
+              "different": {"again": 558, "different": 780, "lobby": 1002}, "two": {"again": 672, "lobby": 888}}[which]
     for name, x in places.items():
         box, middle, half = cv2.resize(red if name == "lobby" else green, (wide, high)), round(shapes.ENDS[which][name] * 1280), 56 if morning else 78
         box[8:-8, 12:-12] = cv2.resize(real[594:618, middle - half:middle + half], (wide - 24, high - 16), interpolation=cv2.INTER_AREA)
@@ -102,11 +102,11 @@ def buttons(won, morning=False):
     return img, places["again"]
 
 
-WHEN = pytest.mark.parametrize("won, morning", [(True, False), (False, False), (True, True), (False, True)],
-                               ids=["won", "lost", "won that morning", "lost that morning"])
+WHEN = pytest.mark.parametrize("when", [{"won": True}, {"won": False}, {"won": False, "two": True}, {"won": True, "morning": True}, {"won": False, "morning": True}],
+                               ids=["won", "lost", "Christmas Endless", "won in the first hours", "lost in the first hours"])
 
 
-def test_knows_the_real_buttons_of_that_morning(app, monkeypatch):
+def test_knows_the_real_buttons_of_the_first_hours(app, monkeypatch):
     """Those of a tester's phone, after a night that two had won together: above Play Next and Play Again stands how many have chosen it, 0/2."""
     img = np.full((720, 1594, 3), 20, np.uint8)
     img[556:644, 505:1089] = phone.shot("end_buttons")
@@ -125,8 +125,8 @@ class Tapped(phone.Shown):
 
 
 @WHEN
-def test_taps_play_again_and_nothing_beside_it(app, monkeypatch, won, morning):
-    img, again = buttons(won, morning)
+def test_taps_play_again_and_nothing_beside_it(app, monkeypatch, when):
+    (img, again), won = buttons(**when), when["won"]
     world = phone.play(app, monkeypatch, Tapped(img), 8)
     assert world.taps and all(abs(x - again) < 83 and abs(y - 614) < 18 for x, y in world.taps), world.taps
     assert (world.bot.stats["wins"], world.bot.stats["losses"]) == ((1, 0) if won else (0, 1)), world.said
@@ -135,9 +135,9 @@ def test_taps_play_again_and_nothing_beside_it(app, monkeypatch, won, morning):
 @pytest.mark.parametrize("left, right", [(-80, 100), (-60, 300), (20, 300), (-300, 60)],
                          ids=["over that one only", "over all to its right", "from its middle on", "over all to its left"])
 @WHEN
-def test_waits_while_another_app_lies_over_play_again(app, monkeypatch, won, morning, left, right):
+def test_waits_while_another_app_lies_over_play_again(app, monkeypatch, when, left, right):
     """A tap there would go to the other app. It isn't a question of Roblox's either."""
-    img, again = buttons(won, morning)
+    img, again = buttons(**when)
     at = again + left, 560, again + right, 660
     img[at[1]:at[3], at[0]:at[2]] = (120, 90, 40)
     world = phone.play(app, monkeypatch, phone.Shown(img), 0)

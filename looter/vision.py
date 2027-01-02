@@ -655,17 +655,18 @@ class WaveReader:
 # ---------------------------------------------------------------- buttons and screens
 
 # The buttons of the end screen stand side by side and are as big as each other: green ones to play on, and a red one for the lobby at the right.
-# Which of the green ones is Play Again is read off it: on January 2, 2027 alone the game put it at three places, and what stands beside it is as
-# green but leads to another night.
+# Which of the green ones is Play Again is read off it: on January 2, 2027 alone the game moved it twice, and what stands beside it is as green but
+# leads to another night.
 END_ROW = 0.2, 0.76, 0.8, 0.91                   # the part of the window where they are: its left side, top, right side and bottom,
 END_WIDE, END_HIGH = (0.085, 0.165), (0.042, 0.09)       # and so big is each
 PLAY_AGAIN = 111, (0x7e06003c0c0c0007807e0780c303, 0x618600c30330001861801860c3c3, 0x7e0600ff00c0001fe19e1fe0c333,
                    0x600600c300c0001861861860c30f, 0x6007e0c300c0001860781860c303)        # the words in their font, five rows of dots
 SAYS_AGAIN = 0.45                                # so much has to look like that. On 27 real ones it was 0.64 to 0.96, and up to 0.22 for the others
 # Where that can't be read, their places have to do, here as parts of the window: how far down their middle is, their width and height, and how far to
-# the right Play Again and the one for the lobby are. Since noon that day they are there after every match. Before that it was a bit to the left of
-# the middle after a lost night, and in the middle after a won one. A server that has been there since then still shows those.
-ENDS = ((0.841, 0.1391, 0.0653, ((0.3443, 0.6557),)),
+# the right Play Again and the one for the lobby are. Today those are three, and only on Christmas Endless two. The lower ones are from a few hours
+# before: two after a lost night, and three after a won one. A server that was there then shows them for as long as somebody plays on it. And when the
+# game can't go on on the same server, it still asks the question from before, with a YES where the first of those is.
+ENDS = ((0.841, 0.1391, 0.0653, ((0.3443, 0.6557), (0.425, 0.575))),
         (0.84, 0.1156, 0.0556, ((0.425, 0.575), (0.5, 0.6316))))
 SIZES = (1.0, 0.92, 1.08, 0.85, 1.16, 0.78, 1.25)
 
@@ -722,7 +723,7 @@ def ending(img) -> Ending:
     at, lobby = _end_places(img), None
     if again is None and not layout.now.touch:           # one alone has to be where it always is. In the middle there is another one now, and on a
         #                                                  phone its place isn't known well enough to tell Play Next from it
-        again = next((box for box in green if any(_is_about(box, yes) for yes, _ in at[:2])), None)
+        again = next((box for box in green if any(_is_about(box, yes) for yes, _ in at[:3])), None)
     if again is None:
         lobby = next((box for box in red if any(_is_about(box, no) for _, no in at)), None)
     return Ending(again, lobby)
@@ -774,7 +775,7 @@ def yes_places(img):
 
 
 def yes_place(img) -> Hit:
-    """Where to press Play Again, whether it can be seen or not."""
+    """Where to press Play Again, whether it can be seen or not. Without any of the buttons that is a place on it in all of today's cases."""
     seen = ending(img)
     if seen.again:
         return seen.again
@@ -782,7 +783,9 @@ def yes_place(img) -> Hit:
         return replace(seen.lobby, x=round(1.5 * img.shape[1] - seen.lobby.center[0] - seen.others[0].center[0] - seen.lobby.w / 2))
     if seen.lobby:
         return next(yes for yes, no in _end_places(img) if _is_about(seen.lobby, no))
-    return yes_places(img)[0]
+    today = yes_places(img)[:3]
+    left = max(yes.x for yes in today)
+    return replace(today[0], x=left, w=min(yes.x + yes.w for yes in today) - left)
 
 
 def yes_button(img):

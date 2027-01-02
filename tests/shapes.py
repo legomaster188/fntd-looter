@@ -121,26 +121,26 @@ def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=
     return buttons(out, pressed) if "yes" in shown else out
 
 
-# The buttons of the end screen and how far to the right their middles are: since noon on January 2, 2027, and that morning after a night that was won
-# ("next") or lost ("again"). Green ones for all answers but the way to the lobby.
-ENDS = {"different": {"again": 0.3443, "different": 0.5, "lobby": 0.6557}, "next": {"next": 0.3684, "again": 0.5, "lobby": 0.6316},
-        "again": {"again": 0.425, "lobby": 0.575}}
+# The buttons of the end screen and how far to the right their middles are: since January 2, 2027, on Christmas Endless ("two"), and in the first
+# hours of that day's update after a night that was won ("next") or lost ("again"). Green ones for all answers but the way to the lobby.
+ENDS = {"different": {"again": 0.3443, "different": 0.5, "lobby": 0.6557}, "two": {"again": 0.425, "lobby": 0.575},
+        "next": {"next": 0.3684, "again": 0.5, "lobby": 0.6316}, "again": {"again": 0.425, "lobby": 0.575}}
 
 
-def layout_of(won=True, morning=False):
+def layout_of(won=True, two=False, morning=False):
     """Which of these an end screen has."""
-    return ("next" if won else "again") if morning else "different"
+    return ("next" if won else "again") if morning else "two" if two else "different"
 
 
-def ended(w, h, won=True, shown=None, votes=None, morning=False, foreign=False):
+def ended(w, h, won=True, shown=None, votes=None, two=False, morning=False, foreign=False):
     """The end screen since January 2, 2027: a button for each answer and no question, all of them lit up. Beside Play Again is one that leads to
     another night. shown: what of it isn't covered. votes: how many of the players have chosen Play Again, like "1/4". That stands above it unless you
-    are alone. morning: as it was before noon that day. foreign: other words on the buttons, as in another language."""
-    which = layout_of(won, morning)
-    src = cv2.imread(str(SCREENS / {"different": "end_lost_different.jpg", "next": "end_won_next.jpg", "again": "end_lost_again.jpg"}[which]))
+    are alone. two: as on Christmas Endless. morning: as it was in the first hours. foreign: other words on the buttons, as in another language."""
+    which = layout_of(won, two, morning)
+    src = cv2.imread(str(SCREENS / {"next": "end_won_next.jpg", "again": "end_lost_again.jpg"}.get(which, "end_lost_different.jpg")))
     titled = cv2.imread(str(SCREENS / ("end_won_next.jpg" if won else "end_lost_again.jpg")))
     (high, wide), sx, sy = src.shape[:2], w / W, h / src.shape[0]
-    bw, bh, y, words_at = (0.1391, 0.071 * (1 - 58 / h), (58 + 0.827 * (h - 58)) / h, 0.8417) if which == "different" else (0.1156, 0.0556, 0.8366, 0.8366)
+    bw, bh, y, words_at = (0.1156, 0.0556, 0.8366, 0.8366) if morning else (0.1391, 0.071 * (1 - 58 / h), (58 + 0.827 * (h - 58)) / h, 0.8417)
     out = np.full((h, w, 3), 24, np.uint8)
     cv2.rectangle(out, (round(0.345 * w), round(0.34 * h)), (round(0.655 * w), round(0.675 * h)), (30, 30, 30), -1)
     if shown is None or "title" in shown:
@@ -150,7 +150,8 @@ def ended(w, h, won=True, shown=None, votes=None, morning=False, foreign=False):
     for name, x in ENDS[which].items():
         if shown is None or name in shown:
             _outlined(out, [(x - bw / 2) * W, (y - bh / 2) * H, (x + bw / 2) * W, (y + bh / 2) * H], (35, 31, 238) if name == "lobby" else (19, 250, 20))
-            words = src[round((words_at - 0.0153) * high):round((words_at + 0.0153) * high), round((x - 0.43 * bw) * wide):round((x + 0.43 * bw) * wide)]
+            at = ENDS["different" if which == "two" else which][name]
+            words = src[round((words_at - 0.0153) * high):round((words_at + 0.0153) * high), round((at - 0.43 * bw) * wide):round((at + 0.43 * bw) * wide)]
             _put(out, _bigger(words[::-1, ::-1] if foreign else words, min(sx, sy)), x, y)
         if votes and name in ("next", "again", "different"):
             text = np.hstack([[[(DOTS | WAVE)[c][row] >> (7 - i) & 1 for i in range(8)] for row in range(8)] for c in (votes if name == "again" else "0" + votes[1:])])

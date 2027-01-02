@@ -61,7 +61,7 @@ checks = {}
 
 def again(won):
     """Where the middle of Play Again is, as a part of the width. After a won night the end screen here is the one of today, after a lost one that of the
-    morning of January 2, 2027."""
+    first hours of January 2, 2027, which older servers still have."""
     return shapes.ENDS[shapes.layout_of(won, morning=not won)]["again"]
 
 
