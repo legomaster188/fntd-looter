@@ -654,9 +654,19 @@ class WaveReader:
 
 # ---------------------------------------------------------------- buttons and screens
 
-YES = (0.84, 0.1156, 0.0556)                     # the outline of a button on the end screen as fractions: its middle from the top, width, height
-AGAIN = (0.425, 0.575), (0.5, 0.6316)            # and the middle of Play Again and of Back To Lobby from the left. Where the night was won there is also
-NEXT = 0.3684                                    # Play Next, to the left of them, and both are further right. That one is as green, but it is another night
+# The buttons of the end screen stand side by side and are as big as each other: green ones to play on, and a red one for the lobby at the right.
+# Which of the green ones is Play Again is read off it: on January 2, 2027 alone the game put it at three places, and what stands beside it is as
+# green but leads to another night.
+END_ROW = 0.2, 0.76, 0.8, 0.91                   # the part of the window where they are: its left side, top, right side and bottom,
+END_WIDE, END_HIGH = (0.085, 0.165), (0.042, 0.09)       # and so big is each
+PLAY_AGAIN = 111, (0x7e06003c0c0c0007807e0780c303, 0x618600c30330001861801860c3c3, 0x7e0600ff00c0001fe19e1fe0c333,
+                   0x600600c300c0001861861860c30f, 0x6007e0c300c0001860781860c303)        # the words in their font, five rows of dots
+SAYS_AGAIN = 0.45                                # so much has to look like that. On 27 real ones it was 0.64 to 0.96, and up to 0.22 for the others
+# Where that can't be read, their places have to do, here as parts of the window: how far down their middle is, their width and height, and how far to
+# the right Play Again and the one for the lobby are. Since noon that day they are there after every match. Before that it was a bit to the left of
+# the middle after a lost night, and in the middle after a won one. A server that has been there since then still shows those.
+ENDS = ((0.841, 0.1391, 0.0653, ((0.3443, 0.6557),)),
+        (0.84, 0.1156, 0.0556, ((0.425, 0.575), (0.5, 0.6316))))
 SIZES = (1.0, 0.92, 1.08, 0.85, 1.16, 0.78, 1.25)
 
 
@@ -674,36 +684,110 @@ class Hit:
         return self.x + self.w // 2, self.y + self.h // 2
 
 
-def _answer(img, across) -> Hit:
-    """Where a button of the end screen is whose middle is that far from the left, whether it can be seen or not."""
+@dataclass
+class Ending:
+    """What can be seen of an end screen's buttons."""
+    again: Hit = None           # Play Again,
+    lobby: Hit = None           # the red one,
+    others: tuple = ()          # and the green ones that lead to another night
+
+
+def ending(img) -> Ending:
+    """The buttons of the end screen. In a match nothing green or red is that big there, or it stands alone and nothing can be read on it."""
+    (h, w), green, red = img.shape[:2], [], []
+    left, top, right, low = (int(part * (h if i % 2 else w)) for i, part in enumerate(END_ROW))
+    parts = cv2.split(img[top:low, left:right])
+    for colour, out in (1, green), (2, red):
+        lit = _mostly(parts[colour], [part for i, part in enumerate(parts) if i != colour], 60, 255)
+        for x, y, wide, high, _ in cv2.connectedComponentsWithStats(lit, connectivity=8)[2][1:].tolist():
+            # what goes on at an edge is larger: the green tree on Christmas Endless, of which this shows a piece between its top and the hotbar
+            if (END_WIDE[0] < wide / w < END_WIDE[1] and END_HIGH[0] < high / h < END_HIGH[1] and 0 < x < right - left - wide
+                    and 0 < y < low - top - high):
+                out.append(Hit(left + x, top + y, wide, high, 1.0))
+    best, i = max(((_reads_again(img, box), i) for i, box in enumerate(green)), default=(0, 0))
+    again = green[i] if best > SAYS_AGAIN else None
+    for lobby in red:
+        row = sorted((box for box in green if _same_row(box, lobby)), key=lambda box: box.x)
+        if again in row:
+            return Ending(again, lobby, tuple(box for box in row if box is not again))
+        even = bool(row) and abs(row[0].center[0] + lobby.center[0] - w) < 0.02 * w            # as far to the left of the middle as to its right
+        apart = (lobby.x - row[-1].x) / lobby.w if row else 0
+        if again or not even and not (len(row) == 1 and apart < 1.8 and abs(row[0].center[0] - w / 2) < 0.02 * w):
+            continue                                     # the last of these: the first of three is hidden
+        # In another language, for instance. Of the three that morning, which were not as high, the first one was Play Next
+        first = lobby.h > 0.0655 * (h - 58)
+        if even and (first or len(row) > 1 or apart < 1.8):
+            again = row[0 if first or len(row) == 1 else 1]
+        return Ending(again, lobby, tuple(box for box in row if box is not again))
+    at, lobby = _end_places(img), None
+    if again is None and not layout.now.touch:           # one alone has to be where it always is. In the middle there is another one now, and on a
+        #                                                  phone its place isn't known well enough to tell Play Next from it
+        again = next((box for box in green if any(_is_about(box, yes) for yes, _ in at[:2])), None)
+    if again is None:
+        lobby = next((box for box in red if any(_is_about(box, no) for _, no in at)), None)
+    return Ending(again, lobby)
+
+
+def _end_places(img):
+    """Where the two are that are always there, as [(Play Again, the way to the lobby)], the newest first: see ENDS."""
     h, w = img.shape[:2]
-    cx, cy, bw, bh = across * w, YES[0] * h, YES[1] * w, YES[2] * h
-    return Hit(int(cx - bw / 2), int(cy - bh / 2), int(bw), int(bh), 0.0)
+    return [tuple(Hit(int((x - wide / 2) * w), int((y - high / 2) * h), int(wide * w), int(high * h), 0.0) for x in two)
+            for y, wide, high, both in ENDS for two in both]
 
 
-def has_next(img):
-    """Whether it is the end screen with Play Next: two of its three buttons are enough, something can lie over the other one."""
-    return sum(_outlined(img, _answer(img, across), colour) is not None for across, colour in ((NEXT, 1), (AGAIN[1][0], 1), (AGAIN[1][1], 2))) > 1
+def _reads_again(img, box):
+    """How much the words on a button look like PLAY AGAIN, from 0 to 1."""
+    b, g, r = (part.astype(np.int16) for part in cv2.split(img[box.y:box.y + box.h, box.x:box.x + box.w]))
+    lit = np.clip(g - np.maximum(b, r), 0, 255).astype(np.uint8)
+    _, pieces, about, _ = cv2.connectedComponentsWithStats((lit > 60).astype(np.uint8), connectivity=8)
+    for i, (_, _, wide, high, _) in enumerate(about[1:].tolist(), 1):
+        if wide > 0.8 * box.w or high > 0.8 * box.h:     # its outline
+            lit[cv2.dilate((pieces == i).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0] = 0
+    down, across = np.nonzero(lit > max(60, lit.max() / 2))
+    if not down.size:
+        return 0.0
+    text, (wide, rows) = lit[down.min():down.max() + 1, across.min():across.max() + 1], PLAY_AGAIN
+    if not 0.7 < text.shape[1] / text.shape[0] / (wide / 10) < 1.5:
+        return 0.0                                       # two lines
+    dots = np.repeat([[row >> (wide - 1 - x) & 1 for x in range(wide)] for row in rows], 2, axis=0)
+    text = cv2.resize(text.astype(np.float32), dots.shape[::-1], interpolation=cv2.INTER_AREA)
+    return float(np.corrcoef(text.ravel(), dots.ravel())[0, 1])
+
+
+def _same_row(one, other):
+    """Whether that is a button in the same row, to the right of the first one."""
+    return (one.x + one.w < other.x and abs(one.y - other.y) < 0.15 * one.h and abs(one.w - other.w) < 0.1 * one.w
+            and abs(one.h - other.h) < 0.2 * one.h)
+
+
+def _is_about(box, want):
+    """Whether a button is about there, and as big. On a phone the game stays clear of the camera on both sides, so there they are narrower and nearer
+    to the middle: 0.86 times as wide on a Pixel 9."""
+    least, off = (0.78, 0.35) if layout.now.touch else (0.88, 0.15)
+    return (least < box.w / want.w < 1.12 and 0.85 < box.h / want.h < 1.18 and abs(box.center[0] - want.center[0]) < off * want.w
+            and abs(box.center[1] - want.center[1]) < 0.4 * want.h)
 
 
 def yes_places(img):
-    """Where Play Again can be while none of the buttons can be seen: (after a night that was lost, after one that was won)."""
-    return tuple(_answer(img, again) for again, _ in AGAIN)
+    """Where Play Again can be while it can't be seen, the newest place first."""
+    return [yes for yes, _ in _end_places(img)]
 
 
 def yes_place(img) -> Hit:
-    """Where to press Play Again, whether it can be seen or not. If it can't, that is where it is in both cases, and there Play Next never is."""
-    seen = yes_button(img)
-    if seen:
-        return seen
-    lost, won = yes_places(img)
-    return won if has_next(img) else replace(won, w=lost.x + lost.w - won.x)
+    """Where to press Play Again, whether it can be seen or not."""
+    seen = ending(img)
+    if seen.again:
+        return seen.again
+    if seen.lobby and seen.others:                       # one of three is hidden, and they are around the middle
+        return replace(seen.lobby, x=round(1.5 * img.shape[1] - seen.lobby.center[0] - seen.others[0].center[0] - seen.lobby.w / 2))
+    if seen.lobby:
+        return next(yes for yes, no in _end_places(img) if _is_about(seen.lobby, no))
+    return yes_places(img)[0]
 
 
 def yes_button(img):
-    """Play Again, known by its green outline, or None. In a match nothing green is that big there. Until January 2, 2027 it was a YES under a
-    question, at the place where it still is after a night that was lost."""
-    return _outlined(img, _answer(img, AGAIN[has_next(img)][0]), 1)
+    """Play Again, known by its green outline and what stands on it, or None."""
+    return ending(img).again
 
 
 def again_count(img):
@@ -725,34 +809,15 @@ def is_same_count(a, b):
 
 
 def is_over(img):
-    """Whether the end screen is there for sure: Play Again in its green outline, and Back To Lobby in a red one beside it."""
-    return bool(yes_button(img) and has_lobby_button(img))
-
-
-def has_lobby_button(img):
-    """Whether Back To Lobby is there, beside Play Again."""
-    return _outlined(img, _answer(img, AGAIN[has_next(img)][1]), 2) is not None
-
-
-def _outlined(img, want, colour):
-    """A box as big as `want` about there, in an outline of that colour (0 to 2: blue, green, red), or None. On a phone the game stays
-    clear of the camera on both sides, so it can be narrower: 0.86 times as wide on a Pixel 9."""
-    least = 0.78 if layout.now.touch else 0.88
-    x0, y0, wide, high = want.x - want.w // 4, want.y - want.h // 2, want.w * 3 // 2, 2 * want.h
-    parts = cv2.split(img[y0:y0 + high, x0:x0 + wide])
-    others = [part for i, part in enumerate(parts) if i != colour]
-    _, _, boxes, _ = cv2.connectedComponentsWithStats(_mostly(parts[colour], others, 60, 255), connectivity=8)
-    for x, y, w, h, _ in boxes[1:]:              # the first one is the background. What goes on at an edge is larger: a wider button,
-        # or the green tree on Christmas Endless, of which this part shows a piece between its top and the hotbar
-        if least < w / want.w < 1.12 and 0.8 < h / want.h < 1.25 and 0 < x < wide - w and 0 < y < high - h:
-            return Hit(int(x0 + x), int(y0 + y), int(w), int(h), 1.0)
-    return None
+    """Whether the end screen is there for sure: Play Again in its green outline, and the way to the lobby in a red one beside it."""
+    seen = ending(img)
+    return bool(seen.again and seen.lobby)
 
 
 def _answers(img):
-    """Play Again and Back To Lobby on an end screen: for each the channel of its colour, and the other two."""
-    for across, one in zip(AGAIN[has_next(img)], (1, 2)):
-        at = _answer(img, across)
+    """Play Again and the way to the lobby on an end screen: for each the channel of its colour, and the other two."""
+    seen, again = ending(img), yes_place(img)
+    for at, one in (again, 1), (seen.lobby or replace(again, x=img.shape[1] - again.x - again.w), 2):
         box = cv2.split(img[max(0, at.y - 3):at.y + at.h + 3, max(0, at.x - 3):at.x + at.w + 3])
         yield box[one], [c for i, c in enumerate(box) if i != one]
 

@@ -41,9 +41,9 @@ from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LIST, LIST_X, LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, aims_in_the_middle,
-                     again_count, carpet, confirm_button, drawn_path, evened, enemies, has_lobby_button, has_next, health, in_hand, in_the_game, is_name,
+                     again_count, carpet, confirm_button, drawn_path, evened, enemies, ending, health, in_hand, in_the_game, is_name,
                      is_over, is_same_count, is_there, list_open, manager, manager_place, name_in, no_more, only_boosts, owner, panel_light, phone_box,
-                     roblox_box, says_else, ui_scale, unit_card, yes_button, yes_place, yes_places, yes_state)
+                     roblox_box, says_else, ui_scale, unit_card, yes_place, yes_places, yes_state)
 
 BUTTON = 0.7                            # the round one for the speed is to the left of where spots may go, and further down than this
 GRID = (14, 9)                          # so many places across x, y to look at or to click
@@ -4949,8 +4949,9 @@ def classify(img, T, games=()):
         return kind, {"button": button, "number": number}
     if kind:
         hits[kind] = button
-    yes = yes_button(img) or T.find(img, "yes")
-    again = not yes and (has_next(img) or has_lobby_button(img) and _has_title(img) or T.find(img, "play_again"))
+    end = ending(img)
+    yes = end.again or T.find(img, "yes")
+    again = not yes and (end.lobby and (end.others or _has_title(img)) or T.find(img, "play_again"))
     if again and not layout.now.touch:                   # there it only taps what it sees
         yes = yes_place(img)
     if yes:                                              # the speed button is there, too
@@ -4959,9 +4960,9 @@ def classify(img, T, games=()):
         if lost:
             hits["you_lost"] = lost
         return "end", hits
-    if layout.now.touch and not kind and any(_is_under_another(img, at) for at in ([yes_place(img)] if has_next(img) else yes_places(img))):
+    if layout.now.touch and not kind and any(_is_under_another(img, at) for at in ([yes_place(img)] if end.lobby else yes_places(img))):
         lost = _lost(img, T)                             # it is the end screen all the same, with something of another app over YES
-        if has_lobby_button(img) or _has_title(img):
+        if end.lobby or _has_title(img):
             return "end", {"strange": True, "covered": True, **({"you_lost": lost} if lost else {})}
     if again:
         return "end", {"strange": True}

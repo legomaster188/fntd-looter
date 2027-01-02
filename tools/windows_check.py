@@ -60,8 +60,9 @@ checks = {}
 
 
 def again(won):
-    """Where the middle of Play Again is, as a part of the width. After a won night Play Next is to the left of it."""
-    return shapes.ENDS["next"][1] if won else shapes.ENDS["again"][0]
+    """Where the middle of Play Again is, as a part of the width. After a won night the end screen here is the one of today, after a lost one that of the
+    morning of January 2, 2027."""
+    return shapes.ENDS[shapes.layout_of(won, morning=not won)]["again"]
 
 
 def pictures(folder, w, h, won, chosen):
@@ -78,7 +79,7 @@ def pictures(folder, w, h, won, chosen):
         if amount is not None:
             shot[140:140 + amount.shape[0], 510:510 + amount.shape[1]] = amount
         save(name, shapes.match(shot, w, h, (slice(72, 100), slice(500, 780)), (slice(140, 190), slice(510, 770))))
-    end, middle = shapes.ended(w, h, won=won), again(won)
+    end, middle = shapes.ended(w, h, won=won, morning=not won), again(won)
     places = {"again": (middle - 0.05, 0.815, middle + 0.05, 0.865)}
     save("end", end), save("popup", shapes.popup(end)), save("card", cv2.imread(str(frames / "match_17609d4.png"))[174:216, 850:930])
     save("price", cv2.imread(str(ROOT / "tests" / "unit_cards" / "1200.png")))

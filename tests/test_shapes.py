@@ -95,71 +95,100 @@ def test_knows_for_sure_that_a_night_is_over(size):
         assert vision.yes_button(img) and not vision.is_over(img), pressed
 
 
-def _on_again(hit, size, won=None):
-    """Whether a click in the middle of that is on Play Again, after a night that was won or lost (None: after both), and well inside of it."""
-    (x, y), places = (v / size[i] for i, v in enumerate(hit.center)), {True: (0.5,), False: (0.425,), None: (0.5, 0.425)}[won]
-    return all(abs(x - place) < 0.05 for place in places) and abs(y - 0.837) < 0.018
+WHEN = pytest.mark.parametrize("won, morning", [(True, False), (False, False), (True, True), (False, True)],
+                               ids=["won", "lost", "won that morning", "lost that morning"])
+
+
+def _on_again(hit, size, won, morning):
+    """Whether a click in the middle of that is on Play Again, and well inside of it."""
+    x, y = (v / size[i] for i, v in enumerate(hit.center))
+    return abs(x - shapes.ENDS[shapes.layout_of(won, morning)]["again"]) < 0.05 and abs(y - 0.837) < 0.018
 
 
 @SHAPES
-@pytest.mark.parametrize("won", [False, True], ids=["lost", "won"])
-def test_presses_play_again_and_never_play_next(size, won):
-    """After a night that was won the game offers the next one, too, right beside it, and that button is as green. It pressed that one, and everybody
-    who played one night over and over was sent on to the next."""
+@WHEN
+def test_presses_play_again_and_nothing_beside_it(size, won, morning):
+    """What is beside it is as green and leads to another night. It pressed that one, and everybody who played one night over and over was sent on to
+    the next. A few hours later the game put Play Again at a third place, so now that is read."""
     for light in (1, 2.5):
-        img = shapes.ended(*size, won=won)
+        img = shapes.ended(*size, won=won, morning=morning)
         screen, hits = B.classify(img if light == 1 else shapes.brighter(img, light), T)
-        assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], size, won), light
+        assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], size, won, morning), light
         assert ("you_lost" in hits) is not won, light
         assert vision.is_over(img), light
 
 
 @SHAPES
-def test_presses_play_again_when_one_of_the_three_is_covered(size):
-    for missing in "next", "again", "lobby":
-        img = shapes.ended(*size, shown=[one for one in ("title", "next", "again", "lobby") if one != missing])
-        screen, hits = B.classify(img, T)
-        assert screen == "end" and _on_again(hits["yes"], size, True), missing
-    for missing in "title", "again", "lobby":
-        screen, hits = B.classify(shapes.ended(*size, won=False, shown=[one for one in ("title", "again", "lobby") if one != missing]), T)
-        assert screen == "end" and _on_again(hits["yes"], size, False), missing
+@WHEN
+def test_presses_play_again_in_a_game_in_another_language(size, won, morning):
+    """Then it can't read the button, and goes by where that is."""
+    screen, hits = B.classify(shapes.ended(*size, won=won, morning=morning, foreign=True), T)
+    assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], size, won, morning)
 
 
 @SHAPES
-def test_what_it_presses_when_it_sees_none_of_them_is_play_again_in_any_case(size):
-    for won in False, True:
-        assert _on_again(vision.yes_place(shapes.ended(*size, won=won, shown=["title"])), size), won
-    assert _on_again(vision.yes_place(np.zeros((*size[::-1], 3), np.uint8)), size)
+@WHEN
+def test_presses_play_again_when_one_of_them_is_covered(size, won, morning):
+    there = shapes.ENDS[shapes.layout_of(won, morning)]
+    for missing, foreign in itertools.product(("title", *there), (False,) if morning else (False, True)):
+        img = shapes.ended(*size, won=won, morning=morning, foreign=foreign, shown=[one for one in ("title", *there) if one != missing])
+        screen, hits = B.classify(img, T)
+        assert screen == "end" and _on_again(hits["yes"], size, won, morning), (missing, foreign)
+
+
+@SHAPES
+def test_what_it_presses_when_it_sees_none_of_them_is_where_play_again_is_today(size):
+    for img in shapes.ended(*size, shown=["title"]), np.zeros((*size[::-1], 3), np.uint8):
+        assert _on_again(vision.yes_place(img), size, True, False)
+
+
+@SHAPES
+def test_two_boxes_beside_each_other_in_a_match_are_no_end_screen(size):
+    """A question of the game's has them as well, and it is answered with a green and a red one. They aren't around the middle of the window."""
+    w, h = size
+    for x in 0.3, 0.42, 0.55, 0.62:
+        for morning in False, True:
+            img = np.full((h, w, 3), 90, np.uint8)
+            wide, high = (0.1156, 0.0556) if morning else (0.1391, 0.0653)
+            for i, colour in enumerate(((19, 250, 20), (35, 31, 238))):
+                left = x + i * 1.13 * wide
+                cv2.rectangle(img, (round(left * w), round(0.81 * h)), (round((left + wide) * w), round((0.81 + high) * h)), colour, max(2, w // 640))
+            middle = x + 1.065 * wide
+            if abs(middle - 0.5) > 0.03 and abs(x + wide / 2 - 0.5) > 0.03:
+                seen = vision.ending(img)
+                assert not seen.again and not seen.lobby and not vision.is_over(img), (x, morning)
 
 
 @pytest.mark.parametrize("won", [True, False], ids=["won", "lost"])
+@pytest.mark.parametrize("morning", [False, True], ids=["today", "that morning"])
 @pytest.mark.parametrize("size", shapes.WINDOWS, ids=str)
-def test_sees_that_one_more_has_chosen_play_again(size, won):
+def test_sees_that_one_more_has_chosen_play_again(size, won, morning):
     """Above the button stands how many of the players have. After its own click it has to be one more."""
-    assert vision.again_count(shapes.ended(*size, won)) is None
-    seen = [vision.again_count(shapes.ended(*size, won, votes=votes)) for votes in ("0/4", "1/4", "2/4", "3/4", "4/4")]
+    assert vision.again_count(shapes.ended(*size, won, morning=morning)) is None
+    seen = [vision.again_count(shapes.ended(*size, won, votes=votes, morning=morning)) for votes in ("0/4", "1/4", "2/4", "3/4", "4/4")]
     for i, j in itertools.product(range(5), repeat=2):
         assert vision.is_same_count(seen[i], seen[j]) == (i == j), (i, j)
     assert not vision.is_same_count(seen[0], None) and not vision.is_same_count(None, seen[0])
 
 
-@pytest.mark.parametrize("name, won", [("end_won_next", True), ("end_lost_again", False)])
-def test_the_real_end_screens_of_2027(name, won):
+@pytest.mark.parametrize("name, won, morning", [("end_won_different", True, False), ("end_lost_different", False, False), ("end_won_next", True, True),
+                                                ("end_lost_again", False, True)])
+def test_the_real_end_screens_of_2027(name, won, morning):
     real = cv2.imread(str(ROOT / "tests/screens" / f"{name}.jpg"))
     for wide in 800, 1280, 1920, 2560:
         img = cv2.resize(real, (wide, round(wide * real.shape[0] / real.shape[1])), interpolation=cv2.INTER_AREA if wide < 1280 else cv2.INTER_CUBIC)
         screen, hits = B.classify(img, T)
-        assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], img.shape[1::-1], won), wide
+        assert screen == "end" and "strange" not in hits and _on_again(hits["yes"], img.shape[1::-1], won, morning), wide
         assert ("you_lost" in hits) is not won and vision.is_over(img), wide
 
 
 @pytest.mark.parametrize("missing", ["title", "again", "yes"])
 def test_the_end_screen_with_a_part_that_looks_different(missing):
-    """What it looks like after a win isn't known for sure: any two of the three have to do."""
+    """That's the one from before 2027, with a question. Any two of the three have to do."""
     shown = [p for p in ("title", "again", "yes") if p != missing]
     for size in shapes.WINDOWS[::3]:
         screen, hits = B.classify(shapes.end(*size, shown=shown), T)
-        assert screen == "end" and _on_again(hits["yes"], size, False), size
+        assert screen == "end" and (missing == "yes" or _on_again(hits["yes"], size, False, True)), size
 
 
 @SHAPES

@@ -3457,8 +3457,8 @@ def test_presses_yes_again_on_a_screen_in_hdr_mode_when_a_click_got_lost(desk, m
     assert game.runs >= 2 and game.missed == 0 and wrong == [], runner.said[-4:]
 
 
-@pytest.mark.parametrize("end, middle", [(shapes.end(1280, 720, pressed=None), 0.425), (shapes.ended(1280, 720), 0.5),
-                                         (shapes.ended(1280, 720, won=False), 0.425)], ids=["a question", "won", "lost"])
+@pytest.mark.parametrize("end, middle", [(shapes.end(1280, 720, pressed=None), 0.425), (shapes.ended(1280, 720), 0.344), (shapes.ended(1280, 720, won=False), 0.344),
+                                         (shapes.ended(1280, 720, morning=True), 0.5)], ids=["a question", "won", "lost", "won that morning"])
 @pytest.mark.parametrize("gamma", [0.6, 0.7, 0.75])
 def test_a_filter_of_the_graphics_card_is_no_hdr(desk, monkeypatch, gamma, end, middle):
     """It makes the dark parts of the game brighter and leaves the bright ones. The speed button, all dark, can't tell the one from the other,

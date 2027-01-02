@@ -121,30 +121,41 @@ def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=
     return buttons(out, pressed) if "yes" in shown else out
 
 
-ENDS = {"next": (0.3684, 0.5, 0.6316), "again": (0.425, 0.575)}         # the middles of its buttons: after a won night Play Next is the first one
+# The buttons of the end screen and how far to the right their middles are: since noon on January 2, 2027, and that morning after a night that was won
+# ("next") or lost ("again"). Green ones for all answers but the way to the lobby.
+ENDS = {"different": {"again": 0.3443, "different": 0.5, "lobby": 0.6557}, "next": {"next": 0.3684, "again": 0.5, "lobby": 0.6316},
+        "again": {"again": 0.425, "lobby": 0.575}}
 
 
-def ended(w, h, won=True, shown=("title", "next", "again", "lobby"), votes=None):
-    """The end screen since the update of January 2, 2027: a button for each answer and no question, all of them lit up. After a night that was won
-    there is Play Next as well, to the left of Play Again, and that leads to another night. shown: what of it isn't covered. votes: how many of
-    the players have chosen Play Again, like "1/4". That stands above it unless you are alone."""
-    src = cv2.imread(str(SCREENS / ("end_won_next.jpg" if won else "end_lost_again.jpg")))
+def layout_of(won=True, morning=False):
+    """Which of these an end screen has."""
+    return ("next" if won else "again") if morning else "different"
+
+
+def ended(w, h, won=True, shown=None, votes=None, morning=False, foreign=False):
+    """The end screen since January 2, 2027: a button for each answer and no question, all of them lit up. Beside Play Again is one that leads to
+    another night. shown: what of it isn't covered. votes: how many of the players have chosen Play Again, like "1/4". That stands above it unless you
+    are alone. morning: as it was before noon that day. foreign: other words on the buttons, as in another language."""
+    which = layout_of(won, morning)
+    src = cv2.imread(str(SCREENS / {"different": "end_lost_different.jpg", "next": "end_won_next.jpg", "again": "end_lost_again.jpg"}[which]))
+    titled = cv2.imread(str(SCREENS / ("end_won_next.jpg" if won else "end_lost_again.jpg")))
     (high, wide), sx, sy = src.shape[:2], w / W, h / src.shape[0]
+    bw, bh, y, words_at = (0.1391, 0.071 * (1 - 58 / h), (58 + 0.827 * (h - 58)) / h, 0.8417) if which == "different" else (0.1156, 0.0556, 0.8366, 0.8366)
     out = np.full((h, w, 3), 24, np.uint8)
     cv2.rectangle(out, (round(0.345 * w), round(0.34 * h)), (round(0.655 * w), round(0.675 * h)), (30, 30, 30), -1)
-    if "title" in shown:
+    if shown is None or "title" in shown:
         at = 0.161 if won else 0.214                                                # higher up when the time it took stands below
-        part = src[round((at - 0.04) * high):round((at + 0.04) * high), round(0.36 * wide):round(0.64 * wide)]
-        _put(out, _bigger(part, min(sx, sy)), 0.5, at)
-    for name, x in zip(("next", "again", "lobby") if won else ("again", "lobby"), ENDS["next" if won else "again"]):
-        if name in shown:
-            _outlined(out, [(x - 0.0578) * W, 0.809 * H, (x + 0.0578) * W, 0.8645 * H], (35, 31, 238) if name == "lobby" else (19, 250, 20))
-            words = src[round(0.8215 * high):round(0.852 * high), round((x - 0.05) * wide):round((x + 0.05) * wide)]
-            _put(out, _bigger(words, min(sx, sy)), x, 0.8366)
-        if votes and name in ("next", "again"):
-            text = np.hstack([[[(DOTS | WAVE)[c][y] >> (7 - i) & 1 for i in range(8)] for y in range(8)] for c in (votes if name == "again" else "0" + votes[1:])])
+        part = titled[round((at - 0.04) * titled.shape[0]):round((at + 0.04) * titled.shape[0]), round(0.36 * wide):round(0.64 * wide)]
+        _put(out, _bigger(part, min(sx, h / titled.shape[0])), 0.5, at)
+    for name, x in ENDS[which].items():
+        if shown is None or name in shown:
+            _outlined(out, [(x - bw / 2) * W, (y - bh / 2) * H, (x + bw / 2) * W, (y + bh / 2) * H], (35, 31, 238) if name == "lobby" else (19, 250, 20))
+            words = src[round((words_at - 0.0153) * high):round((words_at + 0.0153) * high), round((x - 0.43 * bw) * wide):round((x + 0.43 * bw) * wide)]
+            _put(out, _bigger(words[::-1, ::-1] if foreign else words, min(sx, sy)), x, y)
+        if votes and name in ("next", "again", "different"):
+            text = np.hstack([[[(DOTS | WAVE)[c][row] >> (7 - i) & 1 for i in range(8)] for row in range(8)] for c in (votes if name == "again" else "0" + votes[1:])])
             lines = cv2.resize(text.astype(np.float32), None, fx=sx, fy=sx, interpolation=cv2.INTER_AREA if sx < 1 else cv2.INTER_LINEAR)
-            _put(out, np.round(24 + lines[..., None] * (np.array([12, 224, 12]) - 24)).astype(np.uint8), x, 0.786)
+            _put(out, np.round(24 + lines[..., None] * (np.array([12, 224, 12]) - 24)).astype(np.uint8), x, y - bh / 2 - 0.0228)
     return out
 
 
