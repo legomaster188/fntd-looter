@@ -171,7 +171,17 @@ class Practice:
         ahead = np.array([math.sin(a) * math.cos(down), -math.sin(down), math.cos(a) * math.cos(down)])
         right = np.array([math.cos(a), 0.0, -math.sin(a)])
         up = np.array([math.sin(a) * math.sin(down), math.cos(down), math.cos(a) * math.sin(down)])
-        return np.array([0.0, EYES + self._high(), 0.0]) - self.back * ahead, ahead, right, up
+        return np.array([self.me[0], EYES + self._high(), self.me[1]]) - self.back * ahead, ahead, right, up
+
+    me = 0.0, 0.0                                       # how far you have walked since the match began
+
+    def walk(self, x, z):
+        self.me, self.seen = (self.me[0] + x, self.me[1] + z), {}
+
+    def off(self, units):
+        """How many dots beside where it stands the macro thinks each of its units is, in the picture."""
+        there = [self.to_screen(u["x"], 0, u["z"]) for u in self.units]
+        return [round(math.dist((u.fx * self.w, u.fy * self.h), at[:2])) if at else math.inf for u, at in zip(units, there)]
 
     def _high(self):
         """How far above the map you still are."""

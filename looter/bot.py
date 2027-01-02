@@ -98,7 +98,9 @@ FIRST_ONES = 2                          # so many units of a night stand where t
 NEW, LONGEST = (0, 0, 1), 10 ** 4       # what it knows about a night it hasn't played yet, see Bot.nears
 BEST, POOR = 0.9, 2                     # some places that are worth so much have to be in sight, and those worth less than so many
 #                                         fifths of the best one are poor,
-HIDES = 1.5                             # on Endless one where a unit hides another is as good as a clear one that is worth so many fifths less,
+TAKE_UP, MOSTLY = 60, 0.9               # places that the units of a night take up. When you want them at the entrance or the exit, the best of those in
+#                                         sight have to be worth so much of the best of all,
+HIDES = 1.5                             # on a map that it knows one where a unit hides another is as good as a clear one that is worth so many fifths less,
 LEAVES, BURIES = 0.5, 1.9               # when no click opens a unit with more than that chance, for all that stand in front of it, it can't get its levels.
 #                                         Such a place is a poor one, and that counts for so much as if one only hides some of another one
 SPREAD = 5.0                            # and the ones it tries with one unit are so many studs apart: what is in the way at one of
@@ -129,6 +131,9 @@ ROUNDS = 2                              # so often it looks all round for enemie
 WRONG_BY = 15                           # a turn is wrong by so manyth of it at most
 LITTLE = 10.0                           # so many degrees make no difference on a map that it knows. On the others so many things on the floor
 SAME_FLOOR = 60                         # have to say where that is now, if the camera was tilted as well
+NEARLY = 0.03                           # so much of the picture a unit may be beside where it seems to be before it has turned there
+STEPS, WALKS = 1.5, 1.1                 # it can be so many studs beside where you stand. Up to twice as many are only steps that you have walked if it
+#                                         fits so much better from there
 ASTRAY = (0, 24, -48, 72, -96, 48)      # and when it can't tell how far it is off, it looks around for the way back. In the end
 #                                         it is where it was
 SAVE_S, HOPE_S = 120.0, 10.0            # it saves up to so long for the first unit on another side: upgrades elsewhere don't help
@@ -246,8 +251,11 @@ DARK = 0.1                              # of the picture is brighter than black 
 BARE_S = 2.0                            # a match without waves, money and cards for this long is over
 LOOKS, PICTURES = 3, 30                 # at the cards of the units, a second apart, before a slot counts as empty, and before it stops
 #                                         waiting for the pictures on them
-BOOST, TWICE = (12.0, 15.0), 0.7        # studs: a unit that only makes others stronger does so with all that are this close, and with none
-#                                         further away than that. To those that have one already it is worth so much less
+BOOST, TWICE = (12.0, 15.0), 0.9        # studs: a unit that only makes others stronger does so with all that are this close, and with none
+#                                         further away than that. To those that have one like it already it is worth so much less
+BOOSTS = {1500: (18.0, 25.0), 2000: (18.0, 20.0), 15000: (16.0, 22.0)}     # those for other prices reach further, the more so the more levels they have
+FARTHER, STRONGER = (1500, 15000), 0.2  # these let them reach further, the others let them hit harder. Both can count for the same unit, and
+#                                         each makes it so much better
 FRIENDS, PAYS = 3, 10                   # what it adds is a few percent of what they do. For the same money another unit or level does more
 #                                         until there are so many of them, and there has been so many times as much money as it costs
 AHEAD_S = 60.0                          # an account that has nothing to place but boosters waits so long for the first units of your
@@ -329,6 +337,12 @@ def _grid(di, dj):
     x0, y0, x1, y1 = layout.now.play
     return _free([(x0 + (x1 - x0) * (i + di) / GRID[0], y0 + (y1 - y0) * (j + dj) / GRID[1])
                   for i in range(GRID[0]) for j in range(GRID[1])])
+
+
+def _reaches(booster, there, at):
+    """How surely a unit of that slot at that place makes those at these places stronger, from 0 to 1. All of it on the floor."""
+    near, far = BOOSTS.get(booster.price, BOOST)
+    return np.clip((far - np.hypot(*(np.asarray(there, float) - at).T)) / (far - near), 0, 1)
 
 
 def _free(places):
@@ -532,6 +546,7 @@ class Match:
     heads: tuple = None        # by touch and on Christmas Endless: where it should look after its own turns since then, and up to so many
     #                            degrees beside that.
     before: object = None      # What could be seen before that, in a small picture,
+    walked: object = None      # what it has seen since then of the map of Christmas Endless: you may have walked on as well
     nearly: list = field(default_factory=list)             # and since then: a view that wasn't sure, what it saw there, and how far it had turned
     still: bool = False        # whether the camera stood still there,
     missed: int = 0            # how often in a row it didn't find it,
@@ -1677,7 +1692,7 @@ class Bot:
             m.used, was = False, [one for v, one in m.sights if v is m.view]
             if was and not was[0].stays(self._sight()):
                 m.still, m.fingered, m.missed, m.around, m.before, m.nearly = False, True, 0, 0, None, []
-        before, turned = m.view, True
+        before, turned, one = m.view, True, m.map
         if before and (m.fingered or m.home):
             there, beside = self._has_to_look(before)
             nearly, at = [], sum(DRAGGED[:m.around + 1])
@@ -1687,6 +1702,8 @@ class Bot:
                 for other, was, then in m.nearly if view and view is not before else ():
                     view = m.map.by_both(self.frame, view, was, other, at - then, 2 + abs(at - then) / WRONG_BY)
                 m.nearly += [(*one, at) for one in nearly]
+            if m.ring and m.map is not endless and m.fingered and (view is None or view is not there):
+                view = self._walked_on(view, None if m.around else before, at) or view
             if view is None and m.fingered:            # nothing of the path is in sight there, but it can turn back
                 view = there
             m.check_at = now                           # and then it has to know what this one looks like
@@ -1697,6 +1714,8 @@ class Bot:
                 view = m.map.anywhere(self.frame, *there) or (there[0] if m.units and m.still else None)
             else:
                 view = m.map.find(self.frame, before, m.still, *finger) if before or m.map is endless else self._which_map()
+                if not view and not before and m.walked and m.map is not endless:
+                    view = self._walked_on(None, None, m.at * camera.SIDE)
             if not view and not before and m.map is endless:
                 if now < self._stays_from():
                     m.view_at = min(now + MAP_AGAIN_S, self._stays_from())             # that look says nothing about Christmas Endless
@@ -1732,7 +1751,7 @@ class Bot:
         if m.fingered:
             m.fingered, m.around, m.before, m.nearly = False, 0, None, []
             if before and view is not before and m.units:
-                m.home = self._gets_at_most(view, m.home or before)
+                m.home = self._gets_at_most(view, m.home or before, m.map is one)
         if m.home and abs(view.turn_to(m.home)) < LITTLE:
             view, m.home = m.map.again(self.frame, m.home, view), None
         m.seen_at, m.missed, m.still, m.heads = now, 0, view is before, None
@@ -1756,6 +1775,31 @@ class Bot:
             self._check_map()
         return m.still
 
+    def _walked_on(self, view, before, facing):
+        """On Christmas Endless, after your finger or your mouse has been on the game: the view from where you stand now, if you have walked on.
+        Then its units are somewhere else in the picture, even if the camera looks where it did. view: the one that fits if you have only turned
+        it. before: how it stood until then, at the first look. facing: how far it has looked round since."""
+        m = self.match
+        if before:
+            m.walked = ring.Ring(ring.on_ring(before, m.map).you())
+        if not m.walked:
+            return None
+        new, was = m.walked.look(self.frame, camera.tilt(camera.upright(self.frame)), facing), m.map.tree
+        far = math.dist(new.you(), ring.on_ring(view, m.map).you()) if new and view else math.inf
+        if not new or far < STEPS or far < 2 * STEPS and new.fits < WALKS * view.fits:
+            return None
+        m.map, new = ring.here(new)
+        x, z = m.map.tree[0] - was[0], m.map.tree[1] - was[1]
+        for u in m.units:                              # each map has its middle where you stand, and the tree is where it was
+            if u.stands:
+                u.stands = u.stands[0] + x, u.stands[1] + z
+            elif u.again_at < math.inf:                # it has placed that one since then, while it couldn't see the map
+                u.stands = tuple(map(float, new.after((u.side - m.at) * camera.SIDE).on_map(u.fx, u.fy, self.frame.shape)))
+        home = m.home or m.view
+        m.home, m.sights, m.heads, m.walked = home and new.after(new.turn_to(home)), [], None, None
+        self.log(self.name, f"you have walked on, and now it knows where its units are, seen from there{self._fits(new)}")
+        return new
+
     def _has_to_look(self, before):
         """After your finger has been on the game: (how the camera has to stand now, up to so many degrees beside that). None if nothing says so."""
         m = self.match
@@ -1768,14 +1812,14 @@ class Bot:
             return before, 0.0
         return (before.after(change.angle), 2 * OFF) if change.angle is not None and change.share >= camera.TURNED else (None, 0.0)
 
-    def _gets_at_most(self, view, home):
+    def _gets_at_most(self, view, home, stays):
         """Where the camera has to look now that your finger has turned it: as near to where it did before as it goes, but so that it gets at the
-        most of its units. After it was tilted as well some of them can be behind the game's buttons there."""
+        most of its units. After it was tilted as well some of them can be behind the game's buttons there. stays: you stand where you did."""
         def many(angle):
             there = view.after(view.turn_to(home) + angle)
             places = [there.on_screen(*u.stands, self.frame.shape)[:2] for u in self.match.units if u.stands]
-            return sum(_in_reach(replace(self.match.units[0], fx=x, fy=y)) for x, y in places)
-        here = many(0) > 0                             # then it isn't worth it for only one more
+            return sum(_in_reach(replace(self.match.units[0], fx=x + off, fy=y)) for x, y in places for off in (-NEARLY, NEARLY)) / 2
+        here = stays and many(0) > 0                   # then it isn't worth it for only one more
         return home.after(max(sorted(range(-90, 91, 15), key=abs), key=lambda angle: many(angle) + (here and not angle)))
 
     def _surely(self, view, now):
@@ -2195,14 +2239,24 @@ class Bot:
         return last < first
 
     def _shows(self, view):
-        """(whether enough of the good places are in sight from there, how many are)."""
+        """(whether enough of the good places are in sight from there, how many are). When you want the units at the entrance or the exit it goes by
+        how good the best ones are, in percent: many others can be in sight where those are not."""
         m, which = self.match, self._in_sight(view)[3]
-        there = m.map.places()[2]
+        wish = self._at_an_end()
+        there = m.map.worth([], m.wave, wish) if wish else m.map.places()[2]
         here, many = there[which], endless.good(there[which])
         if m.map is endless:
             return 2 * many >= endless.good(there), many
-        return bool(3 * many >= endless.good(there) and here.max(initial=0) >= BEST
-                    and m.map.shares()[:, which].max(axis=1, initial=0).min() >= endless.GOOD), many                      # of every way
+        enough = 3 * many >= endless.good(there)
+        if wish:
+            many, most = (round(100 * float(np.sort(worth)[-TAKE_UP:].sum()) / TAKE_UP) for worth in (here, there))
+            enough = many >= MOSTLY * most
+        return bool(enough and here.max(initial=0) >= BEST
+                    and m.map.shares(wish)[:, which].max(axis=1, initial=0).min() >= endless.GOOD), many                  # of every way
+
+    def _at_an_end(self):
+        """What _nearer() says when you want the units at the entrance or the exit, else 0."""
+        return self._nearer() if self.match.map is not endless and self.cfg.get("place") in ("start", "end") else 0
 
     def _beside_the_buttons(self, path):
         """On a phone the bar at the top hides the middle of what is far away: no enemy can be seen there, and no unit can stand there. How
@@ -2252,7 +2306,7 @@ class Bot:
             return 0
         shown = {angle: self._shows(m.view.after(angle)) for angle in range(-180, 180, EVERY)}
         bad = [angle for angle, (enough, _) in shown.items() if not enough]
-        shares = None if m.endless else m.map.shares() >= endless.GOOD         # there they all go round and come by the same places
+        shares = None if m.endless or self._at_an_end() else m.map.shares() >= endless.GOOD      # there they all go round and come by the same places
 
         def good(angle):
             enough, many = shown[angle]
@@ -3489,7 +3543,8 @@ class Bot:
         """Whether one that makes others stronger stands close enough to it."""
         seen = lambda it: self.match.eye.ground(it.fx, it.fy, self.frame.shape)
         far = lambda b: math.dist(u.stands, b.stands) if u.stands and b.stands else math.dist(seen(u), seen(b))     # on the map, or
-        return any(self._slot(b.slot).booster and b.side == u.side and far(b) < BOOST[1] for b in self.match.units)   # in the picture
+        return any(s.booster and b.side == u.side and far(b) < BOOSTS.get(s.price, BOOST)[1]                          # in the picture
+                   for b in self.match.units for s in [self._slot(b.slot)])
 
     def _pays(self, slot):
         """Whether one more unit that only makes others stronger is worth its price by now."""
@@ -3765,6 +3820,8 @@ class Bot:
             (x, y, away, which), wish = self._in_sight(), 0 if m.map is endless else self._nearer()
             best = m.map.places()[2] if m.map is endless else m.map.worth([(*u.stands, u.level) for u in self._hitters() if u.stands],
                                                                           m.wave, wish)
+            if not slot.booster:
+                best = best * self._stronger(np.stack(m.map.places()[:2], axis=1))
             # As good ones: the nearest first. But on a night those come before that meet the enemies sooner
             late = 0 if m.map is endless or m.map.tree or wish == maps.EXIT else m.map.begins[which]
             fine = away < m.within
@@ -3773,12 +3830,12 @@ class Bot:
             worth = {(x, y): (round(5 * best / most), -late, 0) for x, y, late, best in near}
             worth, path = {p: worth[p] for p in _free(worth)}, [None] * TRAIL
         else:
-            worth = self._worth(_free(m.eye.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path)
+            worth = self._worth(_free(m.eye.on_floor(layout.now.play, self.frame.shape, APART, LEAST)), path, not slot.booster)
             if layout.now.touch and (self.christmas or not m.units):
                 far = {p for p in worth if math.hypot(*m.eye.ground(*p, self.frame.shape)) > FAR}
         close = dict(zip(worth, self._close(list(worth))))
         buries = {p for p, it in close.items() if it == BURIES}
-        between = slot.booster and self._between(worth)
+        between = slot.booster and self._between(worth, slot)
         if between:                                      # there it can hardly help hiding one of them from a click a little
             worth, path = {p: (much - (close[p] > 0), *rest) for p, (much, *rest) in between.items()}, [None] * TRAIL
             close = {p: 2 * (it == 2) for p, it in close.items()}
@@ -3790,7 +3847,7 @@ class Bot:
         # unit would lose its next levels: those come first then, and after them it may be a good one
         poor = lambda p: p in buries or (worth[p][0] < least or p in far and self.christmas) and len(path) >= TRAIL
         places = [p for p in worth if worth[p][2] <= FURTHEST and close[p] < 2 and not self._covered(p)]
-        cost = HIDES if m.map is endless else 11       # more than any place is worth, so the clear ones come first
+        cost = HIDES if m.view else 11                 # more than any place is worth, so the clear ones come first
         places.sort(key=lambda p: (seen(p), poor(p), p in far, cost * close[p] - worth[p][0], close[p], poor(p) and worth[p][2],
                                    -worth[p][1], abs(p[0] - 0.5) + abs(p[1] - 0.4)))         # nothing known yet: centre out
         good = sum(not seen(p) and not poor(p) for p in places)
@@ -3840,9 +3897,17 @@ class Bot:
         """Where on the floor these places in the picture are, in studs."""
         return np.stack((self.match.view.on_map if self.match.view else self.match.eye.ground)(x, y, self.frame.shape), axis=-1)
 
-    def _near(self, place):
-        """How many of its units are close enough to that place on the floor to be made stronger from there."""
-        return sum(math.dist(place, at) < BOOST[1] for _, at, slot in self._standing() if not slot.booster)
+    def _near(self, place, booster):
+        """How many of its units are close enough to that place on the floor to be made stronger from there by a unit of that slot."""
+        return sum(math.dist(place, at) < BOOSTS.get(booster.price, BOOST)[1] for _, at, slot in self._standing() if not slot.booster)
+
+    def _stronger(self, there):
+        """How much better a unit does at each of these places on the floor because of those that stand there to make it stronger."""
+        out = np.ones(len(there))
+        for wider in (True, False):
+            near = [_reaches(slot, there, at) for _, at, slot in self._standing() if slot.booster and (slot.price in FARTHER) == wider]
+            out += STRONGER * np.max(near, axis=0, initial=0) if near else 0
+        return out
 
     def _standing(self):
         """Its units, where on the floor each of them stands, and their slots. Only those on this side, if it doesn't know the map, and
@@ -3851,22 +3916,22 @@ class Bot:
         return [(u, u.stands if m.view else self._floor(u.fx, u.fy), self._slot(u.slot)) for u in m.units
                 if (u.stands if m.view else u.side == m.at) and u.again_at < math.inf] + (self._theirs() if m.view else [])
 
-    def _between(self, worth):
+    def _between(self, worth, booster):
         """The same places for a unit that only makes others stronger: how much of them it reaches from there, in tenths of the most.
         Out of as good ones it takes one in the middle of those, and leaves the best places to them. {} when there are none."""
         units = self._standing()
         others = [it for it in units if not it[2].booster]
         if not worth or not others:
             return {}
-        reach = lambda a, b: np.clip((BOOST[1] - np.linalg.norm(a[:, None] - b[None], axis=2)) / (BOOST[1] - BOOST[0]), 0, 1)
         there, here = np.array([at for _, at, _ in others], float), self._floor(*np.array(list(worth), float).T)
         much = np.array([math.sqrt(max(1, slot.price)) * (1 + u.level) for u, _, slot in others])      # what they are good for
+        new = np.ones(len(others))                       # and how much of them no other one like it makes stronger yet
         if self.match.view and self.match.map is endless:
             much *= endless.reached(there)
-        have = [at for _, at, slot in units if slot.booster]
-        if have:
-            much *= 1 - TWICE * reach(there, np.array(have, float)).max(axis=1)
-        each = reach(here, there) * much
+        for _, at, slot in units:
+            if slot.booster and (slot.price in FARTHER) == (booster.price in FARTHER):
+                new = np.minimum(new, 1 - TWICE * _reaches(slot, there, at))
+        each = np.stack([_reaches(booster, here, at) for at in there], axis=1) * much * new
         reached, far = each.sum(axis=1), np.linalg.norm(here[:, None] - there[None], axis=2)
         middle = (each * far).sum(axis=1) / np.maximum(1e-9, reached)
         reached[[0 < away < BESIDE for *_, away in worth.values()]] *= 0.4                             # nothing can stand on the path
@@ -3951,20 +4016,24 @@ class Bot:
             fine &= ~self.match.map.hidden(there, [(view or self.match.view).numbers()])[0]
         return x[fine], y[fine], away[fine], np.flatnonzero(fine)
 
-    def _worth(self, spots, path):
+    def _worth(self, spots, path, hits=True):
         """What each of these spots is good for: how much of the enemies' path a unit there would reach, in fifths of the most,
-        how much moves around it, and how many studs away the path is."""
+        how much moves around it, and how many studs away the path is. hits: whether it is for one that others can make stronger."""
         side, reached, near = self.match.side, np.zeros(len(spots)), np.zeros(len(spots))
         if len(path) >= TRAIL and spots:
             began, late = min(side.trail.values(), default=0), (1 + LATER) / 2
             when = [(side.when(p) if p in side.trail else began + WALK_S) - began for p in path]       # what is only drawn is further on
             count = np.array([1 + LATER * t / WALK_S if t <= WALK_S else late for t in when])
+            if side.trail and self.cfg.get("place") == "start" and not self.match.hurt:
+                count = 1 + LATER * np.clip(1 - np.array(when) / min(WALK_S, max([1, *(t for t in when if t < WALK_S)])), 0, 1)
             path = np.array(list(path)) * CELL
             there = np.stack(self.match.eye.ground(*np.array(spots).T, self.frame.shape), axis=1)
             far = np.linalg.norm(path[None] - there[:, None], axis=2)
             reached = (np.clip((REACH[1] - far) / (REACH[1] - REACH[0]), 0, 1) * count).sum(axis=1)
             near = far.min(axis=1)                     # nothing can stand on the path itself, and not every unit reaches far
             reached[(near < BESIDE) | (near > REACH[0])] *= 0.4
+            if hits:
+                reached *= self._stronger(there)
         most = max(1e-9, reached.max(initial=0))
         return {p: (round(5 * r / most), side.heat.score(*p), far) for p, r, far in zip(spots, reached.tolist(), near.tolist())}
 
@@ -4074,7 +4143,7 @@ class Bot:
                 self.stats["placed"] += 1
                 m.spent += cost or slot.price * (not unsure)
                 self.log(self.name, f"placed a unit from slot {slot.key}{f' for ${slot.price:,}' if slot.price else ''}, {len(m.units)} down now"
-                         + (f". It is close to {self._near(self._floor(*p))} of the others" if slot.booster else ""))
+                         + (f". It is close to {self._near(self._floor(*p), slot)} of the others" if slot.booster else ""))
                 self.next_at = now + 0.4
                 self._at_known_limit(slot)
                 return

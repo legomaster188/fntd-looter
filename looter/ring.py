@@ -50,6 +50,8 @@ RED, BLUE, NONE = 3, -2, 1              # what each of the first two dots of a d
 TELLS, LIKELY = 2, 1                    # so far ahead of all others the right one has to be, and so far when there is no time for another look: of 64
 #                                         of those in real matches 62 were right
 BEGUN = 1, 2                            # what it says that a match can begin there: later you can have walked, but not right after it has begun
+NEARBY, FAR_OFF = 14.0, 30.0            # when you may have walked on, it looks so many studs round the last place first. And as long as nothing else tells,
+#                                         it is the side you were on, unless you have come further than that
 SHOWN = 1.4                             # so many studs round its middle a dot has to be in sight
 
 
@@ -82,6 +84,11 @@ def here(view):
     ways = tuple(tuple((round(a - x, 1), round(b - z, 1)) for a, b in way) for way in MAP.ways)
     floor = tuple((a - x, b - z, c - x, d - z) for a, b, c, d in MAP.floor)
     return replace(MAP, ways=ways, floor=floor, tree=(-x, -z, *CONE)), replace(view, x=view.x - x, z=view.z - z)
+
+
+def on_ring(view, one):
+    """That view on MAP again. one: the map that it is on, from here()."""
+    return replace(view, x=view.x - one.tree[0], z=view.z - one.tree[1])
 
 
 def turned_round(view, times):
@@ -228,10 +235,11 @@ def _is_bare(img, u, v, stud, light):
 
 class Ring:
     """Where the camera stands on this map. There can be too few dots in sight to tell the way out, so it remembers what it has seen in the
-    other directions: you stay where you are. facing: how many degrees the camera has been turned to the right since the beginning."""
+    other directions: you stay where you are. facing: how many degrees the camera has been turned to the right since the beginning.
+    was: where you stood before, if you may have walked on from there."""
 
-    def __init__(self):
-        self.view, self.worth, self.dots = None, 0.0, np.zeros((3, 6))
+    def __init__(self, was=None):
+        self.view, self.worth, self.dots, self.was = None, 0.0, np.zeros((3, 6)), was
         self.facing, self.seen = 0.0, []                # where it looked in that view, and all directions into which it has looked
         self.shape, self.begins = None, False
 
@@ -245,12 +253,12 @@ class Ring:
         self.begins |= begins
         self.seen += [facing] * new
         there = self._now(facing)
-        for places in _starts(), _spots():             # to go through all of them takes a slow computer seconds
+        for places in _beside(self.was) if self.was else _starts(), _spots():          # to go through all of them takes a slow computer seconds
             views = _views(img, seen, tilt, places)
             if there:
                 views.append(_closely(seen, _numbers(there), tilt))
             best = max([best, *(self._worth(img, spots, view) for view in views)], key=lambda one: one[0])
-            if max(best[0], self.worth) >= (CERTAIN if begins else SURE):
+            if max(best[0], self.worth) >= (CERTAIN if begins or self.was else SURE):
                 break
         if len(best) > 1 and (best[3] or best[0] > self.worth):
             worth, view, dots, same = best
@@ -272,7 +280,8 @@ class Ring:
             k = min(range(6), key=lambda k: math.dist(turned[k].you(), self.view.you()))
             if math.dist(turned[k].you(), self.view.you()) < SAME:
                 view, dots, same = turned[k], np.roll(dots, k, axis=1), True
-        worth = view.fits + COUNTS * dots[:2].sum() + TREE_IS * _tree(img, [view.numbers()])[0] + BEGAN * (_from_start(view).min() < START)
+        worth = view.fits + COUNTS * dots[:2].sum() + TREE_IS * _tree(img, [view.numbers()])[0]
+        worth += BEGAN * (not self.was and _from_start(view).min() < START)
         return worth + 2 * COUNTS * same, view, dots, same
 
     def _is_new(self, facing):
@@ -293,7 +302,11 @@ class Ring:
     def _says(self):
         """For each corner: how much speaks for the way out being there."""
         blue, red, none = np.minimum(self.dots, 2)
-        return RED * red + BLUE * blue + NONE * none * (blue == 0) + BEGUN[self.begins] * np.clip(START - _from_start(self.view), 0, 1)
+        says = RED * red + BLUE * blue + NONE * none * (blue == 0)
+        if not self.was:
+            return says + BEGUN[self.begins] * np.clip(START - _from_start(self.view), 0, 1)
+        far = np.array([math.dist(turned_round(self.view, OUT - k).you(), self.was) for k in range(6)])
+        return says + TELLS * ((far == far.min()) & (far < FAR_OFF))
 
     def _which(self, ahead):
         """That view from the right side, if it is so far ahead."""
@@ -348,6 +361,13 @@ def _spots():
     """All places where you can stand. Those where a match begins come first."""
     places = np.stack([v.ravel() for v in np.meshgrid(*[np.arange(-ROOM, ROOM + 0.1, SPOTS)] * 2)], axis=-1)
     return np.vstack([_starts(), _on_one_side(places)])
+
+
+def _beside(you):
+    """The places all round that one."""
+    x, z = (v.ravel() for v in np.meshgrid(*[np.arange(-NEARBY, NEARBY + 0.1, SPOTS)] * 2))
+    near = np.hypot(x, z) <= NEARBY
+    return np.stack([x[near], z[near]], axis=-1) + you
 
 
 def _views(img, seen, tilt, spots):

@@ -390,6 +390,20 @@ def test_which_file_this_copy_is_updated_with(frozen, monkeypatch, tmp_path):
     assert U.mine() is None                             # from the source
 
 
+@pytest.mark.parametrize("says, blocked", [(None, False), (OSError(22, "Invalid argument"), True), (PermissionError(13, "Permission denied"), False)])
+def test_knows_when_a_virus_scanner_blocks_it(frozen, monkeypatch, says, blocked):
+    """When Microsoft Defender calls a file a virus nobody can open it any more, and to Python that is an invalid argument."""
+    def opens(path, how):
+        assert path == str(frozen.here) and how == "rb"
+        if says:
+            raise says
+        return open(path, how)
+    monkeypatch.setattr(U, "open", opens, raising=False)
+    assert U.blocked() == blocked
+    monkeypatch.delattr(sys, "frozen")
+    assert not U.blocked()                              # from the source there is no file like that
+
+
 def _new(name):
     file = U.FOLDER / f"2.0.3 {name}"
     file.write_bytes(b"new")

@@ -624,6 +624,19 @@ def test_news_goes_away_but_what_needs_you_stays(desk, monkeypatch):
     assert "close every Roblox window" in w.line.cget("text")
 
 
+def test_says_that_a_virus_scanner_blocks_it(desk, monkeypatch):
+    """Until it is closed it goes on. After that Windows doesn't open it any more, and nobody would know why."""
+    w, now, blocked, told = desk.window, [0.0], [], []
+    monkeypatch.setattr(app.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(app.updates, "blocked", lambda: bool(blocked))
+    monkeypatch.setattr(w.runner, "wrong", lambda *what: told.append(what))
+    began = w.tried_at
+    for after, blocked[:], says in (61, [], ("", 0)), (122, [1], (app.BLOCKED, 1)), (183, [1], (app.BLOCKED, 1)), (244, [], (app.BLOCKED, 1)):
+        now[0] = began + after
+        w._watch_file(), w.refresh()
+        assert (w.line.cget("text"), len(told)) == says, after
+
+
 def test_new_windows_play_too_starts_the_open_ones(desk):
     desk.open = [7, 8]
     desk.look()
