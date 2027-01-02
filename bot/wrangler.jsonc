@@ -1,0 +1,21 @@
+{
+  "name": "fntd-looter-bot",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-20",
+  "workers_dev": true,
+  "preview_urls": false,
+  // bot.sql makes the table in it
+  "d1_databases": [{ "binding": "DB", "database_name": "fntd-looter-bot", "database_id": "" }],
+  // The Public Key of the application on https://discord.com/developers/applications, which is no secret. The token of its bot
+  // is one: npx wrangler secret put TOKEN
+  "vars": { "PUBLIC_KEY": "" },
+  // once a day it deletes the links that nobody uses any more
+  "triggers": { "crons": ["30 9 * * *"] },
+  // only what goes wrong is logged, not who sent something
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  // for one address: so many new codes a minute, and so much of everything else
+  "ratelimits": [
+    { "name": "CODES", "namespace_id": "2203", "simple": { "limit": 5, "period": 60 } },
+    { "name": "LIMIT", "namespace_id": "2204", "simple": { "limit": 60, "period": 60 } }
+  ]
+}

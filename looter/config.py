@@ -44,6 +44,8 @@ DEFAULTS = {"slots": ["1", "2", "3", "4", "5"], "endless_slots": ["1", "2", "3",
             "lift": "",                      # and which one that is, one of lobby.WAYS. Empty: the one it played in last
             "reconnect": True,               # press Reconnect when the connection was lost
             "place": "",                     # where units stand on a night, one of PLACES. Empty: as hard as it is, and as it went the last time
+            "discord": "",                   # what the Discord bot tells you, one of posts.POSTS
+            "bot_key": "",                   # and the key for that. A secret: whoever has it can write to you through the bot
             "naughty": False,                # when Christmas Endless asks, vote for naughty and not for nice
             "played": "",                    # what was played last, because each has its own: one of lobby.WAYS
             "maps": [],

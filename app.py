@@ -14,7 +14,7 @@ import webbrowser
 
 import cv2
 
-from looter import __version__, config, lobby, reports, system, ui, updates, watch
+from looter import __version__, config, lobby, posts, reports, system, ui, updates, watch
 from looter.bot import Bot, classify
 from looter.picker import LEVELS, NIGHTS, name_of
 from looter.runner import LOCKED, NEEDS_YOU, Runner, trouble
@@ -41,6 +41,9 @@ YOU_PICK = "Pick a night in the game once. After every match it picks the same o
 SEND_IT = f"If that doesn't help, open Log and press {SEND}." if reports.ADDRESS else ""
 REPORTS = ("When something goes wrong, the log, without your account names, and pictures of the game go to the maker of this. "
            "A name above a player can be in a picture.")
+DISCORD = ((("Off", "", "The Discord bot hears nothing from here."),
+            ("Problems", "problems", "The Discord bot writes to you when a night was lost, and when an account may need you."),
+            ("All", "all", "The Discord bot writes to you how every match went, and when an account may need you.")),)
 MENU = "Settings", "Log", "Help"
 GUIDE = "Night guide"                                    # it is at the end of the settings
 NOBODY = "No account is switched on. Click on the switch beside its name."
@@ -108,6 +111,13 @@ HELP = (
      "cover each other, but don't minimize them.",
      "Names come from the log file Roblox keeps for each window, and stay on this computer. A window without one is "
      "called Account 1, 2 and so on."),
+    ("The Discord bot",
+     "It can write to you on Discord how it goes, with a picture of the game. Under Settings choose Problems for lost nights and when an account may "
+     "need you, or All for every match as well.",
+     "Then press Link and type the code on Discord: with /link, in a server that has the bot or in a message to it. There /status shows how every "
+     "account is doing, and /unlink ends it.",
+     "The bot only tells. Nobody can start, stop or change anything here with it. It doesn't get the names of your accounts, but calls them Account 1, "
+     "2 and so on: click on an account to see which one it is. In the pictures the chat and the list of players are blurred, and nobody keeps them."),
     ("If something goes wrong",
      "What is in amber below the name of an account needs you, and the line below the accounts says what to do.",
      *([f"Log says what it did and why. {SEND} at the bottom of that page sends it to the maker of this. The end of it is "
@@ -159,8 +169,8 @@ def next_step(bots, chosen, running, needs):
     return "\n\n".join(filter(None, (step, OWN_NIGHT if len(bots) > 1 else "")))
 
 
-def details(bot):
-    """The same with everything it has done so far."""
+def details(bot, linked=False):
+    """The same with everything it has done so far. linked: whether the Discord bot hears about it."""
     s, lines = bot.stats, [bot.state()]
     if bot.match is not None and bot.match.units:
         lines.append(f"{count(len(bot.match.units), 'unit')} placed")
@@ -170,6 +180,8 @@ def details(bot):
         lines.append(f"{count(s['runs'], 'run')}, best wave {s['best_wave']}")
     if re.fullmatch(r"Account \d+", bot.name) and not s["wins"] + s["losses"] + s["runs"]:
         lines.append("Its name comes with its first match")
+    if linked and bot.name != f"Account {bot.number}":
+        lines.append(f"The Discord bot calls it Account {bot.number}")
     return "\n".join(lines)
 
 
@@ -470,6 +482,8 @@ class App(tk.Tk):
         self.logged = self.account = None                # who and when the log's last heading says; the page's window
         self.reports, self.mail = reports.Reports(self.cfg, self.log), ""           # and how sending the log yourself is going
         self.runner = Runner(self.cfg, self.log)
+        self.posts = posts.Posts(self.cfg, self.log, lambda: list(self.runner.bots.values()))
+        self.runner.over, self.runner.alert = self.posts.over, self.posts.alert
         self.updates = updates.Updates(self.cfg, self.log, lambda: self.runner.running)
         self.runner.wrong = self.updates.wrong = self.reports.wrong
         self.news, self.later, self.wanted = None, None, False       # the small window, the version it is quiet about, and
@@ -676,7 +690,7 @@ class App(tk.Tk):
 
     def _show_account(self, b):
         self.back.set(text=f"‹  {b.name}")
-        self.did.configure(text=details(b))
+        self.did.configure(text=details(b, bool(self.cfg["discord"] and self.cfg["bot_key"])))
         own = bool(b.own.get("own"))
         self.own.set(on=own)
         if own:
@@ -705,12 +719,47 @@ class App(tk.Tk):
                   if reports.ADDRESS else [])):
             self.controls[name] = ui.Switch(side, text, command, WIDE, h=36, note=note, tell=self.tell)
             self.controls[name].pack(anchor="w")
+        self._discord(side)
         self.menu[GUIDE] = ui.Link(side, GUIDE, lambda: self.show(GUIDE, before="Settings"), WIDE, 36, tell=self.tell)
         self.controls["watch"] = ui.Link(side, watch.NAME, self._watch, WIDE, 36, tell=self.tell, note="Opens a window with the game and what this makes out of it.")
         for link in (self.menu[GUIDE], self.controls["watch"]):
             link.pack(anchor="w")
         ui.label(side, f"Version {__version__}", colour=ui.DIM).pack(anchor="w", pady=px(10))
         return page
+
+    def _discord(self, side):
+        """What the bot tells you there, and below that the link to it, as long as it does."""
+        ui.label(side, "Discord bot", colour=ui.DIM).pack(anchor="w", pady=(px(4), px(6)))
+        self.discord = tk.Frame(side, bg=ui.BG)
+        self.discord.pack(anchor="w")
+        self.options._one_of(self.discord, "discord", DISCORD)
+        self.controls.update(self.options.controls)
+        self.linked = tk.Frame(side, bg=ui.BG)
+        self.controls["link"] = ui.Button(self.linked, "Link", self._link, (WIDE - 8) // 2, 30, tell=self.tell)
+        self.controls["link"].pack(anchor="w", pady=(0, px(6)))
+        self.about_link = ui.label(self.linked, size=12, colour=ui.DIM, wraplength=px(WIDE), justify="left")
+        self.about_link.pack(anchor="w", pady=(0, px(6)))
+
+    def _link(self):
+        """Gets a code. As long as nobody has typed that it copies it, and after that it ends the link."""
+        if self.cfg["bot_key"]:
+            self.posts.unlink()
+        elif self.posts.code:
+            self.clipboard_clear()
+            self.clipboard_append(self.posts.code)
+        elif not self.posts.trying:
+            self.posts.link()
+        self.refresh()
+
+    def _show_discord(self):
+        for value in posts.POSTS:
+            self.controls[f"discord {value}"].set(look="picked" if self.cfg["discord"] == value else "plain")
+        there = self.cfg["discord"] in posts.POSTS[1:]
+        if there != bool(self.linked.winfo_manager()):
+            self.linked.pack(anchor="w", after=self.discord) if there else self.linked.pack_forget()
+        self.controls["link"].set(text="Unlink" if self.cfg["bot_key"] else "Copy code" if self.posts.code else "Link")
+        if self.about_link["text"] != self.posts.says():
+            self.about_link.configure(text=self.posts.says())
 
     def _night(self):
         page, side = self._column(NIGHT)
@@ -847,6 +896,7 @@ class App(tk.Tk):
         if "send" in on:
             on["send"].set(text=self.mail or SEND)
         on["several"].set(alarm=r.several is False)
+        self._show_discord()
         with r.lock:
             bots = dict(r.bots)
         own = {hwnd: b for hwnd, b in bots.items() if b.own.get("own")}
@@ -951,6 +1001,7 @@ class App(tk.Tk):
             return self._close()
         try:
             self.refresh()
+            self.posts.look()
         except Exception as ex:                          # otherwise the window would stand still from now on
             self.runner.failed("window", ex)
         self.after(300, self._tick)

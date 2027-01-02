@@ -81,6 +81,8 @@ class Runner(threading.Thread):
         self.acting = None             # the window that has the mouse right now
         self.needs = None              # and the one that needs it more, as it has found out while it was at that one
         self.wrong = lambda what, bot=None, more="": None      # gets to know what goes wrong
+        self.over = lambda bot, how, went: None                # how each match went,
+        self.alert = lambda bot, what: None                    # and when an account may need you, see posts.py
         self.failures = {}                     # what failed, and when that was last said
         self.several = None            # may several Roblox windows run? None: that is switched off
         self.found_at = self.begun = -100.0    # when it last looked which windows are open, and when you pressed Start
@@ -104,6 +106,7 @@ class Runner(threading.Thread):
                     gone = self.bots.pop(hwnd)
                     self.log(gone.name, "window closed")
                     if self.running and hwnd in self.chosen:
+                        self._tell(self.alert, gone, "its Roblox window is closed")
                         self.ended.append((time.monotonic(), gone, self.names.log(hwnd), min(self.room, default=None)))
                     self.chosen.discard(hwnd)
                     self.names.forget(hwnd)
@@ -114,6 +117,7 @@ class Runner(threading.Thread):
                     b = self.bots[hwnd] = Bot(w, self.cfg, self.log, number)
                     b.hurry = lambda b=b: self._others_need(b)
                     b.others = lambda b=b: [o for o in list(self.bots.values()) if o is not b]
+                    b.over = lambda how, went, b=b: self._tell(self.over, b, how, went)
                     b.odd_font = system.other_font(w)
                     b.copied = {}                      # what its own settings began with
                     b.mistakes, b.mistake_at, b.anew_at = 0, 0.0, -ANEW_S        # in a row, when the last one was, and when it last
@@ -471,6 +475,14 @@ class Runner(threading.Thread):
             if b.reported.get(b.trouble, "never") is not match:
                 b.reported[b.trouble] = match
                 self.wrong(b.trouble, b)
+                self._tell(self.alert, b, b.trouble)
+
+    def _tell(self, who, b, *what):
+        """Passes on what you may want to know. A mistake in there must not hold up the game."""
+        try:
+            who(b, *what)
+        except Exception as ex:
+            self.failed("post", ex, b)
 
     def failed(self, what, ex, b=None):
         """A mistake in the app itself. It may come back many times a second, so it is only said once a minute."""

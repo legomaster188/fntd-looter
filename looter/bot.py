@@ -712,6 +712,7 @@ class Bot:
         self.hurry = lambda: False                 # whether there is an end screen in another window that can't wait,
         self.others_at = 0.0                       # and when a step last asked for that
         self.others = lambda: ()                   # those of your other accounts
+        self.over = lambda how, went: None         # gets to know how each match went, see Posts.over
         self.server = ""                           # which of the game's servers this window is on, if Roblox's log says so
         self.counted, self.counted_at = None, -math.inf      # the wave as it has last read it in its own window, and when
         self.theirs_at = -math.inf                     # and when it last went by the one that another account has read
@@ -2865,18 +2866,20 @@ class Bot:
 
     def _count(self, how, again=True):
         s, m = self.stats, self.last
+        went = self._went(m) if m is not None else ""
         if m is not None and m.endless:                # a run always ends in a loss, so its wave is what counts
             s["runs"] += 1
             s["best_wave"] = max(s["best_wave"], m.wave)
-            self.log(self.name, f"Endless ended at wave {m.wave}{', playing again' * again} (run {s['runs']}). {self._went(m)}")
+            self.log(self.name, f"Endless ended at wave {m.wave}{', playing again' * again} (run {s['runs']}). {went}")
         else:
             s[how] += 1
             s["lost_in_a_row"] = s["lost_in_a_row"] + 1 if how == "losses" else 0
             self.log(self.name, f"{'lost' if how == 'losses' else 'won'}{', playing again' * again} ({s['wins']} won, {s['losses']} lost)"
-                     + (f". {self._went(m)}" if m is not None else "")
+                     + (f". {went}" if went else "")
                      + (', and "Upgrade units" is off in Settings' if how == "losses" and not self.cfg.get("upgrade", True) else ""))
             if m is not None:
                 self._comes_nearer(m, how == "wins")
+        self.over("run" if m is not None and m.endless else "won" if how == "wins" else "lost", went)
 
     @staticmethod
     def _went(m):

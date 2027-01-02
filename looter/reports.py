@@ -37,7 +37,7 @@ CHAT, PLAYERS = (500, 350), (200, 350)  # pixels from the top left and the top r
 #                                         Windows shows everything larger
 MIDDLE, LONGEST = 0.75, 0.8             # so far to the right there is something of the game to see at the top. And so far down a list of players can go
 SETTINGS = ("slots", "endless_slots", "upgrade", "speed", "place", "elevator", "lift", "played", "reconnect", "endless_end", "naughty", "several", "all_windows",
-            "from_screen", "night", "vote_steps", "steps_before", "endless_steps")
+            "discord", "from_screen", "night", "vote_steps", "steps_before", "endless_steps")
 PERSON = re.compile(r"""(?i)[a-z]:\\+users\\+[^\\/"'\n]+|/(?:users|home)/[^/"'\n]+""")
 
 

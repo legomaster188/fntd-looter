@@ -169,6 +169,11 @@ went wrong.
   window tells you when there is one: **Update now** puts it in, with **Later** that happens the next time you open the app.
   The switch is in Settings. On a Mac you have to download it yourself, from the table above, and the app also tells you
   about versions that are only for Windows.
+- The **Discord bot** can write to you how it goes: every match with its result and a picture, or only lost nights and when an account
+  may need you. Choose that under **Discord bot** in Settings, press **Link**, and type the code on Discord with `/link`, in a server that
+  has the bot or in a message to it. There `/status` shows how every account is doing, and `/unlink` ends it. The bot only tells: nobody
+  can start, stop or change anything on your computer with it. It doesn't get the names of your accounts, only Account 1, 2 and so on, and
+  it keeps no pictures. In those the corners with the chat and the list of players are blurred.
 - It asks once whether it may report problems by itself. A report has the end of the log, your settings, one or
   two pictures of the game, the other sides the camera has looked at, the versions of the app and of your system, how much
   memory your computer has, and a random number that tells your copy from others. A lost night counts as a problem, too.
@@ -194,4 +199,5 @@ curl -fsSL https://raw.githubusercontent.com/legomaster188/fntd-looter/main/mac.
 settings. `python -m pytest tests` runs the tests, many of them on real pictures of the game. `python tools/build.py` makes the
 downloads. On Windows it needs Inno Setup 6.7 and Microsoft's C++ build tools.
 Nearly everything that talks to the system is in `looter/windows.py` and `looter/mac.py`. `python tools/mac_check.py` runs the
-whole app on a Mac against a stand-in for Roblox. `reports/` is the Cloudflare Worker that keeps the problem reports.
+whole app on a Mac against a stand-in for Roblox. `reports/` is the Cloudflare Worker that keeps the problem reports, and `bot/` the one
+that is the Discord bot.

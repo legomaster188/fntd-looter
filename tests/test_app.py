@@ -1,6 +1,7 @@
 """The window and the app's own helpers. The window is made for real but never shown."""
 import gc
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
-from looter import bot as botmod, config, lobby, picker, reports, runner as runmod, ui, updates  # noqa: E402
+from looter import bot as botmod, config, lobby, picker, posts, reports, runner as runmod, ui, updates  # noqa: E402
 
 FRAME = cv2.imread(str(ROOT / "tests" / "frames" / "match_eb05c0.png"))        # $2,347 on the HUD
 
@@ -1387,6 +1388,98 @@ def test_you_can_send_the_log_yourself(receiver, desk, takes, says):
     assert w.controls["send"].text == says and receiver.got[0]["picture"] is not None
     w.show("Home"), w.show("Log"), w.refresh()
     assert w.controls["send"].text == "Send this log"
+
+
+# ---------------------------------------------------------------- the Discord bot
+
+KEY = "0123456789abcdef" * 4
+
+
+@pytest.fixture
+def bot_there(desk, monkeypatch):
+    """A pretend bot. there.got: (what it was asked, the key, what it was told). there.typed: whether somebody has typed the code. there.copied: what
+    this has put in the clipboard, never that of this computer."""
+    there = SimpleNamespace(window=desk.window, desk=desk, got=[], typed=False, copied=[])
+
+    def ask(what, key="", parts=None):
+        there.got.append((what, key, json.loads(parts["about"]) if parts else None))
+        return (200, json.dumps({"key": KEY, "code": "K7QM-X2PD", "minutes": 15}), 0) if what == "begin" else (204 if there.typed else 202, "", 0)
+    monkeypatch.setattr(posts.Posts, "_ask", staticmethod(ask))
+    monkeypatch.setattr(posts, "ASKS_S", 0.01)
+    monkeypatch.setattr(desk.window, "clipboard_clear", there.copied.clear)
+    monkeypatch.setattr(desk.window, "clipboard_append", there.copied.append)
+    return there
+
+
+def all_texts(widget):
+    """Every text that is in that part of the window, also what can't be seen right now."""
+    texts = [str(widget.cget("text"))] if "text" in widget.keys() else []
+    if isinstance(widget, app.tk.Canvas):
+        texts += [widget.itemcget(i, "text") for i in widget.find_all() if widget.type(i) == "text"]
+    if isinstance(widget, app.tk.Text):
+        texts.append(widget.get("1.0", "end"))
+    return texts + [text for one in widget.winfo_children() for text in all_texts(one)]
+
+
+def until(done):
+    for _ in range(200):
+        if done():
+            return
+        app.time.sleep(0.02)
+    assert done()
+
+
+def test_the_discord_bot_hears_nothing_until_you_want_that(bot_there):
+    w = bot_there.window
+    assert w.cfg["discord"] == "" and w.controls["discord "].on and not w.linked.winfo_manager()
+    w.controls["discord all"].press()
+    assert w.linked.winfo_manager() and w.about_link["text"] == posts.HOW and "Link" in all_texts(w.linked)
+    assert w.controls["discord all"].on and not w.controls["discord "].on
+    assert json.loads(config.FILE.read_text())["discord"] == "all"
+    w.controls["discord "].press()
+    w._tick()
+    assert not w.linked.winfo_manager() and not bot_there.got
+
+
+def test_links_the_discord_bot_and_ends_that_again(bot_there):
+    """The key is never in the window: people send pictures of that around."""
+    w = bot_there.window
+    w.controls["discord problems"].press(), w.controls["link"].press()
+    until(lambda: w.posts.code)
+    w.refresh()
+    assert "K7QM-X2PD" in w.about_link["text"] and "Copy code" in all_texts(w.linked)
+    w.controls["link"].press()
+    assert bot_there.copied == ["K7QM-X2PD"] and [what for what, *_ in bot_there.got].count("begin") == 1, "the same code goes on counting"
+    bot_there.typed = True
+    until(lambda: w.cfg["bot_key"])
+    until(lambda: w.posts.says() == posts.LINKED)
+    w.refresh()
+    assert w.about_link["text"] == posts.LINKED and "Unlink" in all_texts(w.linked) and json.loads(config.FILE.read_text())["bot_key"] == KEY
+    assert KEY not in " ".join(all_texts(w))
+    w.controls["link"].press()
+    until(lambda: bot_there.got[-1][:2] == ("end", KEY))
+    assert w.about_link["text"] == posts.HOW and "Link" in all_texts(w.linked) and json.loads(config.FILE.read_text())["bot_key"] == ""
+
+
+def test_what_happens_in_the_game_gets_to_the_discord_bot(bot_there):
+    w, desk, bot_there.typed = bot_there.window, bot_there.desk, True
+    w.cfg.update(discord="all", bot_key=KEY)
+    desk.open[:] = [7, 8]
+    desk.sign_in(8, "Somebody")
+    desk.look()
+    b = w.runner.bots[8]
+    b.stats["wins"] = 1
+    w.runner.over(b, "won", "Wave 15 of 15"), w.runner.alert(b, "the game is frozen")
+    until(lambda: len(bot_there.got) == 2)
+    told = [about for _, _, about in bot_there.got]
+    assert [about["post"]["title"] for about in told] == ["Won", "The game is frozen"] and {about["post"]["name"] for about in told} == {"Account 2"}
+    assert [one["name"] for one in told[0]["accounts"]] == ["Account 1", "Account 2"] and "Somebody" not in json.dumps(told)
+    w._open(8), w.refresh()
+    assert b.name == "Somebody" and w.did["text"].endswith("The Discord bot calls it Account 2")
+    b.stats["wins"], w.posts.told_at = 2, -math.inf
+    w._tick()
+    until(lambda: len(bot_there.got) == 3)
+    assert bot_there.got[2][2]["post"] is None, "and now and then how they are doing"
 
 
 # ---------------------------------------------------------------- the lines that only run when somebody opens the app
