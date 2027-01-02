@@ -121,6 +121,28 @@ def end(w, h, how="height", won=False, shown=("title", "again", "yes"), pressed=
     return buttons(out, pressed) if "yes" in shown else out
 
 
+ENDS = {"next": (0.3684, 0.5, 0.6316), "again": (0.425, 0.575)}         # the middles of its buttons: after a won night Play Next is the first one
+
+
+def ended(w, h, won=True, shown=("title", "next", "again", "lobby")):
+    """The end screen since the update of January 2, 2027: a button for each answer and no question, all of them lit up. After a night that was won
+    there is Play Next as well, to the left of Play Again, and that leads to another night. shown: what of it isn't covered."""
+    src = cv2.imread(str(SCREENS / ("end_won_next.jpg" if won else "end_lost_again.jpg")))
+    (high, wide), sx, sy = src.shape[:2], w / W, h / src.shape[0]
+    out = np.full((h, w, 3), 24, np.uint8)
+    cv2.rectangle(out, (round(0.345 * w), round(0.34 * h)), (round(0.655 * w), round(0.675 * h)), (30, 30, 30), -1)
+    if "title" in shown:
+        at = 0.161 if won else 0.214                                                # higher up when the time it took stands below
+        part = src[round((at - 0.04) * high):round((at + 0.04) * high), round(0.36 * wide):round(0.64 * wide)]
+        _put(out, _bigger(part, min(sx, sy)), 0.5, at)
+    for name, x in zip(("next", "again", "lobby") if won else ("again", "lobby"), ENDS["next" if won else "again"]):
+        if name in shown:
+            _outlined(out, [(x - 0.0578) * W, 0.809 * H, (x + 0.0578) * W, 0.8645 * H], (35, 31, 238) if name == "lobby" else (19, 250, 20))
+            words = src[round(0.8215 * high):round(0.852 * high), round((x - 0.05) * wide):round((x + 0.05) * wide)]
+            _put(out, _bigger(words, min(sx, sy)), x, 0.8366)
+    return out
+
+
 def page(w, h):
     """The page of the night picker keeps its shape. Where its middle is in a w x h window, and how big it is compared with
     the one in a 1280x720 window. In real ones from 1916x547 to 858x1000 it was in the middle of the window."""

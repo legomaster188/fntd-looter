@@ -654,7 +654,9 @@ class WaveReader:
 
 # ---------------------------------------------------------------- buttons and screens
 
-YES = (0.425, 0.84, 0.1156, 0.0556)              # the outline of the end screen's YES as fractions: middle, width, height
+YES = (0.84, 0.1156, 0.0556)                     # the outline of a button on the end screen as fractions: its middle from the top, width, height
+AGAIN = (0.425, 0.575), (0.5, 0.6316)            # and the middle of Play Again and of Back To Lobby from the left. Where the night was won there is also
+NEXT = 0.3684                                    # Play Next, to the left of them, and both are further right. That one is as green, but it is another night
 SIZES = (1.0, 0.92, 1.08, 0.85, 1.16, 0.78, 1.25)
 
 
@@ -672,28 +674,46 @@ class Hit:
         return self.x + self.w // 2, self.y + self.h // 2
 
 
-def yes_place(img) -> Hit:
-    """Where YES under "Play Again?" is, whether it can be seen or not: over 10,000 nights, won and lost, in windows of
-    five shapes it was always at the same place."""
+def _answer(img, across) -> Hit:
+    """Where a button of the end screen is whose middle is that far from the left, whether it can be seen or not."""
     h, w = img.shape[:2]
-    cx, cy, bw, bh = YES[0] * w, YES[1] * h, YES[2] * w, YES[3] * h
+    cx, cy, bw, bh = across * w, YES[0] * h, YES[1] * w, YES[2] * h
     return Hit(int(cx - bw / 2), int(cy - bh / 2), int(bw), int(bh), 0.0)
 
 
+def has_next(img):
+    """Whether it is the end screen with Play Next: two of its three buttons are enough, something can lie over the other one."""
+    return sum(_outlined(img, _answer(img, across), colour) is not None for across, colour in ((NEXT, 1), (AGAIN[1][0], 1), (AGAIN[1][1], 2))) > 1
+
+
+def yes_places(img):
+    """Where Play Again can be while none of the buttons can be seen: (after a night that was lost, after one that was won)."""
+    return tuple(_answer(img, again) for again, _ in AGAIN)
+
+
+def yes_place(img) -> Hit:
+    """Where to press Play Again, whether it can be seen or not. If it can't, that is where it is in both cases, and there Play Next never is."""
+    seen = yes_button(img)
+    if seen:
+        return seen
+    lost, won = yes_places(img)
+    return won if has_next(img) else replace(won, w=lost.x + lost.w - won.x)
+
+
 def yes_button(img):
-    """YES under "Play Again?", known by its green outline, or None. In a match nothing green is that big there."""
-    return _outlined(img, yes_place(img), 1)
+    """Play Again, known by its green outline, or None. In a match nothing green is that big there. Until January 2, 2027 it was a YES under a
+    question, at the place where it still is after a night that was lost."""
+    return _outlined(img, _answer(img, AGAIN[has_next(img)][0]), 1)
 
 
 def is_over(img):
-    """Whether "Play Again?" is there for sure: YES in its green outline, and Back To Lobby in a red one, as far from the middle."""
+    """Whether the end screen is there for sure: Play Again in its green outline, and Back To Lobby in a red one beside it."""
     return bool(yes_button(img) and has_lobby_button(img))
 
 
 def has_lobby_button(img):
-    """Whether Back To Lobby is there, beside YES."""
-    yes = yes_place(img)
-    return _outlined(img, replace(yes, x=img.shape[1] - yes.x - yes.w), 2) is not None
+    """Whether Back To Lobby is there, beside Play Again."""
+    return _outlined(img, _answer(img, AGAIN[has_next(img)][1]), 2) is not None
 
 
 def _outlined(img, want, colour):
@@ -712,10 +732,10 @@ def _outlined(img, want, colour):
 
 
 def _answers(img):
-    """YES and Back To Lobby on an end screen: for each the channel of its colour, and the other two."""
-    yes, w = yes_place(img), img.shape[1]
-    for x, one in ((yes.x, 1), (w - yes.x - yes.w, 2)):
-        box = cv2.split(img[max(0, yes.y - 3):yes.y + yes.h + 3, max(0, x - 3):x + yes.w + 3])
+    """Play Again and Back To Lobby on an end screen: for each the channel of its colour, and the other two."""
+    for across, one in zip(AGAIN[has_next(img)], (1, 2)):
+        at = _answer(img, across)
+        box = cv2.split(img[max(0, at.y - 3):at.y + at.h + 3, max(0, at.x - 3):at.x + at.w + 3])
         yield box[one], [c for i, c in enumerate(box) if i != one]
 
 

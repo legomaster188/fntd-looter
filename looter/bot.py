@@ -41,7 +41,7 @@ from .plans import LESS_SEEN, MAPS
 from .seen import Seen
 from .vision import SAME as SAME_UNIT
 from .vision import (LIST, LIST_X, LOW_MEMORY, REF_H, SAME_CARD, Hit, MoneyReader, PathHeat, PriceReader, Templates, WaveReader, aims_in_the_middle,
-                     carpet, confirm_button, drawn_path, evened, enemies, has_lobby_button, health, in_hand, in_the_game, is_name, is_over, is_there,
+                     carpet, confirm_button, drawn_path, evened, enemies, has_lobby_button, has_next, health, in_hand, in_the_game, is_name, is_over, is_there,
                      list_open, name_in, no_more, only_boosts, owner, panel_light, phone_box, roblox_box, says_else, ui_scale, unit_card, yes_button,
                      yes_place, yes_state)
 
@@ -4919,7 +4919,7 @@ def classify(img, T, games=()):
     if kind:
         hits[kind] = button
     yes = yes_button(img) or T.find(img, "yes")
-    again = not yes and T.find(img, "play_again")
+    again = not yes and (has_next(img) or has_lobby_button(img) and _has_title(img) or T.find(img, "play_again"))
     if again and not layout.now.touch:                   # there it only taps what it sees
         yes = yes_place(img)
     if yes:                                              # the speed button is there, too
